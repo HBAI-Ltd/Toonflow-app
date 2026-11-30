@@ -10,19 +10,20 @@ import { readFile, stat } from "@toonflow/file";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { readDocument } from "@/utils/documents";
-import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, hasProviderEndpoint, providerSchema } from "@/utils/ai/provider";
+import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, localProviderSchema, providerSchema } from "@/utils/ai/provider";
 import { streamCli } from "@/utils/ai/cli";
 import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
 export { fetchProviderModels } from "@/utils/ai/models";
-export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, hasProviderEndpoint, providerSchema, reasoningEffortsSchema } from "@/utils/ai/provider";
+export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, localProviderSchema, providerSchema, reasoningEffortsSchema } from "@/utils/ai/provider";
 
 export async function getConfiguredModel(providerId: string, modelId: string) {
   const execution = modelGateway.enabled() ? await modelGateway.resolve("text", providerId, modelId) : undefined;
   const resolved = execution?.upstream;
-  const parsed = providerSchema.safeParse(resolved?.provider ?? getConfiguredProviders().find(item => item?.id === providerId));
-  if (!parsed.success || !hasProviderEndpoint(parsed.data)) {
+  // 多租户路由只接受 HTTP 供应商；cli 协议仅来自本机自定义供应商。
+  const parsed = resolved ? providerSchema.safeParse(resolved.provider) : localProviderSchema.safeParse(getConfiguredProviders().find(item => item?.id === providerId));
+  if (!parsed.success) {
     const official = providerId.toLowerCase() === "toonflow";
     throw Object.assign(new Error(official ? "请先登录 Toonflow 账号并刷新供应商" : "请先在设置中配置模型供应商"), { status: official ? 401 : 400 });
   }
@@ -45,7 +46,7 @@ export type ConfiguredModel = Awaited<ReturnType<typeof getConfiguredModel>>;
 export async function listAiModels() {
   if (modelGateway.enabled()) return modelGateway.catalog(["text"]);
   return getConfiguredProviders().flatMap(item => {
-    const parsed = providerSchema.extend({ id: z.string().min(1), label: z.string() }).safeParse(item);
+    const parsed = localProviderSchema.and(z.object({ id: z.string().min(1), label: z.string() })).safeParse(item);
     if (!parsed.success) return [];
     const provider = parsed.data;
     return provider.models.filter(model => model.id.trim()).map(model => {

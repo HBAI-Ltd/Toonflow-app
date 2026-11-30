@@ -33,11 +33,10 @@ export const reasoningEffortsSchema = z.union([
 ]);
 
 export const providerSchema = z.object({
-  // cli 协议在本机启动命令行，不经 HTTP，接口地址留空；两者的对应关系由 hasProviderEndpoint 校验。
-  apiUrl: z.union([z.url({ protocol: /^https?$/ }), z.literal("")]),
+  apiUrl: z.url({ protocol: /^https?$/ }),
   apiKey: z.string(),
   headers: providerHeadersSchema.optional(),
-  protocol: z.enum(["openai-completions", "openai-responses", "anthropic-messages", "cli"]),
+  protocol: z.enum(["openai-completions", "openai-responses", "anthropic-messages"]),
   maxRequestImageBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   maxRequestBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   models: z.array(z.object({
@@ -48,10 +47,9 @@ export const providerSchema = z.object({
   })),
 });
 
-// ACT: providerSchema 被多处 extend 并覆盖字段，Zod 不允许带 refine 的对象这样扩展，因此跨字段校验单独提供。
-export function hasProviderEndpoint(provider: { apiUrl: string; protocol: string }) {
-  return (provider.protocol === "cli") === !provider.apiUrl;
-}
+// cli 协议在本机启动命令行、不经 HTTP，只用于本机自定义供应商；多租户共用的 providerSchema 保持仅 HTTP。
+export const cliProviderSchema = providerSchema.extend({ apiUrl: z.literal(""), protocol: z.literal("cli") });
+export const localProviderSchema = z.discriminatedUnion("protocol", [providerSchema, cliProviderSchema]);
 
 export const accountProviderSchema = providerSchema.extend({
   id: z.enum(["Toonflow", "toonflow"]), label: z.string().min(1), apiKey: z.literal(""),

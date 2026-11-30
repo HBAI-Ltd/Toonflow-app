@@ -3900,6 +3900,9 @@
   "获取模型列表": [
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
+  "cli 协议在本机运行 DeepSeek Harness（dsh）。模型 ID 填 dsh 的模型名，例如 deepseek-flash，默认使用已登录账号的 deepseek-account 路由；使用其他路由时写成“路由/模型”。": [
+    "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
+  ],
   "模型 ID": [
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue",
     "apps/web/src/components/settings/panels/languageModel/addProviderDialog.vue",
@@ -5723,7 +5726,6 @@
   ],
   "文件不存在": [
     "apps/web/src/components/settings/panels/pluginMarket/skillEditorDialog.vue",
-    "apps/server/src/routes/workspaces/files/stream.ts",
     "apps/server/src/utils/skills/files.ts"
   ],
   "技能内容格式错误": [
@@ -10082,9 +10084,7 @@
   ],
   "只能读取文件": [
     "apps/server/src/routes/assets/read.ts",
-    "apps/server/src/routes/workspaces/files/link.ts",
-    "apps/server/src/routes/workspaces/files/read.ts",
-    "apps/server/src/routes/workspaces/files/stream.ts"
+    "apps/server/src/routes/workspaces/files/read.ts"
   ],
   "请发送文件原始内容": [
     "apps/server/src/routes/assets/save.ts",
@@ -10344,9 +10344,6 @@
   "toonflow 为账号供应商保留 ID": [
     "apps/server/src/routes/settings/save.ts"
   ],
-  "HTTP 协议必须填写接口地址，cli 协议须留空": [
-    "apps/server/src/routes/settings/save.ts"
-  ],
   "自定义更新源必须是不含账号、查询参数或锚点的 HTTP(S) 地址": [
     "apps/server/src/routes/settings/save.ts"
   ],
@@ -10555,7 +10552,22 @@
   "未找到 dsh 命令，请先安装 DeepSeek Harness 并确认它在 PATH 中": [
     "apps/server/src/utils/ai/cli.ts"
   ],
+  "无法读取 dsh 版本，请确认 DeepSeek Harness 已正确安装": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "暂不支持 dsh {0}，目前只适配 0.2.x 版本": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "无法读取 dsh 的配置，请确认 DeepSeek Harness 已正确安装": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "dsh 配置中启用了 Toonflow 未核对的条目：{0}。请在 dsh 配置中关闭它们后重试": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
   "CLI 进程已退出": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 调用了 Toonflow 以外的工具，已强制结束": [
     "apps/server/src/utils/ai/cli.ts"
   ],
   "CLI 请求失败": [
@@ -10564,13 +10576,23 @@
   "只有桌面端或本机开发模式才能使用 CLI 供应商，多租户模式不可用": [
     "apps/server/src/utils/ai/cli.ts"
   ],
-  "所选模型不支持图片输入，请移除图片或更换模型": [
-    "apps/server/src/utils/ai/cli.ts"
+  "所选模型不支持图片输入，请选择支持视觉的模型": [
+    "apps/server/src/utils/ai/cli.ts",
+    "apps/server/src/utils/singleAgent/index.ts"
   ],
   "模型拒绝了本次请求": [
     "apps/server/src/utils/ai/cli.ts"
   ],
   "CLI 会话被取消": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 进程已退出：{0}": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 请求失败：{0}": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 调用了 Toonflow 以外的工具 {0}，已强制结束": [
     "apps/server/src/utils/ai/cli.ts"
   ],
   "输入图片超过供应商的请求限制": [
@@ -12949,9 +12971,6 @@
   "用户取消了提问": [
     "apps/server/src/utils/singleAgent/index.ts"
   ],
-  "所选模型不支持图片输入，请选择支持视觉的模型": [
-    "apps/server/src/utils/singleAgent/index.ts"
-  ],
   "模型未返回回复": [
     "apps/server/src/utils/singleAgent/index.ts"
   ],
@@ -13480,12 +13499,6 @@
   ],
   "无法打开 macOS 系统安装器": [
     "apps/desktop/src/update/macInstaller.ts"
-  ],
-  "macOS 安装包发行标识目录无效。": [
-    "apps/desktop/src/update/macPackageIdentity.ts"
-  ],
-  "macOS 安装包发行标识无效。": [
-    "apps/desktop/src/update/macPackageIdentity.ts"
   ],
   "磁盘上的 Toonflow 已更新，请退出并重新打开应用。": [
     "apps/desktop/src/update/macPkgUpdater.ts"

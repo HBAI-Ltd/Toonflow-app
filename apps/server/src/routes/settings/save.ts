@@ -5,7 +5,7 @@ import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";
 import { maxSystemPromptLength } from "@/agent/runtime/prompt";
 import { t } from "@/lib/i18n";
-import { accountProviderSchema, hasProviderEndpoint, providerSchema } from "@/utils/ai";
+import { accountProviderSchema, localProviderSchema } from "@/utils/ai";
 import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
 
 const router = Router();
@@ -14,9 +14,9 @@ let saveQueue = Promise.resolve();
 export default router.put("/", validateFields({ expectedRevision: z.number().int().min(0).max(2147483646).optional(), settings: z.record(z.string(), z.json()).and(z.object({
   agentSystemPrompt: z.string().max(maxSystemPromptLength, { error: () => t`系统提示词不能超过 ${maxSystemPromptLength} 个字符` }).optional(),
   agentNodeTools: nodeToolPermissionsSchema.optional(),
-  customProviders: z.array(providerSchema.extend({
+  customProviders: z.array(localProviderSchema.and(z.object({
     id: z.string().min(1).refine(value => value.toLowerCase() !== "toonflow", "toonflow 为账号供应商保留 ID"), label: z.string(),
-  }).refine(hasProviderEndpoint, { path: ["apiUrl"], message: "HTTP 协议必须填写接口地址，cli 协议须留空" })).optional(),
+  }))).optional(),
   toonflowProvider: accountProviderSchema.nullable().optional(),
   multiTenantEnabled: z.boolean().optional(),
   desktopAutoUpdate: z.boolean().optional(),

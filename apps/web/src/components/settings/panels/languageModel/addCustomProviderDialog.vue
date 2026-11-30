@@ -78,6 +78,9 @@
               <el-text tag="strong">模型列表</el-text>
               <el-button v-if="form.protocol !== 'cli'" :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
             </div>
+            <el-text v-if="form.protocol === 'cli'" tag="p" type="info" size="small" class="cliHint">
+              cli 协议在本机运行 DeepSeek Harness（dsh）。模型 ID 填 dsh 的模型名，例如 deepseek-flash，默认使用已登录账号的 deepseek-account 路由；使用其他路由时写成“路由/模型”。
+            </el-text>
             <div class="modelList">
               <div v-for="item in models" :key="item.key" class="modelItem">
                 <div class="modelRow">
@@ -543,6 +546,10 @@ async function addProvider() {
     align-items: center;
     justify-content: space-between;
     margin: 8px 0 16px;
+  }
+
+  .cliHint {
+    margin: -8px 0 12px;
   }
 
   .modelList {
