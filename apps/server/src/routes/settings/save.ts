@@ -5,7 +5,7 @@ import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";
 import { maxSystemPromptLength } from "@/agent/runtime/prompt";
 import { t } from "@/lib/i18n";
-import { accountProviderSchema, providerSchema } from "@/utils/ai";
+import { accountProviderSchema, hasProviderEndpoint, providerSchema } from "@/utils/ai";
 import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
 
 const router = Router();
@@ -16,7 +16,7 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
   agentNodeTools: nodeToolPermissionsSchema.optional(),
   customProviders: z.array(providerSchema.extend({
     id: z.string().min(1).refine(value => value.toLowerCase() !== "toonflow", "toonflow 为账号供应商保留 ID"), label: z.string(),
-  })).optional(),
+  }).refine(hasProviderEndpoint, { path: ["apiUrl"], message: "HTTP 协议必须填写接口地址，cli 协议须留空" })).optional(),
   toonflowProvider: accountProviderSchema.nullable().optional(),
   multiTenantEnabled: z.boolean().optional(),
   desktopAutoUpdate: z.boolean().optional(),

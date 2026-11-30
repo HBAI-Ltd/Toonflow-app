@@ -33,10 +33,11 @@ export const reasoningEffortsSchema = z.union([
 ]);
 
 export const providerSchema = z.object({
-  apiUrl: z.url({ protocol: /^https?$/ }),
+  // cli 协议在本机启动命令行，不经 HTTP，接口地址留空；两者的对应关系由 hasProviderEndpoint 校验。
+  apiUrl: z.union([z.url({ protocol: /^https?$/ }), z.literal("")]),
   apiKey: z.string(),
   headers: providerHeadersSchema.optional(),
-  protocol: z.enum(["openai-completions", "openai-responses", "anthropic-messages"]),
+  protocol: z.enum(["openai-completions", "openai-responses", "anthropic-messages", "cli"]),
   maxRequestImageBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   maxRequestBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   models: z.array(z.object({
@@ -46,6 +47,11 @@ export const providerSchema = z.object({
     reasoningEfforts: reasoningEffortsSchema.optional(),
   })),
 });
+
+// ACT: providerSchema 被多处 extend 并覆盖字段，Zod 不允许带 refine 的对象这样扩展，因此跨字段校验单独提供。
+export function hasProviderEndpoint(provider: { apiUrl: string; protocol: string }) {
+  return (provider.protocol === "cli") === !provider.apiUrl;
+}
 
 export const accountProviderSchema = providerSchema.extend({
   id: z.enum(["Toonflow", "toonflow"]), label: z.string().min(1), apiKey: z.literal(""),
@@ -76,7 +82,8 @@ export function getModelReasoning(providerId: string, model: z.infer<typeof prov
   const matches = builtinModels.filter(item => item.id === model.id);
   const base = matches.find(item => item.provider.toLowerCase() === providerId.toLowerCase() && item.api === protocol);
   const candidates = base ? [base] : matches;
-  const efforts = model.reasoningEfforts;
+  // cli 协议的档位由 dsh 决定；未显式声明时使用它公布的低、高、最高三档。
+  const efforts = model.reasoningEfforts ?? (protocol === "cli" ? { low: "low", high: "high", max: "max" } : undefined);
   const supported = candidates.map(item => item.reasoning ? getSupportedThinkingLevels(item) : []);
   const wireValue = (item: Model<KnownApi>, level: ThinkingLevel) => item.thinkingLevelMap?.[level] ?? (level === "off" ? undefined : level);
   // ACT: 中转站仅继承同 ID 模型共同支持且接口值一致的档位，不猜别名或取能力全集。

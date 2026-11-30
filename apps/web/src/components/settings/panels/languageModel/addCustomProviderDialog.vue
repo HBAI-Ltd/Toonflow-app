@@ -54,17 +54,17 @@
             <div class="formGrid">
               <el-form-item label="Provider ID" prop="id"><el-input v-model="form.id" placeholder="例如 myProvider" /></el-form-item>
               <el-form-item label="显示名称" prop="label"><el-input v-model="form.label" placeholder="供应商的显示名称" /></el-form-item>
-              <el-form-item label="API 地址" prop="apiUrl" required><el-input v-model="form.apiUrl" dir="ltr" placeholder="https://api.example.com/v1" /></el-form-item>
+              <el-form-item v-if="form.protocol !== 'cli'" label="API 地址" prop="apiUrl" required><el-input v-model="form.apiUrl" dir="ltr" placeholder="https://api.example.com/v1" /></el-form-item>
               <el-form-item label="API 协议" prop="protocol" required>
                 <el-select v-model="form.protocol" aria-label="API 协议">
                   <el-option v-for="protocol in protocols" :key="protocol" :label="protocol" :value="protocol" />
                 </el-select>
               </el-form-item>
             </div>
-            <el-form-item label="API 密钥" prop="apiKey">
+            <el-form-item v-if="form.protocol !== 'cli'" label="API 密钥" prop="apiKey">
               <el-input v-model="form.apiKey" type="password" dir="ltr" showPassword autocomplete="off" placeholder="本地无鉴权服务可留空" />
             </el-form-item>
-            <el-form-item label="自定义请求头" prop="headers" class="requestHeaders">
+            <el-form-item v-if="form.protocol !== 'cli'" label="自定义请求头" prop="headers" class="requestHeaders">
               <div class="headersEditor">
                 <div v-for="item in form.headers" :key="item.key" class="headerRow">
                   <el-input v-model="item.name" class="headerName" dir="ltr" autocomplete="off" placeholder="请求头名称" aria-label="请求头名称" />
@@ -76,7 +76,7 @@
             </el-form-item>
             <div class="modelHeader">
               <el-text tag="strong">模型列表</el-text>
-              <el-button :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
+              <el-button v-if="form.protocol !== 'cli'" :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
             </div>
             <div class="modelList">
               <div v-for="item in models" :key="item.key" class="modelItem">
@@ -232,7 +232,7 @@ const selectedIds = ref(new Set<string>());
 const modelSearch = ref("");
 const saving = ref(false);
 const thinkingLevelLabels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
-const protocols = ["openai-completions", "openai-responses", "anthropic-messages"];
+const protocols = ["openai-completions", "openai-responses", "anthropic-messages", "cli"];
 const addedIds = computed(() => new Set(models.value.map((item) => item.id.trim())));
 const filteredModels = computed(() => {
   const query = modelSearch.value.trim().toLowerCase();
@@ -464,12 +464,14 @@ async function addProvider() {
   }
   saving.value = true;
   try {
+    // cli 协议在本机启动命令行，不保存接口地址、密钥与请求头。
+    const cli = form.protocol === "cli";
     const updatedProvider = {
       ...form,
       label: form.label.trim(),
-      apiUrl: form.apiUrl.trim(),
-      apiKey: form.apiKey.trim(),
-      headers: getProviderHeaders(),
+      apiUrl: cli ? "" : form.apiUrl.trim(),
+      apiKey: cli ? "" : form.apiKey.trim(),
+      headers: cli ? undefined : getProviderHeaders(),
       models: models.value.map(({ key, ...item }) => ({
         ...item,
         id: item.id.trim(),

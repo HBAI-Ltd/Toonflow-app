@@ -5723,6 +5723,7 @@
   ],
   "文件不存在": [
     "apps/web/src/components/settings/panels/pluginMarket/skillEditorDialog.vue",
+    "apps/server/src/routes/workspaces/files/stream.ts",
     "apps/server/src/utils/skills/files.ts"
   ],
   "技能内容格式错误": [
@@ -10081,7 +10082,9 @@
   ],
   "只能读取文件": [
     "apps/server/src/routes/assets/read.ts",
-    "apps/server/src/routes/workspaces/files/read.ts"
+    "apps/server/src/routes/workspaces/files/link.ts",
+    "apps/server/src/routes/workspaces/files/read.ts",
+    "apps/server/src/routes/workspaces/files/stream.ts"
   ],
   "请发送文件原始内容": [
     "apps/server/src/routes/assets/save.ts",
@@ -10341,6 +10344,9 @@
   "toonflow 为账号供应商保留 ID": [
     "apps/server/src/routes/settings/save.ts"
   ],
+  "HTTP 协议必须填写接口地址，cli 协议须留空": [
+    "apps/server/src/routes/settings/save.ts"
+  ],
   "自定义更新源必须是不含账号、查询参数或锚点的 HTTP(S) 地址": [
     "apps/server/src/routes/settings/save.ts"
   ],
@@ -10545,6 +10551,27 @@
   ],
   "模型用量响应超过读取限制": [
     "apps/server/src/utils/ai/billingUsage.ts"
+  ],
+  "未找到 dsh 命令，请先安装 DeepSeek Harness 并确认它在 PATH 中": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 进程已退出": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 请求失败": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "只有桌面端或本机开发模式才能使用 CLI 供应商，多租户模式不可用": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "所选模型不支持图片输入，请移除图片或更换模型": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "模型拒绝了本次请求": [
+    "apps/server/src/utils/ai/cli.ts"
+  ],
+  "CLI 会话被取消": [
+    "apps/server/src/utils/ai/cli.ts"
   ],
   "输入图片超过供应商的请求限制": [
     "apps/server/src/utils/ai/files.ts"
@@ -13453,6 +13480,12 @@
   ],
   "无法打开 macOS 系统安装器": [
     "apps/desktop/src/update/macInstaller.ts"
+  ],
+  "macOS 安装包发行标识目录无效。": [
+    "apps/desktop/src/update/macPackageIdentity.ts"
+  ],
+  "macOS 安装包发行标识无效。": [
+    "apps/desktop/src/update/macPackageIdentity.ts"
   ],
   "磁盘上的 Toonflow 已更新，请退出并重新打开应用。": [
     "apps/desktop/src/update/macPkgUpdater.ts"
