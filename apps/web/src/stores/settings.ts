@@ -134,6 +134,23 @@ export async function saveMediaCostReminder(providerId: string, preference: Medi
   });
 }
 
+function providerIds(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+export const disabledProviders = computed(() => {
+  const raw = isSettingsRecord(settings.value.disabledProviders) ? settings.value.disabledProviders : {};
+  return { text: providerIds(raw.text), media: providerIds(raw.media) };
+});
+
+export function setProviderEnabled(scope: "text" | "media", id: string, enabled: boolean) {
+  return saveSettings(current => {
+    const raw = isSettingsRecord(current.disabledProviders) ? current.disabledProviders : {};
+    const ids = providerIds(raw[scope]).filter(item => item !== id);
+    return { disabledProviders: { ...raw, [scope]: enabled ? ids : [...ids, id] } };
+  });
+}
+
 export const privacySettings = computed(() => {
   const raw = settings.value.privacy;
   const privacy = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
@@ -275,8 +292,9 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
       } finally { applyingSettings = false; }
     }
     const accountChanged = Object.hasOwn(savedPatch, "toonflowProvider") || Object.hasOwn(savedPatch, "toonflowAccount");
-    if (accountChanged || Object.hasOwn(savedPatch, "customProviders")) invalidateNodeModels("language");
-    if (accountChanged) invalidateNodeModels("media");
+    const switchChanged = Object.hasOwn(savedPatch, "disabledProviders");
+    if (accountChanged || switchChanged || Object.hasOwn(savedPatch, "customProviders")) invalidateNodeModels("language");
+    if (accountChanged || switchChanged) invalidateNodeModels("media");
     if (accountChanged || Object.hasOwn(savedPatch, "mediaProviderConfigs")) {
       window.dispatchEvent(new Event("toonflow:provider-config-changed"));
     }

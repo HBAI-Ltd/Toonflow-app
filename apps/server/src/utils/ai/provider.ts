@@ -64,6 +64,11 @@ export function getAccountProvider() {
   return accountToken && parsed.success && parsed.data.token ? { ...parsed.data, apiKey: parsed.data.token } : undefined;
 }
 
+export function isProviderDisabled(kind: "text" | "media", id: string) {
+  const ids = (conf.get("settings", {}).disabledProviders as Record<string, unknown> | undefined)?.[kind];
+  return Array.isArray(ids) && ids.includes(id);
+}
+
 export function getConfiguredProviders() {
   const providers = conf.get("settings", {}).customProviders;
   const account = getAccountProvider();

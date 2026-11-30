@@ -4,7 +4,7 @@ import { extname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AgentMention } from "@/agent/runtime/types";
-import { getAssetsDirectory } from "@/utils/assets";
+import { resolveAssetPath } from "@/utils/assets";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
 import { getReadableFileExtension } from "@/lib/documentFormats";
 
@@ -86,11 +86,10 @@ export async function snapshotMentions(cwd: string, mentions: AgentMention[], sa
       if (previous && !media) { result.push(mention); continue; }
       if (!media && mention.source.kind !== "asset") { result.push(mention); continue; }
       const globalAsset = mention.source.kind === "asset" && !previous;
-      const root = globalAsset ? await getAssetsDirectory() : cwd;
       const relativePath = globalAsset && mention.source.kind === "asset" ? mention.source.path : media!.url;
       let source: string;
       try {
-        source = (await resolveWorkspacePath(root, relativePath)).path;
+        source = (await (globalAsset ? resolveAssetPath(relativePath) : resolveWorkspacePath(cwd, relativePath))).path;
         const info = await stat(source);
         if (!info.isFile() || !info.size || info.size > 100 * 1024 * 1024) throw new Error("须为非空且不超过 100 MB 的文件");
       } catch (error) {

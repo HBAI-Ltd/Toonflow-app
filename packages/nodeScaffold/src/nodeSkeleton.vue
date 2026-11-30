@@ -220,6 +220,7 @@ import { ElCard, ElButton, ElDivider, ElDropdown, ElDropdownMenu, ElDropdownItem
 import type { DropdownInstance } from "element-plus";
 import { getAssetOutputs, validateConnection } from "./connection";
 import { useNodeEvent } from "./nodeEvent";
+import { useOffscreen } from "./useOffscreen";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
 import type { NodeOutput } from "./values";
 import type { NodeDocumentContext } from "./nodeDocument";
@@ -493,6 +494,8 @@ function zoomCanvas(event: WheelEvent) {
   d3Zoom.value.scaleBy(d3Selection.value, 2 ** wheelDelta(event), [event.clientX - bounds.left, event.clientY - bounds.top]);
 }
 
+// 选中、拖动、打开浮层或挂到文档中的节点始终绘制。
+useOffscreen(node, skeletonElement, () => !!(node.selected || node.dragging || topVisible.value || bottomVisible.value || documentTarget.value));
 const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
 const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
@@ -728,6 +731,8 @@ watch(
 .nodeSkeleton {
   position: relative;
   width: 220px;
+  /* 视口外跳过渲染时沿用最后一次的尺寸，节点外框和连线端点不变。 */
+  contain-intrinsic-size: auto none;
   color: var(--el-text-color-primary);
   text-align: left;
 

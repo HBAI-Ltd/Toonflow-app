@@ -2,7 +2,7 @@
   <div
     ref="canvasElement"
     class="canvas"
-    :class="{ canvasUnselected: !canvasId, edgesHidden: !showEdges, handMode, movingSelectionViewport, selectionLinkVisible, multiSelectionMode: flow.multiSelectionActive.value, compositingEnabled: generalSettings.canvasCompositingEnabled }"
+    :class="{ canvasUnselected: !canvasId, edgesHidden: !showEdges, handMode, selectionLinkVisible, multiSelectionMode: flow.multiSelectionActive.value, compositingEnabled: generalSettings.canvasCompositingEnabled }"
     :style="{ '--canvasEdgeColor': generalSettings.canvasEdgeColorMode === 'custom' ? generalSettings.canvasEdgeColor : 'var(--el-color-primary)' }"
     @dblclick="openNodeMenu"
     @wheel.capture="zoomCanvas"
@@ -934,12 +934,12 @@ watch(
   { immediate: true, flush: "post" }
 );
 onScopeDispose(() => elementSaveWatchers.forEach((stop) => stop()));
-const movingSelectionViewport = ref(false);
-const resumeEdgeAnimations = debounce(() => { movingSelectionViewport.value = false; }, 150);
+// ACT: 多选时移动视口暂停连线动画；直接写根元素属性，不经响应式，避免每次切换都重渲整个画布页并波及 VueFlow 插槽内的面板。
+const resumeEdgeAnimations = debounce(() => { canvasElement.value?.removeAttribute("data-moving-selection"); }, 150);
 watch(() => [viewport.value.x, viewport.value.y, viewport.value.zoom], () => {
   scheduleCanvasSave();
   if (flow.getSelectedNodes.value.length > 1) {
-    movingSelectionViewport.value = true;
+    canvasElement.value?.toggleAttribute("data-moving-selection", true);
     resumeEdgeAnimations();
   }
 }, { flush: "post" });
@@ -1585,11 +1585,11 @@ const defaultEdgeOptions = markRaw({
     stroke: var(--canvasEdgeColor);
   }
 
-  &.movingSelectionViewport :deep(.vue-flow__edge.animated .vue-flow__edge-path) {
+  &[data-moving-selection] :deep(.vue-flow__edge.animated .vue-flow__edge-path) {
     animation-play-state: paused;
   }
 
-  &.movingSelectionViewport :deep(.vue-flow__pane.dragging)::after {
+  &[data-moving-selection] :deep(.vue-flow__pane.dragging)::after {
     content: "";
     position: absolute;
     inset: 0;

@@ -21,6 +21,7 @@
     placement="bottom-start"
     :popperOptions="{ strategy: 'fixed', modifiers: [{ name: 'preventOverflow', options: { altAxis: true, padding: 8 } }] }"
     :showArrow="false"
+    :persistent="false"
     :showTimeout="0"
     :hideTimeout="0"
     :hideOnClick="false"

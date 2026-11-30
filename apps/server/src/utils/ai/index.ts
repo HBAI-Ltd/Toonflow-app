@@ -10,7 +10,7 @@ import { readFile, stat } from "@toonflow/file";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { readDocument } from "@/utils/documents";
-import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, providerSchema } from "@/utils/ai/provider";
+import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, isProviderDisabled, providerSchema } from "@/utils/ai/provider";
 import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
@@ -20,6 +20,7 @@ export { accountProviderSchema, getAccountProvider, getAccountToken, getConfigur
 export async function getConfiguredModel(providerId: string, modelId: string) {
   const execution = modelGateway.enabled() ? await modelGateway.resolve("text", providerId, modelId) : undefined;
   const resolved = execution?.upstream;
+  if (!execution && isProviderDisabled("text", providerId)) throw Object.assign(new Error("该供应商已停用，请在「文本模型」设置中启用"), { status: 400 });
   const parsed = providerSchema.safeParse(resolved?.provider ?? getConfiguredProviders().find(item => item?.id === providerId));
   if (!parsed.success) {
     const official = providerId.toLowerCase() === "toonflow";
@@ -44,7 +45,7 @@ export async function listAiModels() {
   if (modelGateway.enabled()) return modelGateway.catalog(["text"]);
   return getConfiguredProviders().flatMap(item => {
     const parsed = providerSchema.extend({ id: z.string().min(1), label: z.string() }).safeParse(item);
-    if (!parsed.success) return [];
+    if (!parsed.success || isProviderDisabled("text", parsed.data.id)) return [];
     const provider = parsed.data;
     return provider.models.filter(model => model.id.trim()).map(model => {
       const limits = getModelLimits(provider.id, model);

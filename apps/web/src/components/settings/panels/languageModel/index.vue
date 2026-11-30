@@ -13,6 +13,7 @@
             </div>
             <el-text class="providerId" size="small" type="info" :title="item.id">{{ item.id }}</el-text>
           </div>
+          <providerSwitch scope="text" :providerId="item.id" :label="item.label" />
         </div>
         <div class="providerFooter">
           <div class="providerMeta">
@@ -46,6 +47,7 @@ import { customProviders, saveSettings, type CustomProvider } from "@/stores/set
 import { IconPlus, IconEdit, IconTrash, IconArrowUp } from "@tabler/icons-vue";
 import { getBuiltinSource, useBuiltinUpgrades, type BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import toonflowProviderCard from "../../toonflowProviderCard.vue";
+import providerSwitch from "../../providerSwitch.vue";
 
 defineProps<{ visible?: boolean }>();
 const upgradeVersion = useBuiltinUpgrades("language");

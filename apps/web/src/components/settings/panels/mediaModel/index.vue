@@ -15,6 +15,7 @@
             </div>
             <el-text class="providerId" size="small" type="info" :title="item.fileName">{{ item.fileName }}</el-text>
           </div>
+          <providerSwitch v-if="!item.loadError" scope="media" :providerId="item.id" :label="item.label" />
         </div>
         <el-alert v-if="item.loadError" :title="item.loadError" type="error" :closable="false" showIcon />
         <div class="providerFooter">
@@ -59,6 +60,7 @@ import { getBuiltinSource, useBuiltinUpgrades } from "@/lib/builtinProviders";
 import { withTerminalConfirm } from "@/lib/pluginInstallConfirmation";
 import toonflowProviderCard from "../../toonflowProviderCard.vue";
 import providerCostSettings from "./providerCostSettings.vue";
+import providerSwitch from "../../providerSwitch.vue";
 
 defineProps<{ visible?: boolean }>();
 const upgradeVersion = useBuiltinUpgrades("media");

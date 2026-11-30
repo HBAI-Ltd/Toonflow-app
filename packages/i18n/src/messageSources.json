@@ -4323,7 +4323,8 @@
     "apps/web/src/components/settings/panels/mediaModel/addCustomProviderDialog.vue",
     "apps/web/src/components/settings/panels/mediaModel/editProviderDialog.vue",
     "apps/web/src/components/settings/panels/personalization/index.vue",
-    "apps/web/src/components/settings/panels/pluginMarket/pluginConfigDialog.vue"
+    "apps/web/src/components/settings/panels/pluginMarket/pluginConfigDialog.vue",
+    "apps/web/src/components/settings/providerSwitch.vue"
   ],
   "添加失败，请重试": [
     "apps/web/src/components/settings/panels/mediaModel/addCustomProviderDialog.vue"
@@ -4512,6 +4513,7 @@
     "apps/web/src/components/settings/panels/mediaModel/providerAgentDialog.vue",
     "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue",
     "apps/web/src/pages/home/workspacePicker.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue",
     "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue",
     "apps/web/src/pages/workspace/panels/document/components/fileTree.vue"
   ],
@@ -5258,18 +5260,21 @@
   "已禁用": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue",
     "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue",
+    "apps/web/src/components/settings/providerSwitch.vue",
     "packages/multiTenant/adminWeb/pages/models.vue",
     "packages/multiTenant/adminWeb/pages/users.vue"
   ],
   "已启用": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue",
     "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue",
+    "apps/web/src/components/settings/providerSwitch.vue",
     "packages/multiTenant/adminWeb/pages/models.vue",
     "packages/multiTenant/adminWeb/pages/users.vue"
   ],
   "启用 {0}": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue",
-    "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue"
+    "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue",
+    "apps/web/src/components/settings/providerSwitch.vue"
   ],
   "上传 {0} 到市场": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue"
@@ -8022,6 +8027,14 @@
   "全部素材": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue"
   ],
+  "远端文件夹无法访问": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
+  "远端文件夹": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
   "当前目录": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue"
   ],
@@ -8044,6 +8057,10 @@
   ],
   "搜索当前文件夹": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue"
+  ],
+  "添加远端文件夹": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
   ],
   "本地上传": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetBrowser.vue",
@@ -8106,6 +8123,21 @@
   "保存位置": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
   ],
+  "远端文件夹名称": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
+  "路径": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
+  "远端文件夹路径": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
+  "\\\\nas\\share 或 /mnt/nas": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
+  "添加": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+  ],
   "素材库 / {0}": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
   ],
@@ -8138,6 +8170,9 @@
   "素材库根目录": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue"
   ],
+  "新文件夹将创建在远端文件夹“{0}”中": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue"
+  ],
   "新文件夹将创建在素材库根目录": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue"
   ],
@@ -8147,6 +8182,16 @@
   "创建并移动": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue",
     "apps/web/src/pages/workspace/panels/canvas/components/canvasMenu.vue"
+  ],
+  "移除后素材库不再显示远端文件夹“{0}”，远端的文件不会被删除。": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue"
+  ],
+  "移除远端文件夹": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetMenuItems.vue"
+  ],
+  "移除": [
+    "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue"
   ],
   "确定删除“{0}”？": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue"
@@ -10564,6 +10609,9 @@
   "图片附件的 Base64 数据无效": [
     "apps/server/src/utils/ai/files.ts"
   ],
+  "该供应商已停用，请在「文本模型」设置中启用": [
+    "apps/server/src/utils/ai/index.ts"
+  ],
   "请先登录 Toonflow 账号并刷新供应商": [
     "apps/server/src/utils/ai/index.ts",
     "apps/server/src/utils/media/provider.ts"
@@ -10613,10 +10661,37 @@
   "请至少声明一个推理档位": [
     "apps/server/src/utils/ai/provider.ts"
   ],
+  "远端文件夹「{0}」无法访问，请检查网络和共享路径": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "远端文件夹本身不能修改，也不能被同名素材占用": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "远端文件夹名称无效": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "请填写远端文件夹的完整路径": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "远端路径必须是文件夹": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "远端文件夹不能包含数据目录，也不能位于数据目录内": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "素材库根目录已有同名文件夹或远端文件夹": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "远端文件夹不存在": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
   "只能读取普通素材文件": [
     "apps/server/src/utils/assets/index.ts"
   ],
   "素材已被修改，请重新读取后再更新": [
+    "apps/server/src/utils/assets/index.ts"
+  ],
+  "暂不支持在本地素材与远端文件夹之间移动": [
     "apps/server/src/utils/assets/index.ts"
   ],
   "不能把素材文件夹移动到自身的子目录": [
@@ -11933,6 +12008,9 @@
     "apps/server/src/utils/media/generation.ts"
   ],
   "参考媒体需要工作目录": [
+    "apps/server/src/utils/media/generation.ts"
+  ],
+  "该供应商已停用，请在「媒体模型」设置中启用": [
     "apps/server/src/utils/media/generation.ts"
   ],
   "所选媒体模型不存在或类型不匹配，请重新选择": [

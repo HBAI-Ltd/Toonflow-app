@@ -17,6 +17,7 @@
             <span>已加载</span>
           </span>
           <el-text v-if="provider" class="modelCount" size="small">{{ provider.models.length }} 个模型</el-text>
+          <providerSwitch v-if="providerLoaded && provider" :scope="scope" :providerId="provider.id" label="Toonflow" />
           <el-link class="websiteLink" href="https://api.toonflow.net/" target="_blank" rel="noopener noreferrer" type="primary">
             跳转至网页查看<icon-external-link :size="12" aria-hidden="true" />
           </el-link>
@@ -64,8 +65,9 @@ import { computed, defineAsyncComponent, ref } from "vue";
 import { IconCircleCheck, IconCreditCard, IconExternalLink, IconEye } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import { toonflowAccountToken } from "@/stores/settings";
+import providerSwitch from "./providerSwitch.vue";
 
-const props = defineProps<{ scope: "text" | "media"; provider?: { models: unknown[]; loadError?: string } }>();
+const props = defineProps<{ scope: "text" | "media"; provider?: { id: string; models: unknown[]; loadError?: string } }>();
 const modelCatalog = defineAsyncComponent(() => import("./panels/account/modelCatalog.vue"));
 const rechargeDialog = defineAsyncComponent(() => import("./panels/account/rechargeDialog.vue"));
 const catalogVisible = ref(false);

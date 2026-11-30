@@ -18,6 +18,7 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
     id: z.string().min(1).refine(value => value.toLowerCase() !== "toonflow", "toonflow 为账号供应商保留 ID"), label: z.string(),
   })).optional(),
   toonflowProvider: accountProviderSchema.nullable().optional(),
+  disabledProviders: z.object({ text: z.array(z.string()).optional(), media: z.array(z.string()).optional() }).optional(),
   multiTenantEnabled: z.boolean().optional(),
   desktopAutoUpdate: z.boolean().optional(),
   desktopUpdateSource: z.enum(["official", "github", "custom"]).optional(),

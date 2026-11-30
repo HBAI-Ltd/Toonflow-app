@@ -1,5 +1,5 @@
 import { open, opendir, readFile, stat } from "@toonflow/file";
-import { basename } from "node:path";
+import { basename, relative } from "node:path";
 import u from "@/utils";
 import { createCanvasMention, mentionAssetType, mentionNodeOutputs, mentionRecord, queryMentionNodes,
   type MentionCanvasNode, type MentionQuery } from "./mentionSources";
@@ -94,11 +94,10 @@ export async function storedMentionOutput(directory: string, canvasId: string, n
 }
 
 export async function selectMentionAsset(relativePath: string): Promise<AgentMention> {
-  const directory = await u.assets.getAssetsDirectory();
-  const { path } = await u.workspaceFile.resolveWorkspacePath(directory, relativePath);
+  const { directory, path } = await u.assets.resolveAssetPath(relativePath);
   const info = await stat(path);
   const type = mentionAssetType(relativePath);
   if (!info.isFile() || !info.size || info.size > 100 * 1024 * 1024) throw Object.assign(new Error("请选择非空且不超过 100 MB 的素材文件"), { status: 400 });
-  const value = type.dataType === "STRING" ? await readMentionText(directory, relativePath) : { url: relativePath, mimeType: type.mimeType };
+  const value = type.dataType === "STRING" ? await readMentionText(directory, relative(directory, path)) : { url: relativePath, mimeType: type.mimeType };
   return { id: crypto.randomUUID(), label: basename(path), source: { kind: "asset", path: relativePath }, dataType: type.dataType, value };
 }

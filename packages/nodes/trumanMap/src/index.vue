@@ -17,7 +17,8 @@ import { ElDialog } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
 import { IconCube3dSphere } from "@tabler/icons-vue";
-import { nodeSkeleton, useNode, uploadNodeFile, type NodeHandle, type WorkspaceFiles, type NodeAiModel, z } from "@toonflow/nodes-scaffold/runtime";
+import { nodeSkeleton, useNode, uploadNodeFile, type WorkspaceFiles, type NodeAiModel, z } from "@toonflow/nodes-scaffold/runtime";
+import nodeOptions from "./nodeOptions";
 import { useNodePersistence, useNodeProject, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import sceneStudio from "./sceneStudio.vue";
 import { imageTypes } from "./promptImages";
@@ -36,14 +37,7 @@ import { rehearsePerformance } from "./performanceRehearsal";
 import type { CanvasExportBundle } from "./exportBundle";
 import { editorEvents, summarizeScene, type EditorEventArgs, type EditorEventName, type StudioEventFile, type StudioEventInput, type StudioEventName } from "./editorEvents";
 
-defineOptions({
-  inheritAttrs: false,
-  icon: IconCube3dSphere,
-  // ACT: 上游剧本接入：连上文本节点（剧本、分场、对白），Agent每轮都带上这份剧本，分镜对白框可一键带入。
-  handles: [{ id: "in", type: "target", dataType: "STRING", label: "剧本、说明文字" }] satisfies NodeHandle[],
-  // 声明支持被宿主当独立项目打开（useNodeProject）：宿主据此拒绝旧版本，而不是挂上去干等。
-  nodeProject: true,
-});
+defineOptions({ inheritAttrs: false, ...nodeOptions });
 const { id, node, nodeProps, files, nodeEvent, nodeTools, ai } = useNode({ label: "白模预演TrumanMap" });
 const getPersistence = useNodePersistence();
 // 白模预演把本节点当独立项目全屏打开：没有画布，导出存进全局素材库，关闭即退出项目。

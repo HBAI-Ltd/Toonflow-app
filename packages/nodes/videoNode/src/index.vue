@@ -8,7 +8,7 @@
     :downloadUrl="!exporting && outputFile ? previewUrl : ''"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     :mediaAspect="previewUrl ? videoAspect : 0"
-    @pointerenter="hovered = $event.pointerType !== 'touch'"
+    @pointerover="hovered = $event.pointerType !== 'touch' && !($event.target as Element).closest('.floatingSlot')"
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
     <template #topActions>

@@ -1,6 +1,7 @@
 <template>
   <div class="imageEditor" :class="{ editing: mode, previewUnavailable: preparingPreview || previewError }" :style="{ '--imageRatio': imageRatio }" :aria-busy="preparingPreview">
-    <img ref="sourceImage" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
+    <img ref="sourceImage" :class="{ thumbnailSource: thumbnailVisible }" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
+    <div v-if="thumbnailVisible" class="thumbnail" role="img" :aria-label="alt" :style="thumbnail ? { backgroundImage: `url(${thumbnail})` } : undefined" />
     <div v-if="preparingPreview || previewError" class="previewStatus" role="status">{{ preparingPreview ? "正在生成兼容预览…" : previewFailure }}</div>
     <canvas
       v-if="mode"
@@ -62,8 +63,10 @@ import { uploadNodeFile, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
 import { translate } from "@toonflow/i18n/vue";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import type { NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useImageVariationNode } from "../useImageVariationNode";
 import { buildInpaintPrompt, type InpaintDraftInput } from "../imageInpaint";
+import { acquireThumbnail, thumbnailSize, useZoomLevel } from "../imageThumbnail";
 
 const props = defineProps<{ src: string; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
 const emit = defineEmits<{ load: [event: Event]; error: [error: Error] }>();
@@ -108,12 +111,32 @@ let strokes: Stroke[] = [];
 let draftStroke: Stroke | undefined;
 let pointerId: number | undefined;
 let operation: AbortController | undefined;
+// 原图仍加载并用于宽高、标记合成与导出；画布上默认显示缩略图，编辑、放大到原图更清晰或挂到文档时显示原图。
+// 缩略图为空串表示生成中，此时只占位不绘制原图，避免同一张大图为显示和生成各解码一次；生成失败则回到原图。
+const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
+const zoomLevel = useZoomLevel();
+const thumbnail = ref<string>();
+let thumbnailLease: ReturnType<typeof acquireThumbnail> | undefined;
+const thumbnailVisible = computed(() => thumbnail.value !== undefined && !mode.value && !documentContext?.targets.has(node.id)
+  && node.dimensions.width * zoomLevel.value <= thumbnailSize);
+function releaseThumbnail() {
+  thumbnailLease?.release();
+  thumbnailLease = undefined;
+  thumbnail.value = undefined;
+}
+watch(previewSrc, releaseThumbnail, { flush: "sync" });
+onBeforeUnmount(releaseThumbnail);
 
 function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement;
   if (image.currentSrc !== previewSrc.value) return;
   handleLoaded(event);
   if (image.naturalWidth && image.naturalHeight) imageRatio.value = image.naturalWidth / image.naturalHeight;
+  if (!thumbnailLease && Math.max(image.naturalWidth, image.naturalHeight) > thumbnailSize * 1.25) {
+    const lease = thumbnailLease = acquireThumbnail(previewSrc.value, image.naturalWidth, image.naturalHeight);
+    thumbnail.value = "";
+    void lease.url.then(url => { if (thumbnailLease === lease) thumbnail.value = url || undefined; });
+  }
   emit("load", event);
 }
 
@@ -443,6 +466,7 @@ defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPr
     container-type: size;
 
     img,
+    .thumbnail,
     .paintCanvas {
       width: min(100cqw, calc(100cqh * var(--imageRatio)));
       height: min(100cqh, calc(100cqw / var(--imageRatio)));
@@ -452,6 +476,8 @@ defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPr
   }
 
   img { display: block; width: 100%; max-height: 240px; object-fit: contain; border-radius: var(--el-border-radius-base); }
+  img.thumbnailSource { display: none; }
+  .thumbnail { width: 100%; max-height: 240px; aspect-ratio: var(--imageRatio); border-radius: var(--el-border-radius-base); background: center / contain no-repeat; }
   .paintCanvas { position: absolute; max-width: 100%; max-height: 100%; height: 100%; touch-action: none; cursor: crosshair; }
   .paintCanvas.inpaint { opacity: 0.55; }
   .textInput { position: absolute; z-index: 1; box-sizing: border-box; padding: 0; border: 1px dashed currentColor; outline: none; resize: none; overflow: hidden; background: rgb(255 255 255 / 85%); font-family: sans-serif; line-height: 1.25; }

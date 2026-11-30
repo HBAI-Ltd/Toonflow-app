@@ -1,6 +1,7 @@
 <template>
-  <nodeSkeleton v-if="loading" loading :label="node.data.label || node.type" :handles="node.data.handles" :outputs="node.data.outputs" />
-  <component v-else-if="component && !error && !runtimeError" :is="component" v-bind="$attrs" />
+  <nodeSkeleton v-if="loading || preparing" loading :label="node.data.label || node.type" :handles="node.data.handles" :outputs="node.data.outputs" />
+  <!-- ACT: 不转发 Vue Flow 的节点属性：插件根组件不声明 props、通过 useNode 读取节点；转发时每次包装组件渲染都传入新的 events 等对象，插件整棵树会跟着重渲。 -->
+  <component v-else-if="component && !error && !runtimeError" :is="component" />
   <el-card v-else class="remoteNodeState failed" shadow="never" role="alert">
     <div class="stateHeader">
       <strong>{{ node.data.label || node.type }}</strong>
@@ -28,13 +29,27 @@ const { removeNodes } = useVueFlow();
 const reload = inject<((type: string) => Promise<void>)>("reloadRemoteNode");
 const runtimeError = ref("");
 const reloading = ref(false);
+const preparing = ref(false);
 
 onErrorCaptured(error => {
   runtimeError.value = error instanceof Error ? error.message : String(error);
   console.error(`远程节点 ${node.type} (${node.id}) 运行失败`, error);
   return false;
 });
-watch(() => props.component, () => { runtimeError.value = ""; });
+// ACT: 插件可在组件上声明 load()，首次渲染该类型节点时才加载主体（白模预演解包约 2.5 秒同步阻塞）；
+// 返回 Promise 时先显示加载态，失败按运行错误显示，可点刷新重新加载插件。
+watch(() => props.component, component => {
+  runtimeError.value = "";
+  const pending = (component as { load?: () => Promise<void> | void } | undefined)?.load?.();
+  preparing.value = !!pending;
+  pending?.then(() => {
+    if (props.component === component) preparing.value = false;
+  }, error => {
+    if (props.component !== component) return;
+    preparing.value = false;
+    runtimeError.value = error instanceof Error ? error.message : String(error);
+  });
+}, { immediate: true });
 
 async function retry() {
   if (!reload || reloading.value) return;

@@ -232,6 +232,9 @@ export function useCanvasTools(options: {
         const id = crypto.randomUUID();
         flow.addNodes({ id, type: type.type, position: nodePosition(args.position), data: { label: args.label ?? type.label } });
         await nextTick();
+        // 首次使用时组件主体可能仍在加载（见 remoteNode 的 load），等加载完再返回，节点函数此时才注册。
+        await (flow.nodeTypes?.value?.[type.type] as { load?: () => Promise<void> | void } | undefined)?.load?.();
+        await nextTick();
         signal.throwIfAborted();
         return nodeInfo(id);
       }
