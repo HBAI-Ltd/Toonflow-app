@@ -4,6 +4,8 @@
     <header class="pipelineHeader">
       <h2 class="pipelineTitle">{{ translate("成片流水线") }}</h2>
       <div class="headerActions">
+        <el-tag v-if="detectedGenre" size="small" type="success" effect="plain">题材：{{ detectedGenre }}</el-tag>
+        <el-button size="small" text :loading="genreBusy" @click="identifyGenre">识别题材</el-button>
         <el-switch v-model="quickMode" size="small" :active-text="translate('快速模式')" />
         <span class="pipelineProgress">{{ translate("已完成 {0}/{1}", { 0: doneCount, 1: steps.length }) }}</span>
         <el-button v-if="pipeline.anyGenerating" size="small" type="danger" plain @click="pipeline.stopGeneration()">
@@ -232,7 +234,7 @@
         <el-button :icon="CopyDocument" text @click="act('copyAll', -1)">复制成片方案全文</el-button>
       </div>
       <div class="footerActions landingRow">
-        <el-button size="small" :icon="Film">分镜生成</el-button>
+        <el-button size="small" :icon="Film" @click="goPanel('storyboard')">分镜生成</el-button>
         <el-button size="small" :icon="DataAnalysis">导演中枢</el-button>
         <el-button size="small" :icon="Microphone">音频合成</el-button>
         <el-button size="small" :icon="Box">封装发布</el-button>
@@ -242,7 +244,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 import {
   IconArrowDown as ArrowDown,
   IconArrowRight as ArrowRight,
@@ -272,6 +274,9 @@ import { useHarnessStore } from "@/stores/harness";
 import { usePreviewStore } from "@/stores/preview";
 import { usePipelineStore, type PipelineStepKey } from "@/stores/pipeline";
 import { translate } from "@toonflow/i18n/vue";
+import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { addBusinessRecord } from "@/lib/businessRecords";
+import { requestAgentText, copyText, downloadTextFile } from "@/lib/agentText";
 
 type StepKey = "concept" | "script" | "storyboard" | "art" | "audio" | "packaging" | "distribution";
 
@@ -297,6 +302,9 @@ const harness = useHarnessStore();
 const pipeline = usePipelineStore();
 const preview = usePreviewStore();
 const previewBusy = ref(false);
+const genreBusy = ref(false);
+const detectedGenre = ref("");
+const switchPanel = inject<(panel: string) => Promise<boolean>>("switchWorkspacePanel");
 const qualityBusy = ref("");
 const inheritBusy = ref("");
 const qualityReports = ref<Record<string, QualityReport | undefined>>({});
@@ -617,20 +625,21 @@ async function act(type: string, stepIdx: number) {
     }
     case "distributeAll":
     case "distribute": {
-      const doneCount = harness.stats.done;
-      doneCount > 0
-        ? ElMessage.success(`📢 Harness 已完成 ${doneCount} 个 Task，发行适配器待接入`)
-        : ElMessage.warning("⚠️ 请先执行流水线步骤，再进行发行运营。");
+      await dispatchToModules();
       break;
     }
     case "archive":
-      ElMessage.info("📦 项目档案导出功能待接入");
+      await generateArchive();
       break;
     case "exportAll":
     case "export":
+      downloadTextFile(`成片方案-${new Date().toISOString().slice(0, 10)}.md`, buildFullText());
+      ElMessage.success("成片方案已导出");
+      break;
     case "copyAll":
     case "copy":
-      ElMessage.info(`📄 ${label} 导出功能待接入`);
+      await copyText(buildFullText());
+      ElMessage.success("成片方案已复制");
       break;
     case "edit":
       ElMessage.info(`✏️ ${label} 人工编辑面板待接入，当前可直接在「世界状态」面板修改数据`);
@@ -642,6 +651,139 @@ async function act(type: string, stepIdx: number) {
     default:
       ElMessage.info(`[pipeline] ${type} @ ${label}`);
   }
+}
+
+const genreOptions = ["都市", "甜宠", "悬疑", "玄幻", "古风", "校园", "职场", "复仇", "重生", "穿越", "科幻", "灵异", "搞笑", "治愈", "热血", "宫斗", "民国", "悬疑推理", "家庭", "逆袭"];
+
+const genreKeywords: Record<string, string[]> = {
+  都市: ["都市", "公司", "总裁", "写字楼"], 甜宠: ["甜", "宠", "恋爱", "心动"],
+  悬疑: ["悬疑", "凶手", "案件", "真相"], 玄幻: ["玄幻", "灵力", "修仙", "宗门"],
+  古风: ["古风", "朝廷", "王爷", "江湖"], 校园: ["校园", "同学", "教室", "校服"],
+  职场: ["职场", "上司", "晋升", "客户"], 复仇: ["复仇", "报仇", "归来", "仇人"],
+  重生: ["重生", "前世", "回到", "再来一次"], 穿越: ["穿越", "古代", "时空", "现代人"],
+  科幻: ["科幻", "飞船", "AI", "未来"], 灵异: ["灵异", "鬼", "阴气", "道士"],
+  搞笑: ["搞笑", "沙雕", "误会", "笑"], 治愈: ["治愈", "温暖", "陪伴", "和解"],
+  热血: ["热血", "战斗", "兄弟", "燃"], 宫斗: ["宫斗", "皇上", "妃", "后宫"],
+  民国: ["民国", "上海滩", "军阀", "旗袍"], 悬疑推理: ["推理", "线索", "侦探", "诡计"],
+  家庭: ["家庭", "母亲", "父亲", "亲情"], 逆袭: ["逆袭", "翻身", "打脸", "底层"],
+};
+
+function currentProjectName() {
+  return worldState.state?.projectName || workspace.project?.name || "未命名项目";
+}
+
+function buildFullText() {
+  const lines = [`# ${currentProjectName()} 成片方案`, ""];
+  for (const step of steps.value) {
+    const artifact = pipeline.artifacts[step.key as PipelineStepKey];
+    lines.push(`## ${step.label}`, artifact?.text?.trim() || "（尚无产物）", "");
+  }
+  return lines.join("\n");
+}
+
+function detectLocalGenre(text: string) {
+  let best = "";
+  let bestScore = 0;
+  for (const [genre, keywords] of Object.entries(genreKeywords)) {
+    const score = keywords.reduce((sum, keyword) => sum + (text.includes(keyword) ? 1 : 0), 0);
+    if (score > bestScore) { best = genre; bestScore = score; }
+  }
+  return bestScore > 0 ? best : "都市";
+}
+
+async function identifyGenre() {
+  const text = [
+    pipeline.artifacts.concept?.text,
+    pipeline.artifacts.script?.text,
+    worldState.state?.narrative.storyBible.worldRules.join(" "),
+  ].filter(Boolean).join("\n");
+  if (!text.trim()) { ElMessage.warning("请先完成创意立项或剧本大纲，再识别题材"); return; }
+  const localGenre = detectLocalGenre(text);
+  detectedGenre.value = localGenre;
+  genreBusy.value = true;
+  try {
+    const answer = await requestAgentText([
+      `请从下列题材中选出最匹配的一个：${genreOptions.join("、")}。`,
+      "只回答题材名，不要解释。",
+      `内容：${text.slice(0, 2000)}`,
+    ].join("\n"));
+    const matched = genreOptions.find(genre => answer.includes(genre));
+    detectedGenre.value = matched ?? localGenre;
+    ElMessage.success(`识别题材：${detectedGenre.value}`);
+  } catch {
+    ElMessage.info(`AI 识别不可用，已按关键词识别为：${localGenre}`);
+  } finally {
+    genreBusy.value = false;
+  }
+}
+
+async function dispatchToModules() {
+  const directory = workspace.project?.directory;
+  if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
+  const targets: { module: Parameters<typeof addBusinessRecord>[1]; label: string; step: PipelineStepKey }[] = [
+    { module: "storyboard", label: "分镜", step: "storyboard" },
+    { module: "director", label: "导演", step: "script" },
+    { module: "audio", label: "音频", step: "audio" },
+    { module: "release", label: "发布", step: "packaging" },
+    { module: "schedule", label: "排播", step: "distribution" },
+    { module: "traffic", label: "投流", step: "distribution" },
+    { module: "crisis", label: "舆情", step: "distribution" },
+  ];
+  const projectName = currentProjectName();
+  let done = 0;
+  const failed: string[] = [];
+  for (const target of targets) {
+    const summary = pipeline.artifacts[target.step]?.text?.trim() ?? "";
+    if (!summary) { failed.push(`${target.label}：无产物`); continue; }
+    try {
+      await addBusinessRecord(directory, target.module, {
+        title: `${projectName} · ${target.label}`,
+        status: "new",
+        fields: { sourceStep: target.step, summary: summary.slice(0, 1200), projectName, genre: detectedGenre.value },
+      });
+      done += 1;
+    } catch (error) {
+      failed.push(`${target.label}：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (done) ElMessage.success(`已分发到 ${done} 个模块收件箱`);
+  if (failed.length) ElMessage.warning(`未分发：${failed.join("；")}`);
+}
+
+async function generateArchive() {
+  const directory = workspace.project?.directory;
+  if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
+  const projectName = currentProjectName();
+  const storyBible = worldState.state?.narrative.storyBible;
+  const lines = [
+    `# ${projectName} 项目档案`,
+    `生成时间：${new Date().toLocaleString()}`,
+    `题材：${detectedGenre.value || "未识别"}`,
+    `场景数：${Object.keys(worldState.state?.space.scenes ?? {}).length}`,
+    `角色数：${Object.keys(worldState.state?.space.characters ?? {}).length}`,
+    `伏笔数：${worldState.state?.narrative.foreshadowing.length ?? 0}`,
+    `世界规则：${storyBible?.worldRules.join("；") || "未填写"}`,
+    "",
+    buildFullText(),
+  ];
+  const text = lines.join("\n");
+  try {
+    const files = useWorkspaceFiles(directory);
+    const filename = `项目档案-${new Date().toISOString().slice(0, 10)}.md`;
+    await files.write(filename, text);
+    await addBusinessRecord(directory, "oneClick", {
+      title: `${projectName} · 项目档案`,
+      status: "done",
+      fields: { archiveFile: filename, archive: text, genre: detectedGenre.value },
+    });
+    ElMessage.success(`项目档案已保存到 ${filename}`);
+  } catch (error) {
+    ElMessage.error(`项目档案生成失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function goPanel(panel: string) {
+  if (switchPanel) void switchPanel(panel);
 }
 </script>
 

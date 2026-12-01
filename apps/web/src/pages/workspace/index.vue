@@ -43,6 +43,36 @@
     <revenuePanel
       v-if="activePanel === 'revenue'"
       class="rvPanelRoot" />
+    <workbenchPanel
+      v-if="activePanel === 'workbench'"
+      class="wbPanelRoot" />
+    <inspectPanel
+      v-if="activePanel === 'inspect'"
+      class="insPanelRoot" />
+    <guidePanel
+      v-if="activePanel === 'guide'"
+      class="gdPanelRoot" />
+    <storyboardPanel
+      v-if="activePanel === 'storyboard'"
+      class="sbPanelRoot" />
+    <novelPanel
+      v-if="activePanel === 'novel'"
+      class="nvPanelRoot" />
+    <promptPanel
+      v-if="activePanel === 'prompt'"
+      class="ptPanelRoot" />
+    <complianceHubPanel
+      v-if="activePanel === 'complianceHub'"
+      class="chPanelRoot" />
+    <growthHubPanel
+      v-if="activePanel === 'growthHub'"
+      class="ghPanelRoot" />
+    <businessHubPanel
+      v-if="activePanel === 'businessHub'"
+      class="bhPanelRoot" />
+    <ecoHubPanel
+      v-if="activePanel === 'ecoHub'"
+      class="ehPanelRoot" />
     <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" />
     <div class="workspaceTools">
       <el-segmented :modelValue="activePanel" class="panelSwitcher" :options="panelOptions" size="small" aria-label="切换面板" @change="switchPanel">
@@ -177,7 +207,7 @@ import { translate } from "@toonflow/i18n/vue";
 import { computed, defineAsyncComponent, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
-import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconSearch, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase, IconCpu, IconAssembly, IconWorld, IconUsers, IconDatabase, IconSparkles, IconVideo, IconPhoto, IconMusic, IconFileText as IconFileTextAlt, IconCut, IconRobot, IconChartLine } from "@tabler/icons-vue";
+import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconSearch, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase, IconCpu, IconAssembly, IconWorld, IconUsers, IconDatabase, IconSparkles, IconVideo, IconPhoto, IconMusic, IconFileText as IconFileTextAlt, IconCut, IconRobot, IconChartLine, IconLayoutDashboard, IconStethoscope, IconCompass, IconMovie, IconBook2, IconWand, IconShieldCheck, IconTrendingUp, IconBriefcase2, IconAffiliate } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { QRCode } from "tdesign-vue-next";
 import settings from "@/components/settings/index.vue";
@@ -200,8 +230,21 @@ const worldStatePanel = defineAsyncComponent(() => import("./panels/worldState/i
 const roleCenterPanel = defineAsyncComponent(() => import("./panels/roleCenter/index.vue"));
 const assetLibraryPanel = defineAsyncComponent(() => import("./panels/assetLibrary/index.vue"));
 const revenuePanel = defineAsyncComponent(() => import("./panels/revenue/index.vue"));
+const workbenchPanel = defineAsyncComponent(() => import("./panels/workbench/index.vue"));
+const inspectPanel = defineAsyncComponent(() => import("./panels/inspect/index.vue"));
+const guidePanel = defineAsyncComponent(() => import("./panels/guide/index.vue"));
+const storyboardPanel = defineAsyncComponent(() => import("./panels/storyboard/index.vue"));
+const novelPanel = defineAsyncComponent(() => import("./panels/novel/index.vue"));
+const promptPanel = defineAsyncComponent(() => import("./panels/prompt/index.vue"));
+const complianceHubPanel = defineAsyncComponent(() => import("./panels/complianceHub/index.vue"));
+const growthHubPanel = defineAsyncComponent(() => import("./panels/growthHub/index.vue"));
+const businessHubPanel = defineAsyncComponent(() => import("./panels/businessHub/index.vue"));
+const ecoHubPanel = defineAsyncComponent(() => import("./panels/ecoHub/index.vue"));
 
-const activePanel = ref<"canvas" | "document" | "harness" | "pipeline" | "worldState" | "roleCenter" | "assetLibrary" | "revenue">("canvas");
+const activePanel = ref<
+  | "canvas" | "document" | "harness" | "pipeline" | "worldState" | "roleCenter" | "assetLibrary" | "revenue"
+  | "workbench" | "inspect" | "guide" | "storyboard" | "novel" | "prompt" | "complianceHub" | "growthHub" | "businessHub" | "ecoHub"
+>("canvas");
 const selectedTool = ref<"move" | "hand">("move");
 const sideButtonEvents = ["mousedown", "mouseup", "auxclick"] as const;
 // 鼠标侧键会直接触发原生历史导航，需在 DOM 事件阶段拦截，避免生成中的工作区被误关闭。
@@ -226,6 +269,16 @@ const panelOptions = [
   { label: "资产库", value: "assetLibrary", icon: IconDatabase },
   { label: "Harness", value: "harness", icon: IconCpu },
   { label: "流水线", value: "pipeline", icon: IconAssembly },
+  { label: "工作台", value: "workbench", icon: IconLayoutDashboard },
+  { label: "体检", value: "inspect", icon: IconStethoscope },
+  { label: "分镜", value: "storyboard", icon: IconMovie },
+  { label: "小说改剧", value: "novel", icon: IconBook2 },
+  { label: "提示词", value: "prompt", icon: IconWand },
+  { label: "审查合规", value: "complianceHub", icon: IconShieldCheck },
+  { label: "运营增长", value: "growthHub", icon: IconTrendingUp },
+  { label: "经营管理", value: "businessHub", icon: IconBriefcase2 },
+  { label: "生态协同", value: "ecoHub", icon: IconAffiliate },
+  { label: "向导", value: "guide", icon: IconCompass },
   { label: "收益", value: "revenue", icon: IconChartLine },
 ];
 
@@ -339,6 +392,7 @@ function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
 provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
 provide("activateCanvasPanel", () => switchPanel("canvas"));
+provide("switchWorkspacePanel", (panel: string) => switchPanel(panel));
 provide("performWorkspaceFileAction", (directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType: "canvas" | "directory" = "canvas") =>
   documentPanelRef.value ? documentPanelRef.value.performFileAction(directory, action, path, target, entryType) : performFileAction(directory, action, path, target));
 
@@ -432,7 +486,7 @@ onBeforeRouteLeave(async () => {
 });
 
 async function switchPanel(value: string | number | boolean) {
-  const validPanels = ["canvas", "document", "harness", "pipeline", "worldState", "roleCenter", "assetLibrary", "revenue"] as const;
+  const validPanels = ["canvas", "document", "harness", "pipeline", "worldState", "roleCenter", "assetLibrary", "revenue", "workbench", "inspect", "guide", "storyboard", "novel", "prompt", "complianceHub", "growthHub", "businessHub", "ecoHub"] as const;
   if (typeof value !== "string" || !validPanels.includes(value as typeof validPanels[number])) return false;
   try {
     if (activePanel.value === "document") await documentPanelRef.value?.flushSave();
@@ -552,6 +606,8 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
       left: 50%;
       z-index: 5;
       min-height: 28px;
+      max-width: calc(100% - 32px);
+      overflow-x: auto;
       padding: 2px;
       border: 1px solid var(--el-border-color-light);
       font-size: 12px;
