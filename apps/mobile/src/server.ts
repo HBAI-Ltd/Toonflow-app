@@ -4,7 +4,6 @@ import { once } from "node:events";
 import { resolve } from "node:path";
 import { mkdir, readFile, readdir, rm, writeAtomic } from "@toonflow/file";
 import { getMissingBrowserFeatures } from "@toonflow/web/browserCapabilities";
-import { createRemoteConnection } from "@toonflow/server/remoteConnection";
 import { languageRequest, translateError, translateMessage } from "@toonflow/server/i18n";
 import { getRuntimePlatform, setRuntimeHost } from "@toonflow/server/platform";
 import config from "../../../electrobun.config";
@@ -21,7 +20,21 @@ let origin = "";
 setRuntimeHost("mobile");
 process.env.TOONFLOW_DATA_DIR = directory;
 await mkdir(exportDirectory, { recursive: true });
-const connection = await createRemoteConnection(directory, { deviceName: process.env.TOONFLOW_MOBILE_DEVICE_NAME || "Toonflow Android", appVersion: config.app.version });
+
+// ---------------------------------------------------------
+// تعديل: جعل السيرفر محلياً دائماً (بدون ربط بسيرفر خارجي)
+// ---------------------------------------------------------
+// تم تعطيل createRemoteConnection واستبداله بـ null لضمان التشغيل المحلي فقط
+const connection = {
+  remote: false,
+  router: express.Router().get("/connection", (_request, response) => {
+    response.json({ mode: "local", appVersion: config.app.version });
+  }),
+  proxy: undefined,
+  stop() {}
+};
+// ---------------------------------------------------------
+
 // ACT: 临时导出不属于项目数据；应用被系统终止后，下次启动清理未完成的导出。
 for (const entry of await readdir(exportDirectory, { withFileTypes: true })) {
   if (entry.isFile() && exportId.test(entry.name)) await rm(resolve(exportDirectory, entry.name));
@@ -41,8 +54,9 @@ app.use((request, response, next) => {
   if (request.method === "GET" && request.path === "/" && request.query.token === token) {
     response.cookie("toonflowMobile", token, { httpOnly: true, sameSite: "strict", path: "/" });
     const engine = request.query.engine === "gecko" ? "&engine=gecko" : "";
+    // تعديل: إزالة شرط remote=1 لأننا محليون دائماً
     response.redirect(request.query.probe === "1" ? `/?mobile=1&probe=1${engine}`
-      : `/?mobile=1${engine}${connection.remote ? "&remote=1" : ""}`);
+      : `/?mobile=1${engine}`);
     return;
   }
   if (!(request.get("cookie") ?? "").split(";").some(value => value.trim() === `toonflowMobile=${token}`)) {
@@ -54,12 +68,7 @@ app.use((request, response, next) => {
 
 app.get("/", (request, response, next) => {
   if (request.query.probe !== "1") {
-    if (connection.remote && request.query.remote !== "1") {
-      const query = new URLSearchParams(request.originalUrl.split("?")[1]);
-      query.set("mobile", "1");
-      query.set("remote", "1");
-      return void response.redirect(`/?${query}`);
-    }
+    // تعديل: إزالة التحقق من connection.remote
     return next();
   }
   // ACT: 旧内核先执行独立小页面，避免 Vue 或依赖在能力检测前就抛错。
