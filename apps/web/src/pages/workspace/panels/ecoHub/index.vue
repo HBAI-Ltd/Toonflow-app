@@ -8,6 +8,7 @@
       <el-tab-pane label="共创治理" name="governance"><governancePanel v-if="loadedTabs.has('governance')" /></el-tab-pane>
       <el-tab-pane label="撮合生态" name="match"><matchPanel v-if="loadedTabs.has('match')" /></el-tab-pane>
       <el-tab-pane label="创作者学院" name="academy"><academyPanel v-if="loadedTabs.has('academy')" /></el-tab-pane>
+      <el-tab-pane label="数字人分身" name="digitalHuman"><digitalHumanPanel v-if="loadedTabs.has('digitalHuman')" /></el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -21,6 +22,7 @@ import harnessOpsPanel from "./harnessOps/index.vue";
 import governancePanel from "./governance/index.vue";
 import matchPanel from "./match/index.vue";
 import academyPanel from "./academy/index.vue";
+import digitalHumanPanel from "./digitalHuman/index.vue";
 
 // 与其他 Hub 一致：Tab 首次激活才挂载，之后保留实例。
 const activeTab = ref("overseas");

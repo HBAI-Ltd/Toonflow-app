@@ -52,6 +52,7 @@ export const businessModules = {
   governance: "共创治理",
   match: "撮合生态",
   academy: "创作者学院",
+  digitalHuman: "数字人分身",
 } as const;
 
 export type BusinessModuleKey = keyof typeof businessModules;

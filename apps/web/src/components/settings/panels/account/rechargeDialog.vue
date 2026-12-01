@@ -1,5 +1,12 @@
 <template>
   <el-dialog v-model="visible" class="toonflowRechargeDialog" title="充值" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @closed="emit('closed')">
+    <div class="weimetaEntry">
+      <div class="weimetaText">
+        <strong>唯元智创（WEIMETA AI）</strong>
+        <span>聚合 DeepSeek / GLM / Seedream / Seedance 等模型的充值通道，充值后获取 API 额度</span>
+      </div>
+      <el-button size="small" type="primary" plain @click="openWeimeta">前往充值</el-button>
+    </div>
     <el-alert v-if="!token" title="请先在账号与余额中登录名导漫剧创客AI 账号" type="info" :closable="false" showIcon />
     <template v-else>
       <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" showIcon />
@@ -19,6 +26,12 @@ const props = defineProps<{ token: string }>();
 const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ balanceChanged: []; closed: [] }>();
 const walletPanel = defineAsyncComponent(() => import("./wallet.vue"));
+// 唯元智创（WEIMETA AI）充值通道，与官方账号充值并列展示。
+const weimetaUrl = "https://weimeta.cn/console/invite/accept?aff=INV202611191734123p9JeY";
+
+function openWeimeta() {
+  window.open(weimetaUrl, "_blank", "noopener,noreferrer");
+}
 const balance = ref<number>();
 const errorMessage = ref("");
 let controller: AbortController | undefined;
@@ -72,6 +85,26 @@ onBeforeUnmount(() => controller?.abort());
   flex-direction: column;
   max-height: calc(100dvh - 32px);
   overflow: hidden;
+
+  .weimetaEntry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-light);
+
+    .weimetaText {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+
+      strong { font-size: 13px; color: var(--el-text-color-primary); }
+      span { font-size: 12px; color: var(--el-text-color-secondary); }
+    }
+  }
 
   .el-dialog__header { flex-shrink: 0; }
 

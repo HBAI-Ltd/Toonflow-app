@@ -317,6 +317,7 @@ const modulePanels: Partial<Record<BusinessModuleKey, string>> = {
   governance: "ecoHub",
   match: "ecoHub",
   academy: "ecoHub",
+  digitalHuman: "ecoHub",
 };
 
 function goModule(module: BusinessModuleKey) {
