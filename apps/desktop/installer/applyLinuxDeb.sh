@@ -4,7 +4,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 umask 077
 
-fail() { printf '%s\n' "Toonflow: $*" >&2; exit 1; }
+fail() { printf '%s\n' "名导漫剧创客AI: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] && [ "$#" = 3 ] || fail '需要系统授权安装更新。'
 version=$1
 size=$2
@@ -26,5 +26,5 @@ head -c "$((size + 1))" > "$package"
   [ "$(dpkg-deb -f "$package" Architecture)" = "$(dpkg --print-architecture)" ] &&
   [ "$(dpkg-deb -f "$package" Version)" = "$version" ] || fail '安装包名称、架构或版本不匹配。'
 installed=$(dpkg-query -W -f='${Version}' toonflow)
-dpkg --compare-versions "$version" ge "$installed" || fail '不能降级已安装的 Toonflow。'
+dpkg --compare-versions "$version" ge "$installed" || fail '不能降级已安装的 名导漫剧创客AI。'
 DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove --reinstall install "$package"

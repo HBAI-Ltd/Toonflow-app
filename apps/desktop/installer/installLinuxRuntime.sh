@@ -5,13 +5,13 @@ case "${1:-}" in
   install|upgrade) prepareOnly=1 ;;
   configure) prepareOnly=0 ;;
   abort-upgrade|abort-remove|abort-deconfigure) exit 0 ;;
-  *) printf '%s\n' 'Toonflow：不支持的安装配置阶段。' >&2; exit 1 ;;
+  *) printf '%s\n' '名导漫剧创客AI：不支持的安装配置阶段。' >&2; exit 1 ;;
 esac
 
 # runtimeConfig
 
 fail() {
-  printf '%s\n' "Toonflow：$*" >&2
+  printf '%s\n' "名导漫剧创客AI：$*" >&2
   exit 1
 }
 
@@ -48,7 +48,7 @@ if [ "$prepareOnly" -eq 0 ]; then
   [ ! -d "$targetPath" ] || fail 'Bun 目标路径被目录占用。'
   if verifyFile "$targetPath" "$executableSize" "$executableSha256"; then
     chmod 755 "$targetPath"
-    printf '%s\n' "Toonflow：已复用通过校验的 Bun $runtimeVersion。"
+    printf '%s\n' "名导漫剧创客AI：已复用通过校验的 Bun $runtimeVersion。"
     exit 0
   fi
 fi
@@ -61,9 +61,9 @@ chmod 700 "$cacheDirectory"
 umask 077
 
 if ! verifyFile "$archivePath" "$archiveSize" "$archiveSha256"; then
-  [ "$prepareOnly" -eq 1 ] || fail '必要运行时缓存缺失或校验不通过，请重新安装 Toonflow 软件包。'
+  [ "$prepareOnly" -eq 1 ] || fail '必要运行时缓存缺失或校验不通过，请重新安装 名导漫剧创客AI 软件包。'
   for sourceUrl do
-    printf '%s\n' "Toonflow：正在下载 Bun $runtimeVersion 必要运行时：$sourceUrl"
+    printf '%s\n' "名导漫剧创客AI：正在下载 Bun $runtimeVersion 必要运行时：$sourceUrl"
     downloadPath=$(mktemp "$cacheDirectory/.bunArchive.XXXXXXXX")
     if curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
       --connect-timeout 30 --max-time 1200 --speed-limit 1024 --speed-time 60 \
@@ -73,12 +73,12 @@ if ! verifyFile "$archivePath" "$archiveSize" "$archiveSha256"; then
       downloadPath=
       break
     fi
-    printf '%s\n' 'Toonflow：此来源下载失败或校验不通过，正在尝试下一个来源。' >&2
+    printf '%s\n' '名导漫剧创客AI：此来源下载失败或校验不通过，正在尝试下一个来源。' >&2
     rm -f -- "$downloadPath"
     downloadPath=
   done
 fi
-verifyFile "$archivePath" "$archiveSize" "$archiveSha256" || fail '必要运行时下载失败，请检查网络后重新安装 Toonflow 软件包。'
+verifyFile "$archivePath" "$archiveSize" "$archiveSha256" || fail '必要运行时下载失败，请检查网络后重新安装 名导漫剧创客AI 软件包。'
 
 if [ "$prepareOnly" -eq 1 ]; then
   runtimeTemporary=$(mktemp "$cacheDirectory/.bun.XXXXXXXX")
@@ -89,10 +89,10 @@ fi
 unzip -p "$archivePath" "$archiveMember" > "$runtimeTemporary" || fail '必要运行时解压失败。'
 verifyFile "$runtimeTemporary" "$executableSize" "$executableSha256" || fail '必要运行时大小或 SHA-256 校验失败。'
 if [ "$prepareOnly" -eq 1 ]; then
-  printf '%s\n' "Toonflow：Bun $runtimeVersion 安装缓存已准备并通过完整性校验。"
+  printf '%s\n' "名导漫剧创客AI：Bun $runtimeVersion 安装缓存已准备并通过完整性校验。"
   exit 0
 fi
 chmod 755 "$runtimeTemporary"
 mv -fT -- "$runtimeTemporary" "$targetPath"
 runtimeTemporary=
-printf '%s\n' "Toonflow：Bun $runtimeVersion 已安装并通过完整性校验。"
+printf '%s\n' "名导漫剧创客AI：Bun $runtimeVersion 已安装并通过完整性校验。"

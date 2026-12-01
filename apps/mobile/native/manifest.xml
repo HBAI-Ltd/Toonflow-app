@@ -8,7 +8,7 @@
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
-  <application android:label="Toonflow" android:icon="@mipmap/icon" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:debuggable="true" android:extractNativeLibs="true" android:usesCleartextTraffic="true" android:hardwareAccelerated="true" android:supportsRtl="true">
+  <application android:label="名导漫剧创客AI" android:icon="@mipmap/icon" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:debuggable="true" android:extractNativeLibs="true" android:usesCleartextTraffic="true" android:hardwareAccelerated="true" android:supportsRtl="true">
     <uses-library android:name="org.apache.http.legacy" android:required="false" />
     <activity android:name=".mobileActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
       <intent-filter>

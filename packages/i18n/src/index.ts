@@ -41,6 +41,7 @@ const catalogs: Record<string, Record<string, string>> = { "zh-TW": zhTw, en, ja
 let activeLocale: Locale = "zh-CN";
 const listeners = new Set<(locale: Locale) => void>();
 const formatters = new Map<string, IntlMessageFormat>();
+
 
 export function normalizeLocale(value: unknown): Locale | undefined {
   if (typeof value !== "string") return;

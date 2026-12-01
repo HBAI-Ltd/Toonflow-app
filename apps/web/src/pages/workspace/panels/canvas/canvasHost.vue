@@ -207,8 +207,10 @@ function resolveCanvasContext(fileName: string): CanvasContext | undefined {
   return [...instances.values()].find(instance => instance.canvasId === fileName)?.getCanvasContext();
 }
 
+// ACT: active 只影响面板交互（编辑、指针事件等），不应该阻断 ctx 查询。
+// Harness 面板切过来时 active=false，但 ctx 仍需要能拿到用于画布操作。
 function getCanvasContext() {
-  return props.active ? activeInstance.value?.getCanvasContext() : undefined;
+  return activeInstance.value?.getCanvasContext();
 }
 
 async function flushSave(action?: () => Promise<void>) {

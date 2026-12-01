@@ -1,0 +1,21 @@
+{
+  "name": "@toonflow/harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts",
+    "./stateMachine": "./src/stateMachine.ts",
+    "./budget": "./src/budget.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@toonflow/compliance": "workspace:*",
+    "@toonflow/publish": "workspace:*",
+    "@toonflow/world-state": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

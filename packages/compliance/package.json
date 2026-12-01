@@ -1,0 +1,24 @@
+{
+  "name": "@toonflow/compliance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts",
+    "./antiCollision": "./src/antiCollision.ts",
+    "./watermark": "./src/watermark.ts",
+    "./c2pa": "./src/c2pa.ts",
+    "./license": "./src/license.ts",
+    "./c2paSign": "./src/c2paSign.ts",
+    "./devCert": "./src/devCert.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@contentauth/c2pa-node": "^0.12.2",
+    "@peculiar/x509": "^3.1.0",
+    "reflect-metadata": "^0.2.2"
+  }
+}

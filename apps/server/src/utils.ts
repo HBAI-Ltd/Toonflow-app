@@ -23,6 +23,8 @@ import * as canvas from "@/agent/bridge/canvas";
 import * as question from "@/agent/bridge/question";
 import * as workspace from "@/utils/workspace";
 import * as workspaceFile from "@/utils/workspace/files";
+import * as worldState from "@/utils/worldState";
+import * as compliance from "@/utils/compliance";
 import * as workspaceDownload from "@/utils/workspace/download";
 import * as chatImages from "@/utils/workspace/chatImages";
 import * as skillFile from "@/utils/skills/files";
@@ -68,6 +70,8 @@ export default {
   question,
   workspace,
   workspaceFile,
+  worldState,
+  compliance,
   workspaceDownload,
   chatImages,
   skillFile,

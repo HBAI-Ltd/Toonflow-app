@@ -4,6 +4,8 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 import conf from "@/utils/conf";
 import { isWithin, lockWorkspaceFiles, protectWorkspaceRoot, renameWorkspaceFile, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { mentionAssetType, type MentionAsset, type MentionQuery } from "@/agent/mentionSources";
+import { findAssetReferences } from "@toonflow/world-state";
+import { readWorldState } from "@/utils/worldState";
 
 const maxAssetBytes = 100 * 1024 * 1024;
 type AssetSearch = { key: string; directory: string; offset: number; touched: number; busy: boolean; iterator: AsyncGenerator<MentionAsset>;
@@ -85,11 +87,24 @@ export async function moveAsset(path: string, target: string) {
   } finally { release(); }
 }
 
-export async function removeAsset(path: string) {
+export async function removeAsset(path: string, directory: string) {
   const target = await resolveAssetPath(path);
-  const release = lockWorkspaceFiles([target.path]);
+  const stateFile = await resolveWorkspacePath(directory, "worldState.json");
+  const release = lockWorkspaceFiles([target.path, stateFile.path]);
   try {
     const info = await lstat(target.path);
+    const state = await readWorldState(stateFile.path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (state) {
+      const assetIds = [path, relative(target.directory, target.path).split(sep).join("/"), target.path];
+      const references = findAssetReferences(state, assetIds);
+      if (references.length > 0) {
+        const list = references.map(ref => `${ref.projectName} / ${ref.characterName} / ${ref.shotId ?? "冻结基线"}`).join("；");
+        throw Object.assign(new Error(`ASSET_IN_USE：${list}，请先解除引用`), { status: 409, code: "ASSET_IN_USE" });
+      }
+    }
     if (info.isDirectory()) {
       await closeAssetSearches(target.path);
       await rmdir(target.path);

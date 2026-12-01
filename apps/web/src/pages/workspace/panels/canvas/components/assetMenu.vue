@@ -30,10 +30,12 @@ import axios from "axios";
 import saveFile from "@/lib/saveFile";
 import { ElMessage, ElMessageBox, type DropdownInstance } from "element-plus";
 import { IconChevronRight, IconFolder, IconFolderPlus } from "@tabler/icons-vue";
+import { useWorkspaceStore } from "@/stores/workspace";
 
 type AssetEntry = { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[] };
 const props = defineProps<{ entries: AssetEntry[] }>();
 const emit = defineEmits<{ changed: [path?: string, target?: string] }>();
+const workspaceStore = useWorkspaceStore();
 const menu = ref<DropdownInstance>();
 const menuAnchor = shallowRef({ getBoundingClientRect: () => new DOMRect() });
 const activeEntry = shallowRef<AssetEntry>();
@@ -141,10 +143,12 @@ async function handleCommand(command: string) {
       await relocate(entry, parent === "." ? value.trim() : parent + "/" + value.trim());
     }
     if (command === "delete") {
+      const directory = workspaceStore.project?.directory;
+      if (!directory) throw new Error("请先选择工作目录");
       await ElMessageBox.confirm("确定删除“" + entry.name + "”？", "删除素材", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
       busy.value = true;
       try {
-        await axios.delete("/api/assets/remove", { data: { path: entry.path } });
+        await axios.delete("/api/assets/remove", { data: { path: entry.path, directory } });
         emit("changed", entry.path);
       } finally {
         busy.value = false;

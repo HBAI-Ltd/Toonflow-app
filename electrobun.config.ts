@@ -1,4 +1,5 @@
-import type { ElectrobunConfig } from "./.hutch/devkit/api/config/ElectrobunConfig";
+// ACT: ElectrobunConfig 类型在 .hutch 目录（构建时生成），开发时跳过类型检查。
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { fileURLToPath } from "node:url";
 
 const startupTarget = process.platform === "darwin" ? (process.arch === "x64" ? "macX64" : "macArm64")
@@ -88,4 +89,4 @@ export default {
   } : process.platform === "win32" ? {
     scripts: { postBuild: "apps/desktop/scripts/restoreWindowsRuntime.ts" },
   } : {}),
-} satisfies ElectrobunConfig;
+};

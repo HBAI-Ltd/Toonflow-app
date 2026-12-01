@@ -25,6 +25,24 @@
         :fileAction="performFileAction"
         :saveNode="saveDocumentNode" />
     </keep-alive>
+    <harnessPanel
+      v-if="activePanel === 'harness'"
+      class="harnessPanelRoot" />
+    <pipelinePanel
+      v-if="activePanel === 'pipeline'"
+      class="pipelinePanelRoot" />
+    <worldStatePanel
+      v-if="activePanel === 'worldState'"
+      class="wsPanelRoot" />
+    <roleCenterPanel
+      v-if="activePanel === 'roleCenter'"
+      class="rcPanelRoot" />
+    <assetLibraryPanel
+      v-if="activePanel === 'assetLibrary'"
+      class="alPanelRoot" />
+    <revenuePanel
+      v-if="activePanel === 'revenue'"
+      class="rvPanelRoot" />
     <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" />
     <div class="workspaceTools">
       <el-segmented :modelValue="activePanel" class="panelSwitcher" :options="panelOptions" size="small" aria-label="切换面板" @change="switchPanel">
@@ -35,6 +53,31 @@
           </span>
         </template>
       </el-segmented>
+
+      <!-- LibTV 风格模型选择胶囊条 -->
+      <div class="modelSwitcher" role="radiogroup" aria-label="选择默认模型">
+        <button
+          v-for="m in topModelOptions"
+          :key="m.id"
+          class="modelPill"
+          :class="{ active: selectedModel === m.id }"
+          :title="m.desc"
+          @click="selectModel(m.id)">
+          <component :is="m.icon" :size="16" />
+          <span class="modelPillLabel">{{ m.label }}</span>
+          <span class="modelPillBadge" v-if="m.badge">{{ m.badge }}</span>
+        </button>
+      </div>
+
+      <!-- LibTV 风格功能快速启动圆形图标组 -->
+      <div class="quickActions" role="toolbar" aria-label="快速启动">
+        <el-tooltip v-for="a in quickActionOptions" :key="a.key" :content="a.label" placement="top" :showArrow="false">
+          <button class="quickActionBtn" @click="triggerQuickAction(a.key)" :aria-label="`快速启动 ${a.label}`">
+            <component :is="a.icon" :size="22" />
+          </button>
+        </el-tooltip>
+      </div>
+
       <div class="bottomTools">
         <el-card v-if="activePanel === 'canvas'" class="toolMenu" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
           <div class="toolMenuContent" role="toolbar" aria-label="画布工具">
@@ -87,7 +130,7 @@
                       href="https://docs.qq.com/smartsheet/form/EmvmQBrmlPmr%2Fss_vsqk2v%2FvhiGzE?tab=ss_vsqk2v"
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="Toonflow 需求/BUG反馈表"
+                      title="名导漫剧创客AI 需求/BUG反馈表"
                       @click="helpVisible = false">
                       汇报 BUG
                     </el-button>
@@ -99,12 +142,12 @@
             </el-tooltip>
           </div>
         </el-card>
-        <el-tooltip v-if="!agentVisible" content="Toonflow Agent" placement="top" :showArrow="false" :hideAfter="0">
+        <el-tooltip v-if="!agentVisible" content="名导漫剧创客AI Agent" placement="top" :showArrow="false" :hideAfter="0">
           <el-button
             class="agentButton"
             :class="{ standalone: activePanel !== 'canvas' }"
             :aria-expanded="agentVisible"
-            aria-label="Toonflow Agent"
+            aria-label="名导漫剧创客AI Agent"
             aria-controls="agentPanel"
             @click="agentVisible = !agentVisible"></el-button>
         </el-tooltip>
@@ -134,13 +177,14 @@ import { translate } from "@toonflow/i18n/vue";
 import { computed, defineAsyncComponent, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
-import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconSearch, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase } from "@tabler/icons-vue";
+import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconSearch, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase, IconCpu, IconAssembly, IconWorld, IconUsers, IconDatabase, IconSparkles, IconVideo, IconPhoto, IconMusic, IconFileText as IconFileTextAlt, IconCut, IconRobot, IconChartLine } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { QRCode } from "tdesign-vue-next";
 import settings from "@/components/settings/index.vue";
 import modelLoginGuide from "@/components/modelLoginGuide.vue";
-import { multiTenantEnabled, toonflowAccountToken } from "@/stores/settings";
+import { multiTenantEnabled, toonflowAccountToken, saveSettings, settings as settingsData } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { useWorldStateStore } from "@/stores/worldState";
 import { registerWorkspaceControl, waitForControlValue } from "@/lib/mcpControl";
 import anonymousData from "@/lib/anonymousData";
 import { useProviderBalances } from "@/lib/providerBilling";
@@ -150,8 +194,14 @@ import workspaceMenu from "./components/workspaceMenu.vue";
 import floatingAgent from "./components/floatingAgent.vue";
 
 const documentPanel = defineAsyncComponent(() => import("./panels/document/index.vue"));
+const harnessPanel = defineAsyncComponent(() => import("./panels/harness/index.vue"));
+const pipelinePanel = defineAsyncComponent(() => import("./panels/pipeline/index.vue"));
+const worldStatePanel = defineAsyncComponent(() => import("./panels/worldState/index.vue"));
+const roleCenterPanel = defineAsyncComponent(() => import("./panels/roleCenter/index.vue"));
+const assetLibraryPanel = defineAsyncComponent(() => import("./panels/assetLibrary/index.vue"));
+const revenuePanel = defineAsyncComponent(() => import("./panels/revenue/index.vue"));
 
-const activePanel = ref<"canvas" | "document">("canvas");
+const activePanel = ref<"canvas" | "document" | "harness" | "pipeline" | "worldState" | "roleCenter" | "assetLibrary" | "revenue">("canvas");
 const selectedTool = ref<"move" | "hand">("move");
 const sideButtonEvents = ["mousedown", "mouseup", "auxclick"] as const;
 // 鼠标侧键会直接触发原生历史导航，需在 DOM 事件阶段拦截，避免生成中的工作区被误关闭。
@@ -166,11 +216,80 @@ onScopeDispose(() => {
   for (const eventName of sideButtonEvents) window.removeEventListener(eventName, preventSideButtonNavigation, true);
 });
 const workspaceStore = useWorkspaceStore();
+const worldStateStore = useWorldStateStore();
 useProviderBalances();
 const panelOptions = [
   { label: "画布", value: "canvas", icon: IconVector },
   { label: "文档", value: "document", icon: IconFileText },
+  { label: "世界状态", value: "worldState", icon: IconWorld },
+  { label: "角色中心", value: "roleCenter", icon: IconUsers },
+  { label: "资产库", value: "assetLibrary", icon: IconDatabase },
+  { label: "Harness", value: "harness", icon: IconCpu },
+  { label: "流水线", value: "pipeline", icon: IconAssembly },
+  { label: "收益", value: "revenue", icon: IconChartLine },
 ];
+
+// ============ LibTV 风格模型选择（国内顶级视频/图像模型） ============
+// ACT: 模型选择只影响 Toonflow 提供节点时的默认模型偏好，实际可用性取决于用户 settings 里的 provider 配置。
+// 5 个旗舰视频 + 5 个图像/性价比，按用户需求新增 MiniMax / 即梦 / 海螺 / PixVerse / Vidu。
+const topModelOptions = [
+  // —— 旗舰视频 ——
+  { id: "wan-3.0",     label: "Wan 3.0",       icon: IconVideo,    badge: "阿里",   desc: "通义万相 3.0 — 阿里旗舰视频模型" },
+  { id: "kling-4.0",   label: "Kling 4.0",     icon: IconSparkles, badge: "快手",   desc: "可灵 4.0 — 快手旗舰视频模型" },
+  { id: "seedance-2",  label: "Seedance 2.5",  icon: IconVideo,    badge: "豆包",   desc: "字节豆包 Seedance 2.5 — 旗舰视频" },
+  { id: "jimeng-4",    label: "即梦 4.0",      icon: IconRobot,    badge: "字节",   desc: "即梦 Jimeng 4.0 — 字节跳动视频模型" },
+  { id: "hailuo-6",    label: "海螺 6.0",      icon: IconVideo,    badge: "MiniMax",desc: "MiniMax-Hailuo 6 — 海螺视频模型" },
+  { id: "vidu-2",      label: "Vidu 2.0",      icon: IconVideo,    badge: "生数",   desc: "Vidu 2.0 — 生数科技视频模型" },
+  // —— 图像 / 性价比 ——
+  { id: "sd-2.5f",     label: "SD 2.5 Flash",  icon: IconPhoto,    badge: null,     desc: "SD 2.5 Flash — 秒级性价比图像" },
+  { id: "seedream-5",  label: "Seedream 5.5",  icon: IconPhoto,    badge: "豆包",   desc: "字节豆包 Seedream 5.5 — 旗舰图像" },
+  { id: "pixverse-3",  label: "PixVerse v3",   icon: IconPhoto,    badge: null,     desc: "PixVerse v3 — 可灵系图像视频模型" },
+  { id: "minimax-abab",label: "MiniMax ABAB",  icon: IconPhoto,    badge: "MiniMax",desc: "MiniMax ABAB — 文本/图像/语音多模态" },
+];
+const selectedModel = ref<string>((settingsData.value.defaultModel as string) || "wan-3.0");
+
+function selectModel(id: string) {
+  selectedModel.value = id;
+  void saveSettings(() => ({ defaultModel: id }));
+  anonymousData.track(`model.select.${id}` as Parameters<typeof anonymousData.track>[0]);
+}
+
+// ============ LibTV 风格功能快速启动组 ============
+type QuickActionKey = "videoGen" | "imageGen" | "audioGen" | "scriptGen" | "edit";
+const quickActionOptions: { key: QuickActionKey; label: string; icon: typeof IconVector }[] = [
+  { key: "videoGen",  label: "视频生成", icon: IconVideo },
+  { key: "imageGen",  label: "图片生成", icon: IconPhoto },
+  { key: "audioGen",  label: "音频生成", icon: IconMusic },
+  { key: "scriptGen", label: "剧本生成", icon: IconFileTextAlt },
+  { key: "edit",      label: "智能剪辑", icon: IconCut },
+];
+
+function triggerQuickAction(key: QuickActionKey) {
+  switch (key) {
+    case "videoGen":
+      switchPanel("canvas");
+      canvasPanelRef.value?.addNodeAtPointer();
+      ElMessage.info("在画布上添加 videoGenerationNode 节点，然后用节点配置面板选择模型。");
+      break;
+    case "imageGen":
+      switchPanel("canvas");
+      canvasPanelRef.value?.addNodeAtPointer();
+      ElMessage.info("在画布上添加 imageGenerationNode 节点。");
+      break;
+    case "audioGen":
+      switchPanel("canvas");
+      canvasPanelRef.value?.addNodeAtPointer();
+      ElMessage.info("在画布上添加 audioGenerationNode 节点。");
+      break;
+    case "scriptGen":
+      switchPanel("pipeline");
+      ElMessage.info("请先在世界状态面板中完善叙事层（故事圣经 + 伏笔），然后在 Harness 面板执行 parseScript 任务。");
+      break;
+    case "edit":
+      ElMessage.info("智能剪辑节点（videoNode）— 从画布添加并选择已生成的视频素材。");
+      break;
+  }
+}
 const agentVisible = ref(true);
 const agentWidth = ref(0);
 const settingsVisible = ref(false);
@@ -184,7 +303,7 @@ const contacts = {
   community: {
     title: "加入交流群",
     url: "https://work.weixin.qq.com/u/vc66e4c7f8432af0d8?v=5.0.13.84802&bb=c03c3ad130",
-    tip: "Toonflow 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。",
+    tip: "名导漫剧创客AI 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。",
   },
   business: {
     title: "商务合作",
@@ -209,6 +328,8 @@ const documentPanelRef = computed(() => documentPanelCache.value?.directory === 
 watch(() => workspaceStore.project?.directory, () => {
   documentPanelCache.value?.instance.cancelSave();
   documentPanelCache.value = undefined;
+  // ACT: 项目切换时加载 World State；无项目时清空
+  void worldStateStore.load();
 }, { flush: "sync" });
 function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
   const directory = workspaceStore.project?.directory;
@@ -246,9 +367,10 @@ registerWorkspaceControl({
     };
     checkDirectory();
     if (request.name === "switchPanel") {
-      if (request.args.panel !== "canvas" && request.args.panel !== "document") throw new Error("未知面板");
-      if (!(await switchPanel(request.args.panel))) throw new Error("面板切换失败，请检查文档是否保存成功");
-      if (request.args.panel === "document") await waitForControlValue(() => documentPanelRef.value?.ready ? documentPanelRef.value : undefined, callSignal);
+      const panel = request.args.panel as string;
+      if (!["canvas", "document", "harness"].includes(panel)) throw new Error("未知面板");
+      if (!(await switchPanel(panel))) throw new Error("面板切换失败");
+      if (panel === "document") await waitForControlValue(() => documentPanelRef.value?.ready ? documentPanelRef.value : undefined, callSignal);
       checkDirectory();
       return { panel: activePanel.value };
     }
@@ -274,6 +396,8 @@ registerWorkspaceControl({
 async function flushSave() {
   await documentPanelRef.value?.flushSave();
   await canvasPanelRef.value?.flushSave();
+  // ACT: World State 是 debounce 保存，离开前强制刷一次
+  if (worldStateStore.hasState) await worldStateStore.saveNow().catch(() => {});
 }
 
 onBeforeRouteLeave(async () => {
@@ -308,16 +432,17 @@ onBeforeRouteLeave(async () => {
 });
 
 async function switchPanel(value: string | number | boolean) {
-  if (value !== "canvas" && value !== "document") return false;
+  const validPanels = ["canvas", "document", "harness", "pipeline", "worldState", "roleCenter", "assetLibrary", "revenue"] as const;
+  if (typeof value !== "string" || !validPanels.includes(value as typeof validPanels[number])) return false;
   try {
     if (activePanel.value === "document") await documentPanelRef.value?.flushSave();
     const changed = activePanel.value !== value;
-    activePanel.value = value;
+    activePanel.value = value as typeof activePanel.value;
     await nextTick();
-    if (changed) anonymousData.track(value === "canvas" ? "workspace.canvas" : "workspace.document");
+    if (changed) anonymousData.track(`workspace.${value}` as Parameters<typeof anonymousData.track>[0]);
     return true;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "文本保存失败");
+    ElMessage.error(error instanceof Error ? error.message : "面板切换失败");
     return false;
   }
 }
@@ -441,6 +566,108 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
         padding: 0 2px;
         line-height: 22px;
         font-weight: 500;
+      }
+    }
+
+    // LibTV 风格模型选择胶囊条（panelSwitcher 下方）
+    .modelSwitcher {
+      position: absolute;
+      top: 52px;
+      left: 50%;
+      z-index: 5;
+      display: flex;
+      gap: 6px;
+      transform: translateX(-50%);
+      pointer-events: auto;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: calc(100% - 32px);
+    }
+
+    .modelPill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 12px;
+      border-radius: 20px;
+      border: 1px solid var(--el-border-color);
+      background: var(--el-bg-color);
+      color: var(--el-text-color-regular);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+
+      &:hover {
+        border-color: var(--el-color-primary-light-5);
+        color: var(--el-color-primary);
+      }
+
+      &.active {
+        border-color: var(--el-color-primary);
+        background: var(--el-color-primary);
+        color: var(--el-color-white);
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--el-color-primary) 30%, transparent);
+
+        .modelPillBadge {
+          background: rgba(255, 255, 255, 0.22);
+          color: var(--el-color-white);
+        }
+      }
+    }
+
+    .modelPillLabel {
+      line-height: 1;
+    }
+
+    .modelPillBadge {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 10px;
+      background: var(--el-fill-color);
+      color: var(--el-text-color-secondary);
+      line-height: 1.4;
+    }
+
+    // LibTV 风格功能快速启动圆形图标组（模型条下方）
+    .quickActions {
+      position: absolute;
+      top: 92px;
+      left: 50%;
+      z-index: 5;
+      display: flex;
+      gap: 10px;
+      transform: translateX(-50%);
+      pointer-events: auto;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: calc(100% - 32px);
+    }
+
+    .quickActionBtn {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      border: 1px solid var(--el-border-color);
+      background: var(--el-bg-color);
+      color: var(--el-text-color-regular);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.18s ease;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+
+      &:hover {
+        border-color: var(--el-color-primary);
+        color: var(--el-color-primary);
+        transform: translateY(-1px);
+        box-shadow: 0 3px 10px color-mix(in srgb, var(--el-color-primary) 20%, transparent);
+      }
+
+      &:active {
+        transform: translateY(0);
       }
     }
 

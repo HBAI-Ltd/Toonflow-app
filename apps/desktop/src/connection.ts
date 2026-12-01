@@ -29,7 +29,7 @@ export default async function createDesktopConnection(app: express.Express, dire
 
   async function start() {
     const connection = await createRemoteConnection(directory, {
-      deviceName: `Toonflow ${hostname()}`,
+      deviceName: `名导漫剧创客AI ${hostname()}`,
       appVersion: app.locals.appVersion,
       localOnly,
       validateTarget(source) {

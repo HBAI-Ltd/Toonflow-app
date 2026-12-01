@@ -76,7 +76,7 @@ export function compressNode(): Plugin {
               value = -1;
             }
             if (value >= 0) bytes[output] = (buffer | value << bits) & 255;
-            if (!globalThis.toonflowNodeHost) throw new Error("请在 Toonflow 画布中加载 TrumanMap");
+            if (!globalThis.toonflowNodeHost) throw new Error("请在名导漫剧创客AI 画布中加载 TrumanMap");
             ${tiptapHost ? `if (!globalThis.toonflowTiptapHost) throw new Error("宿主未提前加载 toonflowTiptapHost（marked/DOMPurify），无法加载 TrumanMap");` : ""}
             const component = new Function(new TextDecoder("utf-8", { fatal: true }).decode(decompress(bytes)) + "\\nreturn globalThis.toonflowNodes.trumanMap;\\n//# sourceURL=trumanMap.unpacked.js")();
             if (!component || !["object", "function"].includes(typeof component)) throw new Error("TrumanMap 解包后未注册节点组件");

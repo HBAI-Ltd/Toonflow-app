@@ -98,8 +98,8 @@ function finishFilling() {
     aspect-ratio: 1;
     transform: translate(-50%, -50%);
 
-    // 先沿轮廓投出黑色阴影再整体反相，暗色主题下即为亮色边缘辉光；描边与填充共用。
-    .dark & { filter: drop-shadow(0 0 3px rgb(0 0 0 / 60%)) invert(1); }
+    // 深色主题下填充图已是鎏金双色，无需反相；仅保留阴影提升边缘层次。
+    .dark & { filter: drop-shadow(0 0 3px rgb(0 0 0 / 60%)); }
 
     .logoOutline {
       width: 100%;
@@ -121,6 +121,9 @@ function finishFilling() {
       }
       :deep(path[data-part="1"]) { animation-delay: 0.08s; }
     }
+
+    // 深色背景上黑色描边不可见，改用亮金描边。
+    .dark & .logoOutline :deep(path) { stroke: #f0c877; }
 
     .logoFill {
       position: absolute;

@@ -68,3 +68,21 @@ body,
 *::-webkit-scrollbar-track {
   background-color: transparent;
 }
+
+// M7: 统一键盘焦点可见性；点击不显示焦点框，键盘操作始终可见。
+:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
+// M7: 尊重系统“减少动态效果”设置，保留最终状态并移除过渡与循环动画。
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

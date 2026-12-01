@@ -72,7 +72,7 @@ export function createAssetContext(cwd: string): NonNullable<ToolContext["assets
       } else {
         if (action === "mkdir") await createAssetDirectory(path!);
         else if (action === "move") await moveAsset(path!, target!);
-        else await removeAsset(path!);
+        else await removeAsset(path!, cwd);
         result = { action, path, ...(target ? { target } : {}) };
       }
       return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };

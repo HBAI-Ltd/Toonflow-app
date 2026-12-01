@@ -148,6 +148,7 @@ const document = computed({
   },
 });
 
+
 function reportError(error: unknown) { if (!disposed) errorMessage.value = error instanceof Error ? error.message : "操作失败，请重试"; }
 
 // ACT: 场景存在节点自己的素材目录里（同宿主导演台的 model.json），画布 JSON 只记路径：宿主每次自动保存（平移画布、挪一下物体）

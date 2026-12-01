@@ -270,7 +270,7 @@ async function openMenu(event: MouseEvent | TouchEvent, nodesOnly = false, selec
   if (!disabled) menu.value?.handleOpen();
 }
 
-onPaneContextMenu(openMenu);
+onPaneContextMenu(event => openMenu(event));
 onSelectionContextMenu(({ event, nodes }) => openMenu(event, false, nodes));
 onPaneClick(() => menu.value?.handleClose());
 onMoveStart(() => menu.value?.handleClose());

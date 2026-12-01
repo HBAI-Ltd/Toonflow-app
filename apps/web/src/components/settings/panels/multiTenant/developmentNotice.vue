@@ -4,7 +4,7 @@
       <div class="noticeContent">
         <icon-barrier-block :size="36" aria-hidden="true" />
         <h3 id="developmentTitle">正在开发</h3>
-        <p>Toonflow 将在后续更新中推出多租户能力，敬请期待。</p>
+        <p>名导漫剧创客AI 将在后续更新中推出多租户能力，敬请期待。</p>
       </div>
     </section>
 
@@ -23,7 +23,7 @@
           bgColor="#ffffff"
           borderless
           role="img"
-          aria-label="Toonflow 商务合作二维码" />
+          aria-label="名导漫剧创客AI 商务合作二维码" />
       </div>
     </section>
   </div>

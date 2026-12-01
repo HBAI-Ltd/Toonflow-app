@@ -3,7 +3,7 @@
     <el-popover v-model:visible="balanceVisible" trigger="click" placement="bottom-end" :width="360" :popperStyle="{ maxWidth: 'calc(100vw - 32px)' }" :showArrow="false" @show="refreshPreview">
       <template #reference>
         <el-button class="balanceTrigger" text :aria-busy="loading" :aria-expanded="balanceVisible" :title="error || '账户余额'" aria-label="账号与余额">
-          <span class="balanceRow"><span class="providerLabel">Toonflow</span><span class="balanceAmount">{{ balanceText }}</span></span>
+          <span class="balanceRow"><span class="providerLabel">名导漫剧创客AI</span><span class="balanceAmount">{{ balanceText }}</span></span>
           <span v-if="preview && preview.bonusBalance > 0" class="bonusRow"><span>可用赠送金</span><span>{{ formatMoney(preview.bonusBalance) }}</span></span>
         </el-button>
       </template>

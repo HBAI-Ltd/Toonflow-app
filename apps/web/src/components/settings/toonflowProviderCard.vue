@@ -6,7 +6,7 @@
       </div>
       <div class="providerInfo">
         <div class="providerHeading">
-          <el-text class="providerName" tag="strong">Toonflow</el-text>
+          <el-text class="providerName" tag="strong">名导漫剧创客AI</el-text>
           <div class="providerBadges">
             <el-tag size="small" type="success" effect="dark">官方</el-tag>
           </div>
@@ -32,7 +32,7 @@
     v-model="catalogVisible"
     class="toonflowCatalogDialog"
     :class="{ catalogReady: !!toonflowAccountToken }"
-    title="Toonflow"
+    title="名导漫剧创客AI"
     :width="toonflowAccountToken ? 'min(1040px, calc(100vw - 32px))' : 'min(520px, calc(100vw - 32px))'"
     alignCenter
     appendToBody
@@ -41,12 +41,12 @@
       <div class="catalogHeading">
         <img class="catalogLogo" :src="logoUrl" alt="" />
         <div class="catalogTitle">
-          <h2 :id="titleId">Toonflow</h2>
+          <h2 :id="titleId">名导漫剧创客AI</h2>
           <span>{{ scope === "text" ? "文本模型" : "媒体模型" }}</span>
         </div>
       </div>
     </template>
-    <el-alert v-if="!toonflowAccountToken" title="请先在账号与余额中登录 Toonflow 账号" type="info" :closable="false" showIcon />
+    <el-alert v-if="!toonflowAccountToken" title="请先在账号与余额中登录名导漫剧创客AI 账号" type="info" :closable="false" showIcon />
     <modelCatalog
       v-else-if="catalogVisible"
       class="dialogCatalog"
@@ -98,8 +98,6 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
         width: 42px;
         height: 42px;
         object-fit: contain;
-
-        .dark & { filter: invert(1); }
       }
     }
 
@@ -242,8 +240,6 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
       width: 40px;
       height: 40px;
       object-fit: contain;
-
-      .dark & { filter: invert(1); }
     }
 
     .catalogTitle {

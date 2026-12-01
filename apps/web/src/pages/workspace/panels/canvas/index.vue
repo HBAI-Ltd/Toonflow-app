@@ -180,6 +180,7 @@ import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 import type { NodeDocumentContext, NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useNodeToolsContext } from "@toonflow/nodes-scaffold/nodeTools";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { usePreviewStore } from "@/stores/preview";
 import { currentUser } from "@/stores/multiTenant";
 import { generalSettings, settingsStorage } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
@@ -271,6 +272,22 @@ const canvasHistory = useCanvasHistory(flow, () =>
 const { canUndo, canRedo } = canvasHistory;
 provide("batchCanvasHistory", canvasHistory.batch);
 const getNodeTools = useNodeToolsContext();
+// 预演桥接：把节点函数调用能力交给流水线面板，用于时间轴双向同步
+const previewStore = usePreviewStore();
+onScopeDispose(previewStore.register({
+  call: (nodeId, name, args) => getNodeTools().call({ nodeId, name: `node:${name}`, args }),
+  find: ({ sceneId, sceneName }) => {
+    const nodes = flow.getNodes.value.filter(
+      (node) => String(node.type ?? "").replace(/^remote-/, "") === "trumanMap",
+    );
+    // 世界状态场景 id 来自节点 id，优先精确命中，其次按标题匹配，最后单节点兜底
+    const byId = sceneId ? nodes.find((node) => node.id === sceneId) : undefined;
+    if (byId) return byId.id;
+    const byLabel = sceneName ? nodes.find((node) => String(node.data?.label ?? "") === sceneName) : undefined;
+    if (byLabel) return byLabel.id;
+    return nodes.length === 1 ? nodes[0]!.id : undefined;
+  },
+}));
 const { addNodes, addEdges, removeEdges, findEdge, findNode, toObject, viewport, screenToFlowCoordinate } = flow;
 provide("copyNodeToClipboard", async (node: Parameters<typeof copyNodeToClipboard>[0]) => {
   const directory = project.value?.directory;

@@ -2,7 +2,7 @@
   <div class="homePanel">
     <section class="creationPanel" aria-label="创建项目">
       <div class="brand">
-        <el-image class="brandLogo" :src="logoUrl" fit="contain" alt="Toonflow" />
+        <el-image class="brandLogo" :src="logoUrl" fit="contain" alt="名导漫剧创客AI" />
         <h1>今天要做点什么？</h1>
       </div>
       <div class="promptArea">
@@ -303,10 +303,6 @@ async function restoreAttachment(index: number) {
         flex-shrink: 0;
         width: clamp(28px, 3.4vw, 44px);
         height: clamp(28px, 3.4vw, 44px);
-
-        .dark & {
-          filter: invert(1);
-        }
       }
 
       h1 {

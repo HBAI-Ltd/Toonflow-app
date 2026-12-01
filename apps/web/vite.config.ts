@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { basename } from "node:path";
+import ts from "typescript";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import components from "unplugin-vue-components/vite";
@@ -53,7 +54,9 @@ export default defineConfig(({ command }) => ({
       },
     },
     i18nPlugin(),
-    vue(),
+    // ACT: Vite 8 的 rolldown 构建环境不向 compiler-sfc 注入 fs。必须使用完整的 ts.sys：
+    // 仅提供 fileExists/readFile 会缺少目录遍历能力，跨模块类型导入仍然无法解析。
+    vue({ script: { fs: ts.sys } }),
     components({
       globsExclude: ["src/components/settings/panels/**/*Dialog.vue"],
       // ACT: 声明由开发服务生成，避免 dev 与 build 并行抢写同一源码文件。

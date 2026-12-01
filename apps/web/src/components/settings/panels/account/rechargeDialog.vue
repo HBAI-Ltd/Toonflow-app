@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" class="toonflowRechargeDialog" title="充值" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @closed="emit('closed')">
-    <el-alert v-if="!token" title="请先在账号与余额中登录 Toonflow 账号" type="info" :closable="false" showIcon />
+    <el-alert v-if="!token" title="请先在账号与余额中登录名导漫剧创客AI 账号" type="info" :closable="false" showIcon />
     <template v-else>
       <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" showIcon />
       <component :is="walletPanel" :visible="visible" :token="token" :balance="balance" @balanceChanged="refreshBalance" />

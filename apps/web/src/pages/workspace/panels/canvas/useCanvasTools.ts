@@ -202,7 +202,11 @@ export function useCanvasTools(options: {
       }
       case "addNode": {
         const args = canvasSchemas.addNode.parse(request.args);
-        const type = options.availableNodes.value.find(node => node.type === args.type);
+        // ACT: 画布 registry 的远程节点带 "remote-" 前缀（见 canvas/index.vue:1388），
+        // 外部调用者（如 Harness executor）通常传裸类型名。兼容两种写法：
+        const type = options.availableNodes.value.find(node =>
+          node.type === args.type || node.type === `remote-${args.type}`,
+        );
         if (!type) throw new Error("节点类型未启用或尚未加载，请先查询 getCanvas");
         const id = crypto.randomUUID();
         flow.addNodes({ id, type: type.type, position: nodePosition(args.position), data: { label: args.label ?? type.label } });

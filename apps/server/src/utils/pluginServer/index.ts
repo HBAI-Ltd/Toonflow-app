@@ -42,7 +42,7 @@ export function createConnection(req: Request) {
   const runtime = requireRuntime(req.app);
   const enabled = isEnabled();
   const user = req.res?.locals.multiTenantUser as { id: string; role: string } | undefined;
-  if (enabled && (!req.res?.locals.multiTenantWeb || !user)) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+  if (enabled && (!req.res?.locals.multiTenantWeb || !user)) throw Object.assign(new Error("请先登录名导漫剧创客AI"), { status: 401 });
   const origin = getAppOrigin(req);
   const deviceToken = isMobileLinkRequest(req) ? req.get("x-toonflow-device-token") ?? "" : undefined;
   const identity = user ? `${user.role}:${user.id}` : deviceToken ? `device:${digest(deviceToken)}` : `host:${origin}`;
@@ -61,7 +61,7 @@ export function createConnection(req: Request) {
         if (enabled !== isEnabled()) throw Object.assign(new Error("运行模式已变化，请重新连接插件服务"), { status: 401 });
         if (enabled) {
           const current = await authenticateWeb(req);
-          if (!current || `${current.role}:${current.id}` !== identity) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+          if (!current || `${current.role}:${current.id}` !== identity) throw Object.assign(new Error("请先登录名导漫剧创客AI"), { status: 401 });
         }
         if (deviceToken && !getMobileLinkConfig().devices.some(device => device.tokenHash === digest(deviceToken))) {
           throw Object.assign(new Error("设备未配对或授权已撤销"), { status: 401 });

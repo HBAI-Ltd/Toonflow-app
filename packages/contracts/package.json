@@ -1,0 +1,16 @@
+{
+  "name": "@toonflow/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./aiParse": "./src/aiParse.ts",
+    "./enums": "./src/enums.ts",
+    "./diagnosis": "./src/diagnosis.ts",
+    "./config": "./src/config.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -47,6 +47,7 @@ const aliases: Record<string, string[]> = {
   elevenlabs: ["eleven", "scribe"],
   fishaudio: ["fish-audio", "fish-speech", "fishspeech"],
   minimax: ["speech", "music", "abab"],
+  pixverse: ["pixverse", "pix-verse", "pv-"],
   stepfun: ["step", "step-audio", "stepaudio"],
   suno: ["chirp"],
   stability: ["stable-diffusion", "stable-audio", "stable-video", "sdxl", "sd3", "svd"],

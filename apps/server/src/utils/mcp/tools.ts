@@ -58,7 +58,7 @@ async function resolveTarget(target: z.infer<typeof targetSchema> = {}, requireD
 
 async function getInstallTarget(target: z.infer<typeof targetSchema>, signal: AbortSignal) {
   const { connection } = await resolveTarget(target, false);
-  if (!connection) throw new Error("请先打开 Toonflow 桌面或网页");
+  if (!connection) throw new Error("请先打开名导漫剧创客AI 桌面或网页");
   if (!isLocalWorkspaceRequest(connection.response.req)) throw new Error(t`请在桌面端或服务器本机确认安装插件`);
   const directory = target.directory ? connection.state.directory ?? undefined : undefined;
   const installSignal = AbortSignal.any([signal, connection.signal]);
@@ -106,7 +106,7 @@ const uiSchemas = {
   updateSettings: z.strictObject({ patch: z.record(z.string(), z.json()).refine(patch => !["mcp", "stores"].some(key => Object.hasOwn(patch, key)), "不能通过 MCP 修改连接凭证或项目列表") }),
 };
 const uiDescriptions: Record<keyof typeof uiSchemas, string> = {
-  openProject: "在目标 Toonflow 页面打开已有工作目录，并等待工作区就绪；操作前获取 getAppState 的 connectionId。",
+  openProject: "在目标名导漫剧创客AI 页面打开已有工作目录，并等待工作区就绪；操作前获取 getAppState 的 connectionId。",
   switchPanel: "切换工作区的 canvas 画布或 document 文档面板，先保存当前编辑。",
   getDocument: "读取当前文档内容和选择状态。writeDocument 必须携带本次读取的 text 作为 expectedText。",
   openDocument: "打开工作区中的文档文件(path)，或画布中的文本节点(canvasPath、nodeId，可选handleId)。",
@@ -136,7 +136,7 @@ async function assertFileNotOpen(directory: string, path: string) {
     for (const file of openPaths) {
       if (!file) continue;
       const opened = (await resolveWorkspacePath(directory, relative(directory, resolve(directory, file)), true)).path;
-      if (isWithin(target, opened)) throw new Error("文件正在 Toonflow 中打开，请使用画布或文档工具修改，关闭后再执行文件操作");
+      if (isWithin(target, opened)) throw new Error("文件正在名导漫剧创客AI 中打开，请使用画布或文档工具修改，关闭后再执行文件操作");
     }
   }
 }
@@ -145,7 +145,7 @@ export async function getMcpTools(): Promise<McpTool[]> {
   const authorizationSignal = authorizationController.signal;
   let pluginError: string | undefined;
   const tools: McpTool[] = [{
-    name: "getAppState", description: t`列出连接的 Toonflow 页面及其 connectionId、工作目录、画布、项目列表和节点能力。控制多个页面时用 target.connectionId 明确操作对象。市场搜索无需连接页面，服务端工作区工具可显式指定 target.directory。`,
+    name: "getAppState", description: t`列出连接的名导漫剧创客AI 页面及其 connectionId、工作目录、画布、项目列表和节点能力。控制多个页面时用 target.connectionId 明确操作对象。市场搜索无需连接页面，服务端工作区工具可显式指定 target.directory。`,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async execute() {
       const workspaceRoot = resolve(dirname(conf.path), "workspaces");
@@ -153,9 +153,9 @@ export async function getMcpTools(): Promise<McpTool[]> {
       return { connections: listConnections(), workspaceRoot, ...(pluginError ? { pluginError } : {}) };
     },
   }];
-  tools.push(wrapTool("searchPluginMarket", t`搜索 Toonflow 插件市场，返回可用于申请安装的插件 ID。`, z.toJSONSchema(searchPluginMarketSchema, { io: "input" }), async (args, _target, signal) =>
+  tools.push(wrapTool("searchPluginMarket", t`搜索名导漫剧创客AI 插件市场，返回可用于申请安装的插件 ID。`, z.toJSONSchema(searchPluginMarketSchema, { io: "input" }), async (args, _target, signal) =>
     searchPluginMarket(args, signal)));
-  tools.push(wrapTool("installMarketPlugin", t`按市场插件 ID 向目标 Toonflow 页面请求安装，用户允许后下载并安装。`, z.toJSONSchema(installMarketPluginSchema), async (args, target, signal) => {
+  tools.push(wrapTool("installMarketPlugin", t`按市场插件 ID 向目标名导漫剧创客AI 页面请求安装，用户允许后下载并安装。`, z.toJSONSchema(installMarketPluginSchema), async (args, target, signal) => {
     const page = await getInstallTarget(target, signal);
     const plugin = resolveMarketPlugin(args, page.signal);
     const source = [t`插件市场`, plugin.supplier, plugin.fileName].filter(Boolean).join(" · ");
@@ -167,7 +167,7 @@ export async function getMcpTools(): Promise<McpTool[]> {
     tools.push(wrapTool(name, uiDescriptions[name as keyof typeof uiSchemas], z.toJSONSchema(schema), async (input, target, signal) => {
       const args = schema.parse(input);
       const { connection, directory } = await resolveTarget(target, !["openProject", "getSettings", "updateSettings"].includes(name));
-      if (!connection) throw new Error("请先打开 Toonflow 桌面或网页");
+      if (!connection) throw new Error("请先打开名导漫剧创客AI 桌面或网页");
       if (name === "openProject") await resolveDirectory((args as { directory: string }).directory);
       const result = await callControl(connection.id, name, args, signal, directory);
       return name === "getSettings" || name === "updateSettings" ? redactSecrets(result) : result;
@@ -196,7 +196,7 @@ export async function getMcpTools(): Promise<McpTool[]> {
         call: (request, callSignal) => callControl(connection.id, request.name, request.args, callSignal ?? signal, directory),
       } : undefined;
       const current = (await createAgentTools(directory!, canvas, undefined, false)).find(tool => tool.name === definition.name);
-      if (!current) throw new Error("工具已禁用，或所需 Toonflow 页面未连接，请重新读取工具列表");
+      if (!current) throw new Error("工具已禁用，或所需名导漫剧创客AI 页面未连接，请重新读取工具列表");
       // ACT: 现有插件依赖 createTools 注入的宿主能力；MCP 没有 Pi 对话，访问会话能力时明确报错。
       const context = new Proxy({ cwd: directory, mode: "rpc", hasUI: false, model: undefined, signal }, {
         get(value, key) { if (Reflect.has(value, key)) return Reflect.get(value, key); throw new Error(t`MCP 不提供内置 Agent 会话能力：${String(key)}`); },
@@ -273,7 +273,7 @@ export async function getMcpTools(): Promise<McpTool[]> {
     prompt: z.string().trim().min(1), providerId: z.string().min(1), modelId: z.string().min(1),
     sessionFile: z.string().regex(/^[\w-]+\.jsonl$/).optional(), thinkingLevel: z.enum(thinkingLevels).optional(),
   });
-  tools.push(wrapTool("runAgent", "按用户请求调用 Toonflow 内置 Agent，等待本轮完成并返回对话文件与回复；会使用配置的模型。外部 Agent 可直接操作其他工具，仅需要委托内置 Agent 时调用。支持 MCP 取消，历史保存到工作区。", z.toJSONSchema(runAgentSchema), async (input, target, signal) => {
+  tools.push(wrapTool("runAgent", "按用户请求调用名导漫剧创客AI 内置 Agent，等待本轮完成并返回对话文件与回复；会使用配置的模型。外部 Agent 可直接操作其他工具，仅需要委托内置 Agent 时调用。支持 MCP 取消，历史保存到工作区。", z.toJSONSchema(runAgentSchema), async (input, target, signal) => {
     const args = runAgentSchema.parse(input);
     const { directory, connection } = await resolveTarget(target);
     const canvas: CanvasContext | undefined = connection ? {
