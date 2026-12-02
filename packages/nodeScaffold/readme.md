@@ -216,7 +216,7 @@ await ai.generate({
 文本 AI 只提供 `generate({ ...input, onEvent, signal })`；服务端只接收 `Context` 请求并返回 SSE，不保留旧调用格式。
 
 
-- `useNodeModelMemory(type)`：读写该类型节点上次手动选择的模型键，返回 `{ get(), set(key) }`。宿主通过 `provide("nodeModelMemory", { get(type), set(type, key) })` 提供；图片、视频、音频生成节点分别使用 `image`、`video`、`audio`，仅在模型为空时优先采用仍可用的记忆值。未提供宿主能力时读取为空、写入忽略。
+- `useNodeModelMemory(type)`：读写该类型节点上次手动选择的模型键，返回 `{ get(), set(key) }`。宿主通过 `provide("nodeModelMemory", { get(type), set(type, key) })` 提供；文本、图片、视频、音频节点分别使用 `text`、`image`、`video`、`audio`，仅在模型为空时优先采用仍可用的记忆值。未提供宿主能力时读取为空、写入忽略。
 - `ai.getMediaModels(signal?)` 返回可用的图片、视频和音频模型及其能力。图片从 `imageSizes`、`imageRatios` 读取选项。视频按所选时长和分辨率匹配 `durationResolutionMap`，合并匹配行的 `ratio` 数组并去重。旧模型未声明映射，或匹配行省略 `ratio`、传空数组时，视频节点沿用 `16:9`、`9:16`、`1:1`、`4:3`、`3:4`。生成时通过 `ratio` 传入单个选中值。
 - `ai.generateImage(input, signal?)`：非流式生成并落盘，返回 `{ path, mimeType, mediaType: "image" }[]`。`input` 包含工作区绝对路径 `directory`、`providerId`、`modelId`、`prompt`、工作区相对目录 `outputDirectory`；可传 `images: { path, mimeType }[]`、`ratio`、`size`。图片参考只传工作区相对路径，由后端读取。
 - `ai.generateVideo(input, signal?)`：视频生成并落盘，返回 `{ path, mimeType, mediaType: "video" }[]`。基础字段同图片生成；使用 `duration`、`resolution`、`ratio`、`generateAudio`、`mode` 配置视频，可传 `images`、`videos`、`audios` 和 `firstFrame`、`lastFrame`，素材均为工作区内 `{ path, mimeType }` 引用。

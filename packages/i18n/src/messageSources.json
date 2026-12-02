@@ -3639,10 +3639,12 @@
     "apps/web/src/components/settings/panels/general/nodeMenuSettings.vue"
   ],
   "上移": [
-    "apps/web/src/components/settings/panels/general/nodeMenuSettings.vue"
+    "apps/web/src/components/settings/panels/general/nodeMenuSettings.vue",
+    "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
   "下移": [
-    "apps/web/src/components/settings/panels/general/nodeMenuSettings.vue"
+    "apps/web/src/components/settings/panels/general/nodeMenuSettings.vue",
+    "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
   "编辑{0}": [
     "apps/web/src/components/settings/panels/general/nodeMenuSettings.vue"

@@ -79,22 +79,38 @@
               <el-button :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
             </div>
             <div class="modelList">
-              <div v-for="item in models" :key="item.key" class="modelItem">
+              <div v-for="(item, index) in models" :key="item.key" class="modelItem">
                 <div class="modelRow">
                   <el-input v-model="item.id" placeholder="模型 ID" aria-label="模型 ID" />
                   <el-input v-model="item.label" placeholder="显示名称" aria-label="模型显示名称" />
-                  <el-button
-                    text
-                    :icon="expandedModels.has(item.key) ? IconChevronUp : IconChevronDown"
-                    :aria-expanded="expandedModels.has(item.key)"
-                    aria-label="展开模型设置"
-                    @click="expandedModels.has(item.key) ? expandedModels.delete(item.key) : expandedModels.add(item.key)" />
-                  <el-button
-                    text
-                    type="danger"
-                    :icon="IconTrash"
-                    aria-label="删除模型"
-                    @click="models = models.filter((model) => model.key !== item.key)" />
+                  <div class="modelActions">
+                    <el-button
+                      text
+                      :icon="IconArrowUp"
+                      :disabled="saving || index === 0"
+                      title="上移"
+                      aria-label="上移"
+                      @click="moveModel(index, -1)" />
+                    <el-button
+                      text
+                      :icon="IconArrowDown"
+                      :disabled="saving || index === models.length - 1"
+                      title="下移"
+                      aria-label="下移"
+                      @click="moveModel(index, 1)" />
+                    <el-button
+                      text
+                      :icon="expandedModels.has(item.key) ? IconChevronUp : IconChevronDown"
+                      :aria-expanded="expandedModels.has(item.key)"
+                      aria-label="展开模型设置"
+                      @click="expandedModels.has(item.key) ? expandedModels.delete(item.key) : expandedModels.add(item.key)" />
+                    <el-button
+                      text
+                      type="danger"
+                      :icon="IconTrash"
+                      aria-label="删除模型"
+                      @click="models = models.filter((model) => model.key !== item.key)" />
+                  </div>
                 </div>
                 <div v-if="expandedModels.has(item.key)" class="modelSettings">
                   <div class="formGrid tokenSettings">
@@ -203,6 +219,8 @@ import {
   IconPlus,
   IconDownload,
   IconTrash,
+  IconArrowUp,
+  IconArrowDown,
   IconChevronDown,
   IconChevronUp,
   IconSearch,
@@ -400,6 +418,13 @@ function addManualModel() {
   models.value.push({ key, id: "", label: "" });
 }
 
+function moveModel(index: number, offset: -1 | 1) {
+  const target = index + offset;
+  if (target < 0 || target >= models.value.length) return;
+  const [item] = models.value.splice(index, 1);
+  if (item) models.value.splice(target, 0, item);
+}
+
 function getReasoningMode(model: CustomProviderModel) {
   return model.reasoningEfforts === undefined ? "inherit" : model.reasoningEfforts === false ? "disabled" : "custom";
 }
@@ -550,13 +575,30 @@ async function addProvider() {
 
       .modelRow {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px 28px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
         align-items: center;
         gap: 8px;
 
-        .el-button {
-          margin: 0;
-          padding: 4px;
+        .modelActions {
+          display: grid;
+          grid-template-columns: repeat(4, 28px);
+          align-items: center;
+          gap: 4px;
+
+          .el-button {
+            width: 28px;
+            height: 28px;
+            margin: 0;
+            padding: 4px;
+          }
+        }
+
+        @media (max-width: 560px) {
+          grid-template-columns: minmax(0, 1fr);
+
+          .modelActions {
+            justify-content: end;
+          }
         }
       }
 
