@@ -3872,6 +3872,9 @@
   "API 协议": [
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
+  "命令行工具": [
+    "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
+  ],
   "API 密钥": [
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
@@ -3898,9 +3901,6 @@
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
   "获取模型列表": [
-    "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
-  ],
-  "cli 协议在本机运行 DeepSeek Harness（dsh）。模型 ID 填 dsh 的模型名，例如 deepseek-flash，默认使用已登录账号的 deepseek-account 路由；使用其他路由时写成“路由/模型”。": [
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
   "模型 ID": [
@@ -3990,6 +3990,9 @@
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
   "请输入有效的 HTTP API 基础地址，不包含查询参数": [
+    "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
+  ],
+  "获取命令行工具列表失败": [
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue"
   ],
   "请输入请求头名称": [
@@ -10549,51 +10552,57 @@
   "模型用量响应超过读取限制": [
     "apps/server/src/utils/ai/billingUsage.ts"
   ],
-  "未找到 dsh 命令，请先安装 DeepSeek Harness 并确认它在 PATH 中": [
-    "apps/server/src/utils/ai/cli.ts"
-  ],
-  "无法读取 dsh 版本，请确认 DeepSeek Harness 已正确安装": [
-    "apps/server/src/utils/ai/cli.ts"
+  "模型 ID 填 dsh 的模型名，例如 deepseek-flash，默认使用已登录账号的 deepseek-account 路由；使用其他路由时写成“路由/模型”。": [
+    "apps/server/src/utils/ai/cli/dsh.ts"
   ],
   "暂不支持 dsh {0}，目前只适配 0.2.x 版本": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/dsh.ts"
   ],
   "无法读取 dsh 的配置，请确认 DeepSeek Harness 已正确安装": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/dsh.ts"
   ],
   "dsh 配置中启用了 Toonflow 未核对的条目：{0}。请在 dsh 配置中关闭它们后重试": [
-    "apps/server/src/utils/ai/cli.ts"
-  ],
-  "CLI 进程已退出": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/dsh.ts"
   ],
   "CLI 调用了 Toonflow 以外的工具，已强制结束": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "未找到 {0} 命令，请先安装 {1} 并确认它在 PATH 中": [
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "无法读取 {0} 版本，请确认 {1} 已正确安装": [
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "CLI 进程已退出": [
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "CLI 请求失败": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "只有桌面端或本机开发模式才能使用 CLI 供应商，多租户模式不可用": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "未知的命令行工具：{0}": [
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "所选模型不支持图片输入，请选择支持视觉的模型": [
-    "apps/server/src/utils/ai/cli.ts",
+    "apps/server/src/utils/ai/cli/index.ts",
     "apps/server/src/utils/singleAgent/index.ts"
   ],
   "模型拒绝了本次请求": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "CLI 会话被取消": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "CLI 进程已退出：{0}": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "CLI 请求失败：{0}": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "CLI 调用了 Toonflow 以外的工具 {0}，已强制结束": [
-    "apps/server/src/utils/ai/cli.ts"
+    "apps/server/src/utils/ai/cli/index.ts"
   ],
   "输入图片超过供应商的请求限制": [
     "apps/server/src/utils/ai/files.ts"

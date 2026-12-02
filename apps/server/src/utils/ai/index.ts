@@ -16,6 +16,7 @@ import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gate
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
 export { fetchProviderModels } from "@/utils/ai/models";
+export { cliAdapters } from "@/utils/ai/cli/adapters";
 export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, localProviderSchema, providerSchema, reasoningEffortsSchema } from "@/utils/ai/provider";
 
 export async function getConfiguredModel(providerId: string, modelId: string) {
@@ -30,13 +31,13 @@ export async function getConfiguredModel(providerId: string, modelId: string) {
   const provider = parsed.data;
   const model = resolved?.model ?? provider.models.find(item => item.id === modelId);
   if (!model) throw Object.assign(new Error("所选模型不存在，请重新选择"), { status: 400 });
-  // cli 协议不经 HTTP；SDK 注册模型时要求非空地址，这里给出占位值。
-  const baseUrl = provider.protocol === "cli" ? "cli://local" : getProviderBaseUrl(provider.apiUrl, provider.protocol);
+  // cli 协议不经 HTTP；SDK 注册模型时要求非空地址，这里写入适配器 ID，供 streamCli 选择命令行工具。
+  const baseUrl = provider.protocol === "cli" ? `cli://${provider.cli}` : getProviderBaseUrl(provider.apiUrl, provider.protocol);
   const upstreamProviderId = execution?.route.providerId ?? providerId;
   const limits = getModelLimits(upstreamProviderId, model);
   return {
     provider,
-    model: { ...model, label: execution?.route.label ?? model.label, ...getModelReasoning(upstreamProviderId, model, provider.protocol), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens },
+    model: { ...model, label: execution?.route.label ?? model.label, ...getModelReasoning(upstreamProviderId, model, provider), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens },
     baseUrl, execution, route: execution?.route, revision: execution?.revision, publicProviderId: providerId, publicModelId: modelId,
   };
 }
@@ -54,7 +55,7 @@ export async function listAiModels() {
       return {
         providerId: provider.id, providerLabel: provider.label, protocol: provider.protocol, modelId: model.id, label: model.label,
         contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens,
-        reasoningLevels: getModelReasoning(provider.id, model, provider.protocol).reasoningLevels,
+        reasoningLevels: getModelReasoning(provider.id, model, provider).reasoningLevels,
       };
     });
   });

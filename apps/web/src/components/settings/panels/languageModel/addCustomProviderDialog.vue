@@ -60,6 +60,11 @@
                   <el-option v-for="protocol in protocols" :key="protocol" :label="protocol" :value="protocol" />
                 </el-select>
               </el-form-item>
+              <el-form-item v-if="form.protocol === 'cli'" label="命令行工具" prop="cli" required>
+                <el-select v-model="form.cli" aria-label="命令行工具">
+                  <el-option v-for="item in cliAdapters" :key="item.id" :label="item.label" :value="item.id" />
+                </el-select>
+              </el-form-item>
             </div>
             <el-form-item v-if="form.protocol !== 'cli'" label="API 密钥" prop="apiKey">
               <el-input v-model="form.apiKey" type="password" dir="ltr" showPassword autocomplete="off" placeholder="本地无鉴权服务可留空" />
@@ -78,9 +83,7 @@
               <el-text tag="strong">模型列表</el-text>
               <el-button v-if="form.protocol !== 'cli'" :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
             </div>
-            <el-text v-if="form.protocol === 'cli'" tag="p" type="info" size="small" class="cliHint">
-              cli 协议在本机运行 DeepSeek Harness（dsh）。模型 ID 填 dsh 的模型名，例如 deepseek-flash，默认使用已登录账号的 deepseek-account 路由；使用其他路由时写成“路由/模型”。
-            </el-text>
+            <el-text v-if="form.protocol === 'cli' && cliHint" tag="p" type="info" size="small" class="cliHint">{{ cliHint }}</el-text>
             <div class="modelList">
               <div v-for="item in models" :key="item.key" class="modelItem">
                 <div class="modelRow">
@@ -227,7 +230,7 @@ const builtinSaving = ref(false);
 const builtinFetching = ref(false);
 const busy = computed(() => saving.value || fetching.value || builtinSaving.value || builtinFetching.value);
 const providerForm = ref<FormInstance>();
-const form = reactive({ id: "", label: "", apiUrl: "", protocol: "openai-completions", apiKey: "", headers: [] as { key: string; name: string; value: string }[] });
+const form = reactive({ id: "", label: "", apiUrl: "", protocol: "openai-completions", cli: "", apiKey: "", headers: [] as { key: string; name: string; value: string }[] });
 const models = ref<(CustomProviderModel & { key: string })[]>([]);
 const expandedModels = ref(new Set<string>());
 const fetchedModels = shallowRef<CustomProviderModel[]>([]);
@@ -236,6 +239,9 @@ const modelSearch = ref("");
 const saving = ref(false);
 const thinkingLevelLabels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
 const protocols = ["openai-completions", "openai-responses", "anthropic-messages", "cli"];
+// 命令行工具由服务端已注册的适配器决定，名称与模型 ID 写法提示按当前语言返回。
+const cliAdapters = ref<{ id: string; label: string; modelHint: string }[]>([]);
+const cliHint = computed(() => cliAdapters.value.find(item => item.id === form.cli)?.modelHint ?? "");
 const addedIds = computed(() => new Set(models.value.map((item) => item.id.trim())));
 const filteredModels = computed(() => {
   const query = modelSearch.value.trim().toLowerCase();
@@ -297,8 +303,8 @@ watch(visible, (value) => {
     addMode.value = props.provider ? "custom" : "builtin";
     resetForm();
     if (props.provider) {
-      const { models: providerModels, id, label, apiUrl, protocol, apiKey, headers } = props.provider;
-      Object.assign(form, { id, label, apiUrl, protocol, apiKey });
+      const { models: providerModels, id, label, apiUrl, protocol, cli, apiKey, headers } = props.provider;
+      Object.assign(form, { id, label, apiUrl, protocol, cli: cli ?? "", apiKey });
       form.headers = Object.entries(headers ?? {}).map(([name, value]) => ({ key: crypto.randomUUID(), name, value }));
       models.value = providerModels.map((item) => ({ ...item, key: crypto.randomUUID() }));
     }
@@ -313,12 +319,23 @@ watch([visible, addMode], ([isVisible, mode]) => {
   formError.value = "";
   providerForm.value?.clearValidate();
 }, { flush: "sync" });
+watch(() => visible.value && form.protocol === "cli", async (needed) => {
+  if (!needed) return;
+  try {
+    const { data } = await axios.get("/api/ai/cliAdapters");
+    if (data.code !== 200 || !Array.isArray(data.data)) throw new Error(data.message || "获取命令行工具列表失败");
+    cliAdapters.value = data.data;
+    if (!form.cli) form.cli = cliAdapters.value[0]?.id ?? "";
+  } catch (error) {
+    formError.value = axios.isAxiosError(error) ? error.response?.data?.message || "获取命令行工具列表失败" : error instanceof Error ? error.message : "获取命令行工具列表失败";
+  }
+}, { immediate: true });
 onBeforeUnmount(() => request?.abort());
 watch([() => form.id, () => form.apiUrl, () => form.protocol, () => form.apiKey], () => request?.abort());
 watch(() => form.headers, () => request?.abort(), { deep: true });
 
 function resetForm() {
-  Object.assign(form, { id: "", label: "", apiUrl: "", protocol: "openai-completions", apiKey: "" });
+  Object.assign(form, { id: "", label: "", apiUrl: "", protocol: "openai-completions", cli: "", apiKey: "" });
   form.headers = [];
   models.value = [];
   expandedModels.value = new Set();
@@ -472,6 +489,7 @@ async function addProvider() {
     const updatedProvider = {
       ...form,
       label: form.label.trim(),
+      cli: cli ? form.cli : undefined,
       apiUrl: cli ? "" : form.apiUrl.trim(),
       apiKey: cli ? "" : form.apiKey.trim(),
       headers: cli ? undefined : getProviderHeaders(),

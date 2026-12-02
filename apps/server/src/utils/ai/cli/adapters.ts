@@ -1,0 +1,41 @@
+import type { ThinkingLevel } from "@/lib/modelReasoning";
+import dsh from "@/utils/ai/cli/dsh";
+
+// 各 CLI 在 tool_call 中的标题写法不同，也可能带非标准字段，适配器按需读取。
+export type SessionUpdate = {
+  sessionUpdate?: string; content?: { type?: string; text?: string }; used?: number;
+  toolCallId?: string; title?: string; kind?: string; status?: string; rawInput?: unknown; [field: string]: unknown;
+};
+/** args、env 用于启动进程；session 并入每次 session/new 的参数（有的 CLI 在这里关闭自带工具或替换系统提示词）。 */
+export type CliLaunch = { args: string[]; env?: Record<string, string>; session?: Record<string, unknown> };
+
+/** 一个命令行工具的接入方式；通用层只经此接口与具体 CLI 打交道。 */
+export type CliAdapter = {
+  id: string;
+  /** 设置弹窗与报错里的名称。 */
+  label: string;
+  /** 设置弹窗里模型 ID 的写法提示，返回前按请求语言翻译。 */
+  modelHint: string;
+  /** 可执行文件名。 */
+  command: string;
+  /** 非 Windows 下从图形界面启动时 PATH 很短，需要补上的安装目录。 */
+  extraPaths?: string[];
+  /** 版本不在已核对的范围内时抛错，拒绝启动。version 是 `命令 --version` 的输出。 */
+  checkVersion(version: string): void;
+  /** 生成以 ACP 方式启动的参数与配置：指定模型、去掉自带身份提示词、关闭全部自带工具。directory 是此适配器独占的数据目录，key 区分模型。 */
+  prepare(options: { directory: string; key: string; model: string }): Promise<CliLaunch>;
+  /** 启动前核查自带工具、用户另装的插件与 MCP 都已关闭，核查不过抛错。run 以启动时的命令、目录与环境执行并返回标准输出。 */
+  audit(launch: CliLaunch, run: (args: string[]) => Promise<string>): Promise<void>;
+  /** 模型看到的 Toonflow 工具名，提示词和历史记录用同一写法。MCP 服务名固定为 toonflow。 */
+  toolName(name: string): string;
+  /** session/update 中的 tool_call 是否为 Toonflow 经 MCP 桥提供的工具；通用层另外对照桥实际收到的调用。 */
+  isToonflowTool(update: SessionUpdate): boolean;
+  /** 推理强度的会话配置项 ID 与可用档位（档位 → 选项值）；未设置档位时沿用 CLI 自己的默认值。不声明则不提供推理档位。 */
+  reasoningEffort?: { configId: string; efforts: Partial<Record<ThinkingLevel, string>> };
+  /** 从标准错误输出中提取退出原因。 */
+  exitReason(stderr: string): string | undefined;
+};
+
+export const cliAdapters = { dsh } satisfies Record<string, CliAdapter>;
+export type CliAdapterId = keyof typeof cliAdapters;
+export const cliAdapterIds = Object.keys(cliAdapters) as [CliAdapterId, ...CliAdapterId[]];
