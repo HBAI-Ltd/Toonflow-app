@@ -3,6 +3,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type Context, type Model, type SimpleStreamOptions, type Tool } from "@earendil-works/pi-ai";
 import { mkdir } from "@toonflow/file";
 import { t } from "@/lib/i18n";
+import { thinkingLevels, type ReasoningEfforts, type ThinkingLevel } from "@/lib/modelReasoning";
 import { getRuntimePlatform } from "@/lib/platform";
 import conf from "@/utils/conf";
 import { stopProcessTree } from "@/utils/media/provider";
@@ -31,6 +32,9 @@ type CliProcess = {
   release(): void;
   stop(failure?: Error): void;
 };
+// ACP 的会话配置项；选项可按组嵌套。category 是 ACP 标准取值，model 与 thought_level 分别对应模型与推理强度。
+type ConfigOption = { id: string; category?: string; currentValue?: string; options?: ConfigChoice[] };
+type ConfigChoice = { value?: string; name?: string; group?: string; options?: ConfigChoice[] };
 type BridgeRun = { token: string; tools: Tool[]; call(name: string, input: Record<string, unknown>): void };
 
 const idleTimeout = 10 * 60 * 1000;
@@ -42,6 +46,41 @@ function fail(message: string, status = 400): never {
 // 出现 Toonflow 以外的工具调用时结束整个进程所用的错误；detail 是工具标题。
 function foreignTool(title: string) {
   return Object.assign(new Error("CLI 调用了 Toonflow 以外的工具，已强制结束"), { detail: title });
+}
+
+// 带细节的错误按当前请求的语言组织文案；固定文案保持字典键，显示时再翻译。
+function errorText(cause: unknown) {
+  if (!(cause instanceof Error)) return String(cause);
+  const detail = "detail" in cause && typeof cause.detail === "string" ? cause.detail : "";
+  const detailed: Record<string, () => string> = {
+    "CLI 进程已退出": () => t`CLI 进程已退出：${detail}`,
+    "CLI 请求失败": () => t`CLI 请求失败：${detail}`,
+    "CLI 调用了 Toonflow 以外的工具，已强制结束": () => t`CLI 调用了 Toonflow 以外的工具 ${detail}，已强制结束`,
+  };
+  return detail && detailed[cause.message] ? detailed[cause.message]!() : cause.message;
+}
+
+// 与媒体供应商的 terminal 能力同一边界：只在本机单用户模式启动命令行。
+function assertLocal() {
+  if (!getRuntimePlatform().local || isEnabled()) fail("只有桌面端或本机开发模式才能使用 CLI 供应商，多租户模式不可用", 403);
+}
+
+function findAdapter(id: string): CliAdapter {
+  if (!Object.hasOwn(cliAdapters, id)) fail(t`未知的命令行工具：${id}`);
+  return cliAdapters[id as CliAdapterId];
+}
+
+const flatChoices = (choices: ConfigChoice[] = []): ConfigChoice[] => choices.flatMap(item => item.options ? flatChoices(item.options) : [item]);
+
+// CLI 公布的推理强度选项转成模型的档位声明；对应不上 Toonflow 档位的选项（如“由供应商决定”）不显示，没有可选档位时为不支持。
+function reasoningEfforts(adapter: CliAdapter, options: ConfigOption[]): ReasoningEfforts {
+  const efforts: Partial<Record<ThinkingLevel, string>> = {};
+  for (const { value } of flatChoices(options.find(item => item.category === "thought_level")?.options)) {
+    if (!value) continue;
+    const level = adapter.thinkingLevel ? adapter.thinkingLevel(value) : thinkingLevels.find(item => item === value);
+    if (level && !efforts[level]) efforts[level] = value;
+  }
+  return Object.keys(efforts).some(level => level !== "off") ? efforts : false;
 }
 
 // 请求体沿用 Anthropic Messages 的结构，现有的附件注入、图片卸载与字节预算钩子无需区分 CLI。
@@ -308,11 +347,8 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
     let closeBlock = () => {};
     const cancel = () => { if (cli && sessionId) cli.notify("session/cancel", { sessionId }); };
     try {
-      // 与媒体供应商的 terminal 能力同一边界：只在本机单用户模式启动命令行。
-      if (!getRuntimePlatform().local || isEnabled()) fail("只有桌面端或本机开发模式才能使用 CLI 供应商，多租户模式不可用", 403);
-      const adapterId = model.baseUrl.replace(/^cli:\/\//, "");
-      if (!Object.hasOwn(cliAdapters, adapterId)) fail(t`未知的命令行工具：${adapterId}`);
-      const adapter: CliAdapter = cliAdapters[adapterId as CliAdapterId];
+      assertLocal();
+      const adapter = findAdapter(model.baseUrl.replace(/^cli:\/\//, ""));
       signal?.throwIfAborted();
       const tools = context.tools ?? [];
       const payload = wireBody(context);
@@ -347,7 +383,7 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
           quiet = setTimeout(collect, 300);
         } });
       }
-      const open = (target: CliProcess) => target.request<{ sessionId: string; configOptions?: { id?: string; options?: { value?: string }[] }[] }>("session/new", {
+      const open = (target: CliProcess) => target.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", {
         ...target.session,
         cwd: target.workspace,
         mcpServers: tools.length ? [{ type: "http", name: "toonflow", url: bridgeUrl(runId), headers: [{ name: "Authorization", value: `Bearer ${token}` }] }] : [],
@@ -366,9 +402,9 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       sessionId = created.sessionId;
       // ACT: 只在 CLI 公布了对应档位时设置推理强度；未设置或档位不匹配时沿用 CLI 的默认值。
       const effort = options?.reasoning && (model.thinkingLevelMap?.[options.reasoning] ?? options.reasoning);
-      const configId = adapter.reasoningEffort?.configId;
-      if (effort && configId && created.configOptions?.find(item => item.id === configId)?.options?.some(item => item.value === effort)) {
-        await cli.request("session/set_config_option", { sessionId, configId, value: effort });
+      const thought = created.configOptions?.find(item => item.category === "thought_level");
+      if (effort && thought && flatChoices(thought.options).some(item => item.value === effort)) {
+        await cli.request("session/set_config_option", { sessionId, configId: thought.id, value: effort });
       }
       signal?.throwIfAborted();
       stream.push({ type: "start", partial: message });
@@ -445,14 +481,7 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       }
     } catch (cause) {
       message.stopReason = signal?.aborted ? "aborted" : "error";
-      // 带细节的错误按当前请求的语言组织文案；固定文案保持字典键，显示时再翻译。
-      const detail = cause instanceof Error && "detail" in cause && typeof cause.detail === "string" ? cause.detail : "";
-      const detailed: Record<string, () => string> = {
-        "CLI 进程已退出": () => t`CLI 进程已退出：${detail}`,
-        "CLI 请求失败": () => t`CLI 请求失败：${detail}`,
-        "CLI 调用了 Toonflow 以外的工具，已强制结束": () => t`CLI 调用了 Toonflow 以外的工具 ${detail}，已强制结束`,
-      };
-      message.errorMessage = !(cause instanceof Error) ? String(cause) : detail && detailed[cause.message] ? detailed[cause.message]!() : cause.message;
+      message.errorMessage = errorText(cause);
       stream.push({ type: "error", reason: message.stopReason, error: message });
     } finally {
       signal?.removeEventListener("abort", cancel);
@@ -469,4 +498,60 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
     }
   })();
   return stream;
+}
+
+// 读取 CLI 公布的模型清单与每个模型支持的推理档位；传入 ids 时只读取这些模型的档位（保存手动添加的模型时使用）。
+// 读取进程与对话共用进程池，同样经过版本检查、关闭自带工具与启动前核查；空闲后自行退出。
+export async function listCliModels(adapterId: string, ids: string[] = []) {
+  assertLocal();
+  const adapter = findAdapter(adapterId);
+  let cli: CliProcess | undefined;
+  let sessionId: string | undefined;
+  try {
+    cli = await getProcess(adapter, adapter.catalogModel);
+    cli.hold();
+    const owner = cli;
+    const created = await owner.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { ...owner.session, cwd: owner.workspace, mcpServers: [] });
+    sessionId = created.sessionId;
+    const modelOption = created.configOptions?.find(item => item.category === "model");
+    if (!modelOption) fail(t`${adapter.label} 没有公布模型配置项，无法读取模型列表`);
+    // 推理强度只针对会话当前选中的模型公布，切换模型后的返回值包含完整的配置状态。
+    const select = async (value: string) => (await owner.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", {
+      sessionId, configId: modelOption.id, value,
+    })).configOptions ?? [];
+    // ACT: 有的 CLI 建会话时模型目录还没载入完，返回的清单不全；按当前模型再读一次才是完整清单。
+    const current = modelOption.currentValue ?? "";
+    const refreshed = (await select(current)).find(item => item.category === "model");
+    if (ids.length) {
+      const models: { id: string; reasoningEfforts: ReasoningEfforts }[] = [];
+      for (const id of ids) {
+        try { models.push({ id, reasoningEfforts: reasoningEfforts(adapter, await select(adapter.modelValue(id))) }); } catch { /* CLI 不接受的模型不声明档位 */ }
+      }
+      return models;
+    }
+    // 选项按组嵌套时（如按供应商或路由分组），组名用来区分不同组里的同名模型。
+    const choices = (refreshed?.options ?? []).flatMap(item => item.options ? item.options.map(choice => ({ ...choice, group: item.name })) : [item])
+      .filter((item): item is ConfigChoice & { value: string } => !!item.value);
+    // ACT: 未登录或没有配置密钥时，CLI 往往只列出启动时指定的当前模型；清单里只有它时按没有读到清单处理。
+    // 若某个 CLI 确实只提供这一个模型会被误判，届时由适配器声明如何识别登录状态。
+    if (choices.every(item => item.value === current)) fail(t`${adapter.label} 没有返回可用的模型，请确认已登录或已配置 API 密钥`);
+    const grouped = new Set(choices.map(item => item.group)).size > 1;
+    const models = new Map<string, { id: string; label: string; reasoningEfforts: ReasoningEfforts }>();
+    // ACT: 逐个切换模型读取档位，清单很长时要多等几秒；只在用户点击获取模型列表时发生。
+    for (const item of choices) {
+      const id = adapter.modelId(item.value);
+      if (!id || models.has(id)) continue;
+      const name = item.name || id;
+      models.set(id, { id, label: grouped && item.group ? `${name} · ${item.group}` : name, reasoningEfforts: reasoningEfforts(adapter, await select(item.value)) });
+    }
+    return [...models.values()];
+  } catch (cause) {
+    if (cause instanceof Error && "status" in cause) throw cause;
+    fail(errorText(cause), 502);
+  } finally {
+    if (cli) {
+      if (sessionId) void cli.request("session/close", { sessionId }).catch(() => undefined);
+      cli.release();
+    }
+  }
 }

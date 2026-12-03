@@ -41,6 +41,8 @@
   "{0} 个素材": "{0} assets",
   "{0} 个项目": "{0} itens",
   "{0} 接口值": "Valor de API para {0}",
+  "{0} 没有返回可用的模型，请确认已登录或已配置 API 密钥": "{0} não retornou nenhum modelo disponível. Verifique se você está conectado ou se configurou uma chave de API",
+  "{0} 没有公布模型配置项，无法读取模型列表": "{0} não publica uma opção de modelo, portanto não é possível ler a lista de modelos",
   "{0} 节点截图": "Captura do nó {0}",
   "{0} 秒": "{0} segundos",
   "{0} 默认扩展": "Extensão padrão para {0}",

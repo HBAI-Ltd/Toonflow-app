@@ -3,7 +3,7 @@ import { getSupportedThinkingLevels, type KnownApi, type Model, type ThinkingLev
 import { defaultThinkingLevels, thinkingLevels, type ThinkingLevel } from "@/lib/modelReasoning";
 import conf from "@/utils/conf";
 import { findModelContextLimits } from "@/utils/ai/modelContextLimits";
-import { cliAdapterIds, cliAdapters, type CliAdapterId } from "@/utils/ai/cli/adapters";
+import { cliAdapterIds, type CliAdapterId } from "@/utils/ai/cli/adapters";
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import { z } from "zod";
 
@@ -82,8 +82,8 @@ export function getModelReasoning(providerId: string, model: z.infer<typeof prov
   const matches = builtinModels.filter(item => item.id === model.id);
   const base = matches.find(item => item.provider.toLowerCase() === providerId.toLowerCase() && item.api === protocol);
   const candidates = base ? [base] : matches;
-  // cli 协议的档位由命令行工具决定；未显式声明时使用适配器公布的档位，适配器不支持推理强度则不提供档位。
-  const efforts = model.reasoningEfforts ?? (cli ? cliAdapters[cli].reasoningEffort?.efforts ?? false : undefined);
+  // cli 协议的档位以命令行工具公布的为准，获取模型列表或保存时写入 reasoningEfforts；没有读到时不提供档位。
+  const efforts = model.reasoningEfforts ?? (cli ? false : undefined);
   const supported = candidates.map(item => item.reasoning ? getSupportedThinkingLevels(item) : []);
   const wireValue = (item: Model<KnownApi>, level: ThinkingLevel) => item.thinkingLevelMap?.[level] ?? (level === "off" ? undefined : level);
   // ACT: 中转站仅继承同 ID 模型共同支持且接口值一致的档位，不猜别名或取能力全集。

@@ -41,6 +41,8 @@
   "{0} 个素材": "{0} asset",
   "{0} 个项目": "{0} item",
   "{0} 接口值": "Value ng API para sa {0}",
+  "{0} 没有返回可用的模型，请确认已登录或已配置 API 密钥": "Walang ibinalik na available na model ang {0}. Tiyaking naka-sign in ka o may naka-configure na API key",
+  "{0} 没有公布模型配置项，无法读取模型列表": "Hindi naglalathala ang {0} ng opsyon ng model, kaya hindi mabasa ang listahan ng model",
   "{0} 节点截图": "{0} node screenshot",
   "{0} 秒": "{0} segundo",
   "{0} 默认扩展": "Default na extension para sa {0}",

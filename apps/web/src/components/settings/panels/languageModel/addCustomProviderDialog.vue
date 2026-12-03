@@ -81,9 +81,8 @@
             </el-form-item>
             <div class="modelHeader">
               <el-text tag="strong">模型列表</el-text>
-              <el-button v-if="form.protocol !== 'cli'" :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
+              <el-button :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
             </div>
-            <el-text v-if="form.protocol === 'cli' && cliHint" tag="p" type="info" size="small" class="cliHint">{{ cliHint }}</el-text>
             <div class="modelList">
               <div v-for="item in models" :key="item.key" class="modelItem">
                 <div class="modelRow">
@@ -163,6 +162,7 @@
               </div>
             </div>
             <el-button class="manualAdd" :icon="IconPlus" @click="addManualModel">手动添加模型</el-button>
+            <el-text v-if="form.protocol === 'cli' && cliHint" tag="p" type="info" size="small" class="cliHint">{{ cliHint }}</el-text>
             <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
           </el-form>
         </section>
@@ -331,7 +331,7 @@ watch(() => visible.value && form.protocol === "cli", async (needed) => {
   }
 }, { immediate: true });
 onBeforeUnmount(() => request?.abort());
-watch([() => form.id, () => form.apiUrl, () => form.protocol, () => form.apiKey], () => request?.abort());
+watch([() => form.id, () => form.apiUrl, () => form.protocol, () => form.cli, () => form.apiKey], () => request?.abort());
 watch(() => form.headers, () => request?.abort(), { deep: true });
 
 function resetForm() {
@@ -376,12 +376,16 @@ async function fetchModels() {
   const controller = new AbortController();
   request = controller;
   try {
-    if (!(await providerForm.value?.validateField(["apiUrl", "headers"]).catch(() => false)) || controller.signal.aborted) return;
-    const { data } = await axios.post(
-      "/api/providers/models",
-      { apiUrl: form.apiUrl.trim(), protocol: form.protocol, apiKey: form.apiKey.trim(), headers: getProviderHeaders() },
-      { signal: controller.signal, timeout: 35000 }
-    );
+    const cli = form.protocol === "cli";
+    if (!(await providerForm.value?.validateField(cli ? ["cli"] : ["apiUrl", "headers"]).catch(() => false)) || controller.signal.aborted) return;
+    // cli 需要启动命令行并逐个读取模型的推理档位，冷启动可能要十几秒。
+    const { data } = cli
+      ? await axios.post("/api/providers/cliModels", { cli: form.cli }, { signal: controller.signal, timeout: 120000 })
+      : await axios.post(
+        "/api/providers/models",
+        { apiUrl: form.apiUrl.trim(), protocol: form.protocol, apiKey: form.apiKey.trim(), headers: getProviderHeaders() },
+        { signal: controller.signal, timeout: 35000 }
+      );
     if (controller.signal.aborted) return;
     if (data.code !== 200 || !Array.isArray(data.data)) throw new Error(data.message || "获取模型列表失败");
     fetchedModels.value = data.data;
@@ -486,6 +490,15 @@ async function addProvider() {
   try {
     // cli 协议在本机启动命令行，不保存接口地址、密钥与请求头。
     const cli = form.protocol === "cli";
+    // 手动添加的 cli 模型没有声明档位时，向命令行工具读取它支持的档位；读取失败不阻止保存，运行时按不支持推理强度处理。
+    const pending = cli ? models.value.filter(item => item.reasoningEfforts === undefined) : [];
+    if (pending.length) {
+      try {
+        const { data } = await axios.post("/api/providers/cliModels", { cli: form.cli, ids: pending.map(item => item.id.trim()) }, { timeout: 120000 });
+        const efforts = new Map<string, ReasoningEfforts>(data.code === 200 && Array.isArray(data.data) ? data.data.map((item: CustomProviderModel) => [item.id, item.reasoningEfforts]) : []);
+        for (const item of pending) if (efforts.has(item.id.trim())) item.reasoningEfforts = efforts.get(item.id.trim());
+      } catch { /* 见上方说明 */ }
+    }
     const updatedProvider = {
       ...form,
       label: form.label.trim(),

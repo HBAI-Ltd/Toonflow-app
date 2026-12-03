@@ -41,6 +41,8 @@
   "{0} 个素材": "{0} assets",
   "{0} 个项目": "{0} items",
   "{0} 接口值": "API value for {0}",
+  "{0} 没有返回可用的模型，请确认已登录或已配置 API 密钥": "{0} returned no available models. Make sure you are signed in or have configured an API key",
+  "{0} 没有公布模型配置项，无法读取模型列表": "{0} does not publish a model option, so the model list cannot be read",
   "{0} 节点截图": "{0} node screenshot",
   "{0} 秒": "{0} seconds",
   "{0} 默认扩展": "Default extension for {0}",

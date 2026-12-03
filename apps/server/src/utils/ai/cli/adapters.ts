@@ -14,7 +14,7 @@ export type CliAdapter = {
   id: string;
   /** 设置弹窗与报错里的名称。 */
   label: string;
-  /** 设置弹窗里模型 ID 的写法提示，返回前按请求语言翻译。 */
+  /** 设置弹窗里手动添加模型时的模型 ID 写法提示，返回前按请求语言翻译。 */
   modelHint: string;
   /** 可执行文件名。 */
   command: string;
@@ -30,8 +30,14 @@ export type CliAdapter = {
   toolName(name: string): string;
   /** session/update 中的 tool_call 是否为 Toonflow 经 MCP 桥提供的工具；通用层另外对照桥实际收到的调用。 */
   isToonflowTool(update: SessionUpdate): boolean;
-  /** 推理强度的会话配置项 ID 与可用档位（档位 → 选项值）；未设置档位时沿用 CLI 自己的默认值。不声明则不提供推理档位。 */
-  reasoningEffort?: { configId: string; efforts: Partial<Record<ThinkingLevel, string>> };
+  /** 读取模型清单时启动所用的模型 ID；CLI 只有在会话已选定模型时才公布模型与推理强度配置项。 */
+  catalogModel: string;
+  /** CLI 模型配置项的选项值转成 Toonflow 的模型 ID（即 prepare 收到的写法），无法识别时返回 undefined。 */
+  modelId(value: string): string | undefined;
+  /** modelId 的反向转换，用于读取手动添加的模型的推理档位。 */
+  modelValue(id: string): string;
+  /** CLI 推理强度选项值对应的 Toonflow 档位，对应不上返回 undefined；不提供时只认与档位同名的选项值。 */
+  thinkingLevel?(value: string): ThinkingLevel | undefined;
   /** 从标准错误输出中提取退出原因。 */
   exitReason(stderr: string): string | undefined;
 };

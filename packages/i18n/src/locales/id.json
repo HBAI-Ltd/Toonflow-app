@@ -41,6 +41,8 @@
   "{0} 个素材": "{0} aset",
   "{0} 个项目": "{0} item",
   "{0} 接口值": "Nilai API untuk {0}",
+  "{0} 没有返回可用的模型，请确认已登录或已配置 API 密钥": "{0} tidak mengembalikan model yang tersedia. Pastikan Anda sudah masuk atau telah mengonfigurasi kunci API",
+  "{0} 没有公布模型配置项，无法读取模型列表": "{0} tidak menyediakan opsi model, sehingga daftar model tidak dapat dibaca",
   "{0} 节点截图": "Tangkapan layar simpul {0}",
   "{0} 秒": "{0} detik",
   "{0} 默认扩展": "Ekstensi bawaan untuk {0}",

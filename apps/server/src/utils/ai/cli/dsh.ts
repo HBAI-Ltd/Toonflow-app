@@ -23,6 +23,15 @@ const knownEntries = new Set(("plugin-manager timer llm deepseek-llm-api-extensi
   + "session-checkpoint-policy tool-result-pruner image-offload repeat-tool-reminder web web-search-deepseek web-deepseek-api web-fetch-http tools "
   + "tool-executor-native system-prompt agent-loop fs-sandbox llm-deepseek llm-deepseek-account acp-app-startup acp").split(" "));
 
+// 已登录的 DeepSeek 账号路由；模型 ID 省略路由时使用它。
+const defaultRoute = "deepseek-account";
+
+// 模型 ID 写成“dsh 路由/模型”，省略路由时使用已登录的账号；模型名本身可以带“/”。
+function route(model: string) {
+  const separator = model.indexOf("/");
+  return separator > 0 ? [model.slice(0, separator), model.slice(separator + 1)] : [defaultRoute, model];
+}
+
 const dsh: CliAdapter = {
   id: "dsh",
   label: "DeepSeek Harness (dsh)",
@@ -35,9 +44,7 @@ const dsh: CliAdapter = {
     if (!/^0\.2\./.test(version)) throw new Error(t`暂不支持 dsh ${version}，目前只适配 0.2.x 版本`);
   },
   async prepare({ directory, key, model }) {
-    // 模型 ID 可写成“dsh 路由/模型”；省略路由时使用已登录的 DeepSeek 账号。
-    const separator = model.indexOf("/");
-    const [provider, id] = separator > 0 ? [model.slice(0, separator), model.slice(separator + 1)] : ["deepseek-account", model];
+    const [provider, id] = route(model);
     // 会话记录写入数据目录，不进入用户的 dsh 目录。
     const sessions = join(directory, "sessions", key);
     await rm(sessions, { recursive: true, force: true });
@@ -59,11 +66,21 @@ const dsh: CliAdapter = {
     const unknownEntries = entries.filter(entry => entry?.disabled !== true && !knownEntries.has(entry?.id)).map(entry => String(entry?.id ?? entry?.name));
     if (unknownEntries.length) throw new Error(t`dsh 配置中启用了 Toonflow 未核对的条目：${unknownEntries.join(", ")}。请在 dsh 配置中关闭它们后重试`);
   },
+  // ACT: dsh 0.2.x 在会话未选定模型时不公布配置项，这里用账号路由的 deepseek-flash 启动读取清单的进程。
+  // 账号未登录或路由不可用时，dsh 仍会把这个当前模型列进清单，通用层据此判定没有读到清单；dsh 账号的默认模型变化时同步。
+  catalogModel: "deepseek-flash",
+  // dsh 的选项值是 JSON.stringify([路由, 模型])；账号路由下的模型名不带“/”时省略路由，与手动填写的写法一致。
+  modelId(value) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(value); } catch { return undefined; }
+    if (!Array.isArray(parsed) || parsed.length !== 2 || !parsed.every(item => typeof item === "string" && item)) return undefined;
+    const [provider, model] = parsed as [string, string];
+    return provider === defaultRoute && !model.includes("/") ? model : `${provider}/${model}`;
+  },
+  modelValue: id => JSON.stringify(route(id)),
   toolName: name => toolPrefix + name,
   // dsh 的 tool_call 标题就是工具名，MCP 工具带服务前缀。
   isToonflowTool: update => update.title?.startsWith(toolPrefix) === true,
-  // dsh 公布的推理强度只有低、高、最高三档。
-  reasoningEffort: { configId: "reasoning_effort", efforts: { low: "low", high: "high", max: "max" } },
   // dsh 的错误行以“dsh:”开头，其余标准错误输出是普通日志，不当作退出原因。
   exitReason: stderr => stderr.split("\n").filter(line => line.startsWith("dsh:")).pop()?.trim(),
 };
