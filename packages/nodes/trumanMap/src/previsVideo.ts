@@ -10,13 +10,14 @@ const h264Codecs = ["avc1.640028", "avc1.4d0028", "avc1.42001f"];
 const webmCodecs: [string, string][] = [["vp09.00.10.08", "V_VP9"], ["vp8", "V_VP8"]];
 
 /** 选能用的编码器：优先 H.264（MP4），否则 VP9/VP8（WebM）。都不支持时报中文说明。 */
-export async function createPrevisRecorder(width: number, height: number, fps: number): Promise<PrevisRecorder> {
+export async function createPrevisRecorder(width: number, height: number, fps: number, { bitrateFactor = 0.1, requireMp4 = false } = {}): Promise<PrevisRecorder> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("当前浏览器不支持视频编码（WebCodecs），请用新版 Chrome 或 Edge 打开再导出预演小样");
-  const base = { width, height, framerate: fps, bitrate: Math.round(width * height * fps * 0.1), latencyMode: "quality" as const };
+  const base = { width, height, framerate: fps, bitrate: Math.round(width * height * fps * bitrateFactor), latencyMode: "quality" as const };
   for (const codec of h264Codecs) {
     const config: VideoEncoderConfig = { ...base, codec, avc: { format: "avc" } };
-    if ((await VideoEncoder.isConfigSupported(config).catch(() => undefined))?.supported) return startRecorder(config, "mp4", fps);
+    if ((await VideoEncoder.isConfigSupported(config).catch(() => undefined))?.supported) return startRecorder(config, "mp4", fps, "", requireMp4);
   }
+  if (requireMp4) throw new Error("当前浏览器不支持此尺寸的 H.264 编码，无法导出 MP4");
   for (const [codec, id] of webmCodecs) {
     const config: VideoEncoderConfig = { ...base, codec };
     if ((await VideoEncoder.isConfigSupported(config).catch(() => undefined))?.supported) return startRecorder(config, "webm", fps, id);
@@ -24,10 +25,11 @@ export async function createPrevisRecorder(width: number, height: number, fps: n
   throw new Error("当前浏览器没有可用的 H.264 / VP9 / VP8 视频编码器，无法导出预演小样");
 }
 
-function startRecorder(config: VideoEncoderConfig, format: "mp4" | "webm", fps: number, codecId = ""): PrevisRecorder {
+function startRecorder(config: VideoEncoderConfig, format: "mp4" | "webm", fps: number, codecId = "", requireMp4 = false): PrevisRecorder {
   const chunks: Chunk[] = [];
   let description: Uint8Array | undefined;
   let failure: unknown;
+  let submitted = 0;
   const encoder = new VideoEncoder({
     output(chunk, metadata) {
       const data = new Uint8Array(chunk.byteLength);
@@ -46,13 +48,14 @@ function startRecorder(config: VideoEncoderConfig, format: "mp4" | "webm", fps: 
       // 编码队列别堆太多，避免内存涨。
       while (encoder.encodeQueueSize > 6) await new Promise(resolve => setTimeout(resolve, 4));
       const frame = new VideoFrame(source, { timestamp: Math.round(index * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      try { encoder.encode(frame, { keyFrame: index % keyEvery === 0 }); } finally { frame.close(); }
+      try { encoder.encode(frame, { keyFrame: index % keyEvery === 0 }); submitted++; } finally { frame.close(); }
     },
     async finish() {
       await encoder.flush();
       if (failure) throw failure;
       encoder.close();
       if (!chunks.length) throw new Error("没有编码出任何画面");
+      if (requireMp4 && chunks.length !== submitted) throw new Error(`H.264 编码帧数不符：应有 ${submitted} 帧，实际 ${chunks.length} 帧`);
       const width = config.width, height = config.height;
       if (format === "mp4") {
         if (!description) throw new Error("H.264 编码器没有给出解码参数，无法封装 MP4");

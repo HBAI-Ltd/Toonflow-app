@@ -1,7 +1,7 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { sceneAtmosphereSchema, sceneLightingSchema, sceneTimeSchema, sceneWeatherLayersSchema } from "./sceneValidation";
 import type { SceneDocument } from "./sceneDocument";
-import { exportItemKeys } from "./exportBundle";
+import { exportItemKeys, exportRenderModes, exportResolutionPresets } from "./exportBundle";
 
 // ACT: 编辑器界面里用户能做的每一件事，都作为一个节点函数（nodeTools）给画布上的外部总 Agent：
 // 打开/保存/关闭、读状态、截图、撤销重做、面板、选中、物体与素材、布景、时间天气、播放、机位镜头、演绎、一键分镜、剧本预演、导出、内置 Agent 对话。
@@ -197,6 +197,10 @@ export const editorEvents = {
       items: z.array(z.enum(exportItemKeys)).min(1).max(exportItemKeys.length),
       to: z.enum(["canvas", "files"]).optional(),
       longEdge: z.union([z.literal(1280), z.literal(1920)]).optional(),
+      renderMode: z.enum(exportRenderModes).optional().describe("视频渲染模式，默认 clay（白模），normwire 为法线与锐边代理"),
+      resolutionPreset: z.enum(exportResolutionPresets).optional().describe("视频清晰度预设。H3 短边固定 768，长边按比例向下取整或四舍五入至 32 的倍数"),
+      alignH3Frames: z.boolean().optional().describe("将 clips 每镜等距采样为 17k+5 帧，编码为 24fps MP4"),
+      whiteWireTargets: z.array(z.string().trim().min(1).max(160)).optional().describe("NormWire 中使用白色锐边线的场景物体 ID 或全名，仅适用于可描边的网格"),
     }),
   },
   editorAgentChat: {

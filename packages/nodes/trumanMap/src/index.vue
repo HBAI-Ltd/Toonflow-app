@@ -822,7 +822,7 @@ async function runEditorEvent(name: EditorEventName, args: Record<string, unknow
     return { saved: true };
   }
   if (name === "editorExport") {
-    // 画布缺图片/视频节点插件时先报，别等整段渲染完才发现建不了节点。
+    // 这里只预检画布节点；导出参数随 args 原样交给编辑器，文件、画布使用同一条渲染链路。
     const { items, to } = args as EditorEventArgs<"editorExport">;
     if (to !== "files") exportCanvas.check({ image: items.some(item => item === "overview" || item === "frames" || item === "views"), video: items.some(item => item === "clips" || item === "previs") });
   }

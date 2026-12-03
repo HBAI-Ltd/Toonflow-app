@@ -37,6 +37,20 @@ export function getFilmSize(longEdge: number, aspect = filmAspect) {
   const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
   return aspect >= 1 ? { width: even(longEdge), height: even(longEdge / aspect) } : { width: even(longEdge * aspect), height: even(longEdge) };
 }
+
+export function getH3GridSize(aspect: number, mode: "768p-down" | "768p-round" = "768p-down"): { width: number; height: number } {
+  const short = 768;
+  const ratio = aspect < 1 ? 1 / aspect : aspect;
+  const align = mode === "768p-round" ? Math.round : Math.floor;
+  const long = Math.max(short, align((short * ratio) / 32) * 32);
+  if (aspect <= 0 || !Number.isSafeInteger(long)) throw new RangeError("无效的 H3 画幅比例");
+  return aspect < 1 ? { width: short, height: long } : { width: long, height: short };
+}
+
+export function alignH3FrameCount(rawFrames: number): number {
+  return Math.max(5, 5 + Math.round((Math.max(5, rawFrames) - 5) / 17) * 17);
+}
+
 export const focalLimits = { min: 12, max: 200 } as const;
 export const minShotSeconds = 0.2;
 /** 只有机位、没有任何演绎动线时，成片的最短长度（秒）。 */
@@ -310,8 +324,7 @@ export function getCameraTrackingAt(camera: SceneCamera, time: number): CameraTr
 // ACT: 手持感：几组频率互不成倍数的正弦叠成平滑的随机晃动（位置、转向、俯仰、横滚各一路），由时间和镜头段决定，
 // 同一时刻永远是同一个晃法，拖播放头、反复预演都一样。跟踪、云台之后再叠加，像人扛着稳定器拍。
 function seedOf(text: string) { let hash = 2166136261; for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 16777619); return (hash >>> 0) / 4294967296; }
-export function applyHandheld(pose: CameraFraming, camera: SceneCamera, time: number): CameraFraming {
-  const shot = getCameraShotAt(camera, time);
+export function applyHandheld(pose: CameraFraming, camera: SceneCamera, time: number, shot = getCameraShotAt(camera, time)): CameraFraming {
   const amount = shot?.shake ?? 0;
   if (!shot || amount <= 0) return pose;
   const seed = seedOf(shot.id) * 100, t = time * (shot.shakeRate ?? 1);
@@ -348,9 +361,9 @@ export function getCameraShotAt(camera: SceneCamera, time: number) {
 }
 
 /** 机位在成片第time秒的画面：落在镜头段里按镜头段走，否则是机位自身的画面；再按跟踪瞄准或跟随物体。 */
-export function sampleSceneCamera(camera: SceneCamera, time: number, resolve?: CameraSubjectResolver): CameraFraming {
+export function sampleSceneCamera(camera: SceneCamera, time: number, resolve?: CameraSubjectResolver, shot?: CameraShot): CameraFraming {
   const at = Number.isFinite(time) ? Math.max(0, time) : 0;
-  const shot = getCameraShotAt(camera, at);
+  shot ??= getCameraShotAt(camera, at);
   const pose = shot ? sampleCameraTake(shot, (at - shot.start) / Math.max(0.000001, shot.end - shot.start)) : copyFraming(camera.frame);
   return applyCameraTracking(pose, shot?.track ?? camera.track, resolve);
 }
@@ -381,23 +394,27 @@ export function getTopShotFront(cameras: readonly SceneCamera[]) {
   return cameras.reduce((top, camera) => Math.max(top, ...(camera.shots ?? []).map(shot => shot.front ?? 0)), 0);
 }
 
-/** 成片按机位分成的段（相邻同一机位合并），时间轴顶部“成片”行显示它。 */
-export function getProgramSegments(cameras: readonly SceneCamera[], duration: number): { start: number; end: number; cameraId: string; choices: string[] }[] {
+/** 成片按机位分段；逐镜帧对齐时保留同一机位内的镜头切点。 */
+export function getProgramSegments(cameras: readonly SceneCamera[], duration: number, splitCameraShots = false): { start: number; end: number; cameraId: string; choices: string[] }[] {
   const end = Math.max(duration, 0.000001);
   const times = new Set([0]);
   for (const camera of cameras) for (const shot of camera.shots ?? []) { times.add(shot.start); times.add(shot.end); }
   // choices：这一段时间里同时有镜头段的机位（多于一个就是重叠，可在成片行里选播哪个）。
   const segments: { start: number; end: number; cameraId: string; choices: string[] }[] = [];
   let open = false;
+  let previousShot: CameraShot | undefined;
   for (const time of [...times].filter(time => time >= 0 && time < end).sort((a, b) => a - b)) {
-    const camera = getProgramCamera(cameras, time);
+    const covering = getCoveringCameras(cameras, time);
+    const active = covering[0];
     const last = segments.at(-1);
     // 没有镜头段的空档不出现在成片行里。
-    if (!camera) { if (open && last) last.end = time; open = false; continue; }
-    const choices = getCoveringCameras(cameras, time).map(item => item.camera.id);
-    if (open && last && last.cameraId === camera.id && last.choices.join() === choices.join()) continue;
+    if (!active) { if (open && last) last.end = time; open = false; continue; }
+    const { camera, shot } = active;
+    const choices = covering.map(item => item.camera.id);
+    if (open && last && last.cameraId === camera.id && last.choices.join() === choices.join() && (!splitCameraShots || previousShot === shot)) continue;
     if (open && last) last.end = time;
     segments.push({ start: time, end, cameraId: camera.id, choices });
+    previousShot = shot;
     open = true;
   }
   return segments;

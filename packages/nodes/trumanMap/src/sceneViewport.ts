@@ -23,10 +23,11 @@ import { getTerrainSurfaceId } from "./terrainSurfaces";
 import { createWorldWeather, getWeatherEnvironment } from "./worldWeather";
 import { advanceSceneTime, getSceneTime } from "./worldTime";
 import { createWorldCelestials } from "./worldCelestials";
+import { NormWireController, type CaptureOptions } from "./normWirePass";
 import { createWorldLife } from "./worldLife";
 import { createSceneCameras, type EditedCameraPath } from "./sceneCameras";
 import { applyHandheld, curveSteps, getCameraTrackingAt, filmAspect, filmFormats, getFilmSize, setFilmFormat, getCameraFov, getCameraShotAt, getCamerasDuration, getPathCurve, getProgramCamera, minFilmSeconds, sampleSceneCamera, smoothStroke, toPathAnchors, trackingDefaults } from "./cameraDocument";
-import type { CameraFraming, CameraPose, CameraTracking, PathPoint, SceneCamera } from "./cameraDocument";
+import type { CameraFraming, CameraPose, CameraShot, CameraTracking, PathPoint, SceneCamera } from "./cameraDocument";
 import { encodeCanvas } from "./exportBundle";
 import { createPerformanceOverlay, matchWalkSegments, type PerformanceLabel, type RouteWalk } from "./performanceOverlay";
 import { getClipRoute } from "./performanceClips";
@@ -873,19 +874,20 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return getFilmPose(value, clock);
   }
   // 成片画面：不受编辑中的指定画面影响，总监看按它取样。
-  function getFilmPose(value: SceneCamera, clock: FilmClock): CameraFraming {
-    return applyHandheld(gimbalPose(value, sampleSceneCamera(value, clock.time), clock.time), value, clock.time);
+  function getFilmPose(value: SceneCamera, clock: FilmClock, shot = getCameraShotAt(value, clock.time)): CameraFraming {
+    const base = sampleSceneCamera(value, clock.time, undefined, shot);
+    return applyHandheld(gimbalPose(value, base, clock.time, shot), value, clock.time, shot);
   }
   /**
    * ACT: 像手持稳定器的智能跟随：目标突然变化时镜头按smooth柔和地追过去（并限制最大转速），目标在死区里晃动不动镜头，
    * 相对这段镜头原本的朝向最多转limit度。滤波只在成片连续播放时生效；暂停、拖播放头、切到另一段镜头都直接对准。
    */
-  function gimbalPose(value: SceneCamera, base: CameraFraming, time: number): CameraFraming {
+  function gimbalPose(value: SceneCamera, base: CameraFraming, time: number, shot: CameraShot | undefined): CameraFraming {
     // 这一刻所在镜头段的跟踪（同一台机位不同镜头段可以盯不同东西），没有就用机位的。
-    const track = getCameraTrackingAt(value, time);
+    const track = shot?.track ?? value.track;
     const parts = track && resolveSubjectParts(track);
     if (!track || !parts) { gimbals.delete(value.id); return base; }
-    const key = JSON.stringify(track) + "|" + (getCameraShotAt(value, time)?.id ?? "");
+    const key = JSON.stringify(track) + "|" + (shot?.id ?? "");
     const state = gimbals.get(value.id);
     const dt = state ? time - state.time : 0;
     if (state && state.key === key && gimbalRunning && Math.abs(dt) < 1e-6) return state.out;
@@ -1786,9 +1788,17 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (!drag?.moved) { if (value) cameraOverrides.set(id, value); else cameraOverrides.delete(id); }
     invalidate();
   }
-  function getCameraPose(id: string): CameraFraming | undefined {
+  function getCameraPose(id: string, sample?: { time: number; endOfSegment?: boolean }): CameraFraming | undefined {
     const value = document.cameras?.find(item => item.id === id);
-    const pose = value ? getEffectivePose(value, getFilmClock()) : cameraOverrides.get(id);
+    let pose = cameraOverrides.get(id);
+    if (value) {
+      const clock = getFilmClock();
+      if (sample) {
+        // 片段末帧仍用本镜的运镜和跟踪，演员与道具已经定位到准确的结束时刻。
+        const shot = sample.endOfSegment ? value.shots?.find(shot => shot.start < sample.time && sample.time <= shot.end) : undefined;
+        pose = getFilmPose(value, { ...clock, time: sample.time }, shot);
+      } else pose = getEffectivePose(value, clock);
+    }
     return pose && { ...pose, position: { ...pose.position }, target: { ...pose.target } };
   }
   function getProgramCameraId() {
@@ -3425,6 +3435,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
         load = true;
       }
       record.object = object;
+      record.group.userData.sceneObjectName = object.name;
       if (load) {
         const loading = queueObjectLoad(record, object);
         pendingLoads.add(loading);
@@ -4721,7 +4732,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
   // ACT: 批量截图（导出逐镜、逐帧）：整批期间编辑用的辅助物一直藏着、像素比停在1、画布停在截图尺寸，主循环不画；
   // 每张截完只还原演绎状态，不再重画主视口/取景窗/监看、不来回改画布尺寸（实测那部分占单张截图约3/4的时间）。结束时整体还原并补画一帧。
-  let captureBatch: { size: Vector2; pixelRatio: number; showOverlays: () => void } | undefined;
+  let captureBatch: { size: Vector2; pixelRatio: number; showOverlays: () => void; normWire?: NormWireController } | undefined;
   function beginCaptureBatch() {
     if (captureBatch || disposed) return;
     captureBatch = { size: renderer.getSize(new Vector2()), pixelRatio: renderer.getPixelRatio(), showOverlays: hideCaptureOverlays() };
@@ -4730,6 +4741,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function endCaptureBatch() {
     const batch = captureBatch;
     captureBatch = undefined;
+    batch?.normWire?.dispose();
     if (!batch || disposed) return;
     batch.showOverlays();
     renderer.setPixelRatio(batch.pixelRatio);
@@ -4742,7 +4754,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
   const captureSize = new Vector2();
   // ACT: 预演小样逐帧用：画到给定画布上（不新建），animationSeconds 给定时动画时钟按它走（离线渲染每帧推进1/帧率秒，步态不随渲染快慢变）。
-  async function captureCanvas(framing?: CameraFraming, width = 960, target?: HTMLCanvasElement, animationSeconds?: number): Promise<HTMLCanvasElement> {
+  async function captureCanvas(framing?: CameraFraming, width = 960, target?: HTMLCanvasElement, animationSeconds?: number, options?: CaptureOptions): Promise<HTMLCanvasElement> {
     do { await whenReady(); await waitForTerrainMaterial(); } while (pendingLoads.size);
     if (disposed || renderer.getContext().isContextLost()) throw new Error("场景渲染器已关闭或上下文已丢失，观察已取消");
     const batch = captureBatch;
@@ -4750,9 +4762,10 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     const size = batch?.size.clone() ?? renderer.getSize(new Vector2());
     const factor = width / Math.max(1, size.x, size.y);
     const captureAspect = viewportFilmAspect();
-    const film = getFilmSize(width, captureAspect);
-    const outputWidth = framing ? film.width : Math.max(1, Math.round(size.x * factor));
-    const outputHeight = framing ? film.height : Math.max(1, Math.round(size.y * factor));
+    const exactSize = options?.exactSize;
+    const film = exactSize ?? getFilmSize(width, captureAspect);
+    const outputWidth = framing || exactSize ? film.width : Math.max(1, Math.round(size.x * factor));
+    const outputHeight = framing || exactSize ? film.height : Math.max(1, Math.round(size.y * factor));
     // 逐帧画到同一块画布时尺寸不变就不重设（重设会清空并重新分配画布）。
     if (output.width !== outputWidth || output.height !== outputHeight) { output.width = outputWidth; output.height = outputHeight; }
     const context = output.getContext("2d");
@@ -4761,21 +4774,28 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     const captureCamera = camera.clone();
     const lifeState = worldLife.snapshot();
     const savedLifeClockJump = worldLifeClockJump;
-    if (framing) aimCamera(captureCamera, framing, output.width / output.height, captureAspect);
+    if (framing) aimCamera(captureCamera, framing, output.width / output.height, exactSize ? film.width / film.height : captureAspect);
     captureCamera.aspect = output.width / output.height;
     captureCamera.updateProjectionMatrix();
-    let showOverlays: (() => void) | undefined;
+    let showOverlays: (() => void) | undefined, normWire: NormWireController | undefined;
     try {
       if (!batch) { showOverlays = hideCaptureOverlays(); renderer.setPixelRatio(1); }
       const current = renderer.getSize(captureSize);
       if (!batch || current.x !== output.width || current.y !== output.height) renderer.setSize(output.width, output.height, false);
       renderer.setViewport(0, 0, output.width, output.height);
       animateWorld(animationSeconds ?? animationTime, toValue(captureCamera.position));
-      renderer.shadowMap.needsUpdate = true;
-      renderScene(captureCamera);
+      if (options?.renderMode === "normwire") {
+        normWire = batch?.normWire ?? new NormWireController(renderer, scene, objectRoot, [worldCelestials.group, worldWeather.group]);
+        if (batch) batch.normWire = normWire;
+        normWire.render(captureCamera, terrainSurface ? [floor, terrainSurface.group] : [floor], options.whiteWireTargets);
+      } else {
+        renderer.shadowMap.needsUpdate = true;
+        renderScene(captureCamera);
+      }
       context.clearRect(0, 0, output.width, output.height);
       context.drawImage(canvas, 0, 0);
     } finally {
+      if (!batch) normWire?.dispose();
       worldLife.restore(lifeState);
       worldLifeClockJump = savedLifeClockJump;
       if (!batch) {
@@ -4928,6 +4948,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     filmPreview = false; shotTransition = undefined; shotLetterbox = 0;
     viewfinder = undefined; cameraOverrides.clear(); cameraEditingId = null;
     disposed = true;
+    endCaptureBatch();
     settleTerrainCaptures(new Error("场景编辑器已关闭，观察已取消"));
     cancelTerrainWarmup();
     cancelObjectLoadFrame?.();
