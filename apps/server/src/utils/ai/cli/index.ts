@@ -199,7 +199,9 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
   await mkdir(workspace, { recursive: true });
   // 从访达等图形界面启动时 PATH 很短，按适配器补上常见安装目录；补齐后的 PATH 也要交给 CLI，它可能还要找同目录下的解释器。
   const extraPaths = process.platform === "win32" ? [] : adapter.extraPaths ?? [];
-  const path = [process.env.PATH, ...extraPaths].filter(Boolean).join(delimiter);
+  // Windows 的变量名通常是 Path；桌面端在 Worker 里拿到的 process.env 副本区分大小写，读不到 PATH，因此按名称不分大小写查找。
+  const systemPath = Object.entries(process.env).find(([name]) => name.toUpperCase() === "PATH")?.[1];
+  const path = [systemPath, ...extraPaths].filter(Boolean).join(delimiter);
   const command = Bun.which(adapter.command, { PATH: path });
   if (!command) fail(t`未找到 ${adapter.command} 命令，请先安装 ${adapter.label} 并确认它在 PATH 中`);
   const baseEnv = extraPaths.length ? { ...process.env, PATH: path } : undefined;
