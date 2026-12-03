@@ -23,11 +23,22 @@
             <section v-for="group in exportGroups" :key="group.name" :aria-label="translate(group.name)">
               <header>{{ translate(group.name) }}<small v-if="group.perShot && exportShotCount">{{ exportShotCount }} 镜</small></header>
               <div class="exportChoices">
-                <el-checkbox v-for="key in group.keys" :key="key" :modelValue="exportPicks[key]" :title="translate(exportItemInfo[key].title)" @update:modelValue="value => setExportPick(key, !!value)"><component :is="exportIcons[key]" :size="15" />{{ translate(exportItemInfo[key].name) }}</el-checkbox>
+                <el-checkbox v-for="key in group.keys" :key="key" :modelValue="exportPicks[key]" :title="translate(exportItemInfo[key].title)" @update:modelValue="value => setExportPick(key, !!value)"><component :is="exportIcons[key]" :size="15" />{{ key === 'clips' && renderMode === 'normwire' ? translate(exportRenderNames.normwire) : translate(exportItemInfo[key].name) }}</el-checkbox>
               </div>
             </section>
+            <div class="exportVideoOptions">
+              <el-select v-model="renderMode" size="small" aria-label="渲染模式">
+                <el-option v-for="mode in exportRenderModes" :key="mode" :value="mode" :label="translate(exportRenderNames[mode])" />
+              </el-select>
+              <el-select :modelValue="resolutionPreset" size="small" aria-label="清晰度" @update:modelValue="setResolutionPreset">
+                <el-option label="720p" value="720p" />
+                <el-option label="1080p" value="1080p" />
+                <el-option :label="h3GridLabels.down" value="h3-768p" />
+                <el-option :label="h3GridLabels.round" value="h3-768p-1376" />
+              </el-select>
+              <el-checkbox v-model="alignH3Frames" title="仅对每镜视频片段对齐帧数">17k+5 帧对齐</el-checkbox>
+            </div>
             <footer>
-              <button type="button" class="videoQuality" :title="videoEdge === 1920 ? '1080p（长边1920）：画质高、文件大、导出慢一些' : '720p（长边1280）：够看、导出快'" @click="setVideoEdge(videoEdge === 1920 ? 1280 : 1920)">{{ videoEdge === 1920 ? '1080p' : '720p' }}</button>
               <el-button v-if="exportTarget !== 'files'" size="small" text :disabled="!exportPickCount" :title="exportTarget === 'canvas' ? '不建节点，打成一个ZIP下载' : '不存素材库，打成一个ZIP下载'" @click="startExport('files')">下载</el-button>
               <el-button type="primary" size="small" :disabled="!exportPickCount" @click="startExport(exportTarget)">{{ { canvas: '导出到画布', assets: '导出到素材库', files: '下载' }[exportTarget] }}</el-button>
             </footer>
@@ -343,8 +354,8 @@ import { IconMicrophone, IconPlayerStop, IconCheck, IconHeartbeat, IconRoute, Ic
 import { applySceneCoverage, extractSpeakers, findAxisCrossings, getRouteAxes, routeAxis, splitScenes, withStageMoves, withTalkClips } from "./shotCoverage";
 import { stagePoseAt } from "./stageShots";
 import { IconPhoto, IconLayoutGrid, IconMap, IconFileText, IconVideo } from "@tabler/icons-vue";
-import { createYielder, createZip, defaultExportPicks, encodeCanvas, exportEta, exportItemInfo, exportItemKeys, yieldToBrowser, type CanvasExportBundle, type ExportItem, type ExportPicks, type ExportProgress } from "./exportBundle";
-import { captureFourViews, captureOverview, countVideoFrames, previsFps, renderProgramVideos, type ProgramPlan } from "./exportRender";
+import { createYielder, createZip, defaultExportPicks, encodeCanvas, exportEta, exportItemInfo, exportItemKeys, exportRenderModes, exportRenderNames, getExportLongEdge, yieldToBrowser, type CanvasExportBundle, type ExportItem, type ExportPicks, type ExportProgress, type ExportVideoOptions } from "./exportBundle";
+import { captureFourViews, captureOverview, countH3SegmentFrames, countVideoFrames, previsFps, renderProgramVideos, type ProgramPlan } from "./exportRender";
 import { castInFrame, createEdl, createFloorPlanSvg, createShotListHtml, describeShotPrompt, describeShotSize, lineOverrun, type InventoryRow, type PlanCamera, type PlanItem, type PlanRoute, type ShotListRow } from "./shotList";
 import { getAssetItemType } from "./assetMetadata";
 import { builtinAssets } from "./assetLibrary";
@@ -370,7 +381,7 @@ import performancePointEditor from "./performancePointEditor.vue";
 import cameraViewfinder, { type ViewfinderDelta } from "./cameraViewfinder.vue";
 import cameraAnchorEditor from "./cameraAnchorEditor.vue";
 import cameraKeyEditor from "./cameraKeyEditor.vue";
-import { cameraTrackSchema, splitCameraShot, type CameraShot, getShotKeyValues, toFraming, type ShotKeyValues, type CameraTake, type CameraTracking, getTopShotFront, toPathAnchors, trackingDefaults, type PathPoint, createSceneCamera, flyCamera, getCameraBasis, getCameraFocalLength, getCameraFov, getCameraGap, getCameraShot, getCameraShotAt, getPathLength, getProgramCamera, getProgramSegments, numberProgramSegments, filmAspect, getFilmFrameHeight, getFilmSize, setFilmFormat, filmFormats, filmFormatNames, type FilmFormat, insertCameraShot, applyTakeMove, applyTakeSize, applyTakeAngle, cameraAngleKinds, describeCameraAngle, cameraMoveKinds, shotSizeKinds, lookCamera, minFilmSeconds, minShotSeconds, moveCamera, reframeCameraTake, removeCameraShot as withoutCameraShot, rollCamera, sampleSceneCamera, setCameraTakePath, updateCameraTake, zoomCamera, type CameraFraming, type SceneCamera } from "./cameraDocument";
+import { cameraTrackSchema, splitCameraShot, type CameraShot, getShotKeyValues, toFraming, type ShotKeyValues, type CameraTake, type CameraTracking, getTopShotFront, toPathAnchors, trackingDefaults, type PathPoint, createSceneCamera, flyCamera, getCameraBasis, getCameraFocalLength, getCameraFov, getCameraGap, getCameraShot, getCameraShotAt, getPathLength, getProgramCamera, getProgramSegments, numberProgramSegments, filmAspect, getFilmFrameHeight, getFilmSize, getH3GridSize, setFilmFormat, filmFormats, filmFormatNames, type FilmFormat, insertCameraShot, applyTakeMove, applyTakeSize, applyTakeAngle, cameraAngleKinds, describeCameraAngle, cameraMoveKinds, shotSizeKinds, lookCamera, minFilmSeconds, minShotSeconds, moveCamera, reframeCameraTake, removeCameraShot as withoutCameraShot, rollCamera, sampleSceneCamera, setCameraTakePath, updateCameraTake, zoomCamera, type CameraFraming, type SceneCamera } from "./cameraDocument";
 import type { TimelineFolder } from "./sceneDocument";
 import { agentTouchedObjectIds, mergeSceneEdits } from "./sceneMerge";
 import performanceTimeline, { type TimelineItem } from "./performanceTimeline.vue";
@@ -560,8 +571,26 @@ const programCaption = computed(() => programCamera.value ? getCameraShotAt(prog
 // ACT: 朗读台词（监看窗标题栏的喇叭，默认关）：播放到带台词的镜头时用浏览器语音合成念出来（去掉“角色：”），听对白节奏；括号动作说明不念。停下或关掉就停。
 // 右上角导出面板（替换原来的保存按钮；保存用 Ctrl+S，关闭时自动保存）。
 const exportMenuOpen = ref(false);
-const videoEdge = ref((() => { try { return localStorage.getItem("trumanMap.videoEdge") === "1920" ? 1920 : 1280; } catch { return 1280; } })());
-function setVideoEdge(value: number) { videoEdge.value = value; try { localStorage.setItem("trumanMap.videoEdge", String(value)); } catch { /* 存不下就只在本次生效 */ } }
+const renderMode = ref<NonNullable<ExportVideoOptions["renderMode"]>>("clay");
+const resolutionPreset = ref<NonNullable<ExportVideoOptions["resolutionPreset"]>>((() => {
+  try { return localStorage.getItem("trumanMap.videoEdge") === "1920" ? "1080p" : "720p"; } catch { return "720p"; }
+})());
+const alignH3Frames = ref(false);
+const h3GridLabels = computed(() => {
+  const down = getH3GridSize(filmAspectValue.value);
+  const round = getH3GridSize(filmAspectValue.value, "768p-round");
+  return {
+    down: t`H3 768p 向下取整 · ${down.width}×${down.height}`,
+    round: t`H3 768p 四舍五入 · ${round.width}×${round.height}`,
+  };
+});
+function setResolutionPreset(value: NonNullable<ExportVideoOptions["resolutionPreset"]>) {
+  resolutionPreset.value = value;
+  if (value === "720p" || value === "1080p") {
+    try { localStorage.setItem("trumanMap.videoEdge", String(getExportLongEdge(1280, value))); } catch { /* 存不下就只在本次生效 */ }
+  }
+}
+watch([renderMode, resolutionPreset], ([mode, preset]) => { alignH3Frames.value = mode === "normwire" || preset.startsWith("h3-"); });
 // ACT: 导出面板：勾选要导出的内容（每镜三样、整场五样），勾选和清晰度记在本机，下次打开还是这几项。
 const exportGroups: { name: string; perShot: boolean; keys: ExportItem[] }[] = markMessages([{ name: "每镜", perShot: true, keys: ["frames", "views", "clips"] }, { name: "整场", perShot: false, keys: ["overview", "script", "previs", "shotList", "edl"] }]);
 const exportIcons = { frames: IconPhoto, views: IconLayoutGrid, clips: IconMovie, overview: IconMap, script: IconFileText, previs: IconVideo, shotList: IconTableExport, edl: IconCut } satisfies Record<ExportItem, unknown>;
@@ -577,7 +606,12 @@ const exportPickCount = computed(() => exportItemKeys.filter(key => exportPicks.
 const exportShotCount = computed(() => Math.min(120, new Set(programCuts.value.map(cut => cut.number)).size));
 // 导出面板的主按钮：画布里建节点，白模预演里存素材库，独立预览只能下载。
 const exportTarget = computed(() => props.exportCanvas ? "canvas" : props.exportAssets ? "assets" : "files");
-function startExport(destination: ExportDestination) { exportMenuOpen.value = false; void runExport(exportItemKeys.filter(key => exportPicks.value[key]), destination, videoEdge.value); }
+function startExport(destination: ExportDestination) {
+  exportMenuOpen.value = false;
+  void runExport(exportItemKeys.filter(key => exportPicks.value[key]), destination, 1280, {
+    renderMode: renderMode.value, resolutionPreset: resolutionPreset.value, alignH3Frames: alignH3Frames.value,
+  });
+}
 const programFraming = computed(() => programCamera.value && sampleSceneCamera(programCamera.value, filmTime.value));
 const viewfinderFocalLength = computed(() => monitorFraming.value?.focalLength ?? 35);
 const monitorRangeLabel = computed(() => { const shot = editTake.value; return shot ? `${shot.start.toFixed(1)}–${shot.end.toFixed(1)}s` : ""; });
@@ -1925,12 +1959,12 @@ function addWildWalls(document: SceneDocument, cameras: readonly SceneCamera[]):
   return { document: { ...document, objects: [...kept, ...added] }, count: added.length };
 }
 // ACT: 成片按镜号合并后的镜头段（镜头表、导出到画布共用）；没有镜头段时提示并返回undefined。
-function programShots() {
+function programShots(splitCameraShots = false) {
   if (!viewport) return;
   const cameras = (props.modelValue.cameras ?? []).filter(camera => camera.enabled !== false);
   const range = viewport.getFilmRange();
   if (!range || !cameras.some(camera => camera.shots?.length)) { fail(new Error("还没有镜头段：先点“分镜”或“机位”排好镜头再导出")); return; }
-  const program = getProgramSegments(cameras, range.end - range.start);
+  const program = getProgramSegments(cameras, range.end - range.start, splitCameraShots);
   const numbers = numberProgramSegments(cameras, program);
   const segments = program.reduce<{ start: number; end: number; cameraId: string }[]>((list, segment, index) => {
     const last = list.at(-1);
@@ -2039,26 +2073,30 @@ async function contactSheet(frames: { label: string; file: Blob }[]) {
   return encodeCanvas(sheet, "image/jpeg", 0.85);
 }
 type ExportDestination = "canvas" | "assets" | "files";
-async function runExport(items: readonly ExportItem[], destination: ExportDestination, longEdge = 1280): Promise<{ nodes?: number; fileCount: number } | undefined> {
+async function runExport(items: readonly ExportItem[], destination: ExportDestination, longEdge = 1280, options: ExportVideoOptions = {}): Promise<{ nodes?: number; fileCount: number } | undefined> {
   if (locked.value || !viewport) return;
   exportHint.value = false;
   const pick = new Set(items);
   if (!pick.size) { fail(new Error("先勾选要导出的内容")); return; }
   const target = destination === "canvas" ? props.exportCanvas : undefined;
-  const plan = programShots();
+  const alignClips = pick.has("clips") && options.alignH3Frames === true;
+  const plan = programShots(alignClips);
   if (!plan) return;
   const { cameras, range, segments } = plan;
   const duration = range.end - range.start;
   const videos = pick.has("clips") || pick.has("previs");
+  const mode = options.renderMode ?? "clay";
+  const normWireSuffix = videos && mode === "normwire" ? "-NormWire代理" : "";
+  const clipName = mode === "normwire" ? "NormWire代理" : "白模视频";
   if (videos && duration > previsMaxSeconds) { fail(new Error(`成片 ${Math.round(duration)} 秒，视频一次最多导出 ${previsMaxSeconds / 60} 分钟，请先缩短演绎时长`)); return; }
   // 存素材库：渲染前先选好位置和名称（默认同ZIP名），取消就不导出，免得渲染完才问。
-  let assetFolder = `分镜包${fileSceneName()}-${exportStamp()}`;
+  let assetFolder = `分镜包${fileSceneName()}${normWireSuffix}-${exportStamp()}`;
   if (destination === "assets" && props.chooseAssetFolder) {
     const chosen = await props.chooseAssetFolder(assetFolder);
     if (!chosen || disposed || locked.value || !viewport) return;
     assetFolder = chosen;
   }
-  const width = longEdge === 1920 ? 1920 : 1280;
+  const width = getExportLongEdge(longEdge === 1920 ? 1920 : 1280, options.resolutionPreset);
   const view = viewport;
   const original = view.getWorldSeconds();
   const controller = exportController = new AbortController();
@@ -2066,7 +2104,7 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
   // 工作量（按实测耗时估，一帧视频≈1）：微缩图4；每镜定位加关键帧3、四视图每张2、镜头表小图1.5；视频每帧1；交付每个文件0.5。
   const shotPass = pick.has("frames") || pick.has("views") || pick.has("script") || pick.has("shotList");
   const outputCount = (pick.has("overview") ? 1 : 0) + (pick.has("frames") ? segments.length + 1 : 0) + (pick.has("views") ? segments.length : 0) + (pick.has("clips") ? segments.length : 0) + ["script", "previs", "shotList", "edl"].filter(key => pick.has(key as ExportItem)).length;
-  const total = (pick.has("overview") ? 4 : 0) + (shotPass ? segments.length * (3 + (pick.has("views") ? 8 : 0) + (pick.has("shotList") ? 1.5 : 0)) : 0) + (videos ? countVideoFrames(plan, pick.has("previs")) : 0) + outputCount * 0.5;
+  const total = (pick.has("overview") ? 4 : 0) + (shotPass ? segments.length * (3 + (pick.has("views") ? 8 : 0) + (pick.has("shotList") ? 1.5 : 0)) : 0) + (videos ? countVideoFrames(plan, pick.has("previs"), alignClips) : 0) + outputCount * 0.5;
   exportState = { phase: "准备", done: 0, total, startedAt: performance.now() };
   exportProgress.value = { ...exportState };
   const fit = Math.min(288 / filmAspect, 162);
@@ -2115,8 +2153,9 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
     let previs: File | undefined;
     const clips: File[] = [];
     if (videos) {
-      const kind = pick.has("clips") ? "白模视频" : "预演小样";
+      const kind = pick.has("clips") ? clipName : "预演小样";
       const rendered = await renderProgramVideos(view, plan, {
+        ...options,
         longEdge: width, previs: pick.has("previs"), clips: pick.has("clips"), signal,
         slate: { title: info.label, detail: `画幅 ${filmFormat.value} · ${segments.length} 个镜头 · ${Math.round(duration)} 秒` },
         step: async (frame, shotIndex) => {
@@ -2125,8 +2164,11 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
           await slice();
         },
       });
-      if (rendered.previs) { previs = new File([rendered.previs.blob], `预演小样${sceneName}-${stamp}.${rendered.previs.extension}`, { type: rendered.previs.mimeType }); lastPrevisFile = previs.name; }
-      for (const { index, video } of rendered.clips) clips[index] = new File([video.blob], `第${index + 1}镜-白模视频.${video.extension}`, { type: video.mimeType });
+      if (rendered.previs) {
+        previs = new File([rendered.previs.blob], `预演小样${sceneName}-${stamp}${normWireSuffix}.${rendered.previs.extension}`, { type: rendered.previs.mimeType });
+        lastPrevisFiles[mode] = previs.name;
+      }
+      for (const { index, video } of rendered.clips) clips[index] = new File([video.blob], `第${index + 1}镜-${clipName}.${video.extension}`, { type: video.mimeType });
     }
     view.endCaptureBatch();
     view.seekPerformance(original, "start"); view.seekPerformance(original, "end");
@@ -2136,7 +2178,7 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
     if (framed.length > 1) advanceExport("拼分镜总览", 0);
     const sheet = framed.length > 1 ? await contactSheet(framed.map(shot => ({ label: shotLabel(shot.row), file: shot.frame! }))) : undefined;
     const shotList = pick.has("shotList") ? createShotListFile(rows, cameras, date, stamp) : undefined;
-    const edl = pick.has("edl") ? createEdlFile(plan, stamp) : undefined;
+    const edl = pick.has("edl") ? createEdlFile(plan, stamp, mode) : undefined;
     const issues = programIssues();
     if (target) {
       advanceExport("在画布上建节点", 0);
@@ -2145,13 +2187,13 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
         ...(overview ? { overview: { file: jpeg(overview, "场景微缩图.jpg"), label: `场景微缩图 · ${info.label}` } } : {}),
         ...(sheet ? { sheet: { file: jpeg(sheet, "分镜总览.jpg"), label: `分镜总览 · ${segments.length} 个镜头` } } : {}),
         ...(script ? { script } : {}),
-        ...(previs ? { previs: { file: previs, label: `预演小样${sceneName.replace("-", " · ")} · ${segments.length} 个镜头 · ${Math.round(duration)} 秒` } } : {}),
+        ...(previs ? { previs: { file: previs, label: `预演小样${normWireSuffix}${sceneName.replace("-", " · ")} · ${segments.length} 个镜头 · ${Math.round(duration)} 秒` } } : {}),
         shots: segments.map((segment, index) => {
           const shot = shots[index], clip = clips[index];
           return {
             ...(shot?.frame ? { frame: { file: jpeg(shot.frame, `第${index + 1}镜.jpg`), label: shotLabel(shot.row) } } : {}),
             ...(shot?.views ? { views: { file: jpeg(shot.views, `第${index + 1}镜-四视图.jpg`), label: `第${index + 1}镜 · 四视图` } } : {}),
-            ...(clip ? { clip: { file: clip, label: `第${index + 1}镜 · 白模视频 · ${(segment.end - segment.start).toFixed(1)}秒` } } : {}),
+            ...(clip ? { clip: { file: clip, label: `第${index + 1}镜 · ${clipName} · ${(alignClips ? countH3SegmentFrames(segment) / previsFps : segment.end - segment.start).toFixed(1)}秒` } } : {}),
           };
         }).filter(shot => shot.frame || shot.views || shot.clip),
       }, signal, () => advanceExport("在画布上建节点", 0.5));
@@ -2174,13 +2216,13 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
         return [
           ...(shot?.frame ? [{ path: `${folder}/分镜图.jpg`, file: new File([shot.frame], `${folder}-分镜图.jpg`, { type: "image/jpeg" }) }] : []),
           ...(shot?.views ? [{ path: `${folder}/四视图.jpg`, file: new File([shot.views], `${folder}-四视图.jpg`, { type: "image/jpeg" }) }] : []),
-          ...(clip ? [{ path: `${folder}/白模视频.${clip.name.split(".").pop()}`, file: new File([clip], `${folder}-白模视频.${clip.name.split(".").pop()}`, { type: clip.type }) }] : []),
+          ...(clip ? [{ path: `${folder}/${clipName}.${clip.name.split(".").pop()}`, file: new File([clip], `${folder}-${clipName}.${clip.name.split(".").pop()}`, { type: clip.type }) }] : []),
         ];
       }),
     ];
     if (!entries.length) throw new Error("没有可导出的内容");
     const megabytes = (entries.reduce((sum, entry) => sum + entry.file.size, 0) / 1048576).toFixed(1);
-    const edlNote = edl && !lastPrevisFile ? translate("（剪辑表对应的预演小样还没导出过：一起勾上预演小样）") : "";
+    const edlNote = edl && !lastPrevisFiles[mode] ? translate("（剪辑表对应的预演小样还没导出过：一起勾上预演小样）") : "";
     // 白模预演：按打包的目录结构存进全局素材库里选好的文件夹。
     if (destination === "assets" && props.exportAssets) {
       advanceExport("存进素材库", 0);
@@ -2191,7 +2233,7 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
     // 外部总Agent：每个文件单独存进工作区；只有一个文件直接下载；多个打成ZIP。
     if (fileSink) for (const entry of entries) deliverFile(entry.file);
     else if (entries.length === 1) deliverFile(entries[0]!.file);
-    else { advanceExport("打包", 0); deliverFile(new File([await createZip(entries, date, () => advanceExport("打包", 0.5))], `分镜包${sceneName}-${stamp}.zip`, { type: "application/zip" })); }
+    else { advanceExport("打包", 0); deliverFile(new File([await createZip(entries, date, () => advanceExport("打包", 0.5))], `分镜包${sceneName}${normWireSuffix}-${stamp}.zip`, { type: "application/zip" })); }
     notice.value = entries.length === 1 ? t`已导出 ${entries[0]!.file.name} · ${megabytes} MB${edlNote}${issues}` : fileSink ? t`已导出 ${segments.length} 个镜头 · ${entries.length} 个文件 · ${megabytes} MB${edlNote}${issues}` : t`已导出 ${segments.length} 个镜头 · ${entries.length} 个文件（ZIP） · ${megabytes} MB${edlNote}${issues}`;
     return { fileCount: entries.length };
   } catch (error) { if (!disposed) fail(error); return undefined; }
@@ -2217,17 +2259,18 @@ function programIssues() {
 }
 /** 导出文件名里的场景名：第一个成套景（模板集合）的名字，只留文字和数字，前面带“-”；没有就空。 */
 // 最近一次导出的预演小样文件名：剪辑表里的片段名对上它，剪辑软件导入时自动关联。
-let lastPrevisFile = "";
+const lastPrevisFiles = { clay: "", normwire: "" };
 /** ACT: 剪辑表（EDL）：成片每个镜头一条剪辑事件，源素材是预演小样，镜号景别机位写成标记、台词写进注释。 */
-function createEdlFile({ cameras, segments }: ProgramPlan, stamp: string) {
+function createEdlFile({ cameras, segments }: ProgramPlan, stamp: string, mode: NonNullable<ExportVideoOptions["renderMode"]>) {
   const events = segments.map((segment, index) => {
     const camera = cameras.find(item => item.id === segment.cameraId)!;
     const shot = getCameraShotAt(camera, (segment.start + segment.end) / 2);
     const focal = shot?.frame?.focalLength ?? camera.frame.focalLength;
     return { start: segment.start, end: segment.end, label: `第${index + 1}镜 ${describeShotSize(camera, focal)} ${Math.round(focal)}mm ${camera.name.replace(/^分镜·/, "")}`, note: shot?.note };
   });
-  const clip = lastPrevisFile || `预演小样${fileSceneName()}.mp4`;
-  return new File([createEdl(sceneInfo().label, clip, events, previsFps)], `剪辑表${fileSceneName()}-${stamp}.edl`, { type: "text/plain" });
+  const suffix = mode === "normwire" ? "-NormWire代理" : "";
+  const clip = lastPrevisFiles[mode] || `预演小样${fileSceneName()}${suffix}.mp4`;
+  return new File([createEdl(sceneInfo().label, clip, events, previsFps)], `剪辑表${fileSceneName()}-${stamp}${suffix}.edl`, { type: "text/plain" });
 }
 function fileSceneName() {
   const name = (props.modelValue.objectGroups?.[0]?.name ?? "").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 20);
@@ -5663,13 +5706,13 @@ async function hostPrevis({ script }: StudioEventInput<"editorPrevisScript">) {
   await nextTick();
   return { objects: latestScene().objects.length, shots: hostShotList() };
 }
-async function hostExport({ items, longEdge, to }: StudioEventInput<"editorExport">) {
+async function hostExport({ items, longEdge, to, ...options }: StudioEventInput<"editorExport">) {
   const destination = to ?? (props.exportCanvas ? "canvas" : "files");
   if (destination === "canvas" && !props.exportCanvas) throw new Error("导出到画布要在 Toonflow 画布的节点里用；改用to:\"files\"存进工作区");
   const files: File[] = [];
   fileSink = file => files.push(file);
   let result: Awaited<ReturnType<typeof runExport>>;
-  try { result = await runExport(items, destination, longEdge ?? 1280); } finally { fileSink = undefined; }
+  try { result = await runExport(items, destination, longEdge ?? 1280, options); } finally { fileSink = undefined; }
   return { items, to: destination, ...(result ?? {}), ...(files.length ? { files: files.map(file => ({ label: file.name, file })) } : {}) };
 }
 async function hostAgentChat(args: StudioEventInput<"editorAgentChat">): Promise<HostResult> {

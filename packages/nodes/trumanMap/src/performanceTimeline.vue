@@ -1315,14 +1315,16 @@ function removeRow(event: KeyboardEvent, row: Row) {
 </style>
 
 <style lang="scss">
-.exportMenuPopover .videoQuality { flex-shrink: 0; height: 22px; padding: 0 8px; margin-right: auto; border: 1px solid var(--el-border-color); border-radius: 11px; background: transparent; color: var(--el-text-color-regular); font-size: 11px; font-weight: 600; cursor: pointer; &:hover { color: var(--el-color-primary); border-color: var(--el-color-primary); } }
-// 勾选式导出面板：每镜、整场两组，两列勾选；底部清晰度和导出按钮。
-.exportMenuPopover .exportPanel { display: flex; flex-direction: column; gap: 10px;
-  section > header { display: flex; align-items: baseline; gap: 6px; margin-bottom: 2px; color: var(--el-text-color-secondary); font-size: 11px; font-weight: 600; small { font-weight: 400; } }
-  .exportChoices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px;
-    .el-checkbox { height: 28px; margin-right: 0; }
-    .el-checkbox__label { display: inline-flex; align-items: center; gap: 5px; padding-left: 6px; font-size: 12px; svg { flex-shrink: 0; color: var(--el-color-primary); } }
+// 勾选式导出面板：每镜、整场两组，两列勾选。
+.exportMenuPopover {
+  .exportPanel { display: flex; flex-direction: column; gap: 10px;
+    section > header { display: flex; align-items: baseline; gap: 6px; margin-bottom: 2px; color: var(--el-text-color-secondary); font-size: 11px; font-weight: 600; small { font-weight: 400; } }
+    .exportChoices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px;
+      .el-checkbox { height: 28px; margin-right: 0; }
+      .el-checkbox__label { display: inline-flex; align-items: center; gap: 5px; padding-left: 6px; font-size: 12px; svg { flex-shrink: 0; color: var(--el-color-primary); } }
+    }
+    .exportVideoOptions { display: grid; gap: 6px; }
+    footer { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-top: 10px; border-top: 1px solid var(--el-border-color-lighter); .el-button + .el-button { margin-left: 0; } }
   }
-  footer { display: flex; align-items: center; gap: 4px; padding-top: 10px; border-top: 1px solid var(--el-border-color-lighter); .el-button + .el-button { margin-left: 0; } }
 }
 </style>

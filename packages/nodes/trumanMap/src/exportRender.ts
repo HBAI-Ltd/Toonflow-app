@@ -1,10 +1,10 @@
 // ACT: 导出用的渲染：场景微缩图、每镜场景四视图、白模视频片段和预演小样（一次渲染两路编码）。只读场景，画面都按成片画幅出。
 import type { createSceneViewport } from "./sceneViewport";
 import type { SceneDocument, Vector3Value } from "./sceneDocument";
-import { describeCameraAngle, filmAspect, getCameraFov, getCameraShotAt, getFilmSize, type CameraFraming, type SceneCamera } from "./cameraDocument";
+import { alignH3FrameCount, describeCameraAngle, filmAspect, getCameraFov, getCameraShotAt, getFilmSize, getH3GridSize, type CameraFraming, type SceneCamera } from "./cameraDocument";
 import { describeShotSize } from "./shotList";
 import { createPrevisRecorder, type PrevisRecorder, type PrevisVideo } from "./previsVideo";
-import { composeImageGrid } from "./exportBundle";
+import { composeImageGrid, getExportLongEdge, type ExportVideoOptions } from "./exportBundle";
 
 type Viewport = ReturnType<typeof createSceneViewport>;
 export type ProgramSegment = { start: number; end: number; cameraId: string };
@@ -106,9 +106,14 @@ export async function captureFourViews(viewport: Viewport, scene: SceneDocument,
   return composeImageGrid(views, 2);
 }
 
-/** 视频要渲染多少帧：带预演小样时整片每一帧都渲染；只要白模片段时只渲染镜头段里的帧（黑场跳过）。 */
-export function countVideoFrames({ range, segments }: ProgramPlan, previs: boolean) {
+export function countH3SegmentFrames({ start, end }: ProgramSegment) {
+  return alignH3FrameCount(Math.max(1, Math.ceil((end - start) * previsFps)));
+}
+
+/** 对齐片段按镜取样；预演小样始终沿用成片时间轴，保留黑场和 EDL 切点。 */
+export function countVideoFrames({ range, segments }: ProgramPlan, previs: boolean, alignClips = false) {
   const total = Math.max(1, Math.ceil((range.end - range.start) * previsFps));
+  if (alignClips) return (previs ? total : 0) + segments.reduce((sum, segment) => sum + countH3SegmentFrames(segment), 0);
   if (previs) return total;
   let count = 0;
   for (let index = 0; index < total; index++) { const time = index / previsFps; if (segments.some(segment => time >= segment.start && time < segment.end)) count++; }
@@ -116,13 +121,23 @@ export function countVideoFrames({ range, segments }: ProgramPlan, previs: boole
 }
 
 /**
- * ACT: 白模视频（每镜一段）和预演小样（整片）一起渲染：每帧只渲染一次。干净画面交给这一镜的片段（不带字幕，直接做视频参考）；
+ * ACT: 每镜视频和整片预演小样共用渲染帧；启用帧数对齐时，单独按镜取样。干净画面交给每镜片段；
  * 叠上镜号·景别·焦段、时间码、台词字幕、开头场记板、首尾淡入淡出交给整片预演小样。帧时间按帧号给，渲染慢不会变成慢动作。
  */
-export async function renderProgramVideos(viewport: Viewport, plan: ProgramPlan, options: { longEdge: number; previs: boolean; clips: boolean; slate: { title: string; detail: string }; signal: AbortSignal; step: (frame: HTMLCanvasElement, shotIndex: number) => Promise<void> }) {
+export async function renderProgramVideos(viewport: Viewport, plan: ProgramPlan, options: ExportVideoOptions & { longEdge: number; previs: boolean; clips: boolean; slate: { title: string; detail: string }; signal: AbortSignal; step: (frame: HTMLCanvasElement, shotIndex: number) => Promise<void> }) {
   const { cameras, range, segments } = plan;
+  const { renderMode, resolutionPreset, whiteWireTargets } = options;
+  const longEdge = getExportLongEdge(options.longEdge, resolutionPreset);
+  const grid = resolutionPreset === "h3-768p" ? "768p-down" : resolutionPreset === "h3-768p-1376" ? "768p-round" : undefined;
+  const exactSize = grid ? getH3GridSize(filmAspect, grid) : undefined;
+  const { width, height } = exactSize ?? getFilmSize(longEdge);
+  const normWire = renderMode === "normwire";
+  const alignClips = options.clips && options.alignH3Frames === true;
+  const recorder = (aligned = false) => createPrevisRecorder(width, height, previsFps, {
+    bitrateFactor: normWire ? 0.30 : undefined,
+    requireMp4: normWire || !!grid || aligned,
+  });
   const duration = range.end - range.start;
-  const { width, height } = getFilmSize(options.longEdge);
   const total = Math.max(1, Math.ceil(duration * previsFps));
   const frame = document.createElement("canvas");
   const output = Object.assign(document.createElement("canvas"), { width, height });
@@ -135,8 +150,33 @@ export async function renderProgramVideos(viewport: Viewport, plan: ProgramPlan,
   const clips: { index: number; video: PrevisVideo }[] = [];
   const finishClip = async () => { if (!clip) return; const done = clip; clip = undefined; try { clips.push({ index: done.index, video: await done.recorder.finish() }); } finally { done.recorder.close(); } };
   try {
-    if (options.previs) previs = await createPrevisRecorder(width, height, previsFps);
+    if (options.previs && !alignClips) previs = await recorder();
     const animationBase = performance.now() / 1000;
+    const capture = (pose: CameraFraming, time: number) => viewport.captureCanvas(pose, longEdge, frame, animationBase + time, { renderMode, whiteWireTargets, exactSize });
+    if (alignClips) {
+      for (const [shotIndex, segment] of segments.entries()) {
+        const camera = cameras.find(item => item.id === segment.cameraId);
+        if (!camera) continue;
+        options.signal.throwIfAborted();
+        const aligned = await recorder(true);
+        try {
+          const frames = countH3SegmentFrames(segment);
+          for (let index = 0; index < frames; index++) {
+            options.signal.throwIfAborted();
+            const endOfSegment = index === frames - 1;
+            const time = endOfSegment ? segment.end : segment.start + (segment.end - segment.start) * index / Math.max(1, frames - 1);
+            viewport.seekPerformance(range.start + time, "end");
+            const pose = viewport.getCameraPose(camera.id, { time, endOfSegment }) ?? camera.frame;
+            await capture(pose, time);
+            await aligned.add(frame, index);
+            await options.step(frame, shotIndex);
+          }
+          clips.push({ index: shotIndex, video: await aligned.finish() });
+        } finally { aligned.close(); }
+      }
+      if (!options.previs) return { previs: undefined, clips };
+      previs = await recorder();
+    }
     const unit = Math.min(width, height) / 720;
     for (let index = 0; index < total; index++) {
       options.signal.throwIfAborted();
@@ -152,9 +192,9 @@ export async function renderProgramVideos(viewport: Viewport, plan: ProgramPlan,
       if (camera) {
         const shot = getCameraShotAt(camera, time);
         const pose = viewport.getCameraPose(camera.id) ?? shot?.frame ?? camera.frame;
-        await viewport.captureCanvas(pose, options.longEdge, frame, animationBase + time);
-        if (options.clips) {
-          if (clip?.index !== shotIndex) { await finishClip(); clip = { index: shotIndex, recorder: await createPrevisRecorder(width, height, previsFps), frames: 0 }; }
+        await capture(pose, time);
+        if (options.clips && !alignClips) {
+          if (clip?.index !== shotIndex) { await finishClip(); clip = { index: shotIndex, recorder: await recorder(), frames: 0 }; }
           await clip.recorder.add(frame, clip.frames++);
         }
         const angle = describeCameraAngle(pose);
