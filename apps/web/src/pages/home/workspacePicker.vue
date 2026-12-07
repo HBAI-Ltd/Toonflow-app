@@ -3,7 +3,7 @@
     <span class="directoryName">{{ selectedDirectory ? selectedDirectory.split(/[\\/]/).filter(Boolean).at(-1) || selectedDirectory : '工作目录' }}</span>
     <component :is="dialogVisible ? IconChevronUp : IconChevronDown" :size="14" aria-hidden="true" />
   </el-button>
-  <el-dialog v-model="dialogVisible" :title="!publicWeb && isLocalMobile ? '选择手机工作目录' : '选择服务器工作目录'" width="min(680px, 92vw)" appendToBody :closeOnClickModal="!editing" :closeOnPressEscape="!editing" :showClose="!editing" @close="finishSelection?.(null)">
+  <el-dialog v-model="dialogVisible" class="workspacePickerDialog" :title="!publicWeb && isLocalMobile ? '选择手机工作目录' : '选择服务器工作目录'" width="min(680px, 92vw)" appendToBody :closeOnClickModal="!editing" :closeOnPressEscape="!editing" :showClose="!editing" @close="finishSelection?.(null)">
     <div class="workspaceBrowser">
       <div class="directoryHeader">
         <el-button :icon="IconArrowLeft" circle :disabled="loading || editing || !listing?.path" aria-label="上一级目录" @click="loadDirectory(listing?.parent ?? '')" />
@@ -188,5 +188,18 @@ function confirmDirectory() {
     svg { flex-shrink: 0; color: var(--el-text-color-secondary); }
     span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   }
+}
+
+@media (max-height: 600px) {
+  :global(.workspacePickerDialog) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 32px);
+    margin: 16px auto;
+  }
+
+  :global(.workspacePickerDialog .el-dialog__header),
+  :global(.workspacePickerDialog .el-dialog__footer) { flex-shrink: 0; }
+  :global(.workspacePickerDialog .el-dialog__body) { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 }
 </style>
