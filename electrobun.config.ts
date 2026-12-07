@@ -1,6 +1,5 @@
 // ACT: ElectrobunConfig 类型在 .hutch 目录（构建时生成），开发时跳过类型检查。
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import { fileURLToPath } from "node:url";
+import runtimeInfo from "./apps/desktop/runtimeInfo.json" with { type: "json" };
 
 const startupTarget = process.platform === "darwin" ? (process.arch === "x64" ? "macX64" : "macArm64")
   : process.platform === "win32" && process.arch === "x64" ? "windowsX64" : undefined;
@@ -19,14 +18,14 @@ export default {
     mainProcess: "bun",
     // ACT: Photon、anydoc 与沙盒依赖保留运行时目录，避免 WASM/Worker 引用构建机路径。
     bun: {
+      // Hutch 0.30 按此字段选择托管运行时，Electrobun 2.0.7 的配置类型尚未声明该字段。
+      version: runtimeInfo.version,
       entrypoint: "apps/desktop/src/bootstrap.ts", minify: true,
       external: ["@silvia-odwyer/photon-node", "@firecrawl/anydoc", "@firecrawl/anydoc-wasm", "just-bash"],
-      ...(process.platform === "darwin" && process.env.TOONFLOW_EXTERNAL_RUNTIME === "1" ? {
-        alias: { "electrobun/main": fileURLToPath(new URL("./build/desktop/runtime/electrobunMain.js", import.meta.url)) },
-      } : {}),
     },
     copy: {
       "build/desktop/ffmpeg/ffmpegWorker.js": "bun/ffmpegWorker.js",
+      "build/desktop/ffmpeg/localModelProcess.js": "bun/localModelProcess.js",
       "build/desktop/sandbox/sandboxProcess.js": "bun/sandboxProcess.js",
       "build/desktop/node_modules": "bun/node_modules",
       "build/desktop/photon": "bun/node_modules/@silvia-odwyer/photon-node",
