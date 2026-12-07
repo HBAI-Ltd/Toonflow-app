@@ -1,5 +1,5 @@
 <template>
-  <main class="workspacePage" :inert="workspaceStore.projectLoadingVisible" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
+  <main class="workspacePage" :inert="workspaceStore.projectLoadingVisible" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px`, '--agentOverlayWidth': `${agentOverlayWidth}px` }">
     <canvasPanel
       :key="workspaceStore.project?.directory"
       v-model:selectedTool="selectedTool"
@@ -183,7 +183,11 @@
         </el-tooltip>
       </div>
     </div>
-    <floatingAgent v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible" @resize="agentWidth = $event" />
+    <floatingAgent
+      v-model="agentVisible"
+      :inert="workspaceStore.projectLoadingVisible"
+      @resize="agentWidth = $event"
+      @overlay="agentOverlayWidth = $event" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <el-dialog v-model="contactVisible" :title="contactInfo.title" width="min(360px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="contactContent">
@@ -345,6 +349,7 @@ function triggerQuickAction(key: QuickActionKey) {
 }
 const agentVisible = ref(true);
 const agentWidth = ref(0);
+const agentOverlayWidth = ref(0);
 const settingsVisible = ref(false);
 const settingsDialog = ref<InstanceType<typeof settings>>();
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
@@ -586,6 +591,19 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     top: 15px;
     left: 15px;
     z-index: 5;
+  }
+
+  // 流水线内容区避开右侧悬浮对话；顶部切换栏仍保持居中，不受影响
+  > :deep(.pipelinePanelRoot) {
+    box-sizing: border-box;
+    width: calc(100% - var(--agentOverlayWidth, 0px));
+  }
+
+  // 窄屏对话接近全宽，保留内容宽度会把面板压成一条，此时仍按浮层处理，由用户自行关闭
+  @media (max-width: 900px) {
+    > :deep(.pipelinePanelRoot) {
+      width: 100%;
+    }
   }
 
   .workspaceTools {

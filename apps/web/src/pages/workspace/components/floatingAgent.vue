@@ -50,7 +50,7 @@ import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-
 import agent from "@/components/agent/index.vue";
 
 const visible = defineModel<boolean>({ default: false });
-const emit = defineEmits<{ resize: [width: number] }>();
+const emit = defineEmits<{ resize: [width: number]; overlay: [width: number] }>();
 const docked = ref(false);
 const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
@@ -183,6 +183,13 @@ watch([visible, docked], () => stopInteraction());
 watch(
   () => (visible.value && docked.value ? width.value : 0),
   (value) => emit("resize", value),
+  { immediate: true }
+);
+// 悬浮模式下面板仍固定在工作区右侧，非画布面板按此宽度预留空间，避免遮挡其操作按钮
+// ACT: 若用户把悬浮面板拖离右侧，预留区域仍留在右边，绝不会遮挡只是留白，后续按需改为跟随位置
+watch(
+  () => (visible.value ? width.value + (docked.value ? 0 : gap.value) : 0),
+  (value) => emit("overlay", value),
   { immediate: true }
 );
 window.addEventListener("resize", resizeViewport);
