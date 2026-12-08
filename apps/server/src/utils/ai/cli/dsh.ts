@@ -66,9 +66,11 @@ const dsh: CliAdapter = {
     const unknownEntries = entries.filter(entry => entry?.disabled !== true && !knownEntries.has(entry?.id)).map(entry => String(entry?.id ?? entry?.name));
     if (unknownEntries.length) throw new Error(t`dsh 配置中启用了 Toonflow 未核对的条目：${unknownEntries.join(", ")}。请在 dsh 配置中关闭它们后重试`);
   },
-  // ACT: dsh 0.2.x 在会话未选定模型时不公布配置项，这里用账号路由的 deepseek-flash 启动读取清单的进程。
-  // 账号未登录或路由不可用时，dsh 仍会把这个当前模型列进清单，通用层据此判定没有读到清单；dsh 账号的默认模型变化时同步。
+  // ACT: dsh 0.2.x 在会话未选定模型时不公布配置项，这里用账号路由的 deepseek-flash 启动读取清单的进程；dsh 账号的默认模型变化时同步。
   catalogModel: "deepseek-flash",
+  loginHint: "在 dsh 中登录 DeepSeek 账号，或配置 API 密钥",
+  // dsh 未登录或没有配置密钥时不报错，只把会话当前的模型列进清单。
+  signedOut: (values, current) => values.every(value => value === current),
   // dsh 的选项值是 JSON.stringify([路由, 模型])；账号路由下的模型名不带“/”时省略路由，与手动填写的写法一致。
   modelId(value) {
     let parsed: unknown;
@@ -79,8 +81,8 @@ const dsh: CliAdapter = {
   },
   modelValue: id => JSON.stringify(route(id)),
   toolName: name => toolPrefix + name,
-  // dsh 的 tool_call 标题就是工具名，MCP 工具带服务前缀。
-  isToonflowTool: update => update.title?.startsWith(toolPrefix) === true,
+  // dsh 的 tool_call 没有结构化的工具名，标题就是工具名，MCP 工具带服务前缀。
+  toonflowTool: update => update.title?.startsWith(toolPrefix) ? update.title.slice(toolPrefix.length) : undefined,
   // dsh 的错误行以“dsh:”开头，其余标准错误输出是普通日志，不当作退出原因。
   exitReason: stderr => stderr.split("\n").filter(line => line.startsWith("dsh:")).pop()?.trim(),
 };

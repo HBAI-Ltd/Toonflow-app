@@ -10552,6 +10552,15 @@
   "模型用量响应超过读取限制": [
     "apps/server/src/utils/ai/billingUsage.ts"
   ],
+  "模型 ID 填 Claude Code 的模型名或别名，例如 sonnet、opus；填 default 使用 Claude Code 的默认模型。": [
+    "apps/server/src/utils/ai/cli/claudeCode.ts"
+  ],
+  "暂不支持 claude-agent-acp {0}，目前只适配 0.115.x 版本": [
+    "apps/server/src/utils/ai/cli/claudeCode.ts"
+  ],
+  "在终端运行 claude auth login": [
+    "apps/server/src/utils/ai/cli/claudeCode.ts"
+  ],
   "模型 ID 填 dsh 的模型名，例如 deepseek-flash，默认使用已登录账号的 deepseek-account 路由；使用其他路由时写成“路由/模型”。": [
     "apps/server/src/utils/ai/cli/dsh.ts"
   ],
@@ -10564,6 +10573,9 @@
   "dsh 配置中启用了 Toonflow 未核对的条目：{0}。请在 dsh 配置中关闭它们后重试": [
     "apps/server/src/utils/ai/cli/dsh.ts"
   ],
+  "在 dsh 中登录 DeepSeek 账号，或配置 API 密钥": [
+    "apps/server/src/utils/ai/cli/dsh.ts"
+  ],
   "CLI 调用了 Toonflow 以外的工具，已强制结束": [
     "apps/server/src/utils/ai/cli/index.ts"
   ],
@@ -10574,6 +10586,15 @@
     "apps/server/src/utils/ai/cli/index.ts"
   ],
   "CLI 调用了 Toonflow 以外的工具 {0}，已强制结束": [
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "请先登录 {0}：{1}": [
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "请先登录 {0}": [
+    "apps/server/src/utils/ai/cli/index.ts"
+  ],
+  "CLI 未登录": [
     "apps/server/src/utils/ai/cli/index.ts"
   ],
   "只有桌面端或本机开发模式才能使用 CLI 供应商，多租户模式不可用": [
