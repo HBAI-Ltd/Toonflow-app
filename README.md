@@ -572,7 +572,7 @@ Toonflow 采用 [MIT 许可证](./LICENSE)。第三方依赖和素材遵循各�
 仰起脸笑的像满月：贡献 Codex 20x 开发算力。
 西安中星数字智能科技有限公司：贡献苹果证书签名。
 
-<p align="center"><sub>Free code signing provided by <a href="https://signpath.io/">SignPath.io</a>, certificate by <a href="https://signpath.org/">SignPath Foundation</a>.</sub></p>
+<p><sub>Free code signing provided by <a href="https://signpath.io/">SignPath.io</a>, certificate by <a href="https://signpath.org/">SignPath Foundation</a>.</sub></p>
 
 <div align="center">
 
