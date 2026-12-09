@@ -107,7 +107,9 @@
         @keydown.enter.stop.prevent="editLabel">
         {{ label }}
       </span>
-      <span v-if="titleDetail && !processingTask?.cancel" class="titleDetail" dir="ltr">{{ titleDetail }}</span>
+      <button v-if="titleDetail && titleDetailAction && !processingTask?.cancel" type="button" class="titleDetail titleDetailButton nodrag nopan"
+        @pointerdown.stop @mousedown.stop @click.stop="titleDetailAction">{{ titleDetail }}</button>
+      <span v-else-if="titleDetail && !processingTask?.cancel" class="titleDetail" dir="ltr">{{ titleDetail }}</span>
       <div v-if="processingTask?.cancel" class="nodeActions processingActions nodrag nopan" @pointerdown.stop @mousedown.stop @dblclick.stop>
         <el-button text :icon="IconPlayerStop" :loading="processingTask.cancelling" :disabled="processingTask.cancelling"
           :title="processingTask.cancelling ? '正在取消…' : '取消处理'" :aria-label="processingTask.cancelling ? '正在取消…' : '取消处理'" @click.stop="processingTask.cancel()" />
@@ -236,6 +238,7 @@ const props = withDefaults(
     NodeData & {
       icon?: Component;
       titleDetail?: string;
+      titleDetailAction?: () => void;
       loading?: boolean;
       processing?: boolean | { text: string; cancelling?: boolean; cancel?: () => void };
       readOnly?: boolean;
@@ -793,7 +796,7 @@ watch(
   &:hover .titleBar,
   .titleBar:has(:focus-visible) {
     .nodeActions { visibility: visible; }
-    .titleDetail:has(+ .nodeActions) { visibility: hidden; }
+    .titleDetail:not(.titleDetailButton):has(+ .nodeActions) { visibility: hidden; }
   }
 
   &:hover,
@@ -834,6 +837,11 @@ watch(
     padding: 0 4px 8px;
     font-size: 14px;
     line-height: 20px;
+
+    &:has(.titleDetailButton) {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      .nodeActions { grid-area: 1 / 4; }
+    }
 
     .labelText {
       min-width: 0;
@@ -1049,6 +1057,14 @@ watch(
     white-space: nowrap;
     pointer-events: none;
   }
+  .titleDetailButton {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: auto;
+    cursor: pointer;
+    text-decoration: underline;
+  }
 
   /* 纯触屏用点选节点切换尺寸和操作按钮。 */
   @media (any-pointer: coarse) and (hover: none) {
@@ -1070,7 +1086,7 @@ watch(
         .moreAction { display: inline-flex; }
       }
 
-      .titleDetail:has(+ .nodeActions) { visibility: hidden; }
+      .titleDetail:not(.titleDetailButton):has(+ .nodeActions) { visibility: hidden; }
       &.touchDetail:not(:has(:focus-visible)) {
         .titleDetail { visibility: visible; }
         .nodeActions { visibility: hidden; }

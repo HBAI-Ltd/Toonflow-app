@@ -20,6 +20,8 @@ export type NodeGenerationTask = {
   providerData?: unknown;
   recoveryData?: unknown;
   applied?: boolean;
+  startedAt?: number;
+  appliedAt?: number;
 };
 
 type GenerationOptions = {
@@ -28,6 +30,7 @@ type GenerationOptions = {
   quote?: ReturnType<typeof useMediaPrice>;
   /** 恢复时按任务顺序传入各任务结果，返回最终应用到输出的结果。 */
   recover?: (results: NodeMediaResult[][], tasks: NodeGenerationTask[], signal: AbortSignal) => Promise<NodeMediaResult[]>;
+  retainTaskOnError?: (tasks: readonly NodeGenerationTask[], error: unknown) => boolean;
 };
 type MediaType = NodeGenerationTask["mediaType"];
 type GenerationRequest = NodeImageRequest | NodeVideoRequest | NodeAudioRequest;
@@ -187,6 +190,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const created = requests.map((request, index): NodeGenerationTask => ({
       taskId: crypto.randomUUID(), directory: context.directory, canvasPath: context.canvasPath, nodeId: id,
       mediaType, providerId: request.providerId, modelId: request.modelId, state: "submitting",
+      ...(mediaType === "video" ? { startedAt: Date.now() } : {}),
       ...(recoveries[index] === undefined ? {} : { recoveryData: recoveries[index] }),
     }));
     savedData.value.mediaTask = created.length === 1 ? created[0] : created;
@@ -228,11 +232,15 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const context = getPersistence?.();
     if (!context) throw new Error("画布已关闭，生成结果将在重新打开后恢复");
     for (const task of tasks) checkTask(task, context);
-    const applied = tasks.map(task => task.applied);
-    for (const task of tasks) task.applied = true;
+    const applied = tasks.map(task => ({ applied: task.applied, appliedAt: task.appliedAt }));
+    const completedAt = Date.now();
+    for (const task of tasks) {
+      task.applied = true;
+      if (task.mediaType === "video" && task.appliedAt === undefined) task.appliedAt = completedAt;
+    }
     try { await context.save(signal); }
     catch (error) {
-      tasks.forEach((task, index) => { task.applied = applied[index]; });
+      tasks.forEach((task, index) => Object.assign(task, applied[index]));
       throw error;
     }
   }
@@ -252,7 +260,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         status.value = "idle";
         return;
       }
-      if (active.taskId && active.taskId === savedTasks()[0]?.taskId) await release();
+      const tasks = savedTasks();
+      if (active.taskId && active.taskId === tasks[0]?.taskId && !options?.retainTaskOnError?.(tasks, failure)) await release();
       status.value = "failed";
       const message = (failure as { response?: { data?: { message?: string } } })?.response?.data?.message;
       error.value = failure instanceof Error && failure.name === "AbortError" ? "生成已取消"
@@ -340,5 +349,5 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   }, { deep: true, flush: "sync" });
   onScopeDispose(() => lifetime.abort());
 
-  return { generating, running, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, costBlocked, pendingRecovery, cancelling, tasks: computed(savedTasks), error, run, generate, generateBatch, resume, cancel: cancelGeneration };
 }

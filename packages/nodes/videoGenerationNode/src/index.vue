@@ -1,7 +1,8 @@
 <template>
   <nodeSkeleton
     v-bind="nodeProps"
-    :titleDetail="resolution"
+    :titleDetail="vectronTask ? (pendingRecovery ? '查询已中断 · 耗时明细' : '耗时明细') : resolution"
+    :titleDetailAction="vectronTask ? openTiming : undefined"
     :processing="nodeProcessing"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -124,8 +125,8 @@
               class="sendButton"
               :icon="running ? IconPlayerStop : IconArrowUp"
               :disabled="costBlocked || actions?.processing || cancelling || deleting || uploading || (!generating && !pendingRecovery && (!selectedModel || (data.retake ? !retakeReady : !generationPrompt)))"
-              :title="running ? '停止生成' : pendingRecovery ? '复查任务' : data.retake ? '重拍所选片段' : '生成视频'"
-              :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : data.retake ? '重拍所选片段' : '生成视频'"
+              :title="running ? '停止生成' : pendingRecovery ? (vectronTask ? '继续查询' : '复查任务') : data.retake ? '重拍所选片段' : '生成视频'"
+              :aria-label="running ? '停止生成' : pendingRecovery ? (vectronTask ? '继续查询' : '复查任务') : data.retake ? '重拍所选片段' : '生成视频'"
               @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch((error) => showNodeError(error, '视频生成失败'))" />
           </div>
         </div>
@@ -134,12 +135,55 @@
   </nodeSkeleton>
   <video v-if="sourceUrl" :key="sourceUrl" hidden preload="metadata" :src="sourceUrl" @loadedmetadata="readSourceDuration" />
   <videoActions ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading" />
+  <el-dialog v-if="vectronTask && timing && identifiers" v-model="timingOpen" title="视频生成耗时明细"
+    width="min(720px, 94vw)" appendToBody destroyOnClose>
+    <p>拓元任务 ID：<code>{{ identifiers.taskId ?? "—" }}</code></p>
+    <p>Toonflow 任务 ID：<code>{{ vectronTask.taskId }}</code></p>
+    <p>开始时间：{{ formatTime(timing.startedAt) }}</p>
+    <p>{{ timing.completionIsDownload ? "成片下载完成" : "完成时间" }}：{{ formatTime(timing.completedAt) }}</p>
+    <p>总耗时：{{ formatDuration(timing.startedAt, timing.completedAt) }}</p>
+    <div v-if="timing.phases.length" class="timingTable">
+      <table>
+        <thead><tr><th scope="col">步骤</th><th scope="col">开始时间</th><th scope="col">结束时间</th><th scope="col">耗时</th></tr></thead>
+        <tbody>
+          <tr v-for="phase in timing.phases" :key="phase.stage + phase.start">
+            <th scope="row">{{ stageLabels[phase.stage] }}</th>
+            <td>{{ formatTime(phase.start) }}</td>
+            <td>{{ formatTime(phase.end) }}</td>
+            <td>{{ formatDuration(phase.start, phase.end) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p v-if="timing.phases.length">排队和生成时间按首次查到拓元状态的时间统计。— 表示未记录。</p>
+    <p v-else>这条任务没有保存阶段时间。</p>
+    <details v-if="identifiers.files.length">
+      <summary>拓元素材文件 ID（{{ identifiers.files.length }} 个）</summary>
+      <ul><li v-for="id in identifiers.files" :key="id"><code>{{ id }}</code></li></ul>
+    </details>
+    <details v-if="identifiers.requests.length">
+      <summary>拓元请求与追踪 ID（{{ identifiers.requests.length }} 条）</summary>
+      <div class="requestTable timingTable">
+        <table>
+          <thead><tr><th scope="col">响应时间</th><th scope="col">环节</th><th scope="col">HTTP</th><th scope="col">标识</th></tr></thead>
+          <tbody>
+            <tr v-for="(request, index) in identifiers.requests" :key="index">
+              <td>{{ formatTime(request.at) }}</td>
+              <td>{{ requestLabels[request.stage] ?? "请求" }}</td>
+              <td>{{ request.http ?? "—" }}</td>
+              <td><div v-for="id in request.ids" :key="id.label">{{ id.label }}：<code>{{ id.value }}</code></div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
+import { ElButton, ElCard, ElDialog, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconPlayerPlay, IconPlayerPause, IconTrash, IconTransfer, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
@@ -163,6 +207,7 @@ import mediaHistory from "@toonflow/node-shared/mediaHistory";
 import mediaPrice from "@toonflow/node-shared/mediaPrice";
 import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
 import generationSettings from "./components/generationSettings.vue";
+import { canKeepVectronTask, getVectronIdentifiers, getVectronStage, getVectronTiming, getVectronVideoTask } from "./taskDiagnostics";
 
 defineOptions({
   inheritAttrs: false,
@@ -536,6 +581,7 @@ const priceInput = computed(() => !data.value.retake ? generationInput.value
 const mediaQuote = useMediaPrice(ai, "video", () => priceInput.value, () => selectedModel.value?.supportsPrice === true);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), {
   ai, models, quote: mediaQuote,
+  retainTaskOnError: canKeepVectronTask,
   recover(results, tasks, signal) {
     const clips = tasks.map(task => task.recoveryData as RetakeRecovery | undefined);
     // 旧版单段重拍任务没有恢复信息，沿用生成片段作为输出。
@@ -543,13 +589,57 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
   },
 });
 const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
+const vectronTask = computed(() => getVectronVideoTask(generationState.tasks.value));
+const timingOpen = ref(false);
+const timing = computed(() => timingOpen.value && vectronTask.value ? getVectronTiming(vectronTask.value) : undefined);
+const identifiers = computed(() => timingOpen.value && vectronTask.value ? getVectronIdentifiers(vectronTask.value) : undefined);
+const stageLabels = {
+  starting: "启动任务", prepare: "准备与上传素材", submit: "提交给拓元", waitStatus: "等待拓元返回状态",
+  queued: "排队", running: "生成", download: "下载成片", save: "写入画布", paused: "本地查询中断",
+};
+const requestLabels: Record<string, string> = { upload: "上传素材", prepare: "准备素材", submit: "提交", poll: "查询状态", download: "下载成片" };
+const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+const currentTime = ref(Date.now());
+
+function openTiming() {
+  timingOpen.value = true;
+}
+
+function formatTime(time?: number) {
+  return time !== undefined && Number.isFinite(time) ? timeFormat.format(time) : "—";
+}
+
+function formatDuration(start?: number, end?: number) {
+  if (start === undefined || end === undefined) return "—";
+  const ms = Math.max(0, end - start);
+  if (ms < 1000) return ms + " 毫秒";
+  if (ms < 60_000) return (ms / 1000).toFixed(1) + " 秒";
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  return (hours ? hours + " 小时 " : "") + Math.floor(seconds / 60) % 60 + " 分 " + seconds % 60 + " 秒";
+}
+
+watch(() => running.value && !!vectronTask.value, (active, _, onCleanup) => {
+  if (!active) return;
+  currentTime.value = Date.now();
+  const timer = setInterval(() => { currentTime.value = Date.now(); }, 1000);
+  onCleanup(() => clearInterval(timer));
+}, { immediate: true });
 // 重拍从点击开始到拼接完成都遮罩节点并说明当前阶段；遮罩时底部面板隐藏，改由标题栏停止。
 const retakeStage = ref("");
 watch(generating, value => { if (!value) retakeStage.value = ""; });
-const nodeProcessing = computed(() => !data.value.retake || !generating.value ? running.value || uploading.value : {
-  text: retakeStage.value || "正在重拍片段…",
-  cancelling: cancelling.value,
-  cancel: () => void generationState.cancel().catch(error => showNodeError(error, "停止生成失败")),
+const nodeProcessing = computed(() => {
+  const cancel = () => void generationState.cancel().catch(error => showNodeError(error, "停止生成失败"));
+  if (data.value.retake && generating.value) {
+    return { text: retakeStage.value || "正在重拍片段…", cancelling: cancelling.value, cancel };
+  }
+  const task = vectronTask.value;
+  if (running.value && task) {
+    const label = getVectronStage(task);
+    const elapsed = task.startedAt === undefined ? "" : formatDuration(task.startedAt, currentTime.value);
+    return { text: elapsed ? label + " · " + elapsed : label, cancelling: cancelling.value, cancel };
+  }
+  return running.value || uploading.value;
 });
 watch(generating, value => { if (!value && !disposed && !deleting.value && !models.value.length) void loadModels().catch(error => showNodeError(error, "模型读取失败")); });
 
@@ -905,6 +995,23 @@ nodeTools.register({
 </script>
 
 <style scoped lang="scss">
+.timingTable {
+  overflow: auto;
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  th,
+  td {
+    padding: 6px;
+    text-align: left;
+    vertical-align: top;
+  }
+  code { overflow-wrap: anywhere; }
+}
+.requestTable { max-height: 260px; }
+
 .videoContent {
   .nodeSkeleton.resized & {
     height: 100%;
