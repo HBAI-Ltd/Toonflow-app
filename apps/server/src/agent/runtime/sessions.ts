@@ -9,7 +9,7 @@ import { readAgentPlan, setAgentPlan } from "@/agent/runtime/plan";
 import { applyGoalCommand, readAgentGoal } from "@/agent/runtime/goal";
 import { agentMentionsSchema } from "@/agent/runtime/mentions";
 import conf from "@/utils/conf";
-import { providerSchema, getModelLimits, getConfiguredProviders } from "@/utils/ai";
+import { localProviderSchema, getModelLimits, getConfiguredProviders } from "@/utils/ai";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { thinkingLevels } from "@/lib/modelReasoning";
@@ -625,7 +625,7 @@ export async function getAgentSession(cwd: string, path: string) {
     lastReply?.type === "message" && lastReply.message.role === "assistant"
       ? { provider: lastReply.message.provider, modelId: lastReply.message.model }
       : context.model;
-  const provider = providerSchema.safeParse(getConfiguredProviders().find((item) => item?.id === model?.provider));
+  const provider = localProviderSchema.safeParse(getConfiguredProviders().find((item) => item?.id === model?.provider));
   const configuredModel = provider.success ? provider.data.models.find((item) => item.id === model?.modelId) : undefined;
   const subAgents = new Map<string, AgentSubAgent>();
   for (const entry of history.getEntries()) {

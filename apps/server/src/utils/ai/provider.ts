@@ -3,6 +3,7 @@ import { getSupportedThinkingLevels, type KnownApi, type Model, type ThinkingLev
 import { defaultThinkingLevels, thinkingLevels, type ThinkingLevel } from "@/lib/modelReasoning";
 import conf from "@/utils/conf";
 import { findModelContextLimits } from "@/utils/ai/modelContextLimits";
+import { cliAdapterIds, type CliAdapterId } from "@/utils/ai/cli/adapters";
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import { z } from "zod";
 
@@ -47,6 +48,11 @@ export const providerSchema = z.object({
   })),
 });
 
+// cli 协议在本机启动命令行、不经 HTTP，只用于本机自定义供应商；多租户共用的 providerSchema 保持仅 HTTP。
+// 命令行工具只能从已注册的适配器中选择，不接受自由填写的命令与参数：安全边界依赖每个适配器的关闭与核查。
+export const cliProviderSchema = providerSchema.extend({ apiUrl: z.literal(""), protocol: z.literal("cli"), cli: z.enum(cliAdapterIds) });
+export const localProviderSchema = z.discriminatedUnion("protocol", [providerSchema, cliProviderSchema]);
+
 export const accountProviderSchema = providerSchema.extend({
   id: z.enum(["Toonflow", "toonflow"]), label: z.string().min(1), apiKey: z.literal(""),
   token: z.string().trim().min(1).max(16384).optional(),
@@ -72,11 +78,12 @@ export function getConfiguredProviders() {
 
 const builtinModels: Model<KnownApi>[] = getBuiltinProviders().flatMap(provider => getBuiltinModels(provider));
 
-export function getModelReasoning(providerId: string, model: z.infer<typeof providerSchema>["models"][number], protocol: string) {
+export function getModelReasoning(providerId: string, model: z.infer<typeof providerSchema>["models"][number], { protocol, cli }: { protocol: string; cli?: CliAdapterId }) {
   const matches = builtinModels.filter(item => item.id === model.id);
   const base = matches.find(item => item.provider.toLowerCase() === providerId.toLowerCase() && item.api === protocol);
   const candidates = base ? [base] : matches;
-  const efforts = model.reasoningEfforts;
+  // cli 协议的档位以命令行工具公布的为准，获取模型列表或保存时写入 reasoningEfforts；没有读到时不提供档位。
+  const efforts = model.reasoningEfforts ?? (cli ? false : undefined);
   const supported = candidates.map(item => item.reasoning ? getSupportedThinkingLevels(item) : []);
   const wireValue = (item: Model<KnownApi>, level: ThinkingLevel) => item.thinkingLevelMap?.[level] ?? (level === "off" ? undefined : level);
   // ACT: 中转站仅继承同 ID 模型共同支持且接口值一致的档位，不猜别名或取能力全集。

@@ -10,17 +10,21 @@ import { readFile, stat } from "@toonflow/file";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { readDocument } from "@/utils/documents";
-import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, providerSchema } from "@/utils/ai/provider";
+import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, localProviderSchema, providerSchema } from "@/utils/ai/provider";
+import { streamCli } from "@/utils/ai/cli";
 import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
 export { fetchProviderModels } from "@/utils/ai/models";
-export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, providerSchema, reasoningEffortsSchema } from "@/utils/ai/provider";
+export { cliAdapters } from "@/utils/ai/cli/adapters";
+export { listCliModels } from "@/utils/ai/cli";
+export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, localProviderSchema, providerSchema, reasoningEffortsSchema } from "@/utils/ai/provider";
 
 export async function getConfiguredModel(providerId: string, modelId: string) {
   const execution = modelGateway.enabled() ? await modelGateway.resolve("text", providerId, modelId) : undefined;
   const resolved = execution?.upstream;
-  const parsed = providerSchema.safeParse(resolved?.provider ?? getConfiguredProviders().find(item => item?.id === providerId));
+  // 多租户路由只接受 HTTP 供应商；cli 协议仅来自本机自定义供应商。
+  const parsed = resolved ? providerSchema.safeParse(resolved.provider) : localProviderSchema.safeParse(getConfiguredProviders().find(item => item?.id === providerId));
   if (!parsed.success) {
     const official = providerId.toLowerCase() === "toonflow";
     throw Object.assign(new Error(official ? "请先登录 Toonflow 账号并刷新供应商" : "请先在设置中配置模型供应商"), { status: official ? 401 : 400 });
@@ -28,12 +32,13 @@ export async function getConfiguredModel(providerId: string, modelId: string) {
   const provider = parsed.data;
   const model = resolved?.model ?? provider.models.find(item => item.id === modelId);
   if (!model) throw Object.assign(new Error("所选模型不存在，请重新选择"), { status: 400 });
-  const baseUrl = getProviderBaseUrl(provider.apiUrl, provider.protocol);
+  // cli 协议不经 HTTP；SDK 注册模型时要求非空地址，这里写入适配器 ID，供 streamCli 选择命令行工具。
+  const baseUrl = provider.protocol === "cli" ? `cli://${provider.cli}` : getProviderBaseUrl(provider.apiUrl, provider.protocol);
   const upstreamProviderId = execution?.route.providerId ?? providerId;
   const limits = getModelLimits(upstreamProviderId, model);
   return {
     provider,
-    model: { ...model, label: execution?.route.label ?? model.label, ...getModelReasoning(upstreamProviderId, model, provider.protocol), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens },
+    model: { ...model, label: execution?.route.label ?? model.label, ...getModelReasoning(upstreamProviderId, model, provider), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens },
     baseUrl, execution, route: execution?.route, revision: execution?.revision, publicProviderId: providerId, publicModelId: modelId,
   };
 }
@@ -43,7 +48,7 @@ export type ConfiguredModel = Awaited<ReturnType<typeof getConfiguredModel>>;
 export async function listAiModels() {
   if (modelGateway.enabled()) return modelGateway.catalog(["text"]);
   return getConfiguredProviders().flatMap(item => {
-    const parsed = providerSchema.extend({ id: z.string().min(1), label: z.string() }).safeParse(item);
+    const parsed = localProviderSchema.and(z.object({ id: z.string().min(1), label: z.string() })).safeParse(item);
     if (!parsed.success) return [];
     const provider = parsed.data;
     return provider.models.filter(model => model.id.trim()).map(model => {
@@ -51,7 +56,7 @@ export async function listAiModels() {
       return {
         providerId: provider.id, providerLabel: provider.label, protocol: provider.protocol, modelId: model.id, label: model.label,
         contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens,
-        reasoningLevels: getModelReasoning(provider.id, model, provider.protocol).reasoningLevels,
+        reasoningLevels: getModelReasoning(provider.id, model, provider).reasoningLevels,
       };
     });
   });
@@ -82,6 +87,7 @@ const aiApis = {
   "openai-completions": openAICompletionsApi(),
   "openai-responses": openAIResponsesApi(),
   "anthropic-messages": anthropicMessagesApi(),
+  cli: { streamSimple: streamCli },
 };
 
 export const aiReferenceSchema = z.discriminatedUnion("dataType", [
