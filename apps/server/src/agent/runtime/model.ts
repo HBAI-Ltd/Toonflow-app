@@ -2,6 +2,7 @@ import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ThinkingLevel } from "@/lib/modelReasoning";
 import { getConfiguredModel } from "@/utils/ai";
+import { streamCli } from "@/utils/ai/cli";
 import { currentIdentity } from "@/utils/multiTenant/context";
 import { t } from "@/lib/i18n";
 
@@ -30,6 +31,7 @@ export async function createAgentModel(providerId: string, modelId: string, thin
   runtime.registerProvider(providerId, {
     api: provider.protocol,
     baseUrl,
+    ...(provider.protocol === "cli" ? { streamSimple: streamCli } : {}),
     // SDK 将配置头解析为命令或环境变量；转义后仅按用户填写的字面值发送。
     headers: provider.headers && Object.fromEntries(Object.entries(provider.headers).map(([name, value]) => [
       name, value.replace(/\$/g, () => "$$").replace(/^!/, "$!"),
@@ -54,7 +56,8 @@ export async function createAgentModel(providerId: string, modelId: string, thin
         return { auth: { headers: provider.headers }, source: "configured provider" };
       } } },
     });
-  } else await runtime.setRuntimeApiKey(providerId, provider.apiKey);
+  // SDK 发起请求前要求密钥非空；cli 协议不使用密钥，给出占位值。
+  } else await runtime.setRuntimeApiKey(providerId, provider.protocol === "cli" ? "cli" : provider.apiKey);
   const runtimeModel = runtime.getModel(providerId, model.id);
   if (!runtimeModel) throw Object.assign(new Error("模型运行时初始化失败"), { status: 503 });
   // ACT: 只关联本次运行的凭据快照；持久配置与版本仍由 SQL 管理，子 Agent 共用 runtime 时沿用同一快照。

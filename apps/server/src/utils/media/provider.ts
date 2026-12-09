@@ -183,6 +183,18 @@ const terminalSchema = z.object({
   timeout: z.number().int().positive().optional(),
 });
 
+// ACT: Bun 的 signal/timeout 只结束直接子进程；Windows .cmd 垫片启动的孙进程会残留并占住输出管道，因此按进程树结束。
+// 非 Windows 平台要求子进程以 detached 启动，才能按进程组结束。
+export function stopProcessTree(child: Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode" | "kill">) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    Bun.spawn([join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true });
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); }
+    catch { child.kill("SIGKILL"); }
+  }
+}
+
 async function runTerminal(command: unknown, options: unknown, signal?: AbortSignal, cwd?: string) {
   const input = terminalSchema.safeParse({ ...(options && typeof options === "object" ? options : {}), command });
   if (!input.success) throw new Error("terminal 参数无效：command 须为首项非空的字符串数组，cwd、stdin 及 env 的值须为字符串，timeout 须为正整数毫秒");
@@ -196,16 +208,7 @@ async function runTerminal(command: unknown, options: unknown, signal?: AbortSig
     stdout: "pipe", stderr: "pipe", windowsHide: true,
     detached: process.platform !== "win32",
   });
-  // ACT: Bun 的 signal/timeout 只结束直接子进程；Windows .cmd 垫片启动的孙进程会残留并占住输出管道，因此按进程树结束。
-  const stop = () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    if (process.platform === "win32") {
-      Bun.spawn([join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true });
-    } else {
-      try { process.kill(-child.pid, "SIGKILL"); }
-      catch { child.kill("SIGKILL"); }
-    }
-  };
+  const stop = () => stopProcessTree(child);
   stopSignal.addEventListener("abort", stop, { once: true });
   const read = async (stream: ReadableStream<Uint8Array>) => {
     const reader = stream.getReader();

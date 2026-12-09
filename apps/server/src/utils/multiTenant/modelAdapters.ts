@@ -64,7 +64,7 @@ function textCapabilities({ route, upstream: { provider, model } }: ModelExecuti
   const limits = getModelLimits(route.providerId, model);
   return {
     protocol: provider.protocol, contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens,
-    reasoningLevels: getModelReasoning(route.providerId, model, provider.protocol).reasoningLevels,
+    reasoningLevels: getModelReasoning(route.providerId, model, provider).reasoningLevels,
   };
 }
 export type TextCapabilities = ReturnType<typeof textCapabilities>;
