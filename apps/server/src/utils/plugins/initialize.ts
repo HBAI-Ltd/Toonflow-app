@@ -1,4 +1,5 @@
 import { copyFile, cp, mkdir, readFile, readdir, rename, unlink, writeAtomic, writeFile } from "@toonflow/file";
+import type { Dirent } from "node:fs";
 import { resolve } from "node:path";
 
 export default async function initializePlugins(targetDirectory: string, sourceDirectory: string, fileFilter?: RegExp | readonly string[], revision?: string) {
@@ -7,7 +8,17 @@ export default async function initializePlugins(targetDirectory: string, sourceD
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  if (initialized !== null && (revision === undefined || initialized === revision)) return;
+  const expected = (file: Dirent) => fileFilter
+    ? file.isFile() && (fileFilter instanceof RegExp ? fileFilter.test(file.name) : fileFilter.includes(file.name))
+    : file.isDirectory();
+  if (initialized !== null && (revision === undefined || initialized === revision)) {
+    const existing = await readdir(targetDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    // ACT: 标记命中但目标目录一个插件都没有时重新同步（备份恢复、误删等场景）。
+    if (existing?.some(expected)) return;
+  }
 
   const entries = await readdir(sourceDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -15,9 +26,7 @@ export default async function initializePlugins(targetDirectory: string, sourceD
   });
   if (!entries) return;
   await mkdir(targetDirectory, { recursive: true });
-  const files = entries.filter(file => fileFilter
-    ? file.isFile() && (fileFilter instanceof RegExp ? fileFilter.test(file.name) : fileFilter.includes(file.name))
-    : file.isDirectory());
+  const files = entries.filter(expected);
   if (!files.length && revision === undefined) return;
   for (const file of files) {
     const source = resolve(sourceDirectory, file.name);
