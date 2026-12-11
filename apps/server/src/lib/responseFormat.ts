@@ -31,7 +31,7 @@ export function errorFromCause(cause: unknown): ApiResponse {
   }
   const failure = cause as { status?: number; code?: string } | null;
   const code = failure?.code;
-  const status = failure?.status || ({ ENOENT: 404, ENOTDIR: 404, EEXIST: 409, ENOTEMPTY: 409, EACCES: 403, EPERM: 403 }[code ?? ""] ?? 500);
+  const status = failure?.status || ({ ENOENT: 404, ENOTDIR: 404, EEXIST: 409, ENOTEMPTY: 409, EACCES: 403, EPERM: 403, EISDIR: 400 }[code ?? ""] ?? 500);
   const message =
     {
       ENOENT: "找不到这个文件或文件夹，可能已被移动、删除，或者位置选错了。",
