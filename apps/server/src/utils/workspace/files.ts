@@ -1,4 +1,4 @@
-import { constants, copyFile, cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink, realpath, writeAtomic } from "@toonflow/file";
+import { constants, copyFile, cp, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, unlink, realpath, writeAtomic } from "@toonflow/file";
 import { createHmac, randomBytes } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { Request } from "express";
@@ -6,6 +6,14 @@ import { resolveWorkspace } from "@/utils/workspace";
 import { t, translateError, translateMessage } from "@/lib/i18n";
 
 export async function writeWorkspaceFile(path: string, content: string | Uint8Array, exclusive = false) {
+  // ACT: 目标已是文件夹时，rename 在 Windows 上会重试 5 秒再抛 EPERM、在 Linux/macOS 抛 EISDIR；仅新建写入仍返回 EEXIST。
+  if (!exclusive) {
+    const existing = await stat(path).catch(error => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (existing?.isDirectory()) throw Object.assign(new Error(t`你选中的是文件夹，但这里需要的是文件。请重新选择具体文件。`), { code: "EISDIR" });
+  }
   await writeAtomic(path, content, { exclusive });
 }
 
