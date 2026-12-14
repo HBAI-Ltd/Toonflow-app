@@ -1,4 +1,5 @@
 import { copyFile, cp, mkdir, readFile, readdir, rename, unlink, writeAtomic, writeFile } from "@toonflow/file";
+import type { Dirent } from "@toonflow/file";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 
@@ -13,7 +14,24 @@ export default async function initializePlugins(targetDirectory: string, sourceD
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  if (initialized !== null && (revision === undefined || (!compareContent && initialized === revision))) return;
+  const expected = (file: Dirent) => fileFilter
+    ? file.isFile() && ("test" in fileFilter ? fileFilter.test(file.name) : fileFilter.includes(file.name))
+    : file.isDirectory();
+  // 版本或摘要命中时，仅当目标目录一个匹配文件都没有（备份恢复、误删）才重新同步；部分丢失不恢复，需手动删除 initialized 标记。
+  const recoverIfEmpty = async () => {
+    // 面板走安装器且支持主动卸载，卸载后目录同样没有匹配文件，不能据此恢复。
+    if (!fileFilter || "install" in fileFilter) return false;
+    const existing = await readdir(targetDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    return !existing?.some(expected);
+  };
+  if (initialized !== null && (revision === undefined || (!compareContent && initialized === revision))) {
+    // 无 revision 的技能与团队只补首次安装，用户卸载后不再装回。
+    if (revision === undefined) return;
+    if (!await recoverIfEmpty()) return;
+  }
 
   const entries = await readdir(sourceDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -21,9 +39,7 @@ export default async function initializePlugins(targetDirectory: string, sourceD
   });
   if (!entries) return;
   await mkdir(targetDirectory, { recursive: true });
-  const files = entries.filter(file => fileFilter
-    ? file.isFile() && ("test" in fileFilter ? fileFilter.test(file.name) : fileFilter.includes(file.name))
-    : file.isDirectory());
+  const files = entries.filter(expected);
   if (!files.length) return;
   if (compareContent && revision !== undefined) {
     const hash = createHash("sha256");
@@ -32,7 +48,7 @@ export default async function initializePlugins(targetDirectory: string, sourceD
       hash.update(`${name}:${content.length}:`).update(content);
     }
     revision += ":" + hash.digest("hex");
-    if (initialized === revision) return;
+    if (initialized === revision && !await recoverIfEmpty()) return;
   }
   for (const file of files) {
     const source = resolve(sourceDirectory, file.name);
