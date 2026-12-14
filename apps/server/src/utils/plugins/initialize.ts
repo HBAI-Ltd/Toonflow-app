@@ -20,6 +20,8 @@ export default async function initializePlugins(targetDirectory: string, sourceD
     });
     // ACT: 仅在目标目录一个匹配文件都没有时重新同步（备份恢复、误删等场景）；部分丢失不恢复，需手动删除 initialized 标记。
     if (existing?.some(expected)) return;
+    // 恢复前清掉标记：中途失败时下次启动可按首次同步重试，成功后在末尾写回。
+    await unlink(marker);
   }
 
   const entries = await readdir(sourceDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
