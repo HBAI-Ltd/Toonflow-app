@@ -1,28 +1,20 @@
 import express from "express";
-import type { Application, Request, Response, NextFunction } from "express";
-import type { Server } from "node:http";
-import type { Socket } from "node:net";
+import type { Request, Response, NextFunction } from "express";
 import { posix } from "node:path";
-import type { AuthIdentity } from "@toonflow/multi-tenant-auth";
-import { authenticateHost, authenticateWeb } from "./index";
-import { creationPort, isEnabled } from "./mode";
-import { errorFromCause } from "@/lib/responseFormat";
 import { getAppOrigin } from "@/utils/mcp/control";
-import { stopMobileLinkRuntime } from "@/utils/mobileLink";
+import { prepareAccounts } from "./accounts";
+import { prepareFileWrites } from "@/utils/workspace/writeStore";
+import { dataDirectory } from "./control";
+import { ensureModulePlan, startModules } from "./release";
+import { pinModule, pinRoute, currentModules, hasCapability, isModuleActive, withModules, type Snapshot } from "./registry";
+import { databaseWriteBlock } from "@/utils/database/settings";
+import { storageWriteBlock } from "@/utils/storage/settings";
+import { trackHandler, trackWrite } from "./transfer";
+import { admitWrite, deploymentBlock } from "./deployment";
 import { runWithIdentity } from "./context";
-
-type Runtime = { started: boolean; server?: Server; sockets: Set<Socket>; queue: Promise<void>; onEnabledChange?: (enabled: boolean) => void };
-const runtimes = new WeakMap<Application, Runtime>();
-const userRoutes = new Set(["register", "login", "session", "logout", "host"].map(name => `/api/multitenant/user/${name}`));
-const controlRoutes = new Set(["status", "setup", "login", "logout", "state", "enabled", "registration", "hostsession"].map(name => `/api/multitenant/${name}`));
-const userReadRoutes = new Set(["/api/ai/models", "/api/ai/media/models", "/api/multitenant/user/balance", "/api/nodes/get", "/api/nodes/files", "/api/ext/list", "/api/ext/read", "/api/tools/get"]);
-const modelWriteRoutes = new Set(["/api/ai/generate", "/api/ai/media/price", "/api/ai/media/generate", "/api/ai/media/tasks/status", "/api/ai/media/tasks/cancel"]);
-const communityReads = new Set(["getAdvertisements", "getExploreProjects", "getExploreProject", "getExploreProcess", "getExploreDownload", "getSponsorList"]
-  .map(name => `/api/channel/community/${name.toLowerCase()}`));
-const platformPrefixes = ["/api/providers", "/api/plugins", "/api/localmodels", "/api/mcp/servers", "/api/channel/account", "/api/channel/model", "/api/channel/provider", "/api/channel/subaccounts", "/api/channel/user", "/api/channel/wallet", "/api/channel/plugin"];
-const platformControlRoutes = new Set(["nodes", "tools", "ext", "agents"].flatMap(kind =>
-  ["install", "save", "setenabled", "uninstall", "connect"].map(action => `/api/${kind}/${action}`))
-  .concat(["/api/agents/a2a/get", "/api/agents/a2a/save"]));
+import type { Identity } from "./context";
+import { isEnabled } from "./mode";
+import { modules } from "./modules";
 
 function accessPath(req: Request) {
   const raw = req.path;
@@ -39,139 +31,142 @@ function accessPath(req: Request) {
   return decoded.toLowerCase().replace(/\/+$/, "");
 }
 
-export function initializeMultiTenantRuntime(app: Application) {
-  if (!runtimes.has(app)) runtimes.set(app, { started: false, sockets: new Set(), queue: Promise.resolve() });
-}
-
-function runtime(app: Application) {
-  const value = runtimes.get(app);
-  if (!value) throw Object.assign(new Error("多租户服务尚未初始化"), { status: 503 });
-  return value;
-}
-
-function serial(value: Runtime, action: () => Promise<void>) {
-  const current = value.queue.then(action);
-  value.queue = current.catch(() => {});
-  return current;
-}
-
-async function openListener(app: Application, value: Runtime) {
-  if (value.server) return;
-  const gateway = express();
-  gateway.use((req, res, next) => {
-    res.locals.multiTenantWeb = true;
-    if (!isEnabled()) return res.status(503).json({ code: 503, data: null, message: "多租户尚未开启" });
-    app(req, res, next);
-  });
-  gateway.use((cause: unknown, _req: Request, res: Response, next: NextFunction) => {
-    if (res.headersSent) return next(cause);
-    const body = errorFromCause(cause);
-    res.status(body.code).json(body);
-  });
-  const server = gateway.listen(creationPort, "0.0.0.0");
-  server.on("connection", socket => { value.sockets.add(socket); socket.once("close", () => value.sockets.delete(socket)); });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const ready = () => { server.off("error", failed); resolve(); };
-      const failed = () => { server.off("listening", ready); reject(Object.assign(new Error("无法监听多租户端口 10888，请检查端口占用"), { status: 409 })); };
-      server.once("listening", ready);
-      server.once("error", failed);
-    });
-    value.server = server;
-  } catch (cause) { server.close(() => {}); throw cause; }
-}
-
-async function closeListener(value: Runtime) {
-  const server = value.server;
-  value.server = undefined;
-  if (!server) return;
-  await new Promise<void>(resolve => {
-    server.close(() => resolve());
-    for (const socket of value.sockets) socket.destroy();
-  });
-}
-
-export async function startMultiTenantRuntime(app: Application, onEnabledChange?: (enabled: boolean) => void) {
-  const value = runtime(app);
-  value.started = true;
-  value.onEnabledChange = onEnabledChange;
-  await serial(value, async () => {
-    if (!isEnabled()) return;
-    await openListener(app, value);
-    stopMobileLinkRuntime(app);
-  });
-}
-
-export async function stopMultiTenantRuntime(app: Application) {
-  const value = runtimes.get(app);
-  if (!value) return;
-  value.started = false;
-  await serial(value, () => closeListener(value));
-}
-
-export async function changeMultiTenantEnabled(app: Application, enabled: boolean, commit: () => void, response?: Response) {
-  const value = runtime(app);
-  await serial(value, async () => {
-    if (!value.started) throw Object.assign(new Error("多租户服务尚未启动"), { status: 503 });
-    const previous = isEnabled();
-    const wasListening = !!value.server;
-    if (enabled) await openListener(app, value);
-    try { commit(); }
-    catch (cause) { if (!wasListening) await closeListener(value); throw cause; }
-    if (enabled) stopMobileLinkRuntime(app);
-    if (!enabled) await closeListener(value);
-    if (previous === enabled) return;
-    let notified = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const notify = () => {
-      if (notified) return;
-      notified = true;
-      clearTimeout(timer);
-      response?.off("finish", notify);
-      response?.off("close", notify);
-      value.onEnabledChange?.(enabled);
-    };
-    if (response && !response.writableFinished && !response.destroyed) {
-      response.once("finish", notify);
-      response.once("close", notify);
-      // 已提交的模式切换不依赖客户端继续接收响应，避免主窗口停留在旧入口。
-      timer = setTimeout(notify, 500);
-      timer.unref();
-    } else notify();
-  });
-}
-
-export function requestIdentity(req: Request): AuthIdentity | undefined {
-  return req.res?.locals.multiTenantUser;
+export async function prepareMultiTenant(webRoot?: string) {
+  if (!isEnabled()) return;
+  await prepareAccounts();
+  await prepareFileWrites(dataDirectory);
+  return startModules(webRoot, dataDirectory);
 }
 
 export async function multiTenantAccess(req: Request, res: Response, next: NextFunction) {
   if (!isEnabled()) return next();
   const path = accessPath(req);
   if (path === null) return next();
-  const publicWeb = res.locals.multiTenantWeb === true;
-  const managementRoute = controlRoutes.has(path)
-    || ["/api/multitenant/users", "/api/multitenant/sourcemapping", "/api/multitenant/models", "/api/multitenant/providers", "/api/multitenant/billing"].some(prefix => path === prefix || path.startsWith(`${prefix}/`));
-  const desktopRoute = path === "/api/desktop" || path.startsWith("/api/desktop/");
-  if (userRoutes.has(path) && (publicWeb || path === "/api/multitenant/user/session")) return next();
-  if (!publicWeb && (managementRoute || path === "/api/desktop/ready")) return next();
-  if (!publicWeb && !desktopRoute) throw Object.assign(new Error("请通过端口 10888 访问创作功能"), { status: 403 });
-  const platformRoute = platformPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`))
-    || platformControlRoutes.has(path) || path === "/api/ai/media/balance" || path === "/api/ai/media/balanceevents";
-  if (publicWeb && (managementRoute || desktopRoute || platformRoute || path === "/api/mobilelink" || path.startsWith("/api/mobilelink/"))) {
-    throw Object.assign(new Error("创作入口不能访问主机管理接口"), { status: 403 });
+  return trackHandler(req, dispatch(req, res, next, path));
+}
+
+async function dispatch(req: Request, res: Response, next: NextFunction, path: string) {
+  const request = { path, method: req.method };
+  const probe = req.method === "GET" && path === "/api/multitenant/ready";
+  const status = probe || req.method === "GET" && ["/api/multitenant/database/get", "/api/storage/get", "/api/multitenant/session"].includes(path);
+  const reason = deploymentBlock();
+  if (reason && !status) throw Object.assign(new Error(reason), { status: 503 });
+  // 普通读取先追上已提交的清单，再判断公开回调和访问权限。探活和迁移中的状态通道不依赖模块刷新。
+  const read = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+  if (read && !probe && !reason) {
+    await ensureModulePlan();
+    if (res.destroyed) return;
   }
-  const user: AuthIdentity | null = !publicWeb && authenticateHost(req)
-    ? { id: "admin", userName: "", role: "admin" } : await authenticateWeb(req);
+  const initial = currentModules();
+  if (!initial) throw Object.assign(new Error("模块尚未启动"), { status: 503 });
+  // 同时接受 GET 和 POST 的公开回调也可能提交数据。开始迁移到重启之前一并暂停。
+  const callback = req.method === "GET" && initial.access.isPublic(request) && initial.access.isPublic({ path, method: "POST" });
+  if (callback || !read) {
+    const blocked = databaseWriteBlock() ?? storageWriteBlock();
+    if (blocked) throw Object.assign(new Error(blocked), { status: 503 });
+    const adminSession = res.locals.adminPath && (path === "/api/multitenant/login" || path === "/api/multitenant/logout");
+    let revision: string | undefined;
+    // 协作接口只向其他页面转发消息，保存另走文件接口。刷新断流不应留下“写入中断”标记。
+    if (!/^\/api\/collab\/(join|send|leave)$/.test(path)) {
+      trackWrite(req, res);
+      revision = await admitWrite(initial.plan.site);
+    }
+    // 上一次操作可能落在另一进程。先追上已提交的修订，再为请求固定快照，绝不重放业务写入。
+    if (!adminSession) await ensureModulePlan(revision);
+    if (res.destroyed) return;
+  }
+  return withModules(res, snapshot => authorize(req, res, next, path, snapshot));
+}
+
+async function authorize(req: Request, res: Response, next: NextFunction, path: string, { access, registrations }: Snapshot) {
+  const request = { path, method: req.method };
+  pinRoute(request);
+  if (path.startsWith("/api/multitenant/modules/") && access.isPublic(request)) return next();
+  // 缺少身份或数据驱动时不得降级成本机账号、单机设置或默认数据源。
+  if (!isModuleActive("identity") || !isModuleActive("dbDriver")) {
+    throw Object.assign(new Error("账号服务暂不可用"), { status: 503 });
+  }
+  await modules.dbDriver.assertReady();
+  const needs = (key: "requiresFiles" | "requiresWorkspace") => registrations.some(module =>
+    module[key]?.some(prefix => path === prefix || path.startsWith(prefix + "/")));
+  if (/^\/api\/(workspaces|assets|agent|ai)(\/|$)/.test(path) || needs("requiresFiles")) {
+    await modules.fileDriver.assertReady();
+  }
+  if (!hasCapability("workspace.projects") && (/^\/api\/(workspaces|agent)(\/|$)/.test(path) || needs("requiresWorkspace"))) {
+    throw Object.assign(new Error("工作区暂不可用"), { status: 503 });
+  }
+  if (/^\/api\/(agent|ai\/(generate|media\/generate))(\/|$)/.test(path)) {
+    await modules.execution.assertReady();
+  }
+  if (access.isPublic(request)) return next();
+  // 只公开了部分方法的路径（例如支付通知只收 GET、POST），其余方法谁都不能用：在认账号之前拒绝，所以不按角色给提示，也不记操作日志。
+  const allowedMethods = access.methodNotAllowed(request);
+  if (allowedMethods) {
+    res.set("Allow", allowedMethods.join(", "));
+    throw Object.assign(new Error("这个地址不支持这种请求方式"), { status: 405 });
+  }
+  const user = await modules.identity.authenticate(req);
   if (!user) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
   res.locals.multiTenantUser = user;
+  if (access.audited(request, user.role)) for (const module of registrations) {
+    if (module.audit) { pinModule(module.name); module.audit(req, res, user, request.path); }
+  }
+  // 创作端维护等：被挡住的请求返回 503，页面收到这个标记后重新加载，显示维护页。已经在服务端运行的生成任务不中断。
+  if (access.blockedByMaintenance(request, user.role)) {
+    for (const module of registrations) {
+      if (!module.suspension) continue;
+      pinModule(module.name);
+      const message = await module.suspension();
+      if (message === undefined) continue;
+      res.set("x-toonflow-maintenance", "1");
+      throw Object.assign(new Error(message), { status: 503 });
+    }
+  }
+  // 多租户的跨站防护就在这里：写请求一律核对同主机来源，加上 SameSite=Strict 的登录 Cookie；x-toonflow-workspace 只是单机的本机标记（见 assertAppRequest）。
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) getAppOrigin(req);
-  if (user.role === "admin") return runWithIdentity(user, next);
-  const fileRoute = path.startsWith("/api/workspaces/") && path !== "/api/workspaces/files/reveal";
-  const settingsRoute = path === "/api/settings/get" && req.method === "GET" || path === "/api/settings/save" && req.method === "PUT";
-  const pluginServiceRoute = req.method === "POST" && ["/api/pluginserver/connect", "/api/pluginserver/message"].includes(path)
-    || req.method === "GET" && path === "/api/pluginserver/events";
-  if (fileRoute || settingsRoute || pluginServiceRoute || req.method === "GET" && userReadRoutes.has(path)
-    || req.method === "POST" && modelWriteRoutes.has(path) || communityReads.has(path) && ["GET", "POST"].includes(req.method)) return runWithIdentity(user, next);
-  throw Object.assign(new Error("当前账号尚未开放此功能"), { status: 403 });
+  const decision = access.authorize(request, user.role);
+  if (!decision.allowed) throw Object.assign(new Error(decision.message), { status: 403 });
+  return runWithIdentity(user, next);
+}
+
+const rawText = express.text({ type: () => true, limit: "1mb" });
+export function moduleParser(req: Request, res: Response, next: NextFunction) {
+  const current = currentModules();
+  if (!current) return next();
+  const path = req.path.toLowerCase();
+  for (const item of current.registrations) {
+    if (!item.rawTextPath) continue;
+    const prefix = ("/api/multiTenant/" + item.name + item.rawTextPath).toLowerCase();
+    if (path === prefix || path.startsWith(prefix + "/")) return rawText(req, res, next);
+  }
+  next();
+}
+
+export async function moduleHandler(req: Request, res: Response, next: NextFunction) {
+  if (res.destroyed) return;
+  const snapshot = currentModules();
+  if (!snapshot) return next();
+  const prefix = snapshot.access.owner({ path: req.path.toLowerCase().replace(/\/+$/, ""), method: req.method });
+  const slot = prefix?.split("/").at(-1);
+  if (slot) pinModule(slot);
+  const adapter = slot ? snapshot.bindings.get(slot)?.adapter : undefined;
+  const handler = adapter?.default.handle;
+  if (handler && (await trackHandler(req, handler(req, res)) || res.headersSent)) return;
+  if (res.destroyed) return;
+  if (adapter?.router) return adapter.router(req, res, next);
+  next();
+}
+
+// 登录、退出是公开接口，入口不认账号、也不记日志：由这两个接口认出账号后调用，管理员的照常记操作日志。
+// 不传账号时按当前会话认（退出前调用）。ACT: 登录失败时认不出操作人，不记。
+export async function auditAccount(req: Request, res: Response, user?: Identity | null) {
+  if (!isEnabled()) return;
+  const snapshot = currentModules();
+  if (!snapshot) return;
+  const { access, registrations } = snapshot;
+  const account = user === undefined ? await modules.identity.authenticate(req).catch(() => null) : user;
+  const request = { path: req.baseUrl.toLowerCase(), method: req.method };
+  if (account && access.audited(request, account.role)) for (const module of registrations) {
+    if (module.audit) { pinModule(module.name); module.audit(req, res, account, request.path); }
+  }
 }

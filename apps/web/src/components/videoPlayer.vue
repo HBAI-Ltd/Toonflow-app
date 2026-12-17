@@ -19,7 +19,8 @@ const props = withDefaults(defineProps<{
   muted?: boolean;
   active?: boolean;
   loop?: boolean;
-}>(), { label: "", poster: "", autoplay: false, muted: false, active: true, loop: false });
+  startTime?: number;
+}>(), { label: "", poster: "", autoplay: false, muted: false, active: true, loop: false, startTime: 0 });
 const emit = defineEmits<{ error: [error: unknown] }>();
 const { src: playbackSrc, preparing, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "video");
 watch(previewError, error => { if (error) emit("error", new Error(error)); });
@@ -106,6 +107,14 @@ watch([container, playbackSrc, locale], ([element, src, language], previous, onC
       });
       current.once("video:play", () => { restored = true; });
     }
+    current.once("video:loadedmetadata", () => {
+      if (player !== current) return;
+      if (!savedPlayback && props.startTime) current.currentTime = props.startTime;
+      // Artplayer 读到视频信息后才开始跟踪全屏；挂上时所在的容器已经全屏的（节点播放器的全屏），补上全屏样式和按钮状态。
+      if (!current.fullscreen) return;
+      current.template.$player.classList.add("art-fullscreen");
+      current.emit("fullscreen", true);
+    });
     const pauseInactive = () => {
       if (player === current && !props.active) { current.video.autoplay = false; current.pause(); }
     };
@@ -127,7 +136,7 @@ watch(() => props.poster, poster => { if (player) player.poster = poster; });
 watch(() => props.loop, loop => { if (player) player.option.loop = loop; });
 watch(playerLabel, label => { player?.video.setAttribute("aria-label", label); });
 onBeforeUnmount(destroyPlayer);
-defineExpose({ pause });
+defineExpose({ pause, getCurrentTime: () => player?.currentTime });
 </script>
 
 <style scoped lang="scss">
@@ -140,6 +149,19 @@ defineExpose({ pause });
   min-width: 0;
   min-height: 0;
   .playerSurface { width: 100%; height: 100%; }
+  // 全屏时屏幕够大：控件离屏幕边缘远一些、彼此松一些，文字大一档。Artplayer 的控件位置都按这几个变量算，只改变量。
+  :deep(.art-fullscreen) {
+    --art-padding: 28px;
+    --art-control-height: 72px;
+    --art-bottom-gap: 8px;
+    --art-bottom-height: 180px;
+    font-size: 16px;
+    // 设置面板默认居中对着齿轮（行内样式），边距加大后会伸进右侧留白：改为贴着留白的边。
+    .art-settings {
+      left: auto !important;
+      right: var(--art-padding) !important;
+    }
+  }
   .previewStatus {
     position: absolute;
     inset: 0;

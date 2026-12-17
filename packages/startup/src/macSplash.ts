@@ -31,12 +31,13 @@ export function showMacSplash(assetDir: string, onClose: () => void) {
   }
 
   try {
-    const size = new Uint32Array(2);
+    // 原生层写入宽、高和是否浅色外观。
+    const size = new Uint32Array(3);
     window = library.symbols.createNativeSplash(ptr(size));
     if (!window) throw new Error("无法创建 macOS 启动画面");
     const width = size[0]!, height = size[1]!;
     const pixels = new Uint8Array(width * height * 4);
-    player = createSplashPlayer(assetDir, width, height, pixels);
+    player = createSplashPlayer(assetDir, width, height, pixels, size[2] === 1);
     const startedAt = performance.now();
 
     function draw() {

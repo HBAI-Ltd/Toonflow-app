@@ -60,10 +60,10 @@ export function getClipboardMediaFiles(event: ClipboardEvent) {
   return files.map((file, index) => createClipboardMediaFile(file, index));
 }
 
-export function startAssetDrag(event: DragEvent, entry: { type: string; path: string }) {
-  if (entry.type !== "file" || !event.dataTransfer) return;
+export function startAssetDrag(event: DragEvent, paths: string[]) {
+  if (!paths.length || !event.dataTransfer) return;
   event.dataTransfer.effectAllowed = "copy";
-  event.dataTransfer.setData(assetDragType, entry.path);
+  event.dataTransfer.setData(assetDragType, JSON.stringify(paths));
 }
 
 export function isCanvasFileDrag(event: DragEvent) {
@@ -81,33 +81,25 @@ export async function dropCanvasFiles(event: DragEvent, context: CanvasFileConte
   const transfer = event.dataTransfer;
   if (!transfer) return;
   const position = context.flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
-  await importCanvasSource(transfer.getData(assetDragType), Array.from(transfer.files), position, context);
+  const assetPaths = transfer.getData(assetDragType);
+  await importCanvasFiles(assetPaths ? JSON.parse(assetPaths) as string[] : Array.from(transfer.files), position, context);
 }
 
-// 拖放与素材菜单「插入到画布」共用：素材库路径先读成文件，再按普通文件导入；错误在此提示。
-export async function importCanvasSource(path: string, droppedFiles: File[], position: { x: number; y: number }, context: CanvasFileContext) {
-  const { signal } = context;
-  try {
-    signal.throwIfAborted();
-    if (path) {
-      const { data, headers } = await axios.get<ArrayBuffer>("/api/assets/read", { params: { path }, responseType: "arraybuffer", signal });
-      droppedFiles = [new File([data], path.split("/").pop()!, { type: String(headers["content-type"] || "") })];
-    }
-    await importCanvasFiles(droppedFiles, position, context);
-  } catch (error) {
-    if (!signal.aborted) showError(error);
-  }
-}
-
-export async function importCanvasFiles(droppedFiles: File[], position: { x: number; y: number }, context: CanvasFileContext) {
+// 字符串为素材库路径（拖放与素材菜单「插入到画布」），逐个读成文件后按普通文件导入，单项失败只提示该项。
+export async function importCanvasFiles(sources: (File | string)[], position: { x: number; y: number }, context: CanvasFileContext) {
   const { signal, flow, availableNodes } = context;
   const files = useWorkspaceFiles(context.directory);
   const importedIds: string[] = [];
-  for (const [index, file] of droppedFiles.entries()) {
+  for (const [index, source] of sources.entries()) {
     if (signal.aborted) break;
     const id = crypto.randomUUID();
     let copiedPath: string | undefined;
     try {
+      let file = source;
+      if (typeof file === "string") {
+        const { data, headers } = await axios.get<ArrayBuffer>("/api/assets/read", { params: { path: file }, responseType: "arraybuffer", signal });
+        file = new File([data], file.split("/").pop()!, { type: String(headers["content-type"] || "") });
+      }
       const { mimeType, kind, type } = getCanvasFileType(file);
       if (!kind || !type) throw new Error(`${file.name}：该文件类型暂不支持导入画布`);
       if (!availableNodes.some(node => node.type === type)) throw new Error(`${file.name}：请先安装并启用对应的基础节点`);

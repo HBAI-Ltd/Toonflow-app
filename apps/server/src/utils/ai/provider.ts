@@ -33,6 +33,19 @@ export const reasoningEffortsSchema = z.union([
     .refine(value => Object.keys(value).some(level => level !== "off"), "请至少声明一个推理档位"),
 ]);
 
+// 模型名后面显示的标签；style 是 CSS 文本，留空时用默认的灰色标签。
+export const modelTagsSchema = z.array(z.object({ text: z.string().trim().min(1).max(40), style: z.string().max(500) })).max(10);
+// 模型图标：云端 HTTP(S) 地址，或 base64 的 data:image 地址（大小受供应商文件 2 MB 上限约束）。
+export const modelIconSchema = z.union([
+  z.url({ protocol: /^https?$/ }).max(2048),
+  z.string().regex(/^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]+={0,2}$/),
+]);
+
+// 同一供应商内按 index 从小到大排，没写 index 的排在后面并保持原顺序。
+export function compareModelIndex(left: { index?: number }, right: { index?: number }) {
+  return (left.index ?? Number.MAX_SAFE_INTEGER) - (right.index ?? Number.MAX_SAFE_INTEGER);
+}
+
 export const providerSchema = z.object({
   apiUrl: z.url({ protocol: /^https?$/ }),
   apiKey: z.string(),
@@ -45,6 +58,9 @@ export const providerSchema = z.object({
     contextWindow: z.number().int().positive().optional(),
     maxOutputTokens: z.number().int().positive().optional(),
     reasoningEfforts: reasoningEffortsSchema.optional(),
+    tags: modelTagsSchema.optional(),
+    index: z.number().optional(),
+    icon: modelIconSchema.optional(),
   })),
 });
 
@@ -73,6 +89,15 @@ export function getAccountProvider() {
 export function isProviderDisabled(kind: "text" | "media", id: string) {
   const ids = (conf.get("settings", {}).disabledProviders as Record<string, unknown> | undefined)?.[kind];
   return Array.isArray(ids) && ids.includes(id);
+}
+
+// ACT: 上游余额报错没有统一错误码，按关键词粗判；误判只会多一段说明，不改原文。拿到 Toonflow 固定错误码后改为按码判断。
+const balanceErrorPattern = /余额|额度|欠费|insufficient|quota|balance|credit|HTTP 402/i;
+
+// 各平台独立计费：官方模型余额不足时说明用的是 Toonflow 账号余额，以及在其他平台充值后该选哪里的模型。
+export function withOfficialBalanceHint(providerId: string, message: string) {
+  if (providerId.toLowerCase() !== "toonflow" || !balanceErrorPattern.test(message)) return message;
+  return `${message}\n当前使用的是 Toonflow 官方模型，使用 Toonflow 账号余额，可在「设置 → 账号与余额」充值。各平台独立计费，如果已在其他平台充值，请在模型列表中选择该平台的模型。`;
 }
 
 export function getConfiguredProviders() {

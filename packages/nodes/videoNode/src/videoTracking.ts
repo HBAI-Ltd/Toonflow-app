@@ -6,7 +6,8 @@ function square(box: PixelRect, factor: number) {
   return { x: Math.trunc(box.x + (box.w - side) / 2), y: Math.trunc(box.y + (box.h - side) / 2), w: side, h: side };
 }
 
-export function createTargetTracker(width: number, height: number, region: PercentRect, run: LocalModelClient["run"], signal: AbortSignal) {
+// 首帧按选区建立模板，之后逐帧返回目标框；跟踪丢失时抛错。
+export function createBoxTracker(width: number, height: number, region: PercentRect, run: LocalModelClient["run"], signal: AbortSignal) {
   let box = pixelRect(width, height, region), template: LocalModelTensor | undefined;
   const hann = Array.from({ length: 16 }, (_, i) => (1 - Math.cos(2 * Math.PI * (i + 1) / 17)) / 2);
   return async (frame: Uint8Array) => {
@@ -27,6 +28,14 @@ export function createTargetTracker(width: number, height: number, region: Perce
       const y = Math.max(0, Math.min(height - 1, Math.round(crop.y + (Math.floor(best / 16) + offset[best + 256]!) * crop.h / 16 - h / 2)));
       box = { x, y, w: Math.min(width - x, w), h: Math.min(height - y, h) };
     }
+    return box;
+  };
+}
+
+export function createTargetTracker(width: number, height: number, region: PercentRect, run: LocalModelClient["run"], signal: AbortSignal) {
+  const track = createBoxTracker(width, height, region, run, signal);
+  return async (frame: Uint8Array) => {
+    const box = await track(frame);
     // 在目标框内铺马赛克，跟踪丢失时终止输出，避免发布遗漏遮挡的成片。
     const block = Math.max(6, Math.ceil(Math.min(box.w, box.h) / 9));
     for (let by = box.y; by < box.y + box.h; by += block) for (let bx = box.x; bx < box.x + box.w; bx += block) {

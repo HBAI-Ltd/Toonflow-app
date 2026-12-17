@@ -1,6 +1,6 @@
 # 文件基础能力
 
-`@toonflow/file` 是 Node/Bun 共用的文件操作入口，只管理原子提交和进程内文件队列。全局文件由所属模块决定路径；工作区文件仍先经过 server 的 `resolveWorkspacePath`、业务锁和接口权限校验。模块保留安装事务、回滚、数据格式及错误提示。
+`@toonflow/file` 是 Node/Bun 共用的文件操作入口，管理原子提交、进程内文件队列，以及文件存储的挂载（见文末“文件存储”）。全局文件由所属模块决定路径；工作区文件仍先经过 server 的 `resolveWorkspacePath`、业务锁和接口权限校验。模块保留安装事务、回滚、数据格式及错误提示。
 
 ```ts
 import { readFile, writeAtomic } from "@toonflow/file";
@@ -22,3 +22,45 @@ Bun 文件方法从 `@toonflow/file/bun` 导入 `file`、`write`。返回值保�
 `write` 和 `file(...).write` 只接受非流数据；`Response`、`Request`、`ReadableStream` 使用标准 `pipeline` 配合 `createWriteStream`，并向流和 `pipeline` 同时传入取消信号。Bun 1.3.14 的部分异常输入流会使原生 `Bun.write` 永不结束，本包直接拒绝这些输入，避免占住文件队列。
 
 本包不接管第三方库内部文件系统、外部进程、C#/NSIS 或操作系统的文件锁；SDK 持久化、配置、HTTP、FFmpeg 和安装器保持各自模块边界。不在这里引入业务 SDK，也不全局修改 `node:fs`。
+
+## 文件存储
+
+`mountStorage(root, backend)` 把 `root` 下面的路径交给存储后端，其余路径仍是本机磁盘；进程内只挂载一次，没有挂载时所有接口的行为与以前完全一样。调用方的写法不变，仍然是 `readFile`、`writeAtomic`、`readdir` 等，由路径决定去向；`isStoragePath(path)` 可以判断一个路径是否在存储里。
+
+```ts
+import { mountStorage, readFile, writeAtomic } from "@toonflow/file";
+import { createS3Storage } from "@toonflow/file/s3";
+
+mountStorage(storageRoot, createS3Storage({ endpoint, region, bucket, accessKeyId, secretAccessKey }));
+await writeAtomic(join(storageRoot, "projects", id, "画布1.json"), content, { exclusive: true });
+```
+
+- 后端只需实现对象级的六个操作（`head`、`read`、`stream`、`write`、`list`、`remove`），目录、改名、复制等文件语义由 `storage.ts` 在其上实现。现成的后端：`@toonflow/file/objectStore` 是对象存储的六个操作，只认 HTTP 语义，签名和列举接口由调用方按那家服务的文档提供（`createObjectStore({ label, prefix, send, listPage, exclusiveHeaders })`，另导出 `percentEncode`、`xmlElements`、`decodeXml`、`objectStoreError`）；`@toonflow/file/s3` 在它之上实现 S3 协议，自己在请求头里签第 4 版签名；`@toonflow/file/webdav` 是 WebDAV 后端，给 NAS 用。后端报告“对象不存在”“对象已存在”用 `storage.ts` 的 `objectError`，其余错误直接抛出。
+- 宿主不直接认识某一家云，而是通过驱动（`StorageDriver`）取得后端。驱动是一个独立模块，写法与工具插件一致：声明配置项（form-create 规则，密码输入项视为密钥）、校验配置、创建后端。接入一家新的云只需要写一个驱动：
+
+```ts
+import type { StorageDriver } from "@toonflow/file";
+
+const driver: StorageDriver = {
+  name: "exampleCloud",                       // 小驼峰；外部驱动的文件名须为 exampleCloud.storage.ts
+  displayName: "示例云",
+  configRules: [
+    { type: "input", field: "endpoint", title: "服务地址", value: "" },
+    { type: "input", field: "secret", title: "密钥", value: "", props: { type: "password", showPassword: true } },
+  ],
+  validateConfig(config) {                    // 不合法时抛出带说明的错误；返回规整后的配置
+    if (typeof config.endpoint !== "string" || !config.endpoint) throw new Error("请填写服务地址");
+    return { endpoint: config.endpoint, secret: config.secret };
+  },
+  createStorage(config) { return createExampleBackend(config); },   // 返回实现六个操作的 StorageBackend
+  describe(config) { return String(config.endpoint); },            // 可选：给界面看的一行摘要，不含密钥
+};
+export default driver;
+```
+
+- 驱动放在哪里、怎么选用由宿主决定：server 的内置驱动在 `apps/server/src/utils/storage/drivers/`（一家服务一个文件），外部驱动放在数据目录的 `storageDrivers/` 下，启动时加载，也可以在设置的“文件存储”面板里安装和卸载。外部驱动是单个 `.storage.ts` 文件，只能引用运行环境自带的模块（`node:`、`bun`），不能依赖宿主的 `node_modules`，需要的类型在文件里自己声明。
+- S3 协议后端的选项：`endpoint`（只有协议和主机）、`region`、桶和密钥都由驱动给出，不读进程的 `AWS_*` 环境变量；`virtualHostedStyle` 为真时桶名放进域名。不用预签名链接（AWS 中国区没有 ICP 备案的账号不能用）。只允许新建用 `If-None-Match: *`。
+- WebDAV 后端：目录在服务上是真实存在的，写入时逐级建好；删光文件后留下的空目录不算存在（列举时跳过，也不会被删掉）；删除前先确认是文件，不会对目录发删除请求；服务不支持范围读取时整份读出再截取。
+- 存储路径上可用：`access`、`stat`、`lstat`、`realpath`、`readFile`、`writeFile`、`appendFile`、`writeAtomic`、`readdir`、`mkdir`、`rmdir`、`unlink`、`rm`、`rename`、`copyFile`、`cp`、只读的 `open`、`createReadStream`。`copyFile` 可以在本机磁盘与存储之间互相复制；`rename` 和 `cp` 要求两边都在存储里。
+- 存储路径上不可用，会报 `ENOTSUP`：全部同步接口、`symlink`、`link`、`opendir`、可写的 `open`、`createWriteStream`，以及 `@toonflow/file/bun` 的 `file` 和 `write`。
+- 与本机磁盘不同的地方：没有符号链接，`lstat` 等同 `stat`，`realpath` 只核对存在并返回原路径；空目录靠目录内的 `.toonflowDirectory` 标记对象存在；写文件不要求父目录先存在；`appendFile` 是读出、接上、整份写回；改名是复制后删除，目录改名和递归复制逐个对象处理，都不是原子的；只允许新建靠条件写入实现，不认该请求头的服务上是先查再写：同一进程里对同一路径的写入是排队的，多个进程同时新建同一个文件时有很小的并发窗口。

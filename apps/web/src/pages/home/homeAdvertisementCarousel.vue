@@ -1,5 +1,5 @@
 <template>
-  <section v-if="visibleAdvertisements.length" class="promotionGroup" :class="{ bannerGroup: placement === 'banner', multipleBanners: placement === 'banner' && mode === 'carousel' && visibleAdvertisements.length > 1 }" :aria-label="placement === 'banner' ? '首页横幅' : '侧栏内容轮播'" @mouseenter="hovered = true" @mouseleave="hovered = false" @focusin="focused = true" @focusout="leaveFocus">
+  <section v-if="visibleAdvertisements.length" class="promotionGroup" :class="{ bannerGroup: placement === 'banner' }" :aria-label="placement === 'banner' ? '首页横幅' : '侧栏内容轮播'" @mouseenter="hovered = true" @mouseleave="hovered = false" @focusin="focused = true" @focusout="leaveFocus">
     <template v-if="placement === 'banner' && mode === 'stack'">
       <homeAdvertisement v-for="advertisement in visibleAdvertisements" :key="advertisements.indexOf(advertisement)" :advertisement="advertisement" placement="banner" @activate="emit('activate', $event)" @close="closedAdvertisements.add(advertisement)" />
     </template>
@@ -7,6 +7,7 @@
       v-else
       ref="carousel"
       :height="placement === 'banner' ? 'auto' : '104px'"
+      :direction="placement === 'banner' ? 'vertical' : 'horizontal'"
       :autoplay="visibleAdvertisements.length > 1 && !paused && !hovered && !focused && !reduceMotion"
       :interval="interval * 1000"
       :pauseOnHover="true"
@@ -18,7 +19,7 @@
         <homeAdvertisement :advertisement="advertisement" :placement="placement" @activate="emit('activate', $event)" @close="closedAdvertisements.add(advertisement)" @imageError="failedImages.add(advertisement.imageUrl)" />
       </el-carousel-item>
     </el-carousel>
-    <button v-if="(placement === 'sidebar' || mode === 'carousel') && visibleAdvertisements.length > 1 && !reduceMotion" class="rotationToggle" type="button" :aria-label="paused ? '播放轮播' : '暂停轮播'" :title="paused ? '播放轮播' : '暂停轮播'" @click="paused = !paused">
+    <button v-if="placement === 'sidebar' && visibleAdvertisements.length > 1 && !reduceMotion" class="rotationToggle" type="button" :aria-label="paused ? '播放轮播' : '暂停轮播'" :title="paused ? '播放轮播' : '暂停轮播'" @click="paused = !paused">
       <icon-player-play v-if="paused" :size="12" aria-hidden="true" />
       <icon-player-pause v-else :size="12" aria-hidden="true" />
     </button>
@@ -29,7 +30,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { CarouselInstance } from "element-plus";
 import { IconPlayerPause, IconPlayerPlay } from "@tabler/icons-vue";
-import type { HomeAdvertisement } from "@toonflow/server/channel";
+import type { HomeAdvertisement } from "@toonflow/contracts/channel";
 import homeAdvertisement from "./homeAdvertisement.vue";
 
 const props = withDefaults(defineProps<{
@@ -158,27 +159,6 @@ onUnmounted(() => motionPreference.removeEventListener("change", updateMotionPre
     :deep(.el-carousel) {
       .el-carousel__container { min-height: 44px; }
       .el-carousel__item { height: auto; }
-      .el-carousel__arrow--right { right: 40px; }
-    }
-    .rotationToggle {
-      top: 50%;
-      right: auto;
-      bottom: auto;
-      left: 40px;
-      transform: translateY(-50%);
-    }
-    &.multipleBanners :deep(.bannerContent) {
-      max-width: min(1200px, calc(100% - 144px));
-    }
-    &.multipleBanners :deep(.imageBanner .bannerContent) {
-      width: calc(100% - 144px);
-    }
-    @media (max-width: 600px) {
-      &.multipleBanners :deep(.bannerContent) {
-        width: calc(100% - 144px);
-        max-width: none;
-        margin-inline: 72px;
-      }
     }
   }
   @media (prefers-reduced-motion: reduce) {

@@ -1,16 +1,18 @@
 <template>
   <el-config-provider :locale="elementLocale">
     <config-provider :globalConfig="tdesignLocale">
+      <appTitleBar v-if="titleBarPlatform" :platform="titleBarPlatform" />
+      <!-- 换页不做渐变：渐变要先把旧页面淡到全透明再建新页面，中间必然空白。
+        工作区和首页都常驻，来回切换只是把页面放回去；首页重建一次要一百多毫秒，换页会卡一下。 -->
       <router-view v-slot="{ Component: currentComponent }">
-        <transition name="el-fade-in" mode="out-in">
+        <keep-alive include="workspaceHost,home">
           <component :is="currentComponent" />
-        </transition>
+        </keep-alive>
       </router-view>
       <generationCostDialog v-if="costPrompt" :key="costPrompt.key" :modelValue="true" v-bind="costPrompt.props"
         @update:modelValue="costPrompt.setVisible" @confirm="costPrompt.confirm" />
       <loadingPage v-model:visible="workspaceStore.projectLoadingVisible" v-model:drawn="workspaceStore.projectLoadingDrawn" :active="workspaceStore.projectLoading" />
-      <ffmpegRequired v-if="currentUser?.role !== 'user'" />
-      <desktopQuit v-if="actualPlatform.isDesktop" />
+      <ffmpegRequired v-if="!publicWeb" />
       <updateBox
         v-if="updateBoxBuild && !installFailure"
         v-model="updateBoxVisible"
@@ -55,25 +57,27 @@ import tdesignRu from "tdesign-vue-next/es/locale/ru_RU";
 import tdesignKo from "tdesign-vue-next/es/locale/ko_KR";
 import tdesignAr from "tdesign-vue-next/es/locale/ar_KW";
 import { locale } from "@toonflow/i18n/vue";
-import type { updateSnapshot } from "@toonflow/server/desktop";
+import type { updateSnapshot } from "@toonflow/contracts/desktop";
 import { chatLocale } from "@/lib/i18n";
-import { registerAppearance } from "@/lib/appearance";
-import { actualPlatform, isMobile } from "@/lib/platform";
+import { actualPlatform, isMobile, titleBarPlatform } from "@/lib/platform";
 import { uiSettings } from "@/stores/settings";
 import { desktopUpdateSnapshot, stopDesktopUpdateObservation } from "@/stores/desktopUpdate";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { currentUser } from "@/stores/multiTenant";
+import { publicWeb } from "@/stores/multiTenant";
 import loadingPage from "@/components/loadingPage.vue";
 import generationCostDialog from "@/components/generationCostDialog.vue";
 import { useMediaCostReminder } from "@/lib/mediaCostReminder";
 import { useMcpControl } from "@/lib/mcpControl";
+import { useProviderBalances } from "@/lib/providerBilling";
 import ffmpegRequired from "@/components/settings/ffmpegRequired.vue";
-import desktopQuit from "@/components/desktopQuit.vue";
+import appTitleBar from "@/components/appTitleBar.vue";
 import updateBox from "@/components/updateBox/index.vue";
 import { useUpdateBox } from "@/components/updateBox/useUpdateBox";
 import "element-plus/theme-chalk/dark/css-vars.css";
 
-if (currentUser.value?.role !== "user") useMcpControl();
+if (!publicWeb.value) useMcpControl();
+// 余额显示在标题栏，首页也看得到，订阅放在应用这一层。
+useProviderBalances();
 const workspaceStore = useWorkspaceStore();
 const costPrompt = useMediaCostReminder();
 
@@ -123,15 +127,29 @@ function preventPageZoom(event: WheelEvent) {
 function preventPageZoomShortcut(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) event.preventDefault();
 }
+// 文件拖到不接收文件的地方（对话记录、浮层、空白处等）松手时，浏览器默认打开这个文件，整个应用被替换掉。
+// 接收文件的区域在自己的 dragover、drop 里取消默认行为；冒泡到窗口仍没人接收的，显示为不可放下，并拦下放下动作。文件选择框保留原生拖入。
+function preventFileDrop(event: DragEvent) {
+  if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files") || (event.target instanceof HTMLInputElement && event.target.type === "file")) return;
+  event.preventDefault();
+  if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
+}
 // 仅取消浏览器默认缩放，继续传递事件供 Vue Flow 缩放画布。
 window.addEventListener("wheel", preventPageZoom, { capture: true, passive: false });
 // 画布在捕获阶段先处理自己的快捷键，再在冒泡阶段取消浏览器缩放。
 window.addEventListener("keydown", preventPageZoomShortcut);
+window.addEventListener("dragover", preventFileDrop);
+window.addEventListener("drop", preventFileDrop);
 onBeforeUnmount(() => {
   stopDesktopUpdateObservation();
   window.removeEventListener("wheel", preventPageZoom, true);
   window.removeEventListener("keydown", preventPageZoomShortcut);
+  window.removeEventListener("dragover", preventFileDrop);
+  window.removeEventListener("drop", preventFileDrop);
 });
+
+// 页面高度按标题栏扣减，手机端没有标题栏，变量为 0。
+document.documentElement.style.setProperty("--titleBarHeight", titleBarPlatform ? "40px" : "0px");
 
 const { currentZIndex } = useZIndex();
 watchEffect(() => document.documentElement.style.setProperty("--markdown-tooltip-z-index", String(currentZIndex.value + 1)));
@@ -143,7 +161,6 @@ watchEffect(() => {
   document.querySelector('meta[name="viewport"]')?.setAttribute("content", `width=device-width, initial-scale=${scale}, minimum-scale=${scale}, maximum-scale=${scale}, user-scalable=no`);
 });
 
-onBeforeUnmount(registerAppearance());
 </script>
 
 <style lang="scss">

@@ -1,9 +1,9 @@
 <template>
   <span ref="element" class="mediaChoicePreview" :class="{ active, textPreview: kind === 'text' }" :title="readError || previewError || undefined">
     <img v-if="kind === 'image' && showMedia" :src="src" alt="" draggable="false" @error="mediaError" />
-    <video v-else-if="kind === 'video' && showMedia" :src="src" :controls="active" :muted="!active" playsinline
-      :preload="active ? 'metadata' : 'auto'" :aria-label="active ? name || translate('视频') : undefined" :aria-hidden="!active"
-      @canplay="playWhenReady" @error="mediaError" />
+    <component :is="videoPlayer" v-else-if="kind === 'video' && active && videoPlayer && playerSource" ref="player" class="choicePlayer"
+      :src="playerSource" readOnly :label="name || translate('视频')" @ready="playWhenPlayerReady" />
+    <video v-else-if="kind === 'video' && showMedia" :src="src" muted playsinline preload="auto" aria-hidden="true" @error="mediaError" />
     <audio v-else-if="kind === 'audio' && active && showMedia" :src="src" controls preload="metadata"
       :aria-label="name || translate('音频')" @canplay="playWhenReady" @error="mediaError" />
     <span v-else-if="kind === 'text' && excerpt" class="excerpt" dir="auto">{{ excerpt }}</span>
@@ -22,7 +22,7 @@ function queueRead(read: () => Promise<void>) {
 </script>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, onScopeDispose, ref, watch } from "vue";
+import { computed, inject, onMounted, onScopeDispose, ref, watch, type Component } from "vue";
 import { IconFile, IconFileText, IconMusic, IconPhoto, IconVideo } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
@@ -74,7 +74,18 @@ const excerpt = computed(() => {
 });
 const { src, preparing, error: previewError, handleError } = useMediaPreview(() => props.previewUrl || source.value, () => kind.value === "audio" || kind.value === "video" ? kind.value : "image");
 const showMedia = computed(() => !!src.value && !failed.value && !preparing.value && !previewError.value);
+// 共享包不依赖节点插件：播放器由用到这些共享组件的节点在入口 provide("videoPlayer") 提供，拿到原始地址后自己处理兼容预览和加载失败。
+// 没有提供播放器的节点里，视频只显示画面。
+const videoPlayer = inject<Component | undefined>("videoPlayer", undefined);
+const player = ref<{ playVideo: (automatic?: boolean) => Promise<void> }>();
+const playerSource = computed(() => props.previewUrl || source.value);
 let started = false;
+function playWhenPlayerReady(ready: boolean) {
+  if (!ready || !props.playOnLoad || started) return;
+  started = true;
+  // 按自动播放处理：浏览器需要再次点击时不提示失败，留给用户自己点播放。
+  void player.value?.playVideo(true);
+}
 function playWhenReady(event: Event) {
   if (!props.playOnLoad || started || !(event.target instanceof HTMLMediaElement)) return;
   started = true;
@@ -142,6 +153,7 @@ watch(() => props.active, active => {
   background: var(--el-fill-color-light);
   color: var(--el-text-color-secondary);
   img, video { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .choicePlayer { --nodeMediaHeight: 100%; background: transparent; cursor: default; }
   &.active {
     audio { width: 100%; max-width: 360px; height: 36px; }
   }

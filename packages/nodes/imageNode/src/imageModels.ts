@@ -1,4 +1,5 @@
 import { packLocalTensor, unpackLocalTensor, type LocalModelTensor } from "@toonflow/nodes-scaffold/nodeModel";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import { runMediaModelJob } from "@toonflow/node-shared/mediaModelJob";
 import type { MediaToolContext } from "@toonflow/node-shared/mediaTools";
 import { fallbackImageFormat, readImageBitmap } from "./imageCanvas";
@@ -164,9 +165,9 @@ async function encodeCanvas(canvas: HTMLCanvasElement) {
 
 async function upscaleSource(context: MediaToolContext, scale: number) {
   const { source, sourcePreviewUrl, signal } = context;
-  if (!fallbackImageFormat(source.url, source.mimeType) || !sourcePreviewUrl?.startsWith("blob:")) return source.url;
-  // 直接使用节点已加载的原尺寸 Blob，兼容浏览器或宿主已能显示的 HEIF 系列图片。
-  const blob = await (await fetch(sourcePreviewUrl, { signal })).blob();
+  if (!fallbackImageFormat(source.url, source.mimeType) || !sourcePreviewUrl) return source.url;
+  // 直接使用节点正在显示的原尺寸图片，兼容浏览器或宿主已能显示的 HEIF 系列图片。
+  const blob = await (await nodeFetch(sourcePreviewUrl, { signal })).blob();
   const signature = await blob.slice(0, 6).text();
   if (signature === "GIF87a" || signature === "GIF89a") throw new Error("请选择静态图片，GIF 不能用于此工具");
   const image = await createImageBitmap(blob).catch(() => undefined);

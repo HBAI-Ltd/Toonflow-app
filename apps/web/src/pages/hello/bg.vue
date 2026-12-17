@@ -8,6 +8,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import filmUrl from "@/assets/image.png";
 
+const props = defineProps<{ frameWidthRatio?: number }>();
 const filmCanvas = ref<HTMLCanvasElement>();
 let isReady = false;
 const frameDuration = 80;
@@ -77,7 +78,7 @@ function draw() {
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
   const [sx, sy, sw, sh] = getSourceRect(frameIndex);
-  const filmWidth = Math.min(width * 0.94, height * 0.8 * (181 / 125));
+  const filmWidth = Math.min(width * (props.frameWidthRatio ?? 0.94), height * 0.8 * (181 / 125));
   const filmHeight = filmWidth * (125 / 181);
   const x = (width - filmWidth) / 2;
   const y = (height - filmHeight) / 2;

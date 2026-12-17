@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { Context, Message } from "@earendil-works/pi-ai";
-import type { ModelFinalization, ModelOutcome, ModelRunFailure } from "@toonflow/multi-tenant-gateway/types";
+import type { PlatformOutcome, PlatformRunFailure, PlatformSettlement } from "@/utils/ai/platformModels";
 import { validateFields } from "@/lib/middleware";
 import u from "@/utils";
-import { translateError, translateMessage, validationOptions } from "@/lib/i18n";
+import { translateMessage, validationOptions } from "@/lib/i18n";
+import { errorFromCause } from "@/lib/responseFormat";
 
 const textPart = z.object({ type: z.literal("text"), text: z.string(), textSignature: z.string().optional() });
 const imagePart = z.object({ type: z.literal("image"), data: z.string(), mimeType: z.string().startsWith("image/") });
@@ -65,8 +66,7 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   const configured = await u.ai.getConfiguredModel(input.providerId, input.modelId);
   const controller = new AbortController();
   const identity = u.multiTenant.requestIdentity(req);
-  let chargeId: string | undefined;
-  let billing: ModelFinalization | undefined;
+  let billing: PlatformSettlement | undefined;
   let stream: ReturnType<typeof u.ai.streamAi> | undefined;
   let hasOutput = false;
   let clientClosed = false;
@@ -75,8 +75,8 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   const close = () => {
     clientClosed = true;
     clearInterval(heartbeat);
-    // ACT: 付费调用提交后，断开只能停止输出；后端继续获取终态用量，防止已交付内容因断连免费。
-    if (!chargeId || !stream?.upstreamSubmitted()) controller.abort();
+    // 平台调用提交后，断开只停止输出。是否继续取得上游终态与是否挂载账务无关。
+    if (!configured.execution || !stream?.upstreamSubmitted()) controller.abort();
   };
   const write = (chunk: string) => {
     if (clientClosed || res.destroyed || res.writableEnded) return;
@@ -87,18 +87,23 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   req.once("aborted", close);
   req.socket.once("close", close);
   if (req.aborted || res.destroyed || req.socket.destroyed) close();
-  async function execute(reservedId?: string) {
-    chargeId = reservedId;
+  async function execute(_reservedId?: string, attempt?: Parameters<typeof u.ai.configureAttempt>[1]) {
     controller.signal.throwIfAborted();
+    // 失败转移时每次尝试都按这次的转发目标重新组装上游；单机直接用原配置。
+    const current = attempt ? u.ai.configureAttempt(configured, attempt) : configured;
+    clearTimeout(deadline);
     if (configured.route) deadline = setTimeout(() => controller.abort(new Error("模型请求失败，请稍后重试")), 5 * 60 * 1000);
     const directory = input.references?.some(item => item.dataType !== "STRING")
       ? await u.workspace.resolveWorkspace(req, input.directory ?? "") : undefined;
-    const references = await u.ai.readAiReferences(directory, input.references ?? [], controller.signal, configured.provider);
+    const references = await u.ai.readAiReferences(directory, input.references ?? [], controller.signal, current.provider);
     controller.signal.throwIfAborted();
-    res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
-    res.flushHeaders();
+    if (!res.headersSent) {
+      res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+      res.flushHeaders();
+    }
     controller.signal.throwIfAborted();
-    stream = u.ai.streamAi(configured, input.context, controller.signal, references);
+    stream = u.ai.streamAi(current, input.context, controller.signal, references);
+    clearInterval(heartbeat);
     heartbeat = setInterval(() => {
       if (!res.writableNeedDrain) write(": keepalive\n\n");
     }, 20000);
@@ -112,17 +117,19 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     }
     const message = await stream.result();
     hasOutput ||= message.content.some(part => part.type === "toolCall" || part.type === "text" && !!part.text || part.type === "thinking" && !!part.thinking);
+    // 上游报错又还没输出内容时抛出，让网关换下一个转发目标。
+    if (configured.route && message.stopReason === "error" && !hasOutput) throw new Error(message.errorMessage || "模型请求失败");
     const usage = configured.route ? await stream.billingUsage() : undefined;
     return { value: { message, usage }, outcome: usage ? { kind: "usage", usage } as const : { kind: "unknown" } as const };
   }
-  const failure = (): ModelOutcome => !stream?.upstreamSubmitted() ? { kind: "notSubmitted" }
+  const failure = (): PlatformOutcome => !stream?.upstreamSubmitted() ? { kind: "notSubmitted" }
     : stream.upstreamRejected() ? { kind: "rejected", delivered: hasOutput } : { kind: "unknown" };
   try {
     controller.signal.throwIfAborted();
-    const result = configured.execution ? await u.multiTenant.modelGateway.run({
+    const result = configured.execution ? await u.ai.platformModels().run({
       execution: configured.execution,
-      context: { actor: identity ?? null, requestId: input.requestId ?? crypto.randomUUID(), payload: input },
-      execute, failure,
+      context: { actor: identity ?? null, requestId: input.requestId ?? crypto.randomUUID(), payload: input, projectId: input.directory },
+      signal: controller.signal, execute, failure, delivered: () => hasOutput,
     }) : { ...await execute(), billing: undefined };
     billing = result.billing;
     const { message, usage } = result.value;
@@ -135,8 +142,8 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     send({ type: "done", message: { ...u.ai.publicAiMessage(configured, publicMessage, Boolean(usage)), ...(billing ? { billing } : {}) } });
   } catch (cause) {
     if (!res.headersSent) throw cause;
-    const receipt = (cause as ModelRunFailure | null)?.billing ?? billing;
-    send({ type: "error", message: configured.route ? translateMessage("模型请求失败，请稍后重试") : cause instanceof Error ? translateError(cause) : translateMessage("模型请求失败"),
+    const receipt = (cause as PlatformRunFailure | null)?.billing ?? billing;
+    send({ type: "error", message: configured.route ? translateMessage("模型请求失败，请稍后重试") : cause instanceof Error ? u.ai.withOfficialBalanceHint(input.providerId, errorFromCause(cause).message) : translateMessage("模型请求失败"),
       ...(receipt ? { billing: receipt } : {}) });
   } finally {
     clearInterval(heartbeat);

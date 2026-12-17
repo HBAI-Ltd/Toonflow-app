@@ -10,6 +10,7 @@ const options = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("restoreSubtitles"), ...area }),
   z.strictObject({ operation: z.literal("readSubtitles"), ...area }),
   z.strictObject({ operation: z.literal("trackTarget"), ...area }),
+  z.strictObject({ operation: z.literal("eraseObject"), ...area }),
   z.strictObject({ operation: z.literal("repairBadFrame"), time }),
   z.strictObject({ operation: z.literal("upscale"), scale: z.union([z.literal(2), z.literal(3), z.literal(4)]) }),
   z.strictObject({ operation: z.literal("interpolate"), factor: z.union([z.literal(2), z.literal(4)]) }),

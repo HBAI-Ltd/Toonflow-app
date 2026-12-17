@@ -3,15 +3,16 @@
     <div class="exploreToolbar">
       <h2 id="exploreTitle">探索</h2>
       <div class="toolbarActions">
-        <el-input v-model="search" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索项目" aria-label="搜索云端项目" clearable />
-        <el-button :icon="IconPlus" aria-haspopup="dialog" :aria-expanded="publishVisible" @click="publishVisible = true">发布作品</el-button>
+        <el-input v-model="search" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索项目" :aria-label="tools ? '搜索社区项目' : '搜索云端项目'" clearable />
+        <el-button v-if="submissions && openSettingsPanel" aria-haspopup="dialog" @click="openSettingsPanel('account', submissions.section)">{{ submissions.label }}</el-button>
+        <el-button v-if="publication" :icon="IconPlus" aria-haspopup="dialog" :aria-expanded="publishVisible" @click="publishVisible = true">发布作品</el-button>
       </div>
     </div>
     <div class="categoryFilters" role="group" aria-label="项目分类">
       <button type="button" :class="{ active: !selectedCategory }" :aria-pressed="!selectedCategory" @click="selectedCategory = ''">全部</button>
       <button v-for="category in categories" :key="category.id" type="button" :class="{ active: selectedCategory === category.id }" :aria-pressed="selectedCategory === category.id" @click="selectedCategory = category.id">{{ category.name }}</button>
     </div>
-    <div ref="gridElement" class="projectGrid" :style="{ height: `${rowVirtualizer.getTotalSize()}px` }" :aria-busy="loading" aria-label="云端项目">
+    <div ref="gridElement" class="projectGrid" :style="{ height: `${rowVirtualizer.getTotalSize()}px` }" :aria-busy="loading" :aria-label="tools ? '社区项目' : '云端项目'">
       <div v-for="{ row, items } in visibleRows" :key="String(row.key)" class="projectRow" :style="{ height: `${row.size}px`, gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`, transform: `translateY(${row.start - scrollMargin}px)` }">
         <exploreCard v-for="item in items" :key="item.id" :item="item" @click="selectedProjectId = item.id" />
       </div>
@@ -25,21 +26,32 @@
       <span v-else>正在加载作品…</span>
     </div>
     <exploreDetail v-if="selectedProjectId" :projectId="selectedProjectId" @close="selectedProjectId = ''" />
-    <publishWorkDialog v-if="publishVisible" @closed="publishVisible = false" />
+    <publishWorkDialog v-if="publishVisible && publication" @closed="publishVisible = false" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import { IconPlus, IconSearch } from "@tabler/icons-vue";
-import type { ExploreCategory, ExplorePage, ExploreProject } from "@toonflow/server/channel";
+import type { ExploreCategory, ExplorePage, ExploreProject } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
+import { useTenantPolicy } from "@/pages/multiTenant/tenantUi";
+import { usePublication } from "./publication";
 import exploreCard from "./exploreCard.vue";
 import exploreDetail from "./exploreDetail.vue";
 import publishWorkDialog from "./publishWorkDialog.vue";
 
 const props = defineProps<{ scrollElement?: HTMLElement }>();
+const tools = useTenantPolicy("community.tools");
+const publication = usePublication(tools);
+const submissions = computed(() => {
+  const data = tools.value?.data;
+  if (typeof data?.accountSection === "string" && typeof data.accountLabel === "string") {
+    return { section: data.accountSection, label: data.accountLabel };
+  }
+});
+const openSettingsPanel = inject<(id: string, section?: string) => void>("openSettingsPanel");
 const exploreElement = ref<HTMLElement>();
 const gridElement = ref<HTMLElement>();
 const categories = ref<ExploreCategory[]>([]);
@@ -95,7 +107,7 @@ async function loadMore() {
       data: { cursor, limit: 24, categoryId: selectedCategory.value || undefined, searchKeyword: search.value.trim() || undefined },
     });
     if (controller.signal.aborted) return;
-    if (result.nextCursor !== null && (result.nextCursor === cursor || loadedCursors.has(result.nextCursor))) throw new Error("云端分页游标重复，请重试");
+    if (result.nextCursor !== null && (result.nextCursor === cursor || loadedCursors.has(result.nextCursor))) throw new Error(tools.value ? "社区分页游标重复，请重试" : "云端分页游标重复，请重试");
     const newItems = [...new Map(result.list.map(item => [item.id, item])).values()].filter(item => !loadedIds.has(item.id));
     categories.value = result.categories;
     for (const item of newItems) loadedIds.add(item.id);
@@ -148,7 +160,14 @@ watch([() => props.scrollElement, exploreElement], ([scroll, element], _previous
   });
 }, { immediate: true, flush: "post" });
 
-watch([selectedCategory, search], ([category], [previousCategory]) => {
+watch(() => publication.value?.signal, () => { publishVisible.value = false; }, { flush: "sync" });
+watch([selectedCategory, search, () => tools.value?.signal], ([category, , source], [previousCategory, , previousSource]) => {
+  if (source !== previousSource) {
+    selectedProjectId.value = "";
+    categories.value = [];
+    unavailable.value = false;
+    selectedCategory.value = "";
+  }
   const version = ++filterVersion;
   requestController?.abort();
   clearTimeout(searchTimer);

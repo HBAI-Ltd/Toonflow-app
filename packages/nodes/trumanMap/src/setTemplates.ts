@@ -1,11 +1,21 @@
 import { markMessages } from "@toonflow/i18n/vue";
+import { z } from "@toonflow/nodes-scaffold/runtime";
+import { buildReferenceRoom, roomSchema } from "./referenceRoom";
 import { builtinAssets } from "./assetLibrary";
-import { catalogAssets } from "./assetCatalog";
+import { asset, part } from "./assetModelParts";
+import { scriptPropAssets } from "./scriptProps";
+import { streamAssets, streamSet } from "./streamStage";
+import { groveAssets, groveSet } from "./groveStage";
+import { familyAssets, familySet } from "./familyStage";
+import { catalogAssets, getAssetSearchText, isCatalogDerivative, matchesSearchToken } from "./assetCatalog";
 import { getSceneLife } from "./lifeDocument";
+import { createSurfaceProbe, footprintOf } from "./stageSeats";
 import type { PerformanceTrack } from "./performanceDocument";
-import { createOccupancy, measureAssetFootprint, rectFor, rectsOverlap, type Rect } from "./setDressing";
-import { worldSizeLimits } from "./terrainModel";
-import type { SceneAsset, SceneDocument } from "./sceneDocument";
+import { createOccupancy, faceRotation, measureAssetFootprint, rectFor, rectsOverlap, type Rect } from "./setDressing";
+import { castOffsets, createGroupCoverage, moveCoverageCamera, sceneRoster, scriptCast, scriptHeading, splitScenes } from "./shotCoverage";
+import { filmAspect, getCameraFocalLength, reframeCameraTake, type SceneCamera } from "./cameraDocument";
+import { getTerrainHeight, resizeTerrain, worldSizeLimits } from "./terrainModel";
+import { createSceneObject, type SceneAsset, type SceneDocument, type SceneObject, type Vector3Value } from "./sceneDocument";
 type SceneView = SceneDocument["view"];
 
 // ACT: 一键布景。新手在空场景直接点一套常见影视景，不接AI也能得到成套、朝向正确、有群演的景；
@@ -35,6 +45,132 @@ export type SetTemplate = {
   /** 会挪步的背景群演（名字前缀）：只列聊天、闲逛的人；列阵士兵、卫兵、队伍、听众站定不动。 */
   milling?: string[];
 };
+
+type ScriptSet = SetTemplate | (Pick<SetTemplate, "name" | "id" | "half" | "view"> & { objects: SceneObject[] });
+
+/** 剧本轮不向模型倾倒整个库。按名称和别称检索，只量取返回给模型的候选物件。 */
+export function findStageAssets(queries: string[]) {
+  const words = [...new Set(queries.map(word => word.trim().toLowerCase()))];
+  // 先匹配完整名称，再去掉材质、大小等修饰。以名词结尾的物件优先于只在描述中出现该词的整套布景。
+  const terms = words.map(word => {
+    const noun = word.replace(/(?:实木|木制|金属|玻璃|塑料|陶瓷|皮质|竹制|布艺|石制|木|红色|白色|黑色)/g, "");
+    const short = noun.replace(/^(?:大型|小型|老式|简易|小|大)/, "");
+    const type = /[椅桌凳柜橱杯瓶盆]$/.test(noun) ? noun.at(-1) + "子" : "";
+    return [...new Set([word, ...[noun, short, type].filter(t => t.length >= 2)])];
+  });
+  const matches = words.map(() => [] as { asset: SceneAsset; rank: number }[]);
+  for (const asset of catalogAssets) {
+    if (isCatalogDerivative(asset) || !asset.recipe && !asset.blueprint && !asset.model) continue;
+    const text = getAssetSearchText(asset);
+    const name = asset.name.toLowerCase();
+    terms.forEach((variants, i) => {
+      let rank = Infinity;
+      for (const [part, term] of variants.entries()) {
+        if (!matchesSearchToken(text, term)) continue;
+        const head = term.replace(/([椅桌凳柜橱杯瓶盆])子$/, "$1");
+        const score = name === term ? 0 : name.endsWith(head) ? 1 : name.includes(term) ? 4 : 9;
+        rank = Math.min(rank, score + part * 2);
+      }
+      if (Number.isFinite(rank)) matches[i]!.push({ asset, rank });
+    });
+  }
+  return words.map((word, index) => {
+    const found = matches[index]!.sort((a, b) => a.rank - b.rank || a.asset.name.length - b.asset.name.length).slice(0, 4);
+    return { word, assets: found.map(({ asset }) => {
+      const { id, name, itemType } = asset;
+      const shape = measureAssetFootprint(asset);
+      if (!shape) return { id, name, itemType };
+      const { width, depth, height, front } = shape;
+      const size = (front.x ? [depth, height, width] : [width, height, depth]).map(n => +n.toFixed(3));
+      return { id, name, itemType, size };
+    }) };
+  });
+}
+
+const coordinate = z.number().finite().min(-1600).max(1600);
+export const scriptSetsSchema = z.array(z.strictObject({
+  scenes: z.array(z.number().int().min(1).max(999)).min(1).max(99).describe("使用同一布景的场次序号，从1开始，回到同一地点复用"),
+  name: z.string().trim().min(1).max(40).describe("地点简称"),
+  dressing: z.array(z.strictObject({
+    id: z.string().trim().min(1).max(128).describe("stageRead按关键词检索返回的素材id"),
+    name: z.string().trim().min(1).max(60).optional().describe("剧本里的物件名称，用于走位与视线"),
+    x: coordinate, z: coordinate, y: coordinate.default(0),
+    yaw: z.number().finite().min(-360).max(360).default(0),
+    height: z.number().finite().min(0.025).max(260).optional().describe("物件实高（米），桌子填桌面高度，宽深按比例。留空用素材原尺寸"),
+  })).max(64).optional().describe("取用素材库的陈设，底面中心相对于本场中心，朝+Z，yaw绕Y轴转角。道具放到桌面时y为桌高"),
+  space: roomSchema.omit({ views: true, format: true, frameWindow: true, haze: true }).describe("按米搭建空间，中央留表演区，全部物件用真实x和z，不用图像坐标"),
+})).max(12).optional().describe("只为没有合适预设的场次搭建布景，不能给每场套同一房间");
+
+const workTable = /桌|茶几|书案|工作台|操作台|餐台/;
+
+// 只处理本次自动搭景的陈设。桌面的有效高度取多个落点的中位数，排除灯具、花瓶等凸起。
+function sizeTable(room: SceneDocument, table: SceneObject, height: number, rect: Rect) {
+  const probe = createSurfaceProbe(room, rect, Math.max(rect.hw, rect.hd), o => o === table);
+  const levels: number[] = [];
+  for (const dx of [-0.6, 0, 0.6]) for (const dz of [-0.55, 0, 0.55]) {
+    const x = rect.hw * dx, z = rect.hd * dz;
+    const surface = probe.sample(rect.x + x * Math.cos(rect.angle) + z * Math.sin(rect.angle),
+      rect.z - x * Math.sin(rect.angle) + z * Math.cos(rect.angle));
+    if (surface?.up) levels.push(surface.top - table.position.y);
+  }
+  probe.dispose();
+  if (levels.length < 5) return;
+  const top = levels.sort((a, b) => a - b)[Math.floor(levels.length / 2)]!;
+  if (top < height * 0.62 || height - top < 0.025 || levels.filter(y => Math.abs(y - top) < 0.015).length < 5) return;
+  const size = table.scale.y * height / top;
+  if (size <= 1000) table.scale = { x: size, y: size, z: size };
+}
+
+function settleProps(room: SceneDocument, items: SceneObject[]) {
+  const supports = room.objects.filter(o => /书架|货架|置物架|陈列架|搁架|柜/.test(o.asset.name + o.name) || workTable.test(o.asset.name + o.name));
+  if (!supports.length) return;
+  for (const item of items) {
+    const p = item.position;
+    const shape = footprintOf(item.asset);
+    if (p.y < 0.16 || supports.includes(item) || !shape || shape.height * item.scale.y > 1.2) continue;
+    // 从计划落点上方找最近一层，不能从架顶打射线，把所有陈设都吸到最上层。
+    const probe = createSurfaceProbe(room, p, 0.25, o => supports.includes(o));
+    const surface = probe.sample(p.x, p.z, p.y + 0.24);
+    probe.dispose();
+    if (surface?.up && Math.abs(surface.top - p.y) < 0.3) item.height = p.y = surface.top;
+  }
+}
+
+export function planScriptSets(base: SceneDocument, scenes: string[], designs: z.infer<typeof scriptSetsSchema>) {
+  const sets = new Map<number, ScriptSet>();
+  for (const { scenes: numbers, name, space, dressing } of designs ?? []) {
+    if ([...sets.values()].some(set => set.name === name)) throw new Error("同一地点请合并场次序号：" + name);
+    const { width, depth } = space;
+    const viewAt = view([0, 1.55, Math.min(4.8, depth * 0.4)], [0, 1.12, 0]);
+    const room = buildReferenceRoom(base, { ...space, frameWindow: false, views: [{ eye: [0, 1.55, viewAt.position.z], target: [0, 1.12, 0], fov: viewAt.fov! }] });
+    const firstProp = room.objects.length;
+    const stage = { ...room.document, objects: room.objects };
+    for (const prop of dressing ?? []) {
+      const asset = catalogAssets.find(item => item.id === prop.id && !isCatalogDerivative(item));
+      const shape = asset && measureAssetFootprint(asset);
+      if (!asset || !shape) throw new Error("找不到可用素材，请用stageRead的assets检索真实id：" + prop.id);
+      const size = prop.height ? prop.height / shape.height : 1;
+      if (!(size >= 0.001 && size <= 1000)) throw new Error("素材缩放超出范围：" + asset.name);
+      const item = createSceneObject(asset, { x: prop.x, y: prop.y, z: prop.z });
+      item.name = prop.name ?? asset.name;
+      item.scale = { x: size, y: size, z: size };
+      item.rotation.y = (faceRotation(shape, { x: 0, z: 1 }) + prop.yaw + 540) % 360 - 180;
+      item.gravityEnabled = false;
+      room.objects.push(item);
+      if (prop.height && prop.height <= 1.3 && prop.y === 0 && workTable.test(item.name + asset.name)) {
+        sizeTable(stage, item, prop.height, rectFor(shape, prop.x, prop.z, item.rotation.y, size, size));
+      }
+    }
+    if (dressing?.length) settleProps(stage, room.objects.slice(firstProp));
+    if (!room.objects.length) throw new Error(name + "没有可见物件，请为这里安排空间标志和背景");
+    const set: ScriptSet = { id: "design" + numbers[0], name, view: viewAt, half: [width / 2 + 0.5, depth / 2 + 0.5], objects: room.objects };
+    for (const number of numbers) {
+      if (number > scenes.length || sets.has(number)) throw new Error("布景场次不存在或重复：" + number);
+      sets.set(number, set);
+    }
+  }
+  return scenes.map((scene, i) => sets.get(i + 1) ?? matchSetTemplate(scene));
+}
 
 const view = (position: [number, number, number], target: [number, number, number], fov = 50): SceneView => ({ position: { x: position[0], y: position[1], z: position[2] }, target: { x: target[0], y: target[1], z: target[2] }, fov });
 
@@ -836,7 +972,7 @@ export async function runSetTemplate(template: SetTemplate, run: Run, at: Vec = 
  * 整套景的陈设（建筑、家具、墙、地面）打成一个集合：世界→资产里一点选中整套，好挪好删（一键布景和Agent共用）。
  * 人物和有动线的物体（开过的车）一律不进集合——同一集合里只有一条动线生效，群演以后要分别走位。
  */
-export function groupSetObjects(template: SetTemplate, before: SceneDocument, after: SceneDocument, moving: ReadonlySet<string> = new Set()): SceneDocument {
+export function groupSetObjects(template: ScriptSet, before: SceneDocument, after: SceneDocument, moving: ReadonlySet<string> = new Set()): SceneDocument {
   const existing = new Set(before.objects.map(object => object.id));
   const members = after.objects.filter(object => !existing.has(object.id) && !moving.has(object.id) && !/person/i.test(object.asset.shape ?? "")).map(object => object.id);
   if (!members.length) return after;
@@ -847,12 +983,12 @@ export function groupSetObjects(template: SetTemplate, before: SceneDocument, af
 }
 
 /** 模板用到的素材都在内置目录里；调用方素材表没加载全时用它补齐。 */
-export function getSetTemplateAssets(): SceneAsset[] { return [...builtinAssets, ...catalogAssets]; }
+export function getSetTemplateAssets(): SceneAsset[] { return [...builtinAssets, ...catalogAssets, ...scriptPropAssets, ...streamAssets, ...groveAssets, ...familyAssets, steelDoor, villagePaving, darkInterior]; }
 
 export function getWorldHalf(document: SceneDocument) { return (document.terrain?.size ?? worldSizeLimits.default) / 2; }
 
 /** 在已有场景里给整套景找空地：从prefer附近按4米一圈往外找，整块占地不压任何可见物体、不出世界边界。 */
-export function findSetTemplateSpot(template: SetTemplate, document: SceneDocument, prefer: Vec): Vec | undefined {
+export function findSetTemplateSpot(template: ScriptSet, document: SceneDocument, prefer: Vec): Vec | undefined {
   const [hx, hz] = template.half, worldHalf = getWorldHalf(document);
   const limitX = worldHalf - hx, limitZ = worldHalf - hz;
   if (limitX < 0 || limitZ < 0) return;
@@ -874,7 +1010,15 @@ export function findSetTemplateSpot(template: SetTemplate, document: SceneDocume
 }
 
 /** 搭一整套景：空场景时设好景的时间；已有场景时放在at处、保留原有物体和时间。保留地形、天气、机位等世界设置。 */
-export async function buildSetTemplate(template: SetTemplate, base: SceneDocument, signal: AbortSignal, at: Vec = { x: 0, z: 0 }) {
+export async function buildSetTemplate(template: ScriptSet, base: SceneDocument, signal: AbortSignal, at: Vec = { x: 0, z: 0 }) {
+  signal.throwIfAborted();
+  if ("objects" in template) {
+    const objects = template.objects.map(object => ({ ...object, position: { ...object.position, x: object.position.x + at.x, z: object.position.z + at.z } }));
+    const span = Math.ceil(2 * Math.max(Math.abs(at.x) + template.half[0], Math.abs(at.z) + template.half[1]));
+    const terrain = span > getWorldHalf(base) * 2 ? resizeTerrain(base.terrain, span) : base.terrain;
+    return groupSetObjects(template, base, { ...base, terrain, gridVisible: false, display: { axesVisible: false, shadowsEnabled: true },
+      objects: [...base.objects, ...objects], view: shift(template.view, at.x, at.z) });
+  }
   const assets = getSetTemplateAssets();
   const { createAiSceneDraft } = await import("./aiScene");
   const keepTime = base.objects.length > 0;
@@ -963,29 +1107,246 @@ function walkerTrack(id: string, objectId: string, position: { x: number; z: num
   return { id, objectId, name: "路人", points, mode: floor !== undefined ? "path" : "ground", speed };
 }
 
-// ACT: 按剧本挑景：先看场次标题（前三行里不带冒号的行，或“场景：…”），再看前十行动作说明，按地点关键词挑一套整套景；
+// 两段错缝青石铺到门外。灰缝低于石面，石面只比原地面高一厘米，脚底与光罩仍能贴地。
+const villagePaving = asset("stageVillagePaving", "村口青石地", "中式", "建筑", [
+  part("灰缝", "box", "#59605f", [0, 0.03, 0], [18, 0.06, 6.8]),
+  ...Array.from({ length: 110 }, (_, index) => {
+    const row = Math.floor(index / 11), column = index % 11;
+    const color = ["#858c8a", "#8c9390", "#89908c", "#939791"][(row * 7 + column * 5 + row * column) % 4]!;
+    return part("青石板", "box", color, [(column - 5) * 1.6 + (row % 2 ? 0.32 : -0.32), 0.064, (row - 4.5) * 0.68], [1.585, 0.008, 0.666]);
+  }),
+]);
+
+// 仅供剧本场标自动搭景，村中空地和祠堂门口共用外景，正面留给人物和摄像机。
+const villageSquare: SetTemplate = {
+  id: "villageSquare", name: markMessages("村中空地"), genre: "古装", half: [18, 35],
+  view: view([0, 2.4, 8.6], [0, 1.29, 0], 38),
+  async build(run) {
+    await run("addAsset", { assetId: "masterArchitecture3300", name: "祠堂", position: { x: 0, y: 0, z: -20 } });
+    await run("addAsset", { assetId: "masterArchitecture2694", name: "西侧民居", position: { x: -12, y: 0, z: 4 }, faceToward: { x: 0, z: 4 } });
+    await run("addAsset", { assetId: "masterArchitecture2689", name: "东侧民居", position: { x: 11, y: 0, z: 3 }, faceToward: { x: 0, z: 3 } });
+    for (const z of [-3.2, 3.6]) await run("addAsset", { assetId: villagePaving.id, position: { x: 0, y: -0.058, z }, gravityEnabled: false });
+    // 两边巷道的远端用青瓦屋面和树冠收住，近处让开两队的行进线和中间的反打机位。
+    for (const side of [-1, 1]) {
+      await run("addAsset", { assetId: "easternCnCourtyardHouse", name: "巷尾民宅", position: { x: side * 11.95, y: 0, z: -9.3 }, faceToward: { x: side * 10, z: 0 } });
+      await run("addAsset", { assetId: "masterNaturePine", name: "巷尾老松", position: { x: side * 9.2, y: 0, z: -5.9 } });
+      await run("addAsset", { assetId: "masterNatureBamboo", name: "墙根竹丛", position: { x: side * 6.92, y: 0, z: -4.2 } });
+    }
+    await run("addAsset", { assetId: "masterNatureBanyan", name: "榕树", position: { x: -5, y: 0, z: -3.5 } });
+    await run("addAsset", { assetId: "easternCnWell", name: "石井", position: { x: 5.45, y: 0, z: -3.85 } });
+    await run("addAsset", { assetId: "easternCnWoodBucket", name: "井边木桶", position: { x: 4.5, y: 0, z: -3.48 } });
+    await run("addAsset", { assetId: "easternCnWaterJar", name: "檐下水缸", position: { x: -3.65, y: 0, z: -5.39 } });
+  },
+};
+const ancestralHall: SetTemplate = {
+  id: "ancestralHall", name: markMessages("祠堂内景"), genre: "古装", half: [7, 9],
+  view: view([0, 1.8, 4], [0, 1.15, 0], 42),
+  async build(run) {
+    // 三壁内景朝 +Z 敞开，楼板厚 0.2 米，顶面高出地面 1 厘米避免闪烁，人物站位留在蒲团前。
+    await run("addAsset", { assetId: "masterArchitecture3456", name: "祠堂内景", position: { x: 0, y: -0.19, z: -3.7 }, gravityEnabled: false });
+    await run("addAsset", { assetId: villagePaving.id, name: "门前石阶", position: { x: 0, y: -0.063, z: 4.3 }, gravityEnabled: false });
+  },
+};
+
+// 三面暗墙加高窗，直接用材质压暗闪回内景，避免改动同一时间线村外的布光。
+const darkInterior = asset("stageDarkRoom", "暗室内景", "现代", "建筑", [
+  part("水泥地", "box", "#41484e", [0, 0.05, 0], [6.4, 0.1, 6]),
+  part("后墙", "box", "#35404d", [0, 1.78, -2.95], [6.4, 3.4, 0.1]),
+  ...[-1, 1].map(side => part("侧墙", "box", "#3b424b", [side * 3.15, 1.78, 0], [0.1, 3.4, 6])),
+  part("墙裙", "box", "#222f35", [0, 0.63, -2.89], [6.2, 1.1, 0.04]),
+  part("高窗", "box", "#73889c", [-0.9, 2.12, -2.88], [2.4, 0.66, 0.06], [0, 0, 0], { emissive: "#a7d1de", emissiveIntensity: 0.48 }),
+  ...[-2.1, -1.5, -0.9, -0.3, 0.3].map(x => part("窗框", "box", "#172126", [x, 2.12, -2.83], [0.048, 0.72, 0.08])),
+]);
+const darkRoom: SetTemplate = {
+  id: "darkRoom", name: markMessages("昏暗房间"), genre: "现代", half: [3.4, 3.4],
+  view: view([1.24, 1.66, 3.27], [0, 0.96, -0.24], 37),
+  async build(run) {
+    await run("addAsset", { assetId: darkInterior.id, position: { x: 0, y: -0.09, z: 0 }, gravityEnabled: false });
+  },
+};
+
+const steelDoor = asset("stageSteelDoor", "双扇铁门", "现代", "道具", [-1, 1].flatMap(side => [
+  part("门板", "box", "#495562", [side * 0.46, 1.2, 0], [0.91, 2.4, 0.09]),
+  part("把手", "box", "#bbc4cd", [side * 0.09, 1.1, 0.08], [0.036, 0.33, 0.085]),
+  ...[0.33, 1.49, 2.09].map(y => part("加强筋", "box", "#737e87", [side * 0.46, y, 0.058], [0.885, 0.082, 0.043])),
+]));
+const researchCorridor: SetTemplate = {
+  id: "researchCorridor", name: markMessages("研究走廊"), genre: "现代", half: [3, 8],
+  view: view([0.32, 1.31, 1.6], [0, 1.5, -6.5], 43),
+  async build(run) {
+    await run("addAsset", { assetId: "masterArchitecture2896", name: "研究走廊", position: { x: 0, y: -0.19, z: 0 }, gravityEnabled: false });
+    await run("addAsset", { assetId: steelDoor.id, name: steelDoor.name, position: { x: 0, y: 0.02, z: -6.55 }, gravityEnabled: false });
+  },
+};
+
+// ACT: 按剧本挑景：有场次标题就只看首场标题里的地点，没有标题才看前十行动作说明；
+// 关键词必须是地点的中心词：后面只能跟“门口、走廊、里”这类泛称，“公路边的废弃加油站”里的“路边”是修饰，不算。
+// 标题写了库里没有的地方（飞船驾驶舱、火车车厢、马戏团帐篷）就不搭景，不拿沾边的景顶替。
 // 街、巷这种古今都有的地点，按台词里的称呼（客官、公子、本官……）判断古装还是现代。夜里的古街用夜市。
 const placeRules: [RegExp, string][] = [
-  [/(酒店|宾馆|旅馆|客房)的?(走廊|过道|楼道)/, "hotelCorridor"], [/总裁|董事长|老板办公室|CEO/i, "ceoOffice"], [/酒店|宾馆|旅馆|套房/, "hotelRoom"], [/KTV|K歌|唱歌|唱K/i, "ktv"], [/包间|包厢|饭局|酒席|宴请|聚餐/, "privateDining"], [/卧室|睡房|床上|床边/, "bedroom"], [/厨房|灶台|做饭|炒菜/, "kitchen"], [/手术室|手术台|做手术|开刀/, "operatingRoom"], [/八十年代|七十年代|九十年代|筒子楼|年代剧/, "eightiesHome"],
+  [/(酒店|宾馆|旅馆|客房)的?(走廊|过道|楼道)/, "hotelCorridor"], [/(?:总裁|董事长|老板|CEO)(?:办公室)?/i, "ceoOffice"], [/酒店|宾馆|旅馆|套房/, "hotelRoom"], [/KTV|K歌|唱歌|唱K/i, "ktv"], [/包间|包厢|饭局|酒席|宴请|聚餐/, "privateDining"], [/卧室|睡房|床上|床边/, "bedroom"], [/厨房|灶台|做饭|炒菜/, "kitchen"], [/手术室|手术台|做手术|开刀/, "operatingRoom"], [/八十年代|七十年代|九十年代|筒子楼|年代剧/, "eightiesHome"],
   [/客房|上房|天字号|厢房/, "innRoom"], [/客栈|酒楼|酒肆|饭庄|驿站/, "inn"], [/喜堂|拜堂|拜天地|成亲|大婚/, "weddingHall"], [/灵堂|守灵|吊唁|丧事|出殡|灵柩|灵前/, "mourningHall"],
   [/书院|学堂|私塾|讲学|先生讲课/, "academy"], [/和室|榻榻米|日式|茶道/, "tatamiRoom"], [/御书房|御案|批奏折/, "imperialStudy"], [/书房|书斋|书案/, "study"], [/茶馆|说书|茶楼/, "teahouse"], [/药铺|医馆|药堂|郎中|抓药/, "apothecary"], [/理发|剃头|发廊|美发/, "barberShop"], [/后台|化妆间|戏班/, "backstage"], [/练功房|镖局|武馆|梅花桩|练武|比武/, "martialHall"], [/古墓|墓室|地宫|盗墓|陵墓|石棺/, "tomb"], [/督军|大帅|帅府|司令府/, "warlordParlor"], [/银行|钱庄|取钱|存钱|金库|营业厅/, "bankHall"], [/报馆|报社|编辑部|排字房|印刷厂/, "newspaperOffice"], [/舞厅|百乐门|舞池|歌女|夜总会/, "ballroom"], [/停车场|车库|地库/, "parkingGarage"], [/楼梯间|楼梯口|楼道|单元楼/, "stairwell"], [/演播室|直播间|播音|主播台|新闻台/, "newsStudio"], [/健身房|跑步机|健身|私教/, "gym"], [/指挥中心|指挥部|作战室|监控室|调度/, "commandCenter"], [/被翻|翻乱|现场勘查|案发现场|出租屋/, "ransackedRoom"], [/照相馆|拍照|合影|照相/, "photoStudio"], [/青楼|花楼|妓院|花厅|勾栏|花魁/, "brothelHall"], [/寝殿|寝宫|娘娘|贵妃|后妃|凤榻/, "consortChamber"], [/闺房|绣楼|梳妆/, "boudoir"], [/民国咖啡|旧上海咖啡|租界咖啡|咖啡厅.*民国|民国.*咖啡/, "minguoCafe"], [/民国|上海滩|公馆|洋房/, "shanghaiParlor"], [/夜市|灯会/, "nightMarket"], [/四合院|院子|府邸|宅院|庭院|府中|府上|后院/, "courtyard"],
-  [/中军大帐|帅帐|大帐|帐中|议事|沙盘/, "warTent"], [/军营|营帐|营地|大营|校场/, "camp"], [/大殿|王座|宫殿|朝堂|金銮殿|皇宫|王宫/, "throneRoom"], [/会议室|开会|例会|董事会/, "meetingRoom"], [/办公室|公司|写字楼|工位/, "office"],
-  [/报告厅|礼堂|会场|讲座|发布会|演讲/, "lectureHall"], [/公堂|衙门|升堂|县衙/, "yamen"], [/大牢|牢房|天牢|地牢|囚室|探监/, "prison"], [/审讯室|讯问室|询问室/, "interrogation"], [/警局|派出所|刑警队|警察局|专案组|公安局/, "policeOffice"], [/法庭|法院|庭审|开庭/, "courtroom"],
+  [/中军大帐|帅帐|大帐(?!篷)|帐中|议事厅|沙盘/, "warTent"], [/军营|兵营|营帐|大营|校场/, "camp"], [/大殿|王座|宫殿|朝堂|金銮殿|皇宫|王宫/, "throneRoom"], [/会议室|开会|例会|董事会/, "meetingRoom"], [/办公室|公司|写字楼|工位/, "office"],
+  [/报告厅|礼堂|会场|讲座|发布会|演讲/, "lectureHall"], [/公堂|衙门|升堂|县衙/, "yamen"], [/大牢|牢房|天牢|地牢|囚室|探监/, "prison"], [/审讯室|讯问室|询问室/, "interrogation"], [/(?:警局|派出所|刑警队|警察局|专案组|公安局)(?:办公室)?/, "policeOffice"], [/法庭|法院|庭审|开庭/, "courtroom"],
   [/客厅|家中|家里|公寓|住处|饭桌/, "livingRoom"], [/咖啡|奶茶店|甜品店|餐厅|饭店|西餐/, "cafe"], [/教室|课堂|班级|讲台/, "classroom"],
-  [/教堂|婚礼|礼拜/, "church"], [/病房|病床|ICU/i, "ward"], [/医院|走廊|过道|诊室|急诊/, "hospitalCorridor"], [/便利店|超市|小卖部|商店|收银/, "convenienceStore"],
-  [/酒吧|夜店|清吧|吧台/, "bar"], [/电梯/, "elevator"], [/地铁|站台|月台/, "subwayPlatform"], [/街道|马路|路口|街头|路边|人行道|十字路/, "modernStreet"],
+  [/教堂|婚礼|礼拜/, "church"], [/病房|病床|ICU/i, "ward"], [/医院|诊室|急诊|门诊/, "hospitalCorridor"], [/便利店|超市|小卖部|商店|收银/, "convenienceStore"],
+  [/酒吧|夜店|清吧|吧台/, "bar"], [/电梯/, "elevator"], [/地铁|站台|月台/, "subwayPlatform"], [/十字路口?|街道|马路|路口|街头|路边|人行道/, "modernStreet"],
 ];
 const ancientCues = /客官|在下|大人|姑娘|公子|江湖|阁下|本官|陛下|娘娘|掌柜|小二|老爷|夫人|兄台|少侠/;
-export function matchSetTemplate(script: string): SetTemplate | undefined {
-  const lines = script.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const heading = lines.slice(0, 3).filter(line => !/[：:]/.test(line) || /^(场景|场次)/.test(line)).join(" ");
-  const actions = lines.slice(0, 10).filter(line => /^[（(【[]/.test(line) || !/[：:]/.test(line)).join(" ");
-  const night = /夜|NIGHT/i.test(heading);
-  for (const text of [heading, actions]) {
-    if (!text) continue;
-    const rule = placeRules.find(([pattern]) => pattern.test(text));
-    if (rule) return setTemplates.find(template => template.id === rule[1]);
-    if (/街|巷|集|市/.test(text)) return setTemplates.find(template => template.id === (ancientCues.test(script) ? night ? "nightMarket" : "ancientStreet" : "modernStreet"));
+const headingWord = /^(?:第.{1,4}[场幕集]|(?:场景|场次)[一二三四五六七八九十百零〇两\d]*|内景|外景|内|外|日|夜|晨|昏|黄昏|傍晚|清晨|凌晨|深夜|白天|上午|下午|中午|晴天?|阴天?|多云|[大中小暴阵]?[雨雪]|雾|INT\.?|EXT\.?|DAY|NIGHT|DUSK|\d+(?:-\d+)*)$/i;
+const placeTail = /^(?:房间|屋里|屋内|里面?|内|中|门口|门外|门前|大厅|大堂|厅|走廊|过道|楼道|一角|角落|外面?|前|后面?|旁边?|边|楼上|楼下|内部|现场)?$/;
+/** 地点里的中心词对应哪套景：关键词后面只能跟泛称，取最靠后的（中心词在后），一样靠后取更长的。 */
+function placeTemplateId(place: string, script: string, night: boolean) {
+  const street = ancientCues.test(script) ? night ? "nightMarket" : "ancientStreet" : "modernStreet";
+  let best: { id: string; end: number; length: number } | undefined;
+  for (const [pattern, id] of [...placeRules, [/街|巷|集|市/, street] as [RegExp, string]]) {
+    for (const match of place.matchAll(new RegExp(pattern.source, pattern.flags + "g"))) {
+      const end = match.index + match[0].length;
+      if (!placeTail.test(place.slice(end).replace(/^的/, ""))) continue;
+      if (!best || end > best.end || end === best.end && match[0].length > best.length) best = { id, end, length: match[0].length };
+    }
   }
+  return best?.id === "modernStreet" ? street : best?.id;
+}
+export function matchSetTemplate(script: string): SetTemplate | undefined {
+  const lines = splitScenes(script).find(scene => !headingWord.test(scene))?.split("\n") ?? [];
+  // 场次标题：“第3场 内景 客栈 夜”“场景：客栈大堂”“INT. BAR - NIGHT”这样的行；描写句不算。
+  const heading = lines.slice(0, 3).find(line => scriptHeading(line) || !/[△▲：:]/.test(line) && /内景|外景|^(INT|EXT)\.?\s|(^|\s)(日|夜|内|外)(\s|$)/i.test(line)) ?? "";
+  const night = /夜|NIGHT/i.test(heading);
+  const place = heading.replace(/^(场景|场次)[：:]/, " ").replace(/【[^】]*(?:视角|视点|镜头)[^】]*】/g, "").split(/[\s·\-—/／|、，,（）()【】[\]]+/).filter(word => word && !headingWord.test(word)).join("");
+  if (/溪边|溪畔|溪流|小溪|河滩|河边田野/.test(place)) return streamSet;
+  if (/树林|森林|山林|林间|林地|林中|后山/.test(place)) return groveSet;
+  if (/正房|堂屋|农家内景|农舍|农家客厅/.test(place)) return familySet;
+  // 动作说明按小句看（“深夜的便利店，货架整齐”看“深夜的便利店”），不会因为“便利店的玻璃全碎了”就搭便利店。
+  const clauses = place ? [place] : lines.slice(0, 10).filter(line => /^[（(【[]/.test(line) || !/[：:]/.test(line)).flatMap(line => line.split(/[，。；、！？：:（）()【】[\]\s]+/)).filter(Boolean);
+  for (const clause of clauses) {
+    if (/(?:昏暗|阴暗|漆黑)的?(?:小房间|房间|屋子|房内)$/.test(clause)) return darkRoom;
+    if (/(?:基地|研究所|研究中心|实验室)的?(?:走廊|过道|通道)$/.test(clause)) return researchCorridor;
+    const id = placeTemplateId(clause, script, night);
+    if (id) return setTemplates.find(template => template.id === id);
+  }
+  if (/(?:村[中里落内口子]?的?(?:空地|广场)|(?:祠堂|宗祠)(?:门口|门前|门外|前|外))$/.test(place)) return villageSquare;
+  if (/(?:祠堂|宗祠)(?:内|里|内部|正堂)?$/.test(place)) return /外景|(?:^|\s)外(?:\s|$)|^EXT\./i.test(heading) ? villageSquare : ancestralHall;
   return undefined;
+}
+
+/** 整剧换景：在开场机位背后另搭一套景。每个地点只搭一次，回到同一地点复用原站位和人物。 */
+export async function stageScriptSets(base: SceneDocument, cameras: SceneCamera[], script: string, signal: AbortSignal, newIds: ReadonlySet<string> = new Set(), plans?: (ScriptSet | undefined)[]) {
+  const scenes = splitScenes(script).map((text, index) => ({ text, heading: text.split("\n", 1)[0]!.slice(0, 500), template: plans?.[index] ?? matchSetTemplate(text) }));
+  const first = scenes[0]?.template;
+  const locations = new Map<string, { name: string; center: Vector3Value }>();
+  if (!first || !base.objectGroups?.some(group => group.id.startsWith(`set-${first.id}-`))) return { document: base, cameras, count: 0, locations };
+
+  // 按时间归场，第一条有效镜头即可切换布景。
+  const takes = cameras.flatMap(camera => (camera.shots ?? []).map(shot => ({ camera, shot }))).sort((a, b) => a.shot.start - b.shot.start);
+  const shotSets = new Map<string, ScriptSet>();
+  let sceneIndex = -1, active = first, flashback: SetTemplate | undefined;
+  for (const { shot } of takes) {
+    const note = shot.note ?? "";
+    if (shot.sceneHeading && shot.sceneHeading === scenes[sceneIndex + 1]?.heading) {
+      active = scenes[++sceneIndex]!.template ?? first;
+      flashback = undefined;
+    }
+    const cutaway = note.match(/^[△▲]?\s*【闪回】\s*(.+)/)?.[1];
+    if (cutaway) flashback = matchSetTemplate(cutaway);
+    if (/^[△▲]?\s*【闪回结束】/.test(note)) flashback = undefined;
+    const current: ScriptSet = flashback ?? active;
+    if (current !== first) shotSets.set(shot.id, current);
+    // 开门过程仍在外面拍。仅在紧接内景、有明确开门结果时，从下一镜进入同一处内景。
+    const next = scenes[sceneIndex + 1];
+    if (!flashback && next?.template && /门口|门前|门外/.test(scenes[sceneIndex]?.heading ?? "") && /内景|内$|^INT\./i.test(next.heading)
+      && /^[△▲]/.test(note) && !/(?:没|未|无法|不能|难以|推不|打不)[^，。；]{0,7}开/.test(note)
+      && /(?:推开|打开|撞开|拉开)了?[^，。；]{0,8}门|门(?:被|终于|缓缓|猛然|强行|轰然|应声|\s)*(?:推开|打开|撞开|开启)/.test(note)) active = next.template;
+  }
+  const dx = base.view.position.x - base.view.target.x, dz = base.view.position.z - base.view.target.z;
+  // 空场联排才扩展地形。大外景放在开场机位背面，留够两套景的半深与取景缓冲。
+  const reach = Math.max(...[...shotSets.values()].map(set => Math.max(...set.half)), 0);
+  const size = 2 * (Math.max(...first.half) + 2 * reach + 6);
+  if (reach && size > getWorldHalf(base) * 2 && size <= worldSizeLimits.max && base.objects.every(o => newIds.has(o.id))) {
+    base = { ...base, terrain: resizeTerrain(base.terrain, size) };
+  }
+  const distance = getWorldHalf(base) / (Math.hypot(dx, dz) || 1);
+  const prefer = { x: dx * distance, z: dz * distance };
+  let document = base;
+  const stages = new Map<ScriptSet, Map<string, SceneCamera>>();
+  const cast = scriptCast(script);
+  const opening = scenes.filter(s => s.template === first).map(s => s.text).join("\n");
+  const openingRoster = sceneRoster(opening);
+  for (const template of new Set(shotSets.values())) {
+    signal.throwIfAborted();
+    const suffix = `·${template.name}`;
+    const group = document.objectGroups?.find(item => item.id.startsWith(`set-${template.id}-`));
+    const anchor = group && document.objects.find(object => object.id === group.objectIds[0])?.position;
+    const at = anchor ? { x: anchor.x, z: anchor.z + (template === ancestralHall ? 3.7 : template === villageSquare ? 20 : 0) } : findSetTemplateSpot(template, document, prefer);
+    if (!at) throw new Error("世界中放不下下一处布景：" + template.name + "，请扩大场地后重试");
+    const view = shift(template.view, at.x, at.z);
+    if (!group) document = { ...await buildSetTemplate(template, document, signal, at), view: base.view };
+
+    // 只把在本景说话、被镜头跟踪或在动作里点名的演员带过来，沿用开场造型、颜色和身高。
+    const location = { name: template.name, center: { ...at, y: getTerrainHeight(document.terrain, at.x, at.z) } };
+    const localTakes = takes.filter(({ shot }) => shotSets.get(shot.id) === template);
+    for (const { shot } of localTakes) locations.set(shot.id, location);
+    const visible = localTakes.filter(({ shot }) => !/^[^△▲：:]{1,20}(?:画外|旁白|V\.?O\.?)[）)]?[：:]/i.test(shot.note ?? ""));
+    const text = visible.map(({ shot }) => shot.note).join("\n");
+    const names = scriptCast(text);
+    const actions = text.split("\n").filter(line => /^[△▲（(]/.test(line)).join("\n");
+    const tracked = new Set(visible.map(({ shot, camera }) => (shot.track ?? camera.track)?.objectId));
+    const mentioned = (name: string, lines: string) => lines.includes(name) || cast.get(name)?.child && lines.replaceAll("的", "").includes(name);
+    const roster = scenes.filter(s => s.template === template).flatMap(s => sceneRoster(s.text));
+    const actors = base.objects.filter(object => object.visible && /person/i.test(object.asset.shape ?? "") && !object.name.endsWith(suffix)
+      && (roster.length ? roster.includes(object.name) : tracked.has(object.id) || names.has(object.name) || mentioned(object.name, actions)));
+    const spots = castOffsets(actors.length, view);
+    const objects = [...document.objects];
+    // 无名群演只在明确写了躺卧的插叙里出现，场景复用时沿用原站位。
+    if (template === darkRoom && !group && !actors.length && /(?:一个人|一人|有人).{0,50}躺/.test(actions)) {
+      const bed = catalogAssets.find(item => item.id === "objectDesign0400")!;
+      const rig = builtinAssets.find(item => item.shape === "riggedPerson")!;
+      const couch = createSceneObject(bed, { x: at.x, y: 0.01, z: at.z - 0.25 });
+      couch.rotation.y = 90;
+      const sleeper = createSceneObject(rig, { x: at.x - 0.85, y: 0.8, z: at.z - 0.25 });
+      objects.push(couch, { ...sleeper, name: "躺卧者" + suffix, scriptLook: "cast", height: 0.675, gravityEnabled: false, rotation: { x: -90, y: 0, z: -90 } });
+      if (/众人|几人|其他人/.test(actions)) {
+        for (const [i, x] of [-0.94, 0.03, 0.92].entries()) {
+          const extra = createSceneObject(rig, { x: at.x + x, y: 0.01, z: at.z - (i === 1 ? 1.53 : 1.19) });
+          objects.push({ ...extra, name: "旁观者" + (i + 1) + suffix, scriptLook: "cast", rotation: { x: 24, y: -x * 32, z: 0 } });
+        }
+      }
+    }
+    const subjects = actors.map((actor, index) => {
+      const name = actor.name.slice(0, 160 - suffix.length) + suffix;
+      const spot = spots[index]!;
+      const x = view.target.x + spot.x, z = view.target.z + spot.z;
+      const position = { x, y: getTerrainHeight(document.terrain, x, z), z };
+      const target = actors.length === 1 ? view.position : view.target;
+      const footprint = measureAssetFootprint(actor.asset);
+      const yaw = footprint ? faceRotation(footprint, { x: target.x - position.x, z: target.z - position.z }) : actor.rotation.y;
+      let person = objects.find(object => object.name === name);
+      if (!person) {
+        const move = newIds.has(actor.id) && !(openingRoster.length ? openingRoster.includes(actor.name) : mentioned(actor.name, opening)) ? objects.findIndex(item => item.id === actor.id && item.name === actor.name) : -1;
+        person = { ...actor, id: move >= 0 ? actor.id : crypto.randomUUID(), name, position, height: position.y, rotation: { x: 0, y: yaw, z: 0 } };
+        if (move >= 0) objects[move] = person;
+        else objects.push(person);
+      }
+      return { name, objectId: person.id, position: person.position, height: (footprint?.height ?? 1.75) * person.scale.y };
+    });
+    document = { ...document, objects };
+    const local = createGroupCoverage({ subjects, view: { position: view.position, target: view.target, focalLength: getCameraFocalLength(view.fov ?? 50, filmAspect) }, duration: 10, front: 1, createId: () => crypto.randomUUID() });
+    stages.set(template, new Map(local.map((camera, index) => [actors[index - 1]?.id ?? "", camera])));
+  }
+  if (!stages.size) return { document: base, cameras, count: 0, locations };
+  const placed = cameras.map(camera => ({
+    ...camera,
+    shots: camera.shots?.map(shot => {
+      const location = shotSets.get(shot.id);
+      const stage = location && stages.get(location);
+      const local = stage?.get((shot.track ?? camera.track)?.objectId ?? "") ?? stage?.get("");
+      if (!local || Math.hypot(shot.frame.target.x - local.frame.target.x, shot.frame.target.z - local.frame.target.z) < 0.01) return shot;
+      // 自动推拉沿新景的视线重算，单独调整过景别的分镜保留原焦距倍率。
+      const moved = moveCoverageCamera({ ...camera, shots: [shot] }, local.frame).shots![0]!;
+      const take = moved === shot ? reframeCameraTake(shot, camera.frame, local.frame) : moved;
+      return { ...shot, ...take, track: local.track ?? (camera.track ? { mode: "aim" as const, point: local.frame.target, smooth: 0 } : undefined) };
+    }),
+  }));
+  return { document, cameras: placed, count: stages.size, locations };
 }

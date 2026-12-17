@@ -99,7 +99,7 @@
       <el-text size="small" :type="status === '成功' ? 'success' : status === '失败' ? 'danger' : 'info'" role="status" aria-live="polite">{{ statusLabel }}{{ elapsed ? ` · ${(elapsed / 1000).toFixed(1)} 秒` : '' }}</el-text>
       <div class="testActions">
         <slot name="actions" :busy="busy" />
-        <el-button v-if="busy" type="danger" :icon="IconPlayerStop" @click="stop">停止</el-button>
+        <el-button v-if="busy" type="danger" :icon="IconPlayerStopFilled" @click="stop">停止</el-button>
         <el-button v-else type="primary" :icon="IconPlayerPlay" :disabled="disabled || !source || !activeModel" @click="run">开始测试</el-button>
       </div>
     </div>
@@ -110,10 +110,11 @@
 import { locale, translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
-import { IconPlus, IconX, IconMusic, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-vue";
+import { IconPlus, IconX, IconMusic, IconPlayerPlay, IconPlayerStopFilled } from "@tabler/icons-vue";
 import { getVideoRatios, type Provider } from "@toonflow/providers";
 import videoPlayer from "@/components/videoPlayer.vue";
-import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
+import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
+import { copyProviderRules } from "@toonflow/provider-web/providerRules";
 import type { MediaProvider, MediaProviderModel } from "@toonflow/provider-web/types";
 
 type DebugLog = { id: number; method: string; url: string; state: string; status?: number; duration?: number; request?: string; response?: string; error?: string };
@@ -310,9 +311,10 @@ async function run() {
     lastModel = activeModel.value ? { id: activeModel.value.id, label: activeModel.value.label, type: activeModel.value.type } : { id: selectedModelId.value, label: "", type: "" };
     if (!activeModel.value) throw new Error("供应商没有可测试的媒体模型");
     if (!prompt.value.trim()) throw new Error("请输入提示词");
-    if (formApi.value && !(await formApi.value.validate().then(() => true, () => false))) throw new Error("请检查供应商配置");
+    const api = formApi.value;
+    const config = api ? await readValidatedForm(api) : configValues.value;
+    if (!config || api !== formApi.value) throw new Error("请检查供应商配置");
     signal.throwIfAborted();
-    const config = formApi.value?.formData() ?? configValues.value;
     secrets = [...collectSecrets(config), ...collectSecrets(parameters)];
     const request = await buildRequest(signal);
     signal.throwIfAborted();

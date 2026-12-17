@@ -1,0 +1,21 @@
+{
+  "登记回执": "Kayıt geri dönüş",
+  "登记交付": "Kayıt teslimat",
+  "登记交付回执": "Kayıt teslimat geri",
+  "登记客户交付": "Müşteri kayıt teslimat",
+  "登记失败": "Kayıt başarısız",
+  "读取台账失败": "Hesap okumak başarısız oldu",
+  "回执内容": "Geri dönüş içeriği",
+  "交付": "teslimat",
+  "交付内容": "Teslimat içeriği",
+  "交付时间": "Teslimat Zamanı",
+  "接收人": "Alıcılar",
+  "客户": "Müşteri",
+  "客户交付台账": "Müşteri Hesabı Teslimat",
+  "客户名称": "Müşteri Adı",
+  "签收回执": "İmza geri alınır",
+  "签收失败": "Başarısızlık imzası",
+  "确认签收": "İmza onaylamak",
+  "暂无交付记录": "Teslimat kayıtları yok",
+  "最近 100 条交付": "Son 100 teslimat"
+}

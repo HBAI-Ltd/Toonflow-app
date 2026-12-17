@@ -11,7 +11,8 @@ export default router.delete("/", validateFields({ directory: z.string().min(1).
   u.workspaceFile.protectWorkspaceRoot(directory, path);
   const release = u.workspaceFile.lockWorkspaceFiles([path]);
   try {
-    await u.workspaceFile.removeWorkspaceFile(directory, path, req.body.recursive === true);
+    await u.workspace.withProjectMutation(req.body.directory, () => u.workspaceFile.removeWorkspaceFile(directory, path, req.body.recursive === true));
+    u.workspace.invalidateWorkspaceUsage();
   } finally { release(); }
   res.json(success());
 });

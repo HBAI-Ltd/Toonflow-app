@@ -14,12 +14,12 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { IconPlus, IconPointer, IconSearch, IconFolders, IconHelp, IconMap, IconPercentage } from "@tabler/icons-vue";
+import { IconPlus, IconPointer, IconSearch, IconLibraryPhoto, IconHelp, IconMap, IconPercentage } from "@tabler/icons-vue";
 import { canvasLayouts, type CanvasLayoutMode } from "@/lib/canvasLayouts";
 
 const { mode } = defineProps<{ mode: CanvasLayoutMode }>();
 const layout = computed(() => canvasLayouts[mode]);
-const previewIcons = { add: IconPlus, pointer: IconPointer, search: IconSearch, assets: IconFolders, help: IconHelp, view: IconMap, zoom: IconPercentage };
+const previewIcons = { add: IconPlus, pointer: IconPointer, search: IconSearch, assets: IconLibraryPhoto, help: IconHelp, view: IconMap, zoom: IconPercentage };
 </script>
 
 <style lang="scss" scoped>

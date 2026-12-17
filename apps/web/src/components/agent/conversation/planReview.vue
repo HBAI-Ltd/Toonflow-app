@@ -14,7 +14,7 @@
 import { ref } from "vue";
 import { ElMessage } from "element-plus";
 import { IconListCheck } from "@tabler/icons-vue";
-import type { AgentToolCall } from "@toonflow/server/agent/types";
+import type { AgentToolCall } from "@toonflow/contracts/agent/types";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import http from "@/lib/http";
 

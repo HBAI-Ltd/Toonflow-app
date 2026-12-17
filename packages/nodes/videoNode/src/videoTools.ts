@@ -13,7 +13,7 @@ const menuOrder = new Map([
   "speed-video", "reverse-video", "freeze-video", "stop-motion", "loop-video", "boomerang-video", "blendLoop",
   "crop-video", "reframe", "resize-video", "rotate-video",
   "adjust-video", "upscale", "rifeInterpolation", "video-stabilizer", "deflicker",
-  "pixelate-video", "trackTarget", "remove-video-watermark", "patchGoodFrame", "repairBadFrame",
+  "pixelate-video", "trackTarget", "eraseObject", "remove-video-watermark", "patchGoodFrame", "repairBadFrame",
   "green-screen-editor", "portraitMatting", "blurBackground", "cleanBackground", "add-text-to-video", "add-photo-to-video", "picture-in-picture", "split-screen-video",
   "add-subtitles", "readSubtitles", "restoreSubtitles", "cleanPlate", "alignSubtitleTiming",
   "change-volume", "add-audio-to-video", "audio-video-sync", "video-voice-changer",

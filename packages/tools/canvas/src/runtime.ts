@@ -84,7 +84,7 @@ export const canvasSchemas = {
   selectNodes: z.strictObject({ canvasId, nodeIds: z.array(nodeId) }),
   arrangeCanvas: z.strictObject({ canvasId }),
   fitCanvas: z.strictObject({ canvasId, nodeIds: z.array(nodeId).optional() }),
-  nodeTools: z.strictObject({ canvasId, nodeId, name: z.templateLiteral(["node:", z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}$/)]), args: z.record(z.string(), z.json()) }),
+  nodeTools: z.strictObject({ canvasId, nodeId, name: z.templateLiteral(["node:", z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}$/)]), args: z.record(z.string(), z.unknown()).describe("按 getNodeTools 返回的 parameters 填写；数字、布尔值保持 JSON 原类型，不加引号。") }),
 };
 
 export type CanvasOperationName = keyof typeof canvasSchemas;

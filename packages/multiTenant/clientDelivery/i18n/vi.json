@@ -1,0 +1,21 @@
+{
+  "登记回执": "Đăng ký trả lại",
+  "登记交付": "Đăng ký giao hàng",
+  "登记交付回执": "Đăng ký giao hàng trả lại",
+  "登记客户交付": "Đăng ký khách hàng giao hàng",
+  "登记失败": "Đăng ký thất bại",
+  "读取台账失败": "Đọc tài khoản thất bại",
+  "回执内容": "Trả lại nội dung",
+  "交付": "giao hàng",
+  "交付内容": "Giao hàng nội dung",
+  "交付时间": "Thời gian giao hàng",
+  "接收人": "Người nhận",
+  "客户": "Khách hàng",
+  "客户交付台账": "Khách hàng giao tài khoản",
+  "客户名称": "Tên khách hàng",
+  "签收回执": "ký lại",
+  "签收失败": "ký thất bại",
+  "确认签收": "xác nhận nhận",
+  "暂无交付记录": "Không có hồ sơ giao hàng",
+  "最近 100 条交付": "100 giao hàng gần đây"
+}

@@ -1,4 +1,4 @@
-import { IconBackground, IconCube, IconEraser, IconFocus2, IconPhotoScan } from "@tabler/icons-vue";
+import { IconBackground, IconCube, IconEraser, IconFocus2, IconZoomScan } from "@tabler/icons-vue";
 import { markMessages } from "@toonflow/i18n/vue";
 import type { MediaTool, MediaToolContext, MediaToolResult } from "@toonflow/node-shared/mediaTools";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
@@ -15,7 +15,7 @@ import { runImageModel } from "./imageModels";
 import { getSequenceFrame, imageTypes, imageSequenceTools, sequenceRatio } from "./imageSequenceTools";
 
 export const imageTools: MediaTool[] = markMessages<MediaTool[]>([
-  { id: "realEsrgan", modelId: "realEsrgan", label: "高清放大", icon: IconPhotoScan, group: "修图", sourceMimeTypes: imageTypes,
+  { id: "realEsrgan", modelId: "realEsrgan", label: "高清放大", icon: IconZoomScan, sourceMimeTypes: imageTypes,
     editor: imageUpscaleEditor, fields: [{ key: "scale", label: "放大倍数", type: "number", min: 2, max: 4, value: 4 }] },
   { id: "migan", modelId: "migan", label: "擦除物体", icon: IconEraser, group: "修图", sourceMimeTypes: imageTypes,
     editor: imageRepairMask, fields: [{ key: "mask", label: "修复选区", type: "text", value: "" }] },

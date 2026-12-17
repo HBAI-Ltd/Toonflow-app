@@ -6,6 +6,7 @@ export type { SceneCamera } from "./cameraDocument";
 
 export type Vector3Value = { x: number; y: number; z: number };
 export type SceneAnchor = { kind: "point"; position: Vector3Value } | { kind: "object"; objectId: string; position: Vector3Value };
+export const mannequinColors = { shell: "#f4f5f6", joint: "#acb3ba", mark: "#0a0c0e" } as const;
 export const primitiveShapes = ["box", "cuboid", "sphere", "cylinder", "cone", "frustum", "torus", "plane", "disc", "pyramid", "capsule", "person", "seatedPerson", "kneelingPerson", "riggedPerson", "backdrop"] as const;
 export type PrimitiveShape = typeof primitiveShapes[number];
 export type AssetCategory = "全部" | "自然" | "道具" | "建筑" | "基础" | "本地" | "生成";
@@ -45,10 +46,12 @@ export type SceneAsset = {
   model?: ModelDefinition;
   kiln?: { programId: string; revisionId: string; sourcePath: string; glbSha256: string; deliveryPath: string };
 };
+export const scriptLooks = ["lead", "cast", "woman", "child", "robe", "girl", "boy", "mother", "scholar"] as const;
 export type SceneObject = {
   id: string;
   name: string;
   asset: SceneAsset;
+  scriptLook?: typeof scriptLooks[number];
   position: Vector3Value;
   rotation: Vector3Value;
   scale: Vector3Value;
@@ -58,7 +61,7 @@ export type SceneObject = {
   gravityEnabled?: boolean;
   navigation?: SceneNavigation;
 };
-export type EditorView = { position: Vector3Value; target: Vector3Value; fov?: number };
+export type EditorView = { position: Vector3Value; target: Vector3Value; fov?: number; shiftY?: number };
 export type SceneAtmosphere = { enabled: boolean; intensity: number; start: number; distance: number; color: string; weatherInfluence: number };
 export const defaultAtmosphere: SceneAtmosphere = { enabled: false, intensity: 0.6, start: 10, distance: 160, color: "#b7cddd", weatherInfluence: 1 };
 export type SceneTerrain = {
@@ -162,7 +165,7 @@ export function createSceneDocument(): SceneDocument {
 export function createSceneObject(asset: SceneAsset, position: Vector3Value): SceneObject {
   return {
     id: crypto.randomUUID(), name: asset.name, asset: { ...asset }, position: { ...position },
-    rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, color: "#bac5d3", visible: true, height: position.y, gravityEnabled: true,
+    rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, color: asset.shape === "riggedPerson" ? mannequinColors.shell : "#bac5d3", visible: true, height: position.y, gravityEnabled: true,
   };
 }
 

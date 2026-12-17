@@ -45,5 +45,7 @@
   "重新读取文本": "Reload text",
   "重做": "Redo",
   "Markdown 编辑工具": "Markdown editing tools",
-  "Markdown 预览失败": "Markdown preview failed"
+  "Markdown 预览失败": "Markdown preview failed",
+  "编辑字幕": "Edit subtitles",
+  "编辑字幕原文": "Edit subtitle source text"
 }

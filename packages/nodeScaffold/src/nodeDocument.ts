@@ -30,6 +30,21 @@ export function useNodeProject() {
   return inject<NodeProjectContext | undefined>("nodeProject", undefined);
 }
 
+/**
+ * 多人协同（谁改谁存）：未协同时为 undefined。`peer()` 是本机标识，连上前为空字符串；
+ * `send` 把存在画布 JSON 之外的内容（如独立文件里的正文）发给打开同一画布的其他人，须在本人落盘后发送；
+ * `on` 接收对方的内容，收到的内容已由对方保存，只更新界面，不再写盘。返回取消监听的函数。
+ */
+export type NodeCollabContext = {
+  peer(): string;
+  send(nodeId: string, payload: unknown): void;
+  on(nodeId: string, listener: (payload: unknown) => void): () => void;
+};
+
+export function useNodeCollab() {
+  return inject<NodeCollabContext | undefined>("nodeCollab", undefined);
+}
+
 export type NodeDocumentContext = {
   targets: Map<string, HTMLElement>;
   mounts: Map<string, (target: HTMLElement) => () => void>;

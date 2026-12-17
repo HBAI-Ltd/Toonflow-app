@@ -2,9 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import type { BrowserFfmpegRequest, FfmpegRemoteEvent } from "@toonflow/ffmpeg";
 import { validateFields } from "@/lib/middleware";
-import { success } from "@/lib/responseFormat";
+import { errorFromCause, success } from "@/lib/responseFormat";
 import u from "@/utils";
-import { translateError, validationOptions } from "@/lib/i18n";
+import { validationOptions } from "@/lib/i18n";
 
 const callSchema = z.object({
   method: z.string().min(1).max(64), args: z.array(z.json()).max(128),
@@ -51,10 +51,12 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   req.socket.once("close", close);
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   const send = (event: FfmpegRemoteEvent) => {
-    const failure = event.event === "error" ? event.args[0] as { message?: unknown; i18nMessage?: unknown } | undefined : undefined;
+    const failure = event.event === "error" ? event.args[0] as { name?: unknown; message?: unknown; code?: unknown } | undefined : undefined;
     if (failure && typeof failure.message === "string") {
-      const { i18nMessage, ...details } = failure;
-      event = { ...event, args: [{ ...details, message: translateError(failure) }, ...event.args.slice(1)] };
+      // 说明与 JSON 报错同一套（文件错误码换成中文，多租户下不带服务端路径）；只下发名称、说明和错误码，不带原错误上的路径等字段。
+      const details = { name: typeof failure.name === "string" ? failure.name : "Error", message: errorFromCause(failure).message,
+        ...(failure.code === undefined ? {} : { code: failure.code }) };
+      event = { ...event, args: [details, ...event.args.slice(1)] };
     }
     if (!res.destroyed) res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
@@ -71,11 +73,7 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     res.end();
   } catch (error) {
     if (!res.headersSent) throw error;
-    send({ event: "error", args: [{
-      name: error instanceof Error ? error.name : "Error",
-      message: translateError(error),
-      ...(error && typeof error === "object" && "code" in error ? { code: error.code } : {}),
-    }] });
+    send({ event: "error", args: [error instanceof Error ? error : new Error(String(error))] });
     res.end();
   } finally {
     if (requests.get(requestKey)?.controller === controller) requests.delete(requestKey);

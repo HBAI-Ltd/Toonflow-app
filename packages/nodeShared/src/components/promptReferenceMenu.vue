@@ -29,7 +29,7 @@
       </template>
     </div>
     <button v-if="hasAssetLibrary" type="button" class="menuItem libraryItem" :class="{ active: activeKey === 'library' }" data-key="library" :disabled="busy" @mousedown.prevent @mouseenter="activeGroup = undefined; activeKey = 'library'" @focus="activeGroup = undefined; activeKey = 'library'" @click="emit('selectAsset')">
-      <icon-folder class="itemIcon" :size="18" aria-hidden="true" />
+      <icon-library-photo class="itemIcon" :size="18" aria-hidden="true" />
       <span class="itemName">全局素材库</span>
     </button>
     <div v-if="activeGroup && !search.trim()" ref="submenu" class="materialPopup" :style="submenuStyle" :aria-label="activeCategory?.label">
@@ -43,7 +43,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { IconChevronRight, IconFileText, IconFolder, IconMusic, IconPhoto, IconSearch, IconVideo } from "@tabler/icons-vue";
+import { IconChevronRight, IconFileText, IconLibraryPhoto, IconMusic, IconPhoto, IconSearch, IconVideo } from "@tabler/icons-vue";
 import type { MaterialMention, ReferenceMention } from "../useNodeReferences";
 import promptReferenceThumbnail from "./promptReferenceThumbnail.vue";
 
@@ -86,9 +86,11 @@ function updatePosition() {
   if (!element) return;
   const width = window.innerWidth;
   const height = window.innerHeight;
+  // 宿主的自定义标题栏盖在窗口顶部（高度写在根元素的 --titleBarHeight 上，没有时为 0），菜单不能顶到它下面。
+  const minTop = 8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titleBarHeight")) || 0);
   const left = Math.max(8, Math.min(props.anchor.left, width - element.offsetWidth - 8));
   const below = props.anchor.bottom + 6;
-  const top = Math.max(8, Math.min(below + element.offsetHeight <= height - 8 ? below : props.anchor.top - element.offsetHeight - 6, height - element.offsetHeight - 8));
+  const top = Math.max(minTop, Math.min(below + element.offsetHeight <= height - 8 ? below : props.anchor.top - element.offsetHeight - 6, height - element.offsetHeight - 8));
   menuPosition.value = { left: `${left}px`, top: `${top}px` };
   const panel = submenu.value;
   if (!panel) return;
@@ -96,7 +98,7 @@ function updatePosition() {
   const panelLeft = left + element.offsetWidth + 6;
   submenuStyle.value = {
     left: `${Math.max(8, Math.min(panelLeft + panel.offsetWidth <= width - 8 ? panelLeft : left - panel.offsetWidth - 6, width - panel.offsetWidth - 8))}px`,
-    top: `${Math.max(8, Math.min(button?.getBoundingClientRect().top ?? top, height - panel.offsetHeight - 8))}px`,
+    top: `${Math.max(minTop, Math.min(button?.getBoundingClientRect().top ?? top, height - panel.offsetHeight - 8))}px`,
   };
 }
 
@@ -167,7 +169,7 @@ defineExpose({ handleKeydown, contains: (target: Node) => !!menu.value?.contains
   box-sizing: border-box;
   width: 220px;
   max-width: calc(100vw - 16px);
-  max-height: min(440px, calc(100vh - 16px));
+  max-height: min(440px, calc(100vh - var(--titleBarHeight, 0px) - 16px));
   padding: 4px;
   border: 1px solid var(--el-border-color-light);
   border-radius: var(--ui-radius-large, var(--el-border-radius-base));
@@ -265,7 +267,7 @@ defineExpose({ handleKeydown, contains: (target: Node) => !!menu.value?.contains
     box-sizing: border-box;
     width: 220px;
     max-width: calc(100vw - 16px);
-    max-height: min(360px, calc(100vh - 16px));
+    max-height: min(360px, calc(100vh - var(--titleBarHeight, 0px) - 16px));
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 4px;

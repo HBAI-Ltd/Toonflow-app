@@ -2,7 +2,6 @@ import { createRouter, createWebHashHistory } from "vue-router";
 import { useHelloStore } from "@/stores/hello";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { publicWeb } from "@/stores/multiTenant";
-import { adminRoute } from "@/pages/multiTenant/router";
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
@@ -26,9 +25,9 @@ const router = createRouter({
     {
       path: "/workspace",
       beforeEnter: () => publicWeb.value && !useWorkspaceStore().project ? { path: "/home", replace: true } : true,
-      component: () => import("@/pages/workspace/index.vue"),
+      component: () => import("@/pages/workspace/host.vue"),
     },
-    adminRoute,
+    { path: "/multiTenant/:pathMatch(.*)*", redirect: "/home" },
   ],
 });
 export default router;

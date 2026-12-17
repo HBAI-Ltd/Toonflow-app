@@ -18,8 +18,8 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-// ACT: URL.canParse 需要 Chromium 120；同时覆盖 Map.groupBy 和 Promise.withResolvers。
-const wchar_t minimumVersion[] = L"120.0.0.0";
+// ACT: 前端补齐缺失的 JS 方法，CSS color-mix 和 Vite 默认构建目标仍要求 Chromium 111。
+const wchar_t minimumVersion[] = L"111.0.0.0";
 std::atomic<const wchar_t*> stage{L"version"};
 std::wstring runtimeVersion = L"<none>";
 std::wstring userDataFolder = L"<none>";

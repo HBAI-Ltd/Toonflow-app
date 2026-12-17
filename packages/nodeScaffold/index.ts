@@ -8,29 +8,11 @@ import { localModelDefinitionsSchema, mergeLocalModelDeclarations, type LocalMod
 import type { Rule } from "@form-create/element-ui";
 import { z } from "zod";
 import postcssConfig from "../../postcss.config.ts";
-
-const tiptapGlobals = {
-  "@tiptap/core": "toonflowTiptapHost.core",
-  "@tiptap/vue-3": "toonflowTiptapHost.vue3",
-  "@tiptap/starter-kit": "toonflowTiptapHost.starterKit",
-  "@tiptap/markdown": "toonflowTiptapHost.markdown",
-  "@tiptap/extension-find-and-replace": "toonflowTiptapHost.findAndReplace",
-  "@tiptap/extension-highlight": "toonflowTiptapHost.highlight",
-  "@tiptap/extension-image": "toonflowTiptapHost.image",
-  "@tiptap/extension-list": "toonflowTiptapHost.list",
-  "@tiptap/extension-subscript": "toonflowTiptapHost.subscript",
-  "@tiptap/extension-superscript": "toonflowTiptapHost.superscript",
-  "@tiptap/extension-table": "toonflowTiptapHost.table",
-  "@tiptap/extension-text-align": "toonflowTiptapHost.textAlign",
-  "@tiptap/pm/model": "toonflowTiptapHost.model",
-  "@tiptap/pm/state": "toonflowTiptapHost.state",
-  "@tiptap/pm/view": "toonflowTiptapHost.view",
-  "marked": "toonflowTiptapHost.marked",
-  "dompurify": "toonflowTiptapHost.dompurify",
-};
+import { tiptapGlobals } from "@toonflow/plugin-server/browserGlobals";
 
 export interface NodeConfig {
   localModels?: LocalModelDefinition[];
+  projectKind?: string;
   name: string;
   displayName: string;
   author: string;
@@ -43,6 +25,7 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
   const { name: nodeName } = config;
   const metadata = {
     localModels: localModelDefinitionsSchema.optional().parse(config.localModels),
+    projectKind: z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/).optional().parse(config.projectKind),
     displayName: config.displayName.trim(),
     author: config.author.trim(),
     github: config.github.trim(),
@@ -78,7 +61,15 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
         async generateBundle(_options, bundle) {
           const chunk = bundle[fileName];
           if (!chunk || chunk.type !== "chunk") throw new Error(`未生成节点文件：${fileName}`);
-          if (Object.keys(bundle).length !== 1) throw new Error(`节点必须构建为单个脚本，不能包含未内联的资源：${nodeName}`);
+          let css = "";
+          for (const [name, asset] of Object.entries(bundle)) {
+            if (name === fileName) continue;
+            if (asset.type !== "asset" || !name.endsWith(".css")) throw new Error(`节点必须构建为单个脚本，不能包含未内联的资源：${nodeName} (${name})`);
+            css += typeof asset.source === "string" ? asset.source : new TextDecoder().decode(asset.source);
+            delete bundle[name];
+          }
+          const styleId = JSON.stringify(`toonflowNode-${nodeName}`);
+          const injectStyle = css ? `if(typeof document!=="undefined"){let style=document.getElementById(${styleId});if(!style){style=document.createElement("style");style.id=${styleId};document.head.appendChild(style)}style.textContent=${JSON.stringify(css)}}\n` : "";
           const packagePath = resolve(root, "package.json");
           this.addWatchFile(packagePath);
           const packageInfo = JSON.parse(await readFile(packagePath, "utf8"));
@@ -104,7 +95,7 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
             if (toolMetadata.localModels !== undefined) localModels = mergeLocalModelDeclarations(localModels, toolMetadata.localModels);
           }
           // 压缩后再写入，防止元数据注释被移除。
-          chunk.code = `/*! toonflowNode:${JSON.stringify({ ...metadata, localModels, version, readme, ...(serverTool ? { serverTool } : {}) }).replaceAll("/", "\\u002f")} */\n${chunk.code}`;
+          chunk.code = `/*! toonflowNode:${JSON.stringify({ ...metadata, localModels, version, readme, ...(serverTool ? { serverTool } : {}) }).replaceAll("/", "\\u002f")} */\n${injectStyle}${chunk.code}`;
           if (Buffer.byteLength(chunk.code, "utf8") > 20 * 1024 * 1024) throw new Error(`节点与配套服务合计不能超过 20 MB：${nodeName}`);
         },
         async writeBundle() {
@@ -127,7 +118,7 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
       // ACT: 单包构建不清公共产物目录，由根 build:nodes 在批量构建前统一清理。
       emptyOutDir: false,
       assetsInlineLimit: Number.MAX_SAFE_INTEGER,
-      cssCodeSplit: true,
+      cssCodeSplit: false,
       lib: {
         entry: resolve(root, "src/index.vue"),
         name: `toonflowNodes.${nodeName}`,

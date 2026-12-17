@@ -1,12 +1,63 @@
 <template>
-  <div class="promptInputWrap nodrag nopan nowheel">
-    <el-button v-if="expandable" class="expandButton" :icon="IconMaximize" text circle title="展开编辑提示词" aria-label="展开编辑提示词" @mousedown.prevent @click.stop="expanded = true" />
+  <div class="promptInputWrap nodrag nopan nowheel" :class="{ disabled }" :inert="disabled">
+    <el-button class="expandButton" :icon="IconMaximize" text circle title="展开编辑提示词" aria-label="展开编辑提示词" @mousedown.prevent @click.stop="expanded = true" />
     <teleport :to="expandedTarget || 'body'" :disabled="!expanded || !expandedTarget">
-      <div ref="senderElement" class="promptInput nodrag nopan nowheel" :class="{ expandedInput: expanded }" @keydown.capture="handleMentionKey" @click.capture="previewReference" />
+      <!-- 不绑定动态 class：Vue 更新 className 会抹掉编辑器库自己加的 chat-area-wrap 等类。 -->
+      <div ref="senderElement" class="promptInput nodrag nopan nowheel" @beforeinput="openReferenceMenu" @keydown.capture="handleMentionKey" @click.capture="previewReference" />
     </teleport>
   </div>
-  <el-dialog v-if="expandable" v-model="expanded" class="promptEditorDialog" title="生成提示词" width="80%" alignCenter appendToBody :closeOnClickModal="false" @opened="sender?.focus('mark')" @close="expanded = false" @closed="sender?.focus('mark')">
-    <div ref="expandedTarget" class="promptExpandedTarget nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop />
+  <el-dialog v-model="expanded" class="promptEditorDialog" width="80%" alignCenter appendToBody :closeOnClickModal="false" @opened="sender?.focus('mark')" @close="expanded = false" @closed="sender?.focus('mark')">
+    <template #header="{ titleId, titleClass }">
+      <div class="dialogHeader" @keydown="editorKeydown">
+        <span :id="titleId" :class="titleClass">生成提示词</span>
+        <div class="headerTools">
+          <button v-if="canReference" type="button" class="iconButton labeled" title="插入引用 (@)" aria-label="插入引用 (@)" :disabled="disabled" @click="openReferenceMenu()"><icon-at :size="15" />引用</button>
+          <span v-if="canReference" class="toolDivider" />
+          <div class="fontZoom" role="group" aria-label="字号">
+            <button type="button" class="iconButton" :title="`减小字号 (${shortcuts.zoomOut})`" :aria-label="`减小字号 (${shortcuts.zoomOut})`" :disabled="fontSize <= minFontSize" @click="setFontSize(fontSize - 1)"><icon-text-decrease :size="16" /></button>
+            <button type="button" class="fontValue" :title="`重置字号 (${shortcuts.zoomReset})`" :aria-label="`重置字号 (${shortcuts.zoomReset})`" @click="setFontSize(defaultFontSize)">{{ fontSize }}px</button>
+            <button type="button" class="iconButton" :title="`增大字号 (${shortcuts.zoomIn})`" :aria-label="`增大字号 (${shortcuts.zoomIn})`" :disabled="fontSize >= maxFontSize" @click="setFontSize(fontSize + 1)"><icon-text-increase :size="16" /></button>
+          </div>
+          <span class="toolDivider" />
+          <button type="button" class="iconButton" :class="{ active: findVisible && !replaceVisible }" :title="`查找 (${shortcuts.find})`" :aria-label="`查找 (${shortcuts.find})`" @click="openFind(false)"><icon-search :size="16" /></button>
+          <button type="button" class="iconButton" :class="{ active: findVisible && replaceVisible }" :title="`替换 (${shortcuts.replace})`" :aria-label="`替换 (${shortcuts.replace})`" @click="openFind(true)"><icon-replace :size="16" /></button>
+        </div>
+      </div>
+    </template>
+    <div class="promptEditorPanel nodrag nopan nowheel" @keydown="editorKeydown">
+      <!-- 节点的参考区、操作栏在全屏时移到这里，关闭后回到节点。 -->
+      <div ref="headerTarget" class="expandedHeader" />
+      <div class="editorArea">
+        <div v-show="findVisible" ref="findWidget" class="findWidget" role="search">
+          <button type="button" class="iconButton replaceToggle" :aria-expanded="replaceVisible" title="切换替换" aria-label="切换替换" @click="replaceVisible = !replaceVisible"><icon-chevron-right :size="14" /></button>
+          <div class="findRows">
+            <div class="findInput" :class="{ invalid: searchError }">
+              <input ref="searchInput" v-model="searchText" placeholder="查找" aria-label="查找" @keydown="searchKeydown" />
+              <button type="button" class="iconButton" :class="{ active: matchCase }" :aria-pressed="matchCase" :title="`区分大小写 (${shortcuts.matchCase})`" :aria-label="`区分大小写 (${shortcuts.matchCase})`" @click="matchCase = !matchCase"><icon-letter-case :size="16" /></button>
+              <button type="button" class="iconButton" :class="{ active: wholeWord }" :aria-pressed="wholeWord" :title="`全字匹配 (${shortcuts.wholeWord})`" :aria-label="`全字匹配 (${shortcuts.wholeWord})`" @click="wholeWord = !wholeWord"><icon-abc :size="16" /></button>
+              <button type="button" class="iconButton" :class="{ active: useRegex }" :aria-pressed="useRegex" :title="`使用正则表达式 (${shortcuts.regex})`" :aria-label="`使用正则表达式 (${shortcuts.regex})`" @click="useRegex = !useRegex"><icon-regex :size="16" /></button>
+            </div>
+            <div class="rowActions">
+              <span class="matchCount" :class="{ noResult: searchText && !matches.length }" aria-live="polite">{{ searchError ? '正则表达式无效' : matches.length ? `${currentMatch + 1} / ${matches.length}` : searchText ? '无结果' : '' }}</span>
+              <button type="button" class="iconButton" :title="`上一个匹配项 (${shortcuts.previous})`" :aria-label="`上一个匹配项 (${shortcuts.previous})`" :disabled="!matches.length" @click="moveMatch(-1)"><icon-arrow-up :size="16" /></button>
+              <button type="button" class="iconButton" :title="`下一个匹配项 (${shortcuts.next})`" :aria-label="`下一个匹配项 (${shortcuts.next})`" :disabled="!matches.length" @click="moveMatch(1)"><icon-arrow-down :size="16" /></button>
+              <button type="button" class="iconButton" :title="`关闭 (${shortcuts.close})`" :aria-label="`关闭 (${shortcuts.close})`" @click="closeFind"><icon-x :size="16" /></button>
+            </div>
+            <template v-if="replaceVisible">
+              <div class="findInput">
+                <input ref="replaceInput" v-model="replaceText" placeholder="替换为" aria-label="替换为" @keydown="replaceKeydown" />
+              </div>
+              <div class="rowActions">
+                <button type="button" class="textButton" :title="`替换 (${shortcuts.replaceOne})`" :disabled="!matches.length" @click="replaceMatches(matches.slice(currentMatch, currentMatch + 1))">替换</button>
+                <button type="button" class="textButton" :title="`全部替换 (${shortcuts.replaceAll})`" :disabled="!matches.length" @click="replaceMatches(matches)">全部替换</button>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div ref="expandedTarget" class="promptExpandedTarget" :class="{ findOpen: findVisible, replaceOpen: findVisible && replaceVisible }" @pointerdown.stop @mousedown.stop @dblclick.stop @wheel="zoomByWheel" />
+      </div>
+      <div ref="footerTarget" class="expandedFooter" />
+    </div>
   </el-dialog>
   <el-image-viewer v-if="previewUrl" :urlList="[previewUrl]" teleported @close="previewReferenceId = undefined" />
   <teleport :to="mentionTarget || 'body'">
@@ -30,7 +81,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { ElButton, ElDialog, ElImageViewer, ElMessage, useZIndex } from "element-plus";
-import { IconMaximize } from "@tabler/icons-vue";
+import { IconAbc, IconArrowDown, IconArrowUp, IconAt, IconChevronRight, IconLetterCase, IconMaximize, IconRegex, IconReplace, IconSearch, IconTextDecrease, IconTextIncrease, IconX } from "@tabler/icons-vue";
 import xSender, { type AnyTagProps, type MentionItem } from "x-sender";
 import "x-sender/lib/XSender.css";
 import type { MaterialMention, ReferenceMention } from "../useNodeReferences";
@@ -43,14 +94,53 @@ const props = defineProps<{
   materials?: MaterialMention[];
   selectMaterial?: (id: string) => Promise<Reference | undefined>;
   selectAsset?: () => Promise<Reference | undefined>;
-  expandable?: boolean;
   placeholder?: string;
+  disabled?: boolean;
 }>();
 const model = defineModel<AnyTagProps[][]>({ required: true });
 const text = defineModel<string>("text", { default: "" });
 const senderElement = ref<HTMLElement>();
 const expanded = ref(false);
 const expandedTarget = ref<HTMLElement>();
+const headerTarget = ref<HTMLElement>();
+const footerTarget = ref<HTMLElement>();
+const canReference = computed(() => props.references.length > 0 || props.materials !== undefined || !!props.selectAsset);
+// 全屏时节点把参考区、操作栏用 teleport 移到这两个位置，未全屏时为空，内容留在节点里。
+defineExpose({
+  headerTarget: computed(() => expanded.value ? headerTarget.value : undefined),
+  footerTarget: computed(() => expanded.value ? footerTarget.value : undefined),
+});
+const fontSizeKey = "nodeShared.promptFontSize";
+const defaultFontSize = 16;
+const minFontSize = 12;
+const maxFontSize = 40;
+const fontSize = ref((() => {
+  try {
+    const saved = Number(localStorage.getItem(fontSizeKey));
+    return saved >= minFontSize && saved <= maxFontSize ? saved : defaultFontSize;
+  } catch { return defaultFontSize; }
+})());
+const isMac = navigator.platform.includes("Mac");
+// 键位对齐 VS Code 默认快捷键。
+const shortcuts = isMac
+  ? { find: "⌘F", replace: "⌥⌘F", zoomIn: "⌘=", zoomOut: "⌘-", zoomReset: "⌘0", matchCase: "⌥⌘C", wholeWord: "⌥⌘W", regex: "⌥⌘R", previous: "⇧Enter", next: "Enter", close: "Escape", replaceOne: "Enter", replaceAll: "⌘Enter" }
+  : { find: "Ctrl+F", replace: "Ctrl+H", zoomIn: "Ctrl+=", zoomOut: "Ctrl+-", zoomReset: "Ctrl+0", matchCase: "Alt+C", wholeWord: "Alt+W", regex: "Alt+R", previous: "Shift+Enter", next: "Enter", close: "Escape", replaceOne: "Enter", replaceAll: "Ctrl+Alt+Enter" };
+type SearchMatch = { line: number; index: number; start: number; end: number };
+const findWidget = ref<HTMLElement>();
+const searchInput = ref<HTMLInputElement>();
+const replaceInput = ref<HTMLInputElement>();
+const findVisible = ref(false);
+const replaceVisible = ref(false);
+const matchCase = ref(false);
+const wholeWord = ref(false);
+const useRegex = ref(false);
+const searchText = ref("");
+const replaceText = ref("");
+const searchError = ref(false);
+const matches = ref<SearchMatch[]>([]);
+const currentMatch = ref(0);
+// 当前匹配的位置；内容变化重算后选它之后的第一个，替换后自然落到下一处。
+let searchAnchor: SearchMatch | undefined;
 const { nextZIndex } = useZIndex();
 const mentionMenu = ref<InstanceType<typeof promptReferenceMenu>>();
 const mentionTarget = ref<HTMLElement>();
@@ -298,14 +388,16 @@ watch(senderElement, (element, _previous, onCleanup) => {
   });
   sender = instance;
   // ACT: 弹窗只移动现有编辑器，保留参考标签、光标与撤销记录。
-  const stopExpandedWatch = watch([expanded, expandedTarget], async ([visible, target]) => {
+  const stopExpandedWatch = watch([expanded, expandedTarget, fontSize], async ([visible, target, size]) => {
     instance.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
     closeMentionMenu();
-    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "70px", maxHeight: visible ? "100%" : "180px" } });
-    if (!visible || !target) return;
+    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "70px", maxHeight: visible ? "100%" : "180px", fontSize: visible ? `${size}px` : "14px" } });
+    if (!visible || !target) return paintMatches();
     await nextTick();
     if (sender !== instance || !expanded.value) return;
     popup.style.zIndex = String(nextZIndex());
+    refreshSearch();
+    revealMatch();
   });
   const editor = instance.chatElement.richText;
   // ACT: 1.4.6 未检查卸载节点和空 Range 矩形；只适配当前实例，升级到库内修复后可移除。
@@ -344,6 +436,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
   instance.bus.on("textPrompt", xSender.EventSet.EVENT_COMMON_CHANGE, () => {
     syncModel();
     updateMentionMenu();
+    if (expanded.value && findVisible.value) refreshSearch();
   });
   syncModel(initialModel);
   // ACT: XSender 1.4.6 默认复制标签名称；复用库截取的选区模型，仅覆盖纯文本，保留富文本粘贴。
@@ -410,6 +503,26 @@ async function insertReference(reference: MentionItem) {
   if (sender === instance && current) await instance.setHtml(referenceHtml(current));
 }
 
+async function openReferenceMenu(event?: InputEvent) {
+  const instance = sender;
+  if (!instance || props.disabled || !canReference.value) return;
+  if (event) {
+    if (event.inputType !== "insertText" || event.data !== "@" || event.isComposing || event.defaultPrevented) return;
+    // ACT: XSender 1.4.6 会把键码 229 当成组字，输入法直接提交 @ 时却没有 compositionend。
+    instance.chatEditor.isComposition = false;
+    const selection = instance.getSelection();
+    const cursor = instance.getCurrentNode();
+    if (!event.cancelable || !selection.isCollapsed || selection.focusNode !== cursor.node || cursor.instance?.type !== "Write") return;
+    // 在正文中间按实际光标拆分文字，让两种菜单都从 @ 后开始搜索。尚未同步的输入交给浏览器处理。
+    if (selection.focusOffset >= cursor.instance.text.length || cursor.node.textContent !== cursor.instance.text) return;
+    event.preventDefault();
+    cursor.instance.focus(selection.focusOffset);
+  } else {
+    instance.focus("mark");
+  }
+  await instance.setText("@");
+}
+
 function handleMentionKey(event: KeyboardEvent) {
   if (mentionVisible.value && mentionMenu.value?.handleKeydown(event)) return;
   if (!sender || event.isComposing || !["ArrowUp", "ArrowDown", "Enter", "Escape"].includes(event.key)) return;
@@ -433,6 +546,198 @@ function handleMentionKey(event: KeyboardEvent) {
   items.forEach((item, index) => item.classList.toggle("active", index === next));
   items[next]?.scrollIntoView({ block: "nearest" });
 }
+
+function setFontSize(value: number) {
+  fontSize.value = Math.min(maxFontSize, Math.max(minFontSize, value));
+  try { localStorage.setItem(fontSizeKey, String(fontSize.value)); } catch { /* 存不下时只在本次生效 */ }
+}
+
+function zoomByWheel(event: WheelEvent) {
+  if (!(isMac ? event.metaKey : event.ctrlKey) || !event.deltaY) return;
+  event.preventDefault();
+  setFontSize(fontSize.value + (event.deltaY < 0 ? 1 : -1));
+}
+
+function editorKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  const mod = isMac ? event.metaKey : event.ctrlKey;
+  const optionKey = isMac ? event.metaKey && event.altKey : event.altKey && !event.ctrlKey;
+  const options = { KeyC: matchCase, KeyW: wholeWord, KeyR: useRegex } as Record<string, typeof matchCase | undefined>;
+  let action: (() => void) | undefined;
+  if (mod && !event.shiftKey && (isMac ? event.altKey && event.code === "KeyF" : !event.altKey && event.code === "KeyH")) action = () => openFind(true);
+  else if (mod && !event.altKey && !event.shiftKey && event.code === "KeyF") action = () => openFind(false);
+  else if (event.code === "F3" && !mod && !event.altKey) action = () => findVisible.value ? moveMatch(event.shiftKey ? -1 : 1) : openFind(false);
+  else if (event.code === "Escape" && findVisible.value) action = closeFind;
+  else if (mod && !event.altKey && ["Equal", "NumpadAdd"].includes(event.code)) action = () => setFontSize(fontSize.value + 1);
+  else if (mod && !event.altKey && !event.shiftKey && ["Minus", "NumpadSubtract"].includes(event.code)) action = () => setFontSize(fontSize.value - 1);
+  else if (mod && !event.altKey && !event.shiftKey && ["Digit0", "Numpad0"].includes(event.code)) action = () => setFontSize(defaultFontSize);
+  else if (findVisible.value && optionKey && !event.shiftKey && options[event.code]) action = () => { options[event.code]!.value = !options[event.code]!.value; };
+  if (!action) return;
+  // 拦在弹窗内，不让 Esc 关闭弹窗，也不触发画布的同名快捷键。
+  event.preventDefault();
+  event.stopPropagation();
+  action();
+}
+
+async function openFind(replace: boolean) {
+  const instance = sender;
+  const selection = instance?.getSelection();
+  // 与 VS Code 一致：编辑器里选中单行文字时作为查找内容。
+  const selected = instance && selection && !selection.isCollapsed && instance.chatElement.richText.contains(selection.anchorNode) ? selection.toString() : "";
+  if (selected && !selected.includes("\n")) searchText.value = useRegex.value ? escapeRegExp(selected) : selected;
+  // 光标在编辑器里时，从光标处开始找。
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+  const grids = instance?.chatEditor.NODES ?? [];
+  const line = range ? grids.findIndex(grid => grid.$el.contains(range.startContainer)) : -1;
+  const index = range && line >= 0 ? grids[line].children.findIndex(child => child.$el.contains(range.startContainer)) : -1;
+  if (range && index >= 0) searchAnchor = { line, index, start: range.startOffset, end: range.startOffset };
+  if (replace) replaceVisible.value = true;
+  findVisible.value = true;
+  await nextTick();
+  refreshSearch();
+  revealMatch();
+  const input = replace && searchText.value ? replaceInput.value : searchInput.value;
+  input?.focus();
+  input?.select();
+}
+
+function closeFind() {
+  findVisible.value = false;
+  const instance = sender;
+  const match = matches.value[currentMatch.value];
+  const range = instance && match ? getMatchRange(instance, match) : undefined;
+  const tag = instance && match ? instance.chatEditor.NODES[match.line]?.children[match.index] : undefined;
+  if (!instance || !range || tag?.type !== "Write") return instance?.focus("mark");
+  // 关闭后选中当前匹配，可直接接着编辑。
+  tag.focus(match.end);
+  instance.getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+}
+
+function isEnter(event: KeyboardEvent) {
+  // 输入法确认候选的回车不触发查找或替换。
+  return event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
+}
+
+function searchKeydown(event: KeyboardEvent) {
+  if (!isEnter(event)) return;
+  event.preventDefault();
+  moveMatch(event.shiftKey ? -1 : 1);
+}
+
+function replaceKeydown(event: KeyboardEvent) {
+  if (!isEnter(event)) return;
+  event.preventDefault();
+  replaceMatches((isMac ? event.metaKey : event.ctrlKey) ? matches.value : matches.value.slice(currentMatch.value, currentMatch.value + 1));
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getSearchPattern() {
+  const source = useRegex.value ? searchText.value : escapeRegExp(searchText.value);
+  // 全字匹配按 Unicode 字母、数字和下划线判断词边界，中文连写时视为同一个词。
+  return new RegExp(wholeWord.value ? `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])` : source, matchCase.value ? "gu" : "giu");
+}
+
+function getReplacement(text: string, match: SearchMatch, pattern: RegExp) {
+  if (!useRegex.value) return replaceText.value;
+  // 粘连匹配只在该位置执行一次，按原文上下文展开 $1、$& 等引用。
+  const sticky = new RegExp(pattern.source, `${pattern.flags.replace("g", "")}y`);
+  sticky.lastIndex = match.start;
+  const replaced = text.replace(sticky, replaceText.value);
+  return replaced.slice(match.start, replaced.length - text.length + match.end);
+}
+
+function refreshSearch() {
+  const instance = sender;
+  let pattern: RegExp | undefined;
+  searchError.value = false;
+  try { if (searchText.value) pattern = getSearchPattern(); } catch { searchError.value = true; }
+  // 只在普通文字中查找，参考标签整体保留；跳过空匹配。
+  const list = instance && pattern ? instance.getModel().flatMap((line, lineIndex) => line.flatMap((tag, index) => tag.type === "Write"
+    ? Array.from(tag.text.matchAll(pattern), match => ({ line: lineIndex, index, start: match.index, end: match.index + match[0].length })).filter(match => match.end > match.start)
+    : [])) : [];
+  const anchor = searchAnchor;
+  const next = anchor
+    ? list.findIndex(match => match.line > anchor.line || match.line === anchor.line && (match.index > anchor.index || match.index === anchor.index && match.start >= anchor.start))
+    : 0;
+  matches.value = list;
+  currentMatch.value = Math.max(next, 0);
+  searchAnchor = list[currentMatch.value] ?? anchor;
+  paintMatches();
+}
+
+function getMatchRange(instance: xSender, match: SearchMatch) {
+  const tag = instance.chatEditor.NODES[match.line]?.children[match.index];
+  if (tag?.type !== "Write") return;
+  const node = tag.$el.children[0]?.firstChild;
+  // 输入法组字时 DOM 可能暂未写回模型，跳过这一处，下次变更再画。
+  if (!(node instanceof Text) || node.data !== tag.text) return;
+  const range = document.createRange();
+  range.setStart(node, match.start);
+  range.setEnd(node, match.end);
+  return range;
+}
+
+function paintMatches() {
+  // ACT: 用 CSS Custom Highlight API 标出匹配，不改动编辑器 DOM；不支持的 WebView 只计数和滚动定位，不显示底色。
+  if (!("highlights" in CSS)) return;
+  const instance = sender;
+  const ranges = instance && expanded.value && expandedTarget.value && findVisible.value ? matches.value.map(match => getMatchRange(instance, match)) : [];
+  const current = ranges[currentMatch.value];
+  CSS.highlights.set("promptSearch", new Highlight(...ranges.filter((range): range is Range => !!range && range !== current)));
+  CSS.highlights.set("promptSearchCurrent", new Highlight(...(current ? [current] : [])));
+}
+
+function revealMatch() {
+  const instance = sender;
+  const match = matches.value[currentMatch.value];
+  const range = instance && match ? getMatchRange(instance, match) : undefined;
+  if (!instance || !range) return;
+  const box = instance.chatElement.rollBox;
+  const rect = range.getBoundingClientRect();
+  const view = box.getBoundingClientRect();
+  // 查找框盖住的顶部区域也算不可见。
+  const top = Math.max(view.top, findWidget.value?.getBoundingClientRect().bottom ?? view.top);
+  if (rect.top < top || rect.bottom > view.bottom) box.scrollTop += rect.top - view.top - view.height / 3;
+}
+
+function moveMatch(step: number) {
+  const count = matches.value.length;
+  if (!count) return;
+  currentMatch.value = (currentMatch.value + step + count) % count;
+  searchAnchor = matches.value[currentMatch.value];
+  paintMatches();
+  revealMatch();
+}
+
+function replaceMatches(list: SearchMatch[]) {
+  const instance = sender;
+  if (!instance || !list.length || instance.chatEditor.isComposition) return;
+  const value = instance.getModel();
+  const pattern = getSearchPattern();
+  // 先按原文算出全部替换内容，再从后往前写回，前面匹配的偏移不受影响；整次替换只重建一次，可一步撤销。
+  const replacements = list.map(match => {
+    const tag = value[match.line]?.[match.index];
+    return tag?.type === "Write" ? getReplacement(tag.text, match, pattern) : "";
+  });
+  for (let item = list.length - 1; item >= 0; item--) {
+    const match = list[item];
+    const tag = value[match.line]?.[match.index];
+    if (tag?.type === "Write") tag.text = tag.text.slice(0, match.start) + replacements[item] + tag.text.slice(match.end);
+  }
+  searchAnchor = { ...list[0], start: list[0].start + replacements[0].length };
+  syncModel(value);
+  refreshSearch();
+  revealMatch();
+}
+
+// 渲染后再定位，查找框和顶部留白已生效。
+watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
+  refreshSearch();
+  revealMatch();
+}, { flush: "post" });
 </script>
 
 <style scoped lang="scss">
@@ -451,7 +756,9 @@ function handleMentionKey(event: KeyboardEvent) {
     color: var(--el-text-color-secondary);
   }
 
-  &:has(.expandButton) .promptInput {
+  &.disabled { opacity: 0.6; }
+
+  .promptInput {
     :deep(.chat-rich-text > [contenteditable]),
     :deep(.chat-placeholder-wrap) { padding-right: 34px; }
   }
@@ -464,7 +771,231 @@ function handleMentionKey(event: KeyboardEvent) {
 }
 
 :global(.promptEditorDialog .el-dialog__body) { flex: 1; min-height: 0; }
-.promptExpandedTarget { height: 100%; }
+
+.iconButton {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+
+  &:hover:not(:disabled) { background: var(--el-fill-color); color: var(--el-text-color-primary); }
+  &:focus-visible { outline: 1px solid var(--el-color-primary); outline-offset: -1px; }
+  &:disabled { opacity: 0.4; cursor: default; }
+
+  &.active {
+    border-color: var(--el-color-primary-light-5);
+    background: var(--el-color-primary-light-9);
+    color: var(--el-color-primary);
+  }
+
+  &.labeled {
+    width: auto;
+    gap: 4px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+
+  .headerTools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+
+    .fontZoom {
+      display: flex;
+      align-items: center;
+      padding: 1px;
+      border: 1px solid var(--el-border-color-lighter);
+      border-radius: 6px;
+
+      .fontValue {
+        min-width: 44px;
+        height: 26px;
+        padding: 0 4px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--el-text-color-regular);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+
+        &:hover { background: var(--el-fill-color); }
+      }
+    }
+
+    .toolDivider {
+      width: 1px;
+      height: 16px;
+      margin: 0 8px;
+      background: var(--el-border-color);
+    }
+  }
+}
+
+.promptEditorPanel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+
+  // 节点没有移入内容时不占位。
+  .expandedHeader:not(:empty) { margin-bottom: 12px; }
+  .expandedFooter:not(:empty) { margin-top: 12px; }
+
+  .editorArea {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  // 仿 VS Code：查找框贴在编辑区顶边右侧，打开时编辑区顶部留出同等空白。
+  .findWidget {
+    position: absolute;
+    top: 1px;
+    right: 20px;
+    z-index: 20;
+    display: flex;
+    gap: 2px;
+    width: 470px;
+    max-width: calc(100% - 40px);
+    padding: 6px 8px 6px 3px;
+    border: 1px solid var(--el-border-color-light);
+    border-top: 0;
+    border-radius: 0 0 8px 8px;
+    background: var(--el-bg-color-overlay);
+    box-shadow: 0 6px 16px rgb(0 0 0 / 14%);
+    font-size: 13px;
+
+    .replaceToggle {
+      width: 18px;
+      height: auto;
+      align-self: stretch;
+
+      svg { transition: transform 0.15s; }
+      &[aria-expanded="true"] svg { transform: rotate(90deg); }
+    }
+
+    .findRows {
+      display: grid;
+      flex: 1;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .findInput {
+      display: flex;
+      align-items: center;
+      gap: 1px;
+      height: 28px;
+      padding: 0 2px 0 8px;
+      border: 1px solid var(--el-border-color);
+      border-radius: 5px;
+      background: var(--el-fill-color-blank);
+
+      &:focus-within { border-color: var(--el-color-primary); }
+      &.invalid { border-color: var(--el-color-danger); }
+
+      input {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        padding: 0;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: var(--el-text-color-primary);
+        font: inherit;
+
+        &::placeholder { color: var(--el-text-color-placeholder); }
+      }
+
+      .iconButton { width: 22px; height: 22px; }
+    }
+
+    .rowActions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+
+      .matchCount {
+        min-width: 70px;
+        padding: 0 6px;
+        color: var(--el-text-color-secondary);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+
+        &.noResult { color: var(--el-color-danger); }
+      }
+
+      .textButton {
+        height: 26px;
+        padding: 0 10px;
+        border: 1px solid var(--el-border-color);
+        border-radius: 5px;
+        background: var(--el-fill-color-blank);
+        color: var(--el-text-color-regular);
+        font-size: 12px;
+        white-space: nowrap;
+        cursor: pointer;
+
+        &:hover:not(:disabled) { border-color: var(--el-color-primary-light-5); color: var(--el-color-primary); }
+        &:focus-visible { outline: 1px solid var(--el-color-primary); outline-offset: -1px; }
+        &:disabled { opacity: 0.5; cursor: default; }
+      }
+    }
+  }
+
+  .promptExpandedTarget {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-blank);
+
+    .promptInput {
+      --chat-rect-padding: 20px;
+      height: 100%;
+    }
+
+    &.findOpen .promptInput {
+      :deep(.chat-rich-text),
+      :deep(.chat-placeholder-wrap) { padding-top: 52px; }
+    }
+
+    &.replaceOpen .promptInput {
+      :deep(.chat-rich-text),
+      :deep(.chat-placeholder-wrap) { padding-top: 84px; }
+    }
+  }
+}
+
+// 配色取自 VS Code 默认主题的查找匹配色。
+// 选择器必须限定在输入框内：不带限定的 ::highlight() 对页面上每个元素都成立，每次样式计算都要给每个元素多算一遍高亮样式，
+// 几百个节点的画布上整页样式计算会慢到三四倍（这份样式还会被每个用到输入框的插件各打包一份）。
+:global(.promptInput ::highlight(promptSearch)) { background-color: rgb(234 92 0 / 22%); }
+:global(.promptInput ::highlight(promptSearchCurrent)) { background-color: rgb(255 170 60 / 80%); }
+:global(html.dark .promptInput ::highlight(promptSearch)) { background-color: rgb(234 92 0 / 33%); }
+:global(html.dark .promptInput ::highlight(promptSearchCurrent)) { background-color: rgb(158 106 3); }
 
 .promptInput,
 :global(.textNodeMentions) {
@@ -496,11 +1027,6 @@ function handleMentionKey(event: KeyboardEvent) {
   -webkit-user-select: text;
   user-select: text;
 
-  &.expandedInput {
-    height: 100%;
-    margin: 0;
-  }
-
   // 最小高度加在滚动容器上，让编辑区撑满它，点击文字以外的空白也能聚焦。
   &:deep(.chat-rich-text) {
     display: flex;
@@ -511,18 +1037,19 @@ function handleMentionKey(event: KeyboardEvent) {
     flex: 1 0 auto;
   }
 
+  // 尺寸随编辑器字号缩放，14px 时为 12px 字、18px 缩略图。
   &:deep(.imageReference) {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 0.33em;
     margin: 0 3px;
-    padding: 2px 6px 2px 2px;
+    padding: 0.17em 0.5em 0.17em 0.17em;
     border: 1px solid var(--el-border-color-lighter);
     border-radius: var(--el-border-radius-base);
     background: var(--el-fill-color-light);
     color: var(--el-text-color-primary);
-    font-size: 12px;
-    line-height: 18px;
+    font-size: 0.857em;
+    line-height: 1.5;
     white-space: nowrap;
     vertical-align: middle;
 
@@ -531,8 +1058,8 @@ function handleMentionKey(event: KeyboardEvent) {
     }
 
     img {
-      width: 18px;
-      height: 18px;
+      width: 1.5em;
+      height: 1.5em;
       flex-shrink: 0;
       object-fit: cover;
       border-radius: 3px;

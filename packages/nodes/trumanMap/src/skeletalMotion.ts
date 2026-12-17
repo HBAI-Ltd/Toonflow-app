@@ -1,7 +1,7 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { Bone, Box3, Euler, Group, MathUtils, Matrix4, Quaternion, SkinnedMesh, Sphere, Vector3 } from "three";
 import type { Object3D } from "three";
-import { findCapsuleRigs, poseCapsuleRig, resetCapsuleRig, type CapsuleRig } from "./capsuleRig";
+import { poseCapsuleRig, resetCapsuleRig, type CapsuleRig } from "./capsuleRig";
 
 export const personBoneNames = [
   "hips", "spine", "chest", "neck", "head", "headTip",
@@ -25,7 +25,8 @@ export const skeletalMotionSchema = z.strictObject({
   });
 });
 export type SkeletalMotion = z.infer<typeof skeletalMotionSchema>;
-export type SkeletalMotionContext = { motion: SkeletalMotion; time: number; duration: number };
+export type SkeletalMotionContext = { motion: SkeletalMotion; time: number; duration: number; weight?: number };
+export type ScriptExpression = { pitch: number; yaw: number; roll: number; breath: number };
 
 type CompiledMotion = {
   times: number[];
@@ -64,6 +65,12 @@ function compileMotion(motion: SkeletalMotion): CompiledMotion {
   return compiled;
 }
 
+// 省略的关节会沿用前帧，判断收势时也要看补全后的姿态。
+export function motionAtRest(motion: SkeletalMotion, frame: 0 | -1) {
+  const compiled = compileMotion(motion);
+  return !compiled.loop && !compiled.hipsOffsets?.at(frame)?.lengthSq() && compiled.rotations.every(track => Math.abs(track.values.at(frame)!.w) > 1 - 1e-8);
+}
+
 function bindPerson(root: Group) {
   const meshes: SkinnedMesh[] = [];
   const descendants = new Set<Object3D>();
@@ -93,19 +100,18 @@ function bindPerson(root: Group) {
   return { mesh, bones, boundingBox: mesh.boundingBox, boundingSphere: mesh.boundingSphere, expanded: false };
 }
 
-export function createSkeletalMotionPlayer(group: Group) {
+export function createSkeletalMotionPlayer(group: Group, capsules: CapsuleRig[]) {
   let bindings: ReturnType<typeof bindPerson>[] | undefined;
-  // 没有骨骼人物时找胶囊人的三段关节（头、身子、腿），按骨名映射摆姿势。
-  let capsules: CapsuleRig[] | undefined;
   let capsulePosed = false;
   const baseRotations = new Map<Bone, Quaternion>();
   const basePositions = new Map<Bone, Vector3>();
   const rotation = new Quaternion();
   const target = new Quaternion();
   const offset = new Vector3();
+  const angles = new Euler();
   let disposed = false;
   function restoreBase() {
-    if (capsulePosed) { capsules?.forEach(resetCapsuleRig); capsulePosed = false; }
+    if (capsulePosed) { capsules.forEach(resetCapsuleRig); capsulePosed = false; }
     baseRotations.forEach((value, bone) => bone.quaternion.copy(value));
     basePositions.forEach((value, bone) => bone.position.copy(value));
     baseRotations.clear();
@@ -113,6 +119,19 @@ export function createSkeletalMotionPlayer(group: Group) {
   }
   return {
     restoreBase,
+    // 视线、呼吸在动作库与手势之后叠加，跳时、暂停还原时与身体共同恢复。
+    express(value: ScriptExpression) {
+      if (disposed) return;
+      const turn = (name: string, x: number, y: number, z: number) => {
+        const bone = group.getObjectByName(name);
+        if (!(bone instanceof Bone)) return;
+        if (!baseRotations.has(bone)) baseRotations.set(bone, bone.quaternion.clone());
+        bone.quaternion.multiply(rotation.setFromEuler(angles.set(x, y, z)));
+      };
+      turn("chest", value.breath, value.yaw * 0.17, value.roll * 0.18);
+      turn("neck", value.pitch * 0.35, value.yaw * 0.34, value.roll * 0.32);
+      turn("head", value.pitch * 0.65, value.yaw * 0.49, value.roll * 0.5);
+    },
     apply(context?: SkeletalMotionContext) {
       if (disposed) return;
       restoreBase();
@@ -126,8 +145,7 @@ export function createSkeletalMotionPlayer(group: Group) {
         });
         bindings = found;
       }
-      if (!bindings.length) capsules ??= findCapsuleRigs(group);
-      if (!bindings.length && !capsules?.length) throw new Error("自定义骨骼动作仅支持内置骨骼人物和胶囊人");
+      if (!bindings.length && !capsules.length) throw new Error("自定义骨骼动作仅支持内置骨骼人物和胶囊人");
       if (!context.duration) return;
       // 编排首尾就是实际姿态；不把趴姿等首帧淡回站立，也不提前稀释最后一帧。
       const lastTime = compiled.times[compiled.times.length - 1]!;
@@ -137,14 +155,9 @@ export function createSkeletalMotionPlayer(group: Group) {
       const previous = next - 1;
       const alpha = (time - compiled.times[previous]!) / (compiled.times[next]! - compiled.times[previous]!);
       if (!bindings.length) {
-        const lastFrame = compiled.times[compiled.times.length - 1]!;
-        const at = compiled.loop ? context.time % lastFrame : MathUtils.clamp(context.time, 0, lastFrame);
-        let after = 1;
-        while (after < compiled.times.length - 1 && compiled.times[after]! < at) after++;
-        const t = (at - compiled.times[after - 1]!) / (compiled.times[after]! - compiled.times[after - 1]!);
-        const rotations = new Map(compiled.rotations.map(track => [track.name as string, new Quaternion().slerpQuaternions(track.values[after - 1]!, track.values[after]!, t)]));
-        const hips = compiled.hipsOffsets ? new Vector3().lerpVectors(compiled.hipsOffsets[after - 1]!, compiled.hipsOffsets[after]!, t) : undefined;
-        for (const rig of capsules ?? []) poseCapsuleRig(rig, rotations, hips);
+        const rotations = new Map(compiled.rotations.map(track => [track.name as string, new Quaternion().slerpQuaternions(track.values[previous]!, track.values[next]!, alpha)]));
+        const hips = compiled.hipsOffsets ? offset.lerpVectors(compiled.hipsOffsets[previous]!, compiled.hipsOffsets[next]!, alpha) : undefined;
+        for (const rig of capsules) poseCapsuleRig(rig, rotations, hips);
         capsulePosed = true;
         return;
       }
@@ -162,14 +175,14 @@ export function createSkeletalMotionPlayer(group: Group) {
           baseRotations.set(bone, base);
           rotation.slerpQuaternions(track.values[previous]!, track.values[next]!, alpha);
           target.copy(bindQuaternion).multiply(rotation);
-          bone.quaternion.copy(target);
+          bone.quaternion.slerp(target, context.weight ?? 1);
         }
         if (compiled.hipsOffsets) {
           const { bone, bindPosition } = binding.bones.get("hips")!;
           const base = bone.position.clone();
           basePositions.set(bone, base);
           offset.lerpVectors(compiled.hipsOffsets[previous]!, compiled.hipsOffsets[next]!, alpha).add(bindPosition);
-          bone.position.copy(offset);
+          bone.position.lerp(offset, context.weight ?? 1);
         }
       }
     },

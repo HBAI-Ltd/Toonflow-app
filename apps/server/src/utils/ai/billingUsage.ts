@@ -176,7 +176,15 @@ export function createBillingUsageTracker(protocol: string) {
         if (method !== "POST" || !path.endsWith(endpoint)) return request(input, init);
         submitted = true;
         rejected = false;
-        const response = await request(input, init);
+        let response: Response;
+        try { response = await request(input, init); }
+        catch (cause) {
+          // 连接被拒或域名解析不到时请求一个字节都没发出、上游不会执行：按上游拒绝处理，退还预占，熔断仍算这个目标的故障。
+          // ACT: 只认这两种能确定没发出的错误码；超时、TLS 握手失败等说不清的仍按结果未知保留预占。
+          const code = (cause as { code?: unknown } | null)?.code;
+          rejected = code === "ECONNREFUSED" || code === "ENOTFOUND";
+          throw cause;
+        }
         rejected = !response.ok;
         if (response.ok) {
           const signal = init?.signal === undefined ? inputRequest?.signal : init.signal;

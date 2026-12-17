@@ -4,6 +4,7 @@ import {
   Shape, SphereGeometry, TorusGeometry, Vector2, Vector3,
 } from "three";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { disposeObject } from "./sceneResources";
 import { validateModel } from "./assetLibrary";
@@ -40,6 +41,7 @@ const partSchema = z.strictObject({
   position: vector.default({ x: 0, y: 0, z: 0 }),
   rotation: z.strictObject({ x: rotation, y: rotation, z: rotation }).default({ x: 0, y: 0, z: 0 }),
   scale: z.strictObject({ x: size, y: size, z: size }).default({ x: 1, y: 1, z: 1 }),
+  bevel: z.number().finite().min(0).max(50).optional().describe("仅box、cylinder：边缘圆角半径（米），不改变外尺寸，自动限制在最短边的一半以内。0保留硬边。"),
   color: z.string().regex(/^#[\da-f]{6}$/i).default("#bac5d3"),
   roughness: z.number().finite().min(0).max(1).optional(),
   metalness: z.number().finite().min(0).max(1).optional(),
@@ -56,6 +58,7 @@ const partSchema = z.strictObject({
     .describe("仅mesh: 每三个下标组成一个三角形；省略时每三个顶点组成三角形"),
 }).superRefine((part, context) => {
   const issue = (message: string) => context.addIssue({ code: "custom", message });
+  if (part.bevel !== undefined && part.shape !== "box" && part.shape !== "cylinder") issue("bevel仅用于box和cylinder");
   if (part.shape === "lathe" || part.shape === "extrude") {
     if (!part.profile) issue(`${part.shape} 必须提供profile轮廓`);
   } else if (part.profile) issue("profile仅用于lathe或extrude");
@@ -94,7 +97,13 @@ const partSchema = z.strictObject({
   } else if (part.vertices || part.indices) issue("vertices和indices仅用于mesh");
 });
 
+function boxSegments(part: z.infer<typeof partSchema>) {
+  return (part.bevel ?? 0) > Math.min(part.scale.x, part.scale.y, part.scale.z) * 0.08 ? 2 : 1;
+}
+
 function triangleBudget(part: z.infer<typeof partSchema>) {
+  if (part.bevel && part.shape === "box") return 12 * (2 * boxSegments(part) + 1) ** 2;
+  if (part.bevel && part.shape === "cylinder") return 48 * 7;
   if (part.shape === "mesh") return (part.indices?.length ?? part.vertices?.length ?? 0) / 3;
   if (part.shape === "lathe") return 48 * Math.max(0, (part.profile?.length ?? 0) - 1);
   if (part.shape === "extrude") return 4 * (part.profile?.length ?? 0);
@@ -102,13 +111,40 @@ function triangleBudget(part: z.infer<typeof partSchema>) {
   return { box: 12, sphere: 384, cylinder: 64, cone: 32, torus: 576, capsule: 512 }[part.shape];
 }
 
+function withinTriangleBudget(parts: z.infer<typeof partSchema>[]) {
+  return parts.reduce((count, part) => count + triangleBudget(part), 0) <= 50000;
+}
+
 export const modelSchema = z.strictObject({
   name: z.string().trim().min(1).max(160),
   parts: z.array(partSchema).min(1).max(120),
-}).refine(model => model.parts.reduce((count, part) => count + triangleBudget(part), 0) <= 50000, "模型最多50000个三角形，请减少部件或轮廓细节");
+}).refine(model => withinTriangleBudget(model.parts), "模型最多50000个三角形，请减少部件或轮廓细节");
 export type ModelDefinition = z.infer<typeof modelSchema>;
 
+export function softenGeneratedParts(parts: ModelDefinition["parts"]) {
+  const rounded = parts.map(part => {
+    if (part.bevel !== undefined || (part.shape !== "box" && part.shape !== "cylinder")) return part;
+    const { x, y, z } = part.scale;
+    return { ...part, bevel: Math.min(0.02, Math.min(x, y, z) * 0.04) };
+  });
+  // 自动收边不挤占显式造型的面数预算，也不让同一排重复部件只有一部分被收边。
+  return withinTriangleBudget(rounded) ? rounded : parts;
+}
+
 function partGeometry(part: ModelDefinition["parts"][number]): BufferGeometry {
+  if (part.bevel) {
+    const { x, y, z } = part.scale;
+    const radius = Math.min(part.bevel, Math.min(x, y, z) * 0.499);
+    // 先以米构造圆角再换回单位几何，保持原部件矩阵、实例与局部编辑的尺寸约定。
+    if (part.shape === "box") return new RoundedBoxGeometry(x, y, z, boxSegments(part), radius).scale(1 / x, 1 / y, 1 / z);
+    const r = Math.min(x, z) / 2, h = y / 2;
+    const inset = radius * (1 - Math.SQRT1_2);
+    const profile = [
+      new Vector2(0, -h), new Vector2(r - radius, -h), new Vector2(r - inset, -h + inset), new Vector2(r, -h + radius),
+      new Vector2(r, h - radius), new Vector2(r - inset, h - inset), new Vector2(r - radius, h), new Vector2(0, h),
+    ];
+    return new LatheGeometry(profile, 24).scale(0.5 / r, 1 / y, 0.5 / r);
+  }
   if (part.shape === "sphere") return new SphereGeometry(0.5, 16, 12);
   if (part.shape === "cylinder") return new CylinderGeometry(0.5, 0.5, 1, 16);
   if (part.shape === "cone") return new ConeGeometry(0.5, 1, 16);
@@ -150,7 +186,7 @@ export function createModelGroup(definition: ModelDefinition, signal?: AbortSign
     let triangles = 0;
     for (const part of model.parts) {
       signal?.throwIfAborted();
-      const geometryKey = JSON.stringify([part.shape, part.profile, part.depth, part.path, part.radius, part.vertices, part.indices]);
+      const geometryKey = JSON.stringify(part.bevel ? [part.shape, part.bevel, part.scale] : [part.shape, part.profile, part.depth, part.path, part.radius, part.vertices, part.indices]);
       let geometry = geometries.get(geometryKey);
       if (!geometry) {
         geometry = partGeometry(part);

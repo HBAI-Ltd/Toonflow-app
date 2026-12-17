@@ -2,10 +2,10 @@
   <div class="homePanel">
     <section class="creationPanel" aria-label="创建项目">
       <div class="brand">
-        <el-image class="brandLogo" :src="logoUrl" fit="contain" alt="Toonflow" />
+        <el-image class="brandLogo" :class="{ customLogo }" :src="brandLogo" fit="contain" :alt="brandName" />
         <h1>今天要做点什么？</h1>
       </div>
-      <div class="promptArea">
+      <div v-if="agentAvailable" class="promptArea">
         <el-card class="promptCard" :class="{ draggingAttachments }" shadow="never" @dragenter.capture="dragEnterAttachments" @dragover.capture="dragOverAttachments" @dragleave.capture="dragLeaveAttachments" @drop.capture="dropAttachments">
           <div v-if="draggingAttachments" class="attachmentDropOverlay" role="status" aria-live="polite">
             <icon-paperclip :size="20" aria-hidden="true" />
@@ -19,18 +19,22 @@
             <div class="composerFooter">
               <div class="composerTools">
                 <el-button class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
-                <workspacePicker ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="disabled" />
+                <workspacePicker v-if="!publicWeb" ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="disabled" />
               </div>
               <div class="sendActions">
                 <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="disabled" />
-                <el-button class="sendButton" type="primary" :circle="!!workspaceDirectory" :icon="workspaceDirectory ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (!!workspaceDirectory && pendingPastes > 0)" :aria-label="workspaceDirectory ? '发送' : '选择工作目录'" @click="workspaceDirectory ? submit() : promptWorkspacePicker?.chooseDirectory()">
-                  <template v-if="!workspaceDirectory" #default>选择工作目录</template>
+                <el-button class="sendButton" type="primary" :circle="hasWorkspace" :icon="hasWorkspace ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (hasWorkspace && !canSend)" :aria-label="hasWorkspace ? '发送' : '选择工作目录'" @click="hasWorkspace ? submit() : promptWorkspacePicker?.chooseDirectory()">
+                  <template v-if="!hasWorkspace" #default>选择工作目录</template>
                 </el-button>
               </div>
             </div>
           </template>
         </el-card>
-        <p v-if="!workspaceDirectory" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
+        <p v-if="!hasWorkspace" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
+        <p v-else-if="needsModel" class="workspaceHint" role="status">
+          {{ missingModelHint }}
+          <el-button link type="primary" size="small" :disabled="disabled" @click="emit('create')">新建空白画布</el-button>
+        </p>
       </div>
     </section>
     <section class="previewSection" aria-labelledby="homeProjectsTitle">
@@ -40,7 +44,7 @@
       </div>
       <div class="previewGrid">
         <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
-        <projectCard v-for="project in recentProjects" :key="project.directory" :project="project" :disabled="disabled" @select="emit('open', project)" />
+        <projectCard v-for="project in recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
       </div>
     </section>
     <section v-if="exploreProjects.length" class="previewSection" aria-labelledby="homeExploreTitle">
@@ -58,17 +62,20 @@
 
 <script setup lang="ts">
 import { locale, translate } from "@toonflow/i18n/vue";
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { getReadableFileMimeType, readableFileAccept } from "@toonflow/server/documentFormats";
+import { getReadableFileMimeType, readableFileAccept } from "@toonflow/contracts/documentFormats";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import type { ExplorePage, ExploreProject } from "@toonflow/server/channel";
+import { findNodeModel } from "@toonflow/nodes-scaffold/nodeAi";
+import type { ExplorePage, ExploreProject } from "@toonflow/contracts/channel";
 import { IconArrowUp, IconFolder, IconPaperclip } from "@tabler/icons-vue";
 import modelPopover from "@/components/modelPopover.vue";
 import attachmentList from "@/components/agent/attachmentList.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { brandLogo, brandName, customLogo, publicWeb } from "@/stores/multiTenant";
+import { missingModelHint, modelChoices } from "@/stores/settings";
+import { useTenantFeature } from "@/pages/multiTenant/tenantUi";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { getClipboardFiles } from "@/lib/clipboard";
 import http from "@/lib/http";
@@ -87,17 +94,25 @@ const emit = defineEmits<{
 }>();
 const workspaceStore = useWorkspaceStore();
 const pageLifetime = new AbortController();
-const recentProjects = computed(() => [...workspaceStore.projectList].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt).slice(0, 3));
+const recentProjects = computed(() => workspaceStore.recentProjects.slice(0, 3));
 const exploreProjects = shallowRef<ExploreProject[]>([]);
+const tenantCommunity = useTenantFeature("home.community");
+const agentPanel = useTenantFeature("agent.panel");
+const modelCatalog = useTenantFeature("models.catalog");
+const agentAvailable = computed(() => !publicWeb.value || agentPanel.value && modelCatalog.value);
 const selectedProjectId = ref("");
 const promptWorkspacePicker = ref<InstanceType<typeof workspacePicker>>();
 const workspaceDirectory = ref(workspaceStore.project?.directory ?? "");
+// 多租户下不选工作目录：发送时由外壳在服务端新建一个项目。
+const hasWorkspace = computed(() => publicWeb.value || !!workspaceDirectory.value);
 const selectedModel = ref("");
+const needsModel = computed(() => publicWeb.value && !findNodeModel(modelChoices.value, selectedModel.value));
 const reasoningEffort = ref("");
 const prompt = ref("");
 const promptInput = ref<InputInstance>();
 const promptAttachments = ref<AgentAttachment[]>([]);
 const pendingPastes = ref(0);
+const canSend = computed(() => !pendingPastes.value && !needsModel.value && (!publicWeb.value || !!prompt.value.trim() || !!promptAttachments.value.length));
 const attachmentInput = ref<HTMLInputElement>();
 const attachmentAccept = `image/*,video/*,${readableFileAccept}`;
 const draggingAttachments = ref(false);
@@ -115,20 +130,31 @@ const placeholderPhrases = [
   "从一句话开始，搭建你的创作工作流…",
 ];
 const promptPlaceholder = ref(translate(placeholderPhrases[0]!));
+// 首页常驻：离开首页时停下占位文字的打字动画，免得在后台每几十毫秒重渲染一次。
+const shown = ref(false);
+onActivated(() => { shown.value = true; });
+onDeactivated(() => { shown.value = false; });
 
 onMounted(() => {
-  void loadExploreProjects();
+  watch(() => !publicWeb.value || tenantCommunity.value, (available, _, onCleanup) => {
+    exploreProjects.value = [];
+    selectedProjectId.value = "";
+    if (!available) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void loadExploreProjects(controller.signal);
+  }, { immediate: true });
   window.addEventListener("dragend", clearAttachmentDrag, true);
   window.addEventListener("drop", clearAttachmentDrag, true);
   window.addEventListener("blur", clearAttachmentDrag);
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let phraseIndex = 0;
-  watch([() => !!prompt.value, locale], ([hasInput], _previous, onCleanup) => {
+  watch([() => !!prompt.value, locale, shown, agentAvailable], ([hasInput, , visible, available], _previous, onCleanup) => {
     if (reduceMotion) {
       promptPlaceholder.value = translate(placeholderPhrases[0]!);
       return;
     }
-    if (hasInput) return;
+    if (hasInput || !visible || !available) return;
     const segmenter = new Intl.Segmenter(locale.value, { granularity: "grapheme" });
     const phrases = placeholderPhrases.map(phrase => [...segmenter.segment(translate(phrase))].map(part => part.segment));
     let characterCount = 0;
@@ -168,17 +194,17 @@ watch(() => props.disabled, disabled => {
 }, { flush: "sync" });
 
 // 首页只预览前 3 个作品：云端未开放或加载失败时不显示该区块，完整列表、错误提示与重试在探索面板。
-async function loadExploreProjects() {
+async function loadExploreProjects(signal: AbortSignal) {
   try {
-    const result = await http<ExplorePage>({ method: "POST", url: "/api/channel/community/getExploreProjects", signal: pageLifetime.signal, data: { limit: 3 } });
-    exploreProjects.value = result.list.slice(0, 3);
+    const result = await http<ExplorePage>({ method: "POST", url: "/api/channel/community/getExploreProjects", signal, data: { limit: 3 } });
+    if (!signal.aborted) exploreProjects.value = result.list.slice(0, 3);
   } catch (error) {
-    if (!pageLifetime.signal.aborted) console.warn("加载探索作品失败", error);
+    if (!signal.aborted) console.warn("加载探索作品失败", error);
   }
 }
 
 function submit() {
-  if (pendingPastes.value) return;
+  if (!canSend.value) return;
   emit("create", { directory: workspaceDirectory.value, prompt: prompt.value, attachments: [...promptAttachments.value], model: selectedModel.value, reasoningEffort: reasoningEffort.value });
 }
 
@@ -308,7 +334,7 @@ async function restoreAttachment(index: number) {
         width: clamp(28px, 3.4vw, 44px);
         height: clamp(28px, 3.4vw, 44px);
 
-        .dark & {
+        .dark &:not(.customLogo) {
           filter: invert(1);
         }
       }

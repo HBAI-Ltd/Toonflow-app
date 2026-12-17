@@ -1,42 +1,36 @@
-import { onScopeDispose, ref, shallowRef } from "vue";
+import { computed, onScopeDispose, shallowRef } from "vue";
+import { onPageEvent, pageStream, pageStreamError } from "@/lib/pageEvents";
 
 export type DownloadState = { phase: "idle" | "downloading" | "verifying" | "installing" | "completed" | "error" | "cancelled"; file?: string; received: number; total?: number; error?: string };
+// 安装进度和“需要 FFmpeg”的提示从页面的公共事件流（频道 ffmpeg）推送，断线重连由事件流负责。
+type FfmpegEvent = { type: "required" } | { type: "progress"; progress: DownloadState };
 export const ffmpegProgress = shallowRef<DownloadState>();
-export const ffmpegDisconnected = ref(false);
-let events: EventSource | undefined;
+export const ffmpegDisconnected = computed(() => pageStreamError.value);
 let required: (() => void) | undefined;
+let stopEvents: (() => void) | undefined;
 
 export function connectFfmpegEvents() {
-  if (events || !required) return;
-  const source = events = new EventSource("/api/ffmpeg/events");
-  source.onopen = () => { ffmpegDisconnected.value = false; };
-  source.onmessage = event => { if (JSON.parse(event.data)?.type === "required") required?.(); };
-  source.addEventListener("progress", event => { ffmpegProgress.value = JSON.parse(event.data); });
-  source.onerror = () => {
-    source.close();
-    if (source !== events) return;
-    events = undefined;
-    ffmpegDisconnected.value = true;
-  };
+  if (stopEvents || !required) return;
+  stopEvents = onPageEvent<FfmpegEvent>("ffmpeg", event => {
+    if (event.type === "required") required?.();
+    else ffmpegProgress.value = event.progress;
+  });
 }
 
 export function useFfmpegRequired(listener: () => void) {
   required = listener;
   function handleRequired(event: Event) {
     event.preventDefault();
-    if (events?.readyState !== EventSource.OPEN) listener();
+    // 事件流没连上时收不到服务端的提示，直接提示。
+    if (!pageStream.value) listener();
   }
   window.addEventListener("toonflow:ffmpeg-required", handleRequired);
   connectFfmpegEvents();
-  window.addEventListener("online", connectFfmpegEvents);
-  window.addEventListener("focus", connectFfmpegEvents);
   onScopeDispose(() => {
     window.removeEventListener("toonflow:ffmpeg-required", handleRequired);
-    window.removeEventListener("online", connectFfmpegEvents);
-    window.removeEventListener("focus", connectFfmpegEvents);
-    events?.close();
+    stopEvents?.();
+    stopEvents = undefined;
     required = undefined;
-    events = undefined;
     ffmpegProgress.value = undefined;
   });
 }

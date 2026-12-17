@@ -1,4 +1,5 @@
 import { acquireFileAccess, withFileAccess } from "./access.ts";
+import { assertLocal } from "./storage.ts";
 import type { PathLike } from "node:fs";
 
 type FileContent = string | Blob | ArrayBufferLike | NodeJS.TypedArray | Bun.BlobPart[];
@@ -70,6 +71,8 @@ function wrapFile(value: Bun.BunFile, path?: PathLike): ManagedFile {
 
 export function file(path: string | URL | ArrayBufferLike | Uint8Array<ArrayBuffer>, options?: BlobPropertyBag): ManagedFile {
   if (typeof path === "number") throw new TypeError("文件对象不接受外部 fd；请使用 open 返回的句柄");
+  // ACT: Bun 文件对象只能指向本机磁盘；文件存储里的路径请用 readFile、writeAtomic 等接口。
+  assertLocal("open", path);
   return wrapFile(Bun.file(path as string, options), pathKey(path));
 }
 
@@ -78,6 +81,7 @@ export async function write(destination: string | URL | ArrayBufferLike | NodeJS
   if (content instanceof Response || content instanceof Request || content instanceof ReadableStream) {
     throw new TypeError("流式写入请使用 @toonflow/file 的 createWriteStream 和 pipeline");
   }
+  assertLocal("open", destination);
   // 固定数组成员，确保排队后写入的文件与本次收集的锁路径一致。
   if (Array.isArray(content)) content = [...content];
   const paths = [destination, ...(Array.isArray(content) ? content : [content])].flatMap((value, index) => {

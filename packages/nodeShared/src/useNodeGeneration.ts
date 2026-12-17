@@ -1,9 +1,10 @@
-import { computed, inject, onScopeDispose, ref, watch, type Ref } from "vue";
+import { computed, inject, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { nodeTools, z } from "@toonflow/nodes-scaffold/nodeTools";
-import { useNodePersistence, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
+import { useNodeCollab, useNodePersistence, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import { findNodeModel, type NodeAudioRequest, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
 import type { NodeOutputs } from "@toonflow/nodes-scaffold/values";
+import { getNodeProviderLabel } from "./groupNodeModels";
 import { showNodeError } from "./showNodeError";
 import { sumMediaPrices, type useMediaPrice } from "./useMediaPrice";
 
@@ -20,6 +21,8 @@ export type NodeGenerationTask = {
   providerData?: unknown;
   recoveryData?: unknown;
   applied?: boolean;
+  /** 多人协同时提交任务的成员；只有提交方的服务端能复查和取消。 */
+  peer?: string;
 };
 
 type GenerationOptions = {
@@ -42,6 +45,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const { id, node } = useNode();
   const { findNode } = useVueFlow();
   const getPersistence = useNodePersistence();
+  const collab = useNodeCollab();
   const confirmMediaCost = inject<ConfirmMediaCost | undefined>("confirmMediaCost", undefined);
   // ACT: 单任务仍保存为对象；批量任务（如多段重拍）保存为数组，整批一起成功、失败或取消。
   const savedData = computed(() => node.data as { mediaTask?: NodeGenerationTask | NodeGenerationTask[] });
@@ -53,9 +57,14 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   let recovering: Promise<void> | undefined;
   let attemptedTaskId = "";
   const status = ref<"idle" | "preparing" | "running" | "succeeded" | "failed">("idle");
+  // 本机等待中的任务进度：开始时间按服务端报的已用时长折算成本机时间，不写进画布。
+  const progress = shallowRef<{ startedAt: number }>();
   const error = ref("");
   const cancelling = ref(false);
-  const running = computed(() => status.value === "running");
+  // 多人协同：其他成员的任务只显示进行中，本机不复查、不取消服务端任务，结果随对方的画布修改同步过来；停止只标记取消，由提交方取消服务端任务。
+  const foreign = (task: NodeGenerationTask) => !!task.peer && task.peer !== (collab?.peer() ?? "");
+  const remoteRunning = computed(() => needsRecovery() && savedTasks().some(foreign));
+  const running = computed(() => status.value === "running" || remoteRunning.value);
   const generating = computed(() => status.value === "preparing" || running.value);
   const pendingRecovery = computed(() => !generating.value && needsRecovery());
   const costBlocked = computed(() => status.value === "preparing" || (!generating.value && !pendingRecovery.value && options?.quote?.blocked.value === true));
@@ -125,9 +134,15 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       taskId: task.taskId, nodeId: id, canvasPath: task.canvasPath,
       isCancelled: () => task.state === "cancelled",
       async onStatus(value: NodeMediaTaskStatus) {
+        // 其他成员停止了本人提交的任务，由本机取消服务端任务。
+        if (task.state === "cancelled" && options) await options.ai.cancelMedia(task.directory, task.taskId).catch(() => {});
         checkTask(task, context);
         if (value.nodeId && value.nodeId !== id) throw new Error("生成任务不属于当前节点");
         if (value.canvasPath && value.canvasPath !== task.canvasPath) throw new Error("生成任务的原画布归属不一致");
+        // ACT: 每次查询的网络延迟不同，开始时间只往前取，显示的秒数不会倒退。
+        if (typeof value.elapsed === "number" && savedTasks()[0]?.taskId === task.taskId) {
+          progress.value = { startedAt: Math.min(progress.value?.startedAt ?? Infinity, Date.now() - value.elapsed) };
+        }
         const before = JSON.stringify([task.state, task.resumable, task.providerData]);
         if (value.state) task.state = value.state;
         if (value.resumable !== undefined) task.resumable = value.resumable;
@@ -138,7 +153,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
           await current.save(signal);
         }
         if (task.state === "interrupted" && task.resumable === false) {
-          throw new Error([value.result?.message, "上次生成结果未知，可能已接单或扣费；重新生成前请先核对供应商任务。"].filter(Boolean).join("\n"));
+          throw new Error(value.result?.message || "生成已中断，请重新生成。");
         }
       },
     };
@@ -176,7 +191,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const getQuote = (request: NodeMediaPriceRequest, quoteSignal: AbortSignal) => options.quote ? options.quote.getQuote(request, quoteSignal)
       : findNodeModel(options.models?.value ?? [], request)?.supportsPrice ? options.ai.getMediaPrice(request, quoteSignal) : Promise.resolve(null);
     const confirmed = await confirmMediaCost(
-      { providerId: first.providerId, providerLabel: findNodeModel(options.models?.value ?? [], first)?.providerLabel || first.providerId, mediaType },
+      { providerId: first.providerId, mediaType,
+        providerLabel: getNodeProviderLabel(findNodeModel(options.models?.value ?? [], first) ?? { providerId: first.providerId, providerLabel: "" }) || first.providerId },
       async quoteSignal => sumMediaPrices(await Promise.all(requests.map(request => getQuote(request, quoteSignal)))),
       waitingSignal,
     );
@@ -184,10 +200,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (!confirmed || waitingSignal.aborted || findNode(id) !== node || current?.directory !== context.directory || current.canvasPath !== context.canvasPath) throw costCancelled;
     if (needsRecovery()) throw new Error("节点正在生成，请等待完成");
     status.value = "running";
+    progress.value = { startedAt: Date.now() };
     const created = requests.map((request, index): NodeGenerationTask => ({
       taskId: crypto.randomUUID(), directory: context.directory, canvasPath: context.canvasPath, nodeId: id,
       mediaType, providerId: request.providerId, modelId: request.modelId, state: "submitting",
       ...(recoveries[index] === undefined ? {} : { recoveryData: recoveries[index] }),
+      ...(collab?.peer() ? { peer: collab.peer() } : {}),
     }));
     savedData.value.mediaTask = created.length === 1 ? created[0] : created;
     const tasks = savedTasks();
@@ -259,7 +277,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         : message || (failure instanceof Error ? failure.message : "生成失败");
       throw failure;
     } finally {
-      if (execution === active) execution = undefined;
+      if (execution === active) {
+        execution = undefined;
+        progress.value = undefined;
+      }
     }
   }
 
@@ -268,6 +289,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const tasks = savedTasks();
     const context = getPersistence?.();
     if (!options || !tasks.length || !context || !needsRecovery()) return Promise.resolve();
+    if (tasks.some(foreign)) return Promise.reject(new Error("节点正在生成，请等待完成"));
     recoveryController = new AbortController();
     const signal = AbortSignal.any([lifetime.signal, recoveryController.signal]);
     recovering = execute(async () => {
@@ -304,7 +326,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       if (options && tasks.length && needsRecovery()) {
         if (!context) throw new Error("工作区已变化，无法取消此节点任务");
         // ACT: 项目移动后的旧任务仅在当前节点放弃，不请求原目录的后台任务。
-        await Promise.all(tasks.filter(task => task.directory === context.directory).map(task => options.ai.cancelMedia(task.directory, task.taskId)));
+        await Promise.all(tasks.filter(task => task.directory === context.directory && !foreign(task)).map(task => options.ai.cancelMedia(task.directory, task.taskId)));
         const current = getPersistence?.();
         if (savedTasks()[0]?.taskId === tasks[0]!.taskId && current?.directory === context.directory && findNode(id) === node) {
           const states = tasks.map(({ state, resumable }) => ({ state, resumable }));
@@ -328,7 +350,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     }
   }
 
-  watch(() => getPersistence?.()?.canvasPath, path => {
+  // 本机标识在协同连上后才确定，连上前带标识的任务暂不复查。
+  watch(() => [getPersistence?.()?.canvasPath, collab?.peer()] as const, ([path]) => {
     const task = savedTasks()[0];
     if (!path || !options || !task || generating.value || !needsRecovery() || attemptedTaskId === task.taskId) return;
     attemptedTaskId = task.taskId;
@@ -340,5 +363,5 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   }, { deep: true, flush: "sync" });
   onScopeDispose(() => lifetime.abort());
 
-  return { generating, running, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, costBlocked, pendingRecovery, cancelling, progress, run, generate, generateBatch, resume, cancel: cancelGeneration };
 }

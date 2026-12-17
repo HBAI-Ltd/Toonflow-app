@@ -1,11 +1,11 @@
 <template>
-  <span class="mentionContent"><template v-for="(part, index) in parts" :key="index"><el-tooltip v-if="part.mention" :content="sourceLabel(part.mention)" :showArrow="false"><button class="mentionTag" type="button" :aria-label="`预览 ${mentionName(part.mention)}`" @click="preview(part.mention.id)"><mentionThumbnail v-if="mentionThumbnailProps(part.mention).thumbnail" class="inlineMentionThumbnail" v-bind="mentionThumbnailProps(part.mention)" :directory="directory"><icon-at :size="13" /></mentionThumbnail><icon-at v-else :size="13" /><span class="mentionLabel">{{ mentionName(part.mention) }}</span></button></el-tooltip><template v-else>{{ part.text }}</template></template></span>
+  <span class="mentionContent"><template v-for="(part, index) in parts" :key="index"><el-tooltip v-if="part.mention" :content="sourceLabel(part.mention)" placement="top" :showArrow="false"><button class="mentionTag" type="button" :aria-label="`预览 ${mentionName(part.mention)}`" @click="preview(part.mention.id)"><mentionThumbnail v-if="mentionThumbnailProps(part.mention).thumbnail" class="inlineMentionThumbnail" v-bind="mentionThumbnailProps(part.mention)" :directory="directory"><icon-at :size="13" /></mentionThumbnail><icon-at v-else :size="13" /><span class="mentionLabel">{{ mentionName(part.mention) }}</span></button></el-tooltip><template v-else>{{ part.text }}</template></template></span>
   <el-dialog v-model="previewVisible" :title="selected?.label || '提及内容'" width="min(720px, 90vw)" alignCenter appendToBody destroyOnClose>
     <div v-if="selected" class="mentionPreview">
       <p class="mentionSource">{{ sourceLabel(selected) }}</p>
       <p v-if="loading || preparingPreview || error || previewError" :role="error || previewError ? 'alert' : 'status'">{{ loading ? '正在读取…' : preparingPreview ? '正在生成兼容预览…' : error || previewError }}</p>
       <img v-else-if="mediaSrc && ['IMAGE', 'MASK'].includes(selected.dataType)" :src="mediaSrc" :alt="selected.label" @load="handleLoaded" @error="handleError" />
-      <video v-else-if="mediaSrc && selected.dataType === 'VIDEO'" :src="mediaSrc" controls playsinline preload="auto" @loadeddata="handleLoaded" @error="handleError" />
+      <videoPlayer v-else-if="previewUrl && selected.dataType === 'VIDEO'" :src="previewUrl" :label="selected.label" />
       <audio v-else-if="mediaSrc && selected.dataType === 'AUDIO'" :src="mediaSrc" controls preload="auto" @loadeddata="handleLoaded" @error="handleError" />
       <p v-else-if="selected.dataType === 'FILE'" class="fileName"><icon-file :size="20" />{{ selected.label }}</p>
       <template v-else-if="selected.dataType !== 'NODE'">
@@ -22,8 +22,9 @@ import { computed, ref, watch } from "vue";
 import { t } from "@toonflow/i18n/vue";
 import axios from "axios";
 import { IconAt, IconFile } from "@tabler/icons-vue";
-import type { AgentMention } from "@toonflow/server/agent/types";
+import type { AgentMention } from "@toonflow/contracts/agent/types";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import videoPlayer from "@/components/videoPlayer.vue";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { mentionName, mentionParts, mentionThumbnailProps } from "./mentionText";
 import mentionThumbnail from "./mentionThumbnail.vue";
@@ -76,7 +77,7 @@ watch([previewVisible, selected, () => props.directory], async ([visible, mentio
       const url = previewUrl.value;
       release = () => URL.revokeObjectURL(url);
     } else if (directory && value?.url) {
-      const preview = useWorkspaceFiles(directory).acquireUrl(value.url, value.mimeType);
+      const preview = useWorkspaceFiles(directory).acquireUrl(value.url);
       release = preview.release;
       const url = await preview.url;
       if (!controller.signal.aborted) previewUrl.value = url;
@@ -121,7 +122,7 @@ defineExpose({ preview });
 
 .mentionPreview {
   .mentionSource { color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
-  img, video { display: block; max-width: 100%; max-height: 60vh; margin: auto; }
+  img { display: block; max-width: 100%; max-height: 60vh; margin: auto; }
   audio { width: 100%; }
   pre { max-height: 55vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   .fileName { display: flex; align-items: center; gap: 8px; }

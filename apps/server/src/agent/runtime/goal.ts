@@ -12,7 +12,7 @@ const goalState = z.object({
 });
 type GoalState = z.infer<typeof goalState>;
 export type GoalRef = Pick<GoalState, "id" | "revision">;
-type GoalCommand = Exclude<AgentCommand, { action: "plan" }>;
+type GoalCommand = Exclude<AgentCommand, { action: "plan" | "autoCompact" }>;
 
 function conflict(message: string) {
   return Object.assign(new Error(message), { status: 409 });

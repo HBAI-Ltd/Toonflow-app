@@ -44,6 +44,8 @@ void *createNativeSplash(uint32_t *size) {
         state.window.backgroundColor = NSColor.clearColor;
         state.window.opaque = NO;
         state.window.hasShadow = NO;
+        // 无标题栏，按住 Logo 及其光晕拖动。
+        state.window.movableByWindowBackground = YES;
         state.window.level = NSFloatingWindowLevel;
         state.window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorMoveToActiveSpace;
         // 先指定 layer 再启用，使用 layer-hosting，避免 AppKit 的空白重绘覆盖动画。
@@ -55,6 +57,9 @@ void *createNativeSplash(uint32_t *size) {
         [state.window setFrameOrigin:NSMakePoint(NSMidX(screenFrame) - 200, NSMidY(screenFrame) - 80)];
         size[0] = state.width;
         size[1] = state.height;
+        // 浅色外观时播放黑色主体那一套；读屏幕内容判断明暗需要录屏权限，这里不读。
+        NSAppearanceName appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        size[2] = [appearance isEqualToString:NSAppearanceNameAqua] ? 1 : 0;
         handle = (__bridge_retained void *)state;
     });
     return handle;

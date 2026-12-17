@@ -1,8 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { translateError } from "@/lib/i18n";
 import { validateFields } from "@/lib/middleware";
-import { success } from "@/lib/responseFormat";
+import { errorFromCause, success } from "@/lib/responseFormat";
 import u from "@/utils";
 
 const fields = {
@@ -59,7 +58,7 @@ export function mediaModelRoute<T>(optionsSchema: z.ZodType<T> | undefined, proc
       send("done", {});
     } catch (error) {
       if (!res.headersSent) throw error;
-      send("error", { message: translateError(error) });
+      send("error", { message: errorFromCause(error).message });
     } finally {
       clearInterval(heartbeat);
       res.off("close", abort);

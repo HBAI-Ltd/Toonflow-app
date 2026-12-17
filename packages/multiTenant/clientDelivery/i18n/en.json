@@ -1,0 +1,21 @@
+{
+  "登记回执": "Record receipt",
+  "登记交付": "Record delivery",
+  "登记交付回执": "Record delivery receipt",
+  "登记客户交付": "Record client delivery",
+  "登记失败": "Couldn’t record the delivery",
+  "读取台账失败": "Couldn’t load delivery records",
+  "回执内容": "Receipt details",
+  "交付": "Delivery",
+  "交付内容": "Deliverables",
+  "交付时间": "Delivery time",
+  "接收人": "Recipient",
+  "客户": "Client",
+  "客户交付台账": "Client delivery log",
+  "客户名称": "Client name",
+  "签收回执": "Delivery receipt",
+  "签收失败": "Couldn’t confirm receipt",
+  "确认签收": "Confirm receipt",
+  "暂无交付记录": "No deliveries recorded",
+  "最近 100 条交付": "100 most recent deliveries"
+}

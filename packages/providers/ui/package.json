@@ -1,0 +1,31 @@
+{
+  "name": "@toonflow/provider-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./modelEditor": "./modelEditorDialog.vue",
+    "./types": "./types.ts",
+    "./providerRules": "./providerRules.ts",
+    "./providerDialog.scss": "./providerDialog.scss",
+    "./providerList.scss": "./providerList.scss"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@toonflow/forms": "workspace:*",
+    "@toonflow/i18n": "workspace:*",
+    "@toonflow/providers": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tabler/icons-vue": "^3.46.0",
+    "element-plus": "^2.14.5",
+    "vue": "^3.5.42"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.2.2",
+    "vue-tsc": "^3.3.11"
+  }
+}

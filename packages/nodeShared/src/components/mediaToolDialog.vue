@@ -489,7 +489,7 @@ defineExpose({ open, busy, close, visible, cancelAndWait });
   display: flex;
   flex-direction: column;
   max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
 }
 :global(.mediaVisualDialog .el-dialog__body) { display: flex; flex-direction: column; min-height: 0; }
 </style>

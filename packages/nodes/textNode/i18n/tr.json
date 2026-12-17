@@ -45,5 +45,7 @@
   "重新读取将用磁盘内容替换当前正文。未保存的修改会被放弃，请先复制需要保留的内容。": "Yeniden yükleme, geçerli metni diskteki içerikle değiştirir. Kaydedilmemiş değişiklikler kaybolur; saklamak istediklerinizi önce kopyalayın.",
   "重新读取文本": "Metni yeniden yükle",
   "Markdown 编辑工具": "Markdown düzenleme araçları",
-  "Markdown 预览失败": "Markdown önizlemesi başarısız"
+  "Markdown 预览失败": "Markdown önizlemesi başarısız",
+  "编辑字幕": "Altyazıları düzenle",
+  "编辑字幕原文": "Altyazıların kaynak metnini düzenle"
 }

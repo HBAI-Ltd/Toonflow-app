@@ -11,6 +11,7 @@
       :inert="entry.key !== activeKey"
       :runtimeKey="entry.key"
       :initialCanvasId="entry.fileName"
+      :preferredCanvasId="preferredCanvasId"
       :active="active && entry.key === activeKey"
       :settingsVisible="settingsVisible"
       :activateCanvas="activateCanvas"
@@ -22,19 +23,25 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, provide, shallowReactive, shallowRef, ref, watch, type ComponentPublicInstance } from "vue";
+import { throttle } from "lodash-es";
+import { ElMessageBox } from "element-plus";
+import { t, translate } from "@toonflow/i18n/vue";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
 import { waitForControlValue } from "@/lib/mcpControl";
+import { connectCollab } from "@/lib/collab";
 import canvasPanel from "./index.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { useWorkspaceStore } from "@/stores/workspace";
-import { toonflowAccountToken } from "@/stores/settings";
+import { useWorkspaceProject } from "@/stores/workspace";
+import { generalSettings, settings, toonflowAccountToken } from "@/stores/settings";
+import { publicWeb } from "@/stores/multiTenant";
 import uploadPluginDialog from "@/components/settings/panels/pluginMarket/uploadPluginDialog.vue";
 import { providePluginUpload } from "@/components/settings/panels/pluginMarket/marketUpload";
-import { createCanvasMention, mentionNodeOutputs, queryMentionNodes, type MentionCanvasSource } from "@toonflow/server/agent/mentionSources";
+import { createCanvasMention, mentionNodeOutputs, mentionOutputValue, queryMentionNodes, type MentionCanvasSource } from "@toonflow/contracts/agent/mentionSources";
 import type { NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { copyCanvasFiles, findRemainingCanvas, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
 
-const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean }>(), { active: true, settingsVisible: false });
+// preferredCanvasId：首个实例优先打开的画布（丢弃修改后重新载入时回到原来的画布），其余实例都指定了文件，不用它。
+const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean; preferredCanvasId?: string }>(), { active: true, settingsVisible: false });
 const selectedTool = defineModel<"move" | "hand" | "select">("selectedTool", { default: "move" });
 type CanvasInstance = InstanceType<typeof canvasPanel>;
 const entries = shallowRef<{ key: string; fileName?: string }[]>([{ key: crypto.randomUUID() }]);
@@ -52,7 +59,7 @@ const canvasIds = computed(() => entries.value.map(entry => instances.get(entry.
 const canvasReady = computed(() => activeInstance.value?.canvasReady ?? false);
 const canvasListReady = computed(() => activeInstance.value?.canvasListReady ?? false);
 const lifetime = new AbortController();
-const workspaceStore = useWorkspaceStore();
+const project = useWorkspaceProject();
 const pendingUpload = providePluginUpload();
 const canvases = shallowRef<{ id: string; name: string }[]>([]);
 let fileActionBusy = false;
@@ -74,6 +81,69 @@ watch(canvases, (current, previous) => {
 }, { flush: "sync" });
 onScopeDispose(() => lifetime.abort(new Error("工作区已关闭")));
 
+// 宿主按项目目录重建，一个项目一条协同连接；光标与选中节点只取当前显示的画布。
+const collab = project.value?.directory ? connectCollab(project.value.directory) : undefined;
+const collabPaused = ref(false);
+provide("collabRoom", collab);
+provide("collabPaused", collabPaused);
+const presence = computed(() => {
+  const panel = activeInstance.value;
+  return JSON.stringify(props.active && panel?.canvasId
+    ? { canvas: panel.canvasId, cursor: panel.collabCursor, selected: panel.selectedNodeIds, connecting: panel.collabConnecting }
+    : { canvas: "", cursor: null, selected: [], connecting: null });
+});
+// 团队成员名称由服务端提供。单机优先显示自定义名称，其次 Toonflow 账号名或电脑名。
+const collabName = computed(() => {
+  if (publicWeb.value) return;
+  const account = settings.value.toonflowAccount as { info?: { userName?: unknown } } | null | undefined;
+  const accountName = account?.info?.userName;
+  return generalSettings.value.collabName || (typeof accountName === "string" ? accountName.trim() : "");
+});
+// 房间里没有其他人时不发；有人加入时收到 join 会立即补发。
+const sendPresence = throttle(() => collab?.peers.size && collab.send({ type: "presence", name: collabName.value, ...JSON.parse(presence.value) }), 50);
+watch([presence, collabName], sendPresence);
+const peerNames = new Map<string, string>();
+const lostPeers = new Set<string>();
+let pauseNotice = false;
+onScopeDispose(collab?.on(event => {
+  if (event.type === "hello" || event.type === "join") sendPresence();
+  if (event.type === "join") {
+    peerNames.set(event.peer, event.name);
+    // 对方重新连上后各画布会合并快照，随后恢复保存。
+    if (lostPeers.delete(event.peer) && !lostPeers.size) {
+      collabPaused.value = false;
+      if (pauseNotice) ElMessageBox.close();
+    }
+  } else if (event.type === "message" && event.payload.type === "presence") {
+    // 断线提示与光标显示同一个名称。
+    peerNames.set(event.peer, collab?.clients.get(event.client)?.name ?? event.name);
+  } else if (event.type === "leave" && event.peer && !event.graceful) {
+    lostPeers.add(event.peer);
+    collabPaused.value = true;
+    void notifyPaused(peerNames.get(event.peer) ?? event.peer);
+  }
+}) ?? (() => {}));
+onScopeDispose(() => {
+  sendPresence.cancel();
+  collab?.close();
+});
+
+async function notifyPaused(name: string) {
+  if (pauseNotice) return;
+  pauseNotice = true;
+  try {
+    await ElMessageBox.confirm(t`与 ${name} 的协同连接意外中断，画布已暂停自动保存。对方重新连接后会自动合并并恢复保存；如果对方已经退出，可以继续保存。`, translate("协同连接中断"), {
+      confirmButtonText: translate("继续保存"), cancelButtonText: translate("等待重连"), type: "warning",
+    });
+    lostPeers.clear();
+    collabPaused.value = false;
+  } catch {
+    // 选择等待或对方已重连。
+  } finally {
+    pauseNotice = false;
+  }
+}
+
 function setInstance(key: string, value: Element | ComponentPublicInstance | null) {
   if (value) instances.set(key, value as CanvasInstance);
   else instances.delete(key);
@@ -81,20 +151,20 @@ function setInstance(key: string, value: Element | ComponentPublicInstance | nul
 
 function canonicalCanvasPath(path: string) {
   path = relativePath(path);
-  if (!/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(workspaceStore.project?.directory ?? "")) return path;
+  if (!/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(project.value?.directory ?? "")) return path;
   const paths = [...entries.value.map(entry => instances.get(entry.key)?.canvasId || entry.fileName), ...canvases.value.map(canvas => canvas.id)];
   return paths.find(candidate => candidate?.replaceAll("\\", "/").toLowerCase() === path.toLowerCase()) ?? path;
 }
 
 async function ensureCanvas(fileName: string, signal?: AbortSignal, activate = false) {
-  const directory = workspaceStore.project?.directory ?? "";
+  const directory = project.value?.directory ?? "";
   checkDirectory(directory);
   const callSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(120000), ...(signal ? [signal] : [])]);
   callSignal.throwIfAborted();
   fileName = relativePath(fileName);
-  if (!canvases.value.length && entries.value.some(entry => entry.fileName === undefined)) {
-    await waitForControlValue(() => activeInstance.value?.canvasListReady || activeInstance.value?.loadError || undefined, callSignal);
-  }
+  // 未指定文件的首个实例装载完之前 canvasId 为空、匹配不到（列表读到了也一样），先等它，避免为它正在打开的画布再建一个实例。
+  const firstLoading = () => entries.value.some(entry => entry.fileName === undefined && !instances.get(entry.key)?.canvasListReady);
+  if (firstLoading()) await waitForControlValue(() => firstLoading() ? undefined : true, callSignal);
   fileName = canonicalCanvasPath(fileName);
   if (!canvases.value.some(canvas => canvas.id === fileName)) {
     const data = await useWorkspaceFiles(directory).readJson<{ toonflowCanvas?: boolean; nodes?: unknown[]; edges?: unknown[]; viewport?: { x: number; y: number; zoom: number } }>(fileName);
@@ -156,9 +226,9 @@ async function focusDocumentNode(directory: string, canvasPath: string, nodeId: 
 
 async function mountDocumentNode(directory: string, canvasPath: string, nodeId: string, target: HTMLElement) {
   if (fileActionBusy) throw new Error("工作区文件正在操作，请稍后重试");
-  if (!directory || workspaceStore.project?.directory !== directory) throw new Error("工作目录已切换，请重新打开节点");
+  if (!directory || project.value?.directory !== directory) throw new Error("工作目录已切换，请重新打开节点");
   const panel = await ensureCanvas(canvasPath);
-  if (workspaceStore.project?.directory !== directory) throw new Error("工作目录已切换，请重新打开节点");
+  if (project.value?.directory !== directory) throw new Error("工作目录已切换，请重新打开节点");
   return panel.mountDocumentNode(directory, panel.canvasId, nodeId, target);
 }
 
@@ -207,10 +277,17 @@ async function readDocumentCanvases(directory: string, options: DocumentNodeOpti
 
 async function readDocumentNodes(directory: string, options: DocumentNodeOptions = {}): Promise<DocumentNode[]> {
   const sources = await readDocumentCanvases(directory, options);
-  return [...sources.values()].flatMap(source => source.nodes.filter(node => options.includeGroups || node.type !== "canvasGroup").map(node => ({
-    canvasPath: source.path, nodeId: node.id, nodeType: node.type, parentNode: node.parentNode,
-    label: typeof node.data?.label === "string" && node.data.label.trim() ? node.data.label : node.id,
-  })));
+  return [...sources.values()].flatMap(source => source.nodes.filter(node => options.includeGroups || node.type !== "canvasGroup").map(node => {
+    const outputs = mentionNodeOutputs(node);
+    const textOutput = outputs.find(output => output.available && output.dataType === "STRING");
+    const text = textOutput && mentionOutputValue(node, textOutput.id);
+    return {
+      canvasPath: source.path, nodeId: node.id, nodeType: node.type, parentNode: node.parentNode,
+      label: typeof node.data?.label === "string" && node.data.label.trim() ? node.data.label : node.id,
+      thumbnail: outputs.find(output => output.thumbnail)?.thumbnail,
+      text: typeof text?.value === "string" ? text.value.slice(0, 600) : undefined, textPath: text?.textPath,
+    };
+  }));
 }
 
 async function resolveCanvasContext(fileName: string, signal?: AbortSignal): Promise<CanvasContext | undefined> {
@@ -243,7 +320,7 @@ function containsPath(parent: string, path: string) { return path === parent || 
 function canvasName(path: string) { return path.split("/").at(-1)!.replace(/\.json$/i, ""); }
 function checkDirectory(directory: string) {
   lifetime.signal.throwIfAborted();
-  if (!directory || workspaceStore.project?.directory !== directory) throw new Error("工作目录已切换，本次文件操作已停止");
+  if (!directory || project.value?.directory !== directory) throw new Error("工作目录已切换，本次文件操作已停止");
 }
 
 function checkNodeResources(path: string) {
@@ -382,7 +459,7 @@ function mentionInstance(canvasId: string) {
 const mentionSource: MentionCanvasSource = {
   currentCanvasId: () => canvasId.value,
   async canvases(signal) {
-    const directory = workspaceStore.project?.directory;
+    const directory = project.value?.directory;
     const panel = activeInstance.value;
     if (!directory || !panel) return [];
     const callSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
@@ -394,7 +471,7 @@ const mentionSource: MentionCanvasSource = {
   nodes(canvasId, options) {
     const panel = mentionInstance(canvasId);
     if (!panel) return;
-    return nextTick().then(() => queryMentionNodes(panel.getMentionNodes(), `${workspaceStore.project?.directory}:${canvasId}:${panel.getMentionRevision()}`, options));
+    return nextTick().then(() => queryMentionNodes(panel.getMentionNodes(), `${project.value?.directory}:${canvasId}:${panel.getMentionRevision()}`, options));
   },
   outputs(canvasId, nodeId) {
     const panel = mentionInstance(canvasId);
@@ -408,7 +485,7 @@ const mentionSource: MentionCanvasSource = {
     if (!panel) return;
     const node = panel.findMentionNode(nodeId);
     if (!node) throw new Error("节点已删除，请重新选择");
-    const directory = workspaceStore.project?.directory;
+    const directory = project.value?.directory;
     if (!directory) throw new Error("请先打开工作区");
     return createCanvasMention(node, canvasId, outputId, async path => {
       const text = await useWorkspaceFiles(directory).readText(path, 400001);

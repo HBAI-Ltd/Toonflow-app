@@ -1,5 +1,6 @@
 <template>
   <el-dialog
+    v-if="dialogMounted"
     v-model="visible"
     :title="actionLabels[action]"
     :width="action === 'trim' ? '760px' : '520px'"
@@ -13,8 +14,7 @@
     :style="{ maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(94vh - 12px)', overflow: 'auto' }">
     <div class="videoActionPanel nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
       <template v-if="action === 'trim'">
-        <p v-if="preparingPreview || previewError" class="actionHint" role="status">{{ preparingPreview ? '正在生成兼容预览…' : previewError }}</p>
-        <video ref="preview" class="clipPreview" :src="playbackSrc" controls playsinline preload="auto" aria-label="截取片段预览" @loadeddata="readDuration" @timeupdate="readTime" @play="playSelection" @error="duration = 0; handleError($event)" />
+        <videoPlayer class="clipPreview" :src="src" readOnly label="截取片段预览" @loadedmetadata="preview = $event.target as HTMLVideoElement" @ready="readDuration" />
         <div class="clipTimeline" :class="{ unavailable: processing || !duration }">
           <div class="timelineHeader">
             <span>拖动左右边界，选择保留的片段</span>
@@ -22,7 +22,7 @@
           </div>
           <div class="timelineBody">
             <div ref="track" class="frameTrack" @pointerdown="seekTrack">
-              <videoFilmstrip :src="visible ? playbackSrc : ''" :duration="duration" />
+              <videoFilmstrip :src="visible ? frameSrc : ''" :duration="duration" />
               <div class="discardedArea" :style="{ left: 0, width: `${startPercent}%` }" />
               <div class="discardedArea" :style="{ left: `${endPercent}%`, right: 0 }" />
               <div class="selectedArea" :style="{ left: `${startPercent}%`, width: `${Math.max(0, endPercent - startPercent)}%` }" />
@@ -76,14 +76,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import videoFilmstrip from "./videoFilmstrip.vue";
+import videoPlayer from "./videoPlayer.vue";
 import { useNode, useVueFlow, type Node } from "@vue-flow/core";
 import { ElButton, ElDialog, ElMessage, ElProgress } from "element-plus";
 import { useNodeFiles, useNodeFfmpeg, useNodeEvent, type WorkspaceFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { processVideo } from "../videoProcessing";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
 import type { MediaToolSelection } from "@toonflow/node-shared/mediaTools";
 import { videoTools, runVideoTool } from "../videoTools";
@@ -99,13 +99,17 @@ const batchHistory = inject<(action: () => Promise<void>) => Promise<void>>("bat
 const actionLabels = { extractAudio: "提取声音", separate: "分离音视频", trim: "截取片段" };
 const action = ref<keyof typeof actionLabels>("trim");
 const visible = ref(false);
-const { src: playbackSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => visible.value && action.value === "trim" ? props.src : "", "video");
+// 弹窗到第一次打开时才创建：每个视频节点都带着它，几百个节点同屏时不必先各建一个。
+const dialogMounted = ref(false);
+watch(visible, value => { if (value) dialogMounted.value = true; }, { flush: "sync" });
 const processing = ref(false);
 const creatingAnalysis = ref(false);
 const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
 const toolProcessing = computed(() => processing.value || !!toolDialog.value?.busy);
 const cancelling = ref(false);
-const preview = ref<HTMLVideoElement>();
+// 播放器里的视频元素：截取时要直接定位、暂停并跟随播放进度。
+const preview = shallowRef<HTMLVideoElement>();
+const frameSrc = ref("");
 const duration = ref(0);
 const start = ref(0);
 const end = ref(0);
@@ -139,7 +143,15 @@ watch(() => props.src, reset, { flush: "sync" });
 watch(() => props.disabled, disabled => { if (disabled) reset(); }, { flush: "sync" });
 watch(() => getCanvas?.()?.id, reset, { flush: "sync" });
 watch(visible, value => { if (!value) clearPreview(); });
-watch(playbackSrc, () => { clearPreview(); duration.value = 0; });
+watch(preview, (element, _previous, onCleanup) => {
+  if (!element) return;
+  element.addEventListener("timeupdate", readTime);
+  element.addEventListener("play", playSelection);
+  onCleanup(() => {
+    element.removeEventListener("timeupdate", readTime);
+    element.removeEventListener("play", playSelection);
+  });
+});
 onBeforeUnmount(() => { cancel(); clearPreview(); });
 nodeEvent.on("save", reason => {
   if (reason === "reload" && processing.value) throw new Error("视频处理中，请完成或取消后再刷新节点");
@@ -215,11 +227,13 @@ function openTool(choice: MediaToolSelection) {
 
 defineExpose({ open, processing: toolProcessing, createFrameAnalysis: () => createVideoChild(), createRetake: () => createVideoChild(true), creatingAnalysis, tools: videoTools, openTool, toolDialog });
 
-function readDuration(event: Event) {
-  if (!handleLoaded(event)) return;
-  const value = (event.currentTarget as HTMLVideoElement).duration;
+// 播放器确认画面可以解码后才启用时间轴；还没就绪、加载失败或正在换成兼容预览时停用。
+function readDuration(ready: boolean) {
+  const value = ready ? preview.value?.duration ?? 0 : 0;
   duration.value = Number.isFinite(value) && value > 0 ? value : 0;
-  end.value = clipLimit.value;
+  frameSrc.value = ready ? preview.value?.currentSrc ?? "" : "";
+  if (ready) end.value = clipLimit.value;
+  else endDrag();
 }
 
 function formatTime(value: number) {
@@ -382,7 +396,7 @@ async function process() {
 
 <style scoped lang="scss">
 .videoActionPanel {
-  .clipPreview { display: block; width: 100%; height: min(30vh, 300px); background: #0c0e13; border-radius: 12px; object-fit: contain; }
+  .clipPreview { --nodeMediaHeight: min(30vh, 300px); border-radius: 12px; background: #0c0e13; cursor: default; }
   .clipTimeline {
     margin-top: 20px;
     padding: 16px 18px 12px;

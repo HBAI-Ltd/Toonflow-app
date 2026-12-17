@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { BrowserStreamEvent } from "@toonflow/tool-browser/protocol";
 import { validateFields } from "@/lib/middleware";
+import { errorFromCause } from "@/lib/responseFormat";
 import u from "@/utils";
 import { getRuntimePlatform } from "@/lib/platform";
 
@@ -73,7 +74,7 @@ export default Router().get("/", validateFields(inputSchema.shape, "query"), asy
       if (!blocked && !res.destroyed) blocked = !res.write("\n");
     }, 1000);
   } catch (error) {
-    write({ type: "error", message: error instanceof Error ? error.message : "浏览器画面连接失败" });
+    write({ type: "error", message: error instanceof Error ? errorFromCause(error).message : "浏览器画面连接失败" });
     if (!res.writableEnded) res.end();
     close();
   }

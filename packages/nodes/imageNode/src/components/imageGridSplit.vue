@@ -1,5 +1,6 @@
 <template>
   <el-popover
+    v-if="trigger"
     v-model:visible="visible"
     virtualTriggering
     :virtualRef="trigger"
@@ -56,7 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow, type Node } from "@vue-flow/core";
 import { ElButton, ElInputNumber, ElMessage, ElPopover } from "element-plus";
 import { uploadNodeFile, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
@@ -95,9 +96,11 @@ onSelectionStart(() => { visible.value = false; });
 onMoveStart(() => { visible.value = false; });
 onBeforeUnmount(() => splitController?.abort());
 
-function open(event: MouseEvent) {
+// 弹层到第一次打开时才创建：每个图片节点都带着它，几百个节点同屏时不必先各建一个。
+async function open(event: MouseEvent) {
   if (props.disabled || !props.src) return;
   trigger.value = event.currentTarget as HTMLElement;
+  await nextTick();
   visible.value = !visible.value;
 }
 

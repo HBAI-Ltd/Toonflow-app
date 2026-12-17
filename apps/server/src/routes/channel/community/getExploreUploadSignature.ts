@@ -13,4 +13,5 @@ const schema = z.strictObject(fields).refine(value => {
 }, "封面仅支持 JPG、PNG、WebP，作品仅支持 MP4、WebM，项目仅支持 ZIP");
 
 export default Router().post("/", validateFields(fields), (req, res) => channelRequest(req, res,
-  (source, options) => source.getExploreUploadSignature(schema.parse(req.body), options), true));
+  (source, options) => source.getExploreUploadSignature(schema.parse(req.body), options), true,
+  (source, options) => source.getExploreUploadSignature(schema.parse(req.body), options)));

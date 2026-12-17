@@ -128,7 +128,9 @@ const catalog = computed(() => {
     const field = tool.fields?.find(item => item.key === tool.menuField);
     const presets = tool.menuPresets ?? field?.options?.map(option => ({ label: option.label, values: { [field.key]: option.value } }));
     const label = translate(tool.label);
-    const searchText = normalizeSearch([translate(tool.group), label, ...(tool.presets ?? []).map(preset => translate(preset.label))].join(" "));
+    // 没有分组的工具记在空分组下，直接列在第一层。
+    const group = tool.group ?? "";
+    const searchText = normalizeSearch([group && translate(group), label, ...(tool.presets ?? []).map(preset => translate(preset.label))].join(" "));
     const item: CascadeMenuItem & { searchText: string } = { id: tool.id, label, icon: tool.icon, searchText };
     const states = requiredModels(tool).map(modelActionState);
     const state = states.find(item => item.disabled) ?? states.find(item => item.note) ?? {};
@@ -146,9 +148,9 @@ const catalog = computed(() => {
       item.note = note;
       commands.set(item.id, { tool });
     }
-    const entries = groups.get(tool.group) ?? [];
+    const entries = groups.get(group) ?? [];
     entries.push(item);
-    groups.set(tool.group, entries);
+    groups.set(group, entries);
   }
   return { groups, commands };
 });
@@ -190,7 +192,7 @@ const items = computed<CascadeMenuItem[]>(() => {
     }));
   }
   if (!grouped.value) return [...groups.values()].flat();
-  return [...groups].map(([group, children]) => ({ id: group, label: translate(group), icon: children[0]?.icon, children }));
+  return [...groups].flatMap<CascadeMenuItem>(([group, children]) => group ? [{ id: group, label: translate(group), icon: children[0]?.icon, children }] : children);
 });
 
 function chooseSearchResult(event: KeyboardEvent) {

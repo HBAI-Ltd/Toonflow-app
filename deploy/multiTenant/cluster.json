@@ -1,0 +1,17 @@
+{
+  "apps": [
+    {
+      "name": "toonflow",
+      "script": "./build/server/clusterWorker.js",
+      "interpreter": "bun",
+      "exec_mode": "cluster",
+      "instances": 2,
+      "autorestart": true,
+      "restart_delay": 1500,
+      "listen_timeout": 90000,
+      "kill_timeout": 100000,
+      "out_file": "/dev/null",
+      "error_file": "/dev/null"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 # 多租户功能接入清单
 
+> 2026-12-02 说明：本清单按旧方案（从 `10888` 创作、超管可访问单机数据）核查，尚未重写。阶段一之后管理员的创作范围与成员相同，表中“超管可用”的旧能力在多租户下均为 `403`；当前规则以 [multiTenant.md](multiTenant.md) 为准。
+
 2026-11-05 源码核查。用于判断下一步改造范围，不是调用流程图。本次没有修改业务代码、开放权限或运行服务。
 
 ## 先分清三个判断
@@ -16,7 +18,7 @@
 
 | 功能 | 实际入口／执行位置 | 已接入的内容 | 尚未接入／仍保留的旧实现 | 普通账号 |
 | --- | --- | --- | --- | --- |
-| 登录、注册、退出、本人余额 | `/api/multiTenant/user/*` | SQL 账号、会话、注册策略、本人钱包 | 不等于已有组织租户与成员体系 | 可用 |
+| 登录、注册、退出、本人余额 | `/api/multiTenant/session`、`/api/multiTenant/auth/*`、`/api/multiTenant/billing/own/*` | SQL 账号、会话、注册策略、本人钱包 | 不等于已有组织租户与成员体系 | 可用 |
 | 文本生成 | `/api/ai/generate` | gateway 路由、平台凭据、报价、预占、结算 | URL 保留原样，实际模型请求由 Bun 发出 | 可用 |
 | 图片／视频／音频生成 | `/api/ai/media/*` | 同一 gateway；持久任务、owner、报价与计费 | 任务和交付文件仍是文件，未实现分布式执行租约 | 可用，仅本人任务 |
 | Agent 对话的模型调用 | `/api/agent` → Agent runtime | 外层身份校验；每个模型 turn 进入 gateway.run | Agent 其他能力不能由模型已统一推导为全部已适配 | **403**，超管可用 |
@@ -25,7 +27,7 @@
 | 手动画布增删、移动、连线 | VueFlow／浏览器内存 | 无需服务端模型处理 | 这是本地 UI 操作，不应为了统一而逐次送模型网关 | 可用 |
 | 画布／文档／工作区保存 | `useWorkspaceFiles` → `/api/workspaces/files/*` | 身份与用户根目录隔离、真实路径及文件边界 | 仍按目录与文件存储；无完整 SQL 项目登记／共享模型 | 可用，仅本人目录 |
 | Agent 控制画布 | Agent 下发 canvasCall → 前端执行 → `/api/agent/canvasResult` | HTTP 鉴权、原调用与目录校验 | pendingCalls 按 callId／cwd 管理，未带完整用户／租户归属 | **Agent 入口 403** |
-| 用户设置／项目列表 | `/api/settings/get/save` | 普通账号 SQL settings＋revision；超管创作字段白名单 | 超管沿 settings.json，未新增主机 CAS | 可用，按身份分域 |
+| 用户设置／项目列表 | `/api/settings/get/save` | 账号行的 SQL settings：白名单字段＋revision 条件更新，管理员与成员相同；返回不带 `multiTenantEnabled` | 单机仍读写 settings.json，没有 CAS | 可用，按账号分开 |
 | 全局素材库／个性化记忆 | `/api/assets/*`、`/api/settings/personalization/*` | 仅外层鉴权与原业务检查 | 素材、memory.md、AGENTS.md 等仍为宿主全局数据 | **403** |
 | 节点／扩展／工具清单 | nodes get/files、ext list/read、tools get | 精确只读放行、配置脱敏 | 共用宿主插件安装目录，非用户独立安装和配置 | 指定只读入口可用 |
 | FFmpeg／媒体预览／浏览器工具 | `/api/ffmpeg/*`、`/api/media/preview`、`/api/browser/*` | 外层鉴权与原工作区检查 | 旧工具及进程内运行态；无统一租户配额／任务调度 | **403** |
@@ -37,7 +39,7 @@
 | MCP 页面控制／外部接入 | `/api/mcp/control/*`、`/mcp` | 外层权限与原 MCP 校验 | 全局 Token／connections Map；不是租户连接体系，额外 MCP 监听在开启后被拦截 | **403** |
 | 语音输入／音频转文字 | 浏览器 SpeechRecognition | 文件转写的文件读取仍经过工作区授权 | **识别不进 Bun 模型 gateway，无平台路由、报价与扣费**；是否联网由浏览器实现决定 | 取决于前端入口及浏览器支持；Agent 发起仍被 Agent 权限限制 |
 | 平台账号／供应商／模型／价格／余额管理 | 控制口 `/api/multiTenant/*` | 独立领域包、管理鉴权、SQL／CAS／幂等账务 | 不是所有旧平台设置均已有后台替代页 | 仅超管管理 |
-| 其他业务数据源映射 | `/api/multiTenant/sourceMapping/*` | SQL 草稿保存＋CAS | **始终 applied:false**；未真正控制供应商来源／插件／社区；真实模型另走 modelRouting | 仅超管配置草稿 |
+| 其他业务数据源映射 | `/api/multiTenant/market/sources/*` | SQL 草稿保存＋CAS | **始终 applied:false**；未真正控制插件／社区（2026-12-04 起没有供应商一项）；真实模型另走 modelRouting | 仅超管配置草稿 |
 
 ## Agent 和画布的准确判断
 
@@ -60,7 +62,7 @@ Agent 内部的模型调用已经经过多租户模型网关。**未统一的主
 | 社区图片／视频展示 | 浏览器读取 coverUrl／videoUrl | 是资源展示，不是模型执行 |
 | 原社区／插件预签名上传 | 获取上传授权后浏览器 PUT 到 uploadUrl | 是对象上传；相关多租户发布功能尚未完成，不能视为普通租户已开放 |
 
-内置画布节点的文件预览通常使用同源工作区读取再生成 blob URL；Markdown 图片导入、社区项目克隆等还会交 Bun 下载，不能只见 `fetch` 就判断为浏览器直连外部。动态节点／工具插件不是网络沙箱，本次结论限于核查到的仓库内置链路，不能推广为任意第三方插件均无法自行出网。
+内置画布节点的文件预览直接读取同源的工作区文件接口；Markdown 图片导入、社区项目克隆等还会交 Bun 下载，不能只见 `fetch` 就判断为浏览器直连外部。动态节点／工具插件不是网络沙箱，本次结论限于核查到的仓库内置链路，不能推广为任意第三方插件均无法自行出网。
 
 ## 下一步需要决定的改造范围
 

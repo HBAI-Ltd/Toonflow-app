@@ -2,7 +2,7 @@
   <div class="workspaceMenu">
     <el-card shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="menuContent">
-        <el-button class="toolButton" text aria-label="退出项目" title="退出项目" @click="exitVisible = true">
+        <el-button class="toolButton" text aria-label="退出项目" title="退出项目" @click="exitProject">
           <icon-logout :size="18" aria-hidden="true" />
         </el-button>
         <el-button class="toolButton" text :aria-label="hasDesktopUpdate ? '设置，有新版本可用' : '设置'" title="设置" @click="emit('openSettings')">
@@ -12,34 +12,26 @@
         </el-button>
       </div>
     </el-card>
-    <el-dialog v-model="exitVisible" title="退出项目" width="360px" alignCenter appendToBody>
-      <span>是否退出当前项目并返回首页？</span>
-      <template #footer>
-        <el-button @click="exitVisible = false">取消</el-button>
-        <el-button type="primary" :loading="leaving" @click="exitProject">退出项目</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { IconLogout, IconSettings } from "@tabler/icons-vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 
 const emit = defineEmits<{ openSettings: [] }>();
 const router = useRouter();
-const exitVisible = ref(false);
-const leaving = ref(false);
+let leaving = false;
 
+// 离开前的保存由工作区的路由守卫完成；保存没结束时再点，不重复发起导航。
 async function exitProject() {
-  if (leaving.value) return;
-  leaving.value = true;
+  if (leaving) return;
+  leaving = true;
   try {
     await router.push("/home");
   } finally {
-    leaving.value = false;
+    leaving = false;
   }
 }
 </script>

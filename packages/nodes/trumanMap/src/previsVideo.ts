@@ -1,4 +1,4 @@
-// ACT: 预演小样视频：逐帧离线渲染后用 WebCodecs 编码，自带最小的 MP4（H.264）/WebM（VP9、VP8）封装，不依赖第三方库。
+// ACT: 导出视频：逐帧离线渲染后用 WebCodecs 编码，自带最小的 MP4（H.264）/WebM（VP9、VP8）封装，不依赖第三方库。
 // 帧时间戳按帧号精确给出，渲染慢也不会变成慢动作；MP4 把 moov 放在最前，网页和剪辑软件都能直接拖进去。
 
 export interface PrevisVideo { blob: Blob; mimeType: string; extension: "mp4" | "webm" }
@@ -11,7 +11,7 @@ const webmCodecs: [string, string][] = [["vp09.00.10.08", "V_VP9"], ["vp8", "V_V
 
 /** 选能用的编码器：优先 H.264（MP4），否则 VP9/VP8（WebM）。都不支持时报中文说明。 */
 export async function createPrevisRecorder(width: number, height: number, fps: number): Promise<PrevisRecorder> {
-  if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("当前浏览器不支持视频编码（WebCodecs），请用新版 Chrome 或 Edge 打开再导出预演小样");
+  if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("当前浏览器不支持视频编码（WebCodecs），请用新版 Chrome 或 Edge 打开再导出视频");
   const base = { width, height, framerate: fps, bitrate: Math.round(width * height * fps * 0.1), latencyMode: "quality" as const };
   for (const codec of h264Codecs) {
     const config: VideoEncoderConfig = { ...base, codec, avc: { format: "avc" } };
@@ -21,13 +21,14 @@ export async function createPrevisRecorder(width: number, height: number, fps: n
     const config: VideoEncoderConfig = { ...base, codec };
     if ((await VideoEncoder.isConfigSupported(config).catch(() => undefined))?.supported) return startRecorder(config, "webm", fps, id);
   }
-  throw new Error("当前浏览器没有可用的 H.264 / VP9 / VP8 视频编码器，无法导出预演小样");
+  throw new Error("当前浏览器没有可用的 H.264 / VP9 / VP8 视频编码器，无法导出视频");
 }
 
 function startRecorder(config: VideoEncoderConfig, format: "mp4" | "webm", fps: number, codecId = ""): PrevisRecorder {
   const chunks: Chunk[] = [];
   let description: Uint8Array | undefined;
   let failure: unknown;
+  let wake: (() => void) | undefined;
   const encoder = new VideoEncoder({
     output(chunk, metadata) {
       const data = new Uint8Array(chunk.byteLength);
@@ -36,15 +37,20 @@ function startRecorder(config: VideoEncoderConfig, format: "mp4" | "webm", fps: 
       const value = metadata?.decoderConfig?.description;
       if (value && !description) { description = new Uint8Array(value.byteLength); description.set(ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value)); }
     },
-    error(error) { failure = error; },
+    error(error) { failure = error; wake?.(); },
   });
+  encoder.ondequeue = () => wake?.();
   encoder.configure(config);
   const keyEvery = Math.max(1, Math.round(fps * 2));
   return {
     async add(source, index) {
       if (failure) throw failure;
       // 编码队列别堆太多，避免内存涨。
-      while (encoder.encodeQueueSize > 6) await new Promise(resolve => setTimeout(resolve, 4));
+      while (encoder.encodeQueueSize > 6) {
+        await new Promise<void>(resolve => { wake = resolve; });
+        wake = undefined;
+        if (failure) throw failure;
+      }
       const frame = new VideoFrame(source, { timestamp: Math.round(index * 1e6 / fps), duration: Math.round(1e6 / fps) });
       try { encoder.encode(frame, { keyFrame: index % keyEvery === 0 }); } finally { frame.close(); }
     },

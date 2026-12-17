@@ -31,7 +31,7 @@ export function footprintOf(asset: SceneObject["asset"]) {
   return measureAssetFootprint(asset.path && (asset.model || asset.recipe || asset.blueprint) ? { ...asset, path: undefined } : asset);
 }
 const definitionOf = (asset: SceneObject["asset"]) => asset.model || asset.recipe || asset.blueprint ? resolveAssetModel(asset.path ? { ...asset, path: undefined } : asset) : undefined;
-export type SurfaceProbe = { sample: (x: number, z: number) => { top: number; floor: number; up: boolean } | undefined; inside?: (x: number, y: number, z: number) => boolean; dispose: () => void };
+export type SurfaceProbe = { sample: (x: number, z: number, fromY?: number) => { top: number; floor: number; up: boolean } | undefined; inside?: (x: number, y: number, z: number) => boolean; dispose: () => void };
 
 
 const built = new Map<string, Group>();
@@ -87,11 +87,11 @@ export function createSurfaceProbe(document: SceneDocument, center: P, half: num
   };
   return {
     inside(x, y, z) { return insideSolid(collect(x, z), x, y, z); },
-    sample(x, z) {
+    sample(x, z, fromY) {
       collect(x, z);
       if (!groups.length) return undefined;
       // 从2.25米往下打：电梯轿厢、走廊这类带天花板的布景，天花板不当成顶面（衣柜、书架都低于这个高度）。
-      origin.set(x, base + 2.25, z);
+      origin.set(x, fromY ?? base + 2.25, z);
       ray.set(origin, down); ray.far = 3.2;
       const hits = ray.intersectObjects(groups, true).filter(hit => hit.object.visible);
       if (!hits.length) return undefined;
@@ -192,7 +192,7 @@ export function createSightProbe(document: SceneDocument) {
   });
   const ray = new Raycaster();
   const from = new Vector3(), direction = new Vector3();
-  return (aim: { x: number; y: number; z: number }, camera: { x: number; y: number; z: number }) => {
+  return (aim: { x: number; y: number; z: number }, camera: { x: number; y: number; z: number }, ignoreId?: string) => {
     direction.set(camera.x - aim.x, camera.y - aim.y, camera.z - aim.z);
     const length = direction.length();
     if (length < 0.05) return false;
@@ -200,7 +200,7 @@ export function createSightProbe(document: SceneDocument) {
     const middle = { x: (aim.x + camera.x) / 2, z: (aim.z + camera.z) / 2, hw: Math.abs(camera.x - aim.x) / 2 + 0.1, hd: Math.abs(camera.z - aim.z) / 2 + 0.1, angle: 0 };
     const groups: Object3D[] = [];
     for (const candidate of candidates) {
-      if (!rectsOverlap(candidate.rect, middle)) continue;
+      if (candidate.object.id === ignoreId || !rectsOverlap(candidate.rect, middle)) continue;
       if (candidate.group === undefined) candidate.group = buildGroup(document, candidate.object) ?? null;
       if (candidate.group) groups.push(candidate.group);
     }

@@ -94,7 +94,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconBrowser, IconDownload, IconFileCode, IconInfoCircle } from "@tabler/icons-vue";
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
-import type { SingleAgentStatus } from "@toonflow/server/singleAgent/types";
+import type { SingleAgentStatus } from "@toonflow/contracts/singleAgent/types";
 import browserPanel from "@toonflow/tool-browser/panel";
 import { isBrowserTool } from "@toonflow/tool-browser/client";
 import singleAgentDialog, { type SingleAgentTool } from "@/components/singleAgentDialog.vue";

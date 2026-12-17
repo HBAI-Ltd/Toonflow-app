@@ -3,7 +3,7 @@
     <div class="playbackRow">
       <button type="button" class="playAction" :disabled="disabled || planning || drawing || !tracks.length" @click="emit('togglePlayback')"><component :is="running && !completed ? IconPlayerPause : IconPlayerPlay" :size="16" />{{ completed ? '重新播放' : running ? '暂停' : '播放' }}</button>
       <button type="button" class="addAction" :disabled="disabled || planning || drawing || !aiAvailable" :aria-busy="!!planning" @click="emit('activate')"><icon-sparkles :size="15" />{{ planning ? '正在安排…' : 'AI 安排' }}</button>
-      <button v-if="tracks.length" type="button" class="iconAction" :disabled="disabled || planning || drawing" aria-label="从头播放演绎" title="从头播放" @click="emit('reset')"><icon-refresh :size="15" /></button>
+      <button v-if="tracks.length" type="button" class="iconAction" :disabled="disabled || planning || drawing" aria-label="从头播放演绎" title="从头播放" @click="emit('reset')"><icon-player-skip-back :size="15" /></button>
     </div>
     <p v-if="planning" class="panelHint" role="status">动线正在逐个加入场景</p>
     <p v-if="message || conversion.error" class="panelHint" role="alert">{{ message || conversion.error }}</p>
@@ -98,7 +98,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import { translate } from "@toonflow/i18n/vue";
-import { IconPlayerPause, IconPlayerPlay, IconSparkles, IconRoute, IconTrash, IconRefresh, IconFocusCentered, IconCheck, IconArrowBackUp, IconRepeat } from "@tabler/icons-vue";
+import { IconPlayerPause, IconPlayerPlay, IconSparkles, IconRoute, IconTrash, IconPlayerSkipBack, IconFocusCentered, IconCheck, IconArrowBackUp, IconRepeat } from "@tabler/icons-vue";
 import { getSceneLife, sceneLifeSchema, type SceneLife, type LifeStatus } from "./lifeDocument";
 import { getPerformanceEventDuration, getPerformanceObjectIds, getPerformanceTracks, mergePerformanceTracks, type PerformanceTrack, type PerformanceEvent } from "./performanceDocument";
 import { performanceColor } from "./performanceOverlay";

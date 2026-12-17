@@ -1,7 +1,10 @@
 import axios from "axios";
+import http from "./http";
 import { actualPlatform } from "./platform";
 
 const headers = { "x-toonflow-desktop": "1" };
+// 能否把文件放进剪贴板：浏览器的剪贴板接口只收文字和图片，只有连着本机的桌面端（Windows、macOS）能调系统的“复制文件”。
+export const clipboardFilesSupported = actualPlatform.isLocalDesktop && (actualPlatform.isWindows || actualPlatform.isMac);
 
 export async function readClipboardText(): Promise<string> {
   if (!actualPlatform.isDesktop) return navigator.clipboard.readText();
@@ -108,6 +111,10 @@ export async function writeClipboardImage(image: Blob): Promise<void> {
   }
   if (!navigator.clipboard?.write) throw new Error("当前环境不支持写入剪贴板图片");
   await navigator.clipboard.write([new ClipboardItem({ "image/png": await imagePngBlob(image) })]);
+}
+// 把工作区里的文件按“复制文件”放进本机剪贴板，可以粘贴到文件管理器和其他应用；调用前先看 clipboardFilesSupported。
+export async function writeClipboardFiles(directory: string, paths: string[]): Promise<void> {
+  await http({ method: "POST", url: "/api/desktop/clipboard/write", data: { format: "files", directory, paths }, headers });
 }
 export async function writeClipboardText(text: string): Promise<void> {
   if (!actualPlatform.isDesktop) return navigator.clipboard.writeText(text);

@@ -6,7 +6,7 @@
       <span class="inputLabel" aria-hidden="true">{{ translate(tool.attachmentLabel || '添加素材') }}</span>
       <div class="sourceActions">
         <el-button ref="canvasButton" text :icon="IconLayoutGrid" :aria-expanded="showCanvas" :disabled="locked" @click="openCanvas">{{ translate('画布素材') }}</el-button>
-        <el-button v-if="files.pickAssets" text :icon="IconFolderOpen" :disabled="locked" @click="pickLibrary">{{ translate('素材库') }}</el-button>
+        <el-button v-if="files.pickAssets" text :icon="IconLibraryPhoto" :disabled="locked" @click="pickLibrary">{{ translate('素材库') }}</el-button>
         <el-button text :icon="IconUpload" :disabled="locked" :title="translate('选择或拖入文件')" @click="fileInput?.click()">{{ translate('本地文件') }}</el-button>
         <input ref="fileInput" type="file" :accept="tool.accept" :multiple="tool.multiple" hidden @change="selectFiles" />
       </div>
@@ -49,7 +49,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef } from "
 import { t, translate } from "@toonflow/i18n/vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton } from "element-plus";
-import { IconFolderOpen, IconLayoutGrid, IconUpload, IconX } from "@tabler/icons-vue";
+import { IconLibraryPhoto, IconLayoutGrid, IconUpload, IconX } from "@tabler/icons-vue";
 import { VueDraggable } from "vue-draggable-plus";
 import mediaCanvasGallery, { type CanvasChoice } from "./mediaCanvasGallery.vue";
 import { getAssetOutputs } from "@toonflow/nodes-scaffold/connection";

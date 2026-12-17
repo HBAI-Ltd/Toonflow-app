@@ -11,13 +11,14 @@ import type { PercentRect } from "@toonflow/node-video/videoTextDetection";
 import { createSubtitleRestorer, restoreSubtitleWindow, subtitleReach } from "@toonflow/node-video/subtitleRepair";
 import { recognizeSubtitles } from "@toonflow/node-video/videoRecognition";
 import { createTargetTracker } from "@toonflow/node-video/videoTracking";
+import { createObjectEraser } from "@toonflow/node-video/objectErase";
 import { createSubjectProcessor, getSubjectFrameSize } from "@toonflow/node-video/videoSubject";
 import { createPortraitMatting } from "@toonflow/node-video/portraitMatting";
 import { fitsUpscaleSize, predictUpscaleTile, upscaleTiles } from "@toonflow/node-image/upscaleTiles";
 import type { VideoModelOptions } from "@/routes/localModels/processVideo";
 import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { runLocalModel } from "@/utils/localModel/inference";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
 
 // 只允许自包含的视频容器。协议和解封装器白名单同时应用到探测、解码和音轨复用。
@@ -186,7 +187,8 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
   const lifetime = AbortSignal.any([signal, stop.signal]);
   const tasks: Promise<void>[] = [];
   const { width, height, rate } = media;
-  const tracker = options.operation === "trackTarget" ? createTargetTracker(width, height, options, runLocalModel, lifetime) : undefined;
+  const tracker = options.operation === "trackTarget" ? createTargetTracker(width, height, options, runLocalModel, lifetime)
+    : options.operation === "eraseObject" ? createObjectEraser(width, height, options, runLocalModel, lifetime) : undefined;
   const restorer = options.operation === "restoreSubtitles"
     ? createSubtitleRestorer(width, height, options, rate[0]! / rate[1]!, runLocalModel, lifetime) : undefined;
   const badFrame = options.operation === "repairBadFrame" ? Math.floor(options.time * rate[0]! / rate[1]! + 1e-5) : -1;

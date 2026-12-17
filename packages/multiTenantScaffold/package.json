@@ -1,0 +1,57 @@
+{
+  "name": "@toonflow/multi-tenant-scaffold",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./readme.md": "./readme.md",
+    "./build": "./build/index.ts",
+    "./build/web": "./build/web.ts",
+    "./build/package": "./build/package.ts",
+    "./runtime": "./runtime.ts",
+    "./extension": "./extension.ts",
+    "./installer": "./installer.ts",
+    "./admin": "./admin/index.vue",
+    "./admin/routes": "./admin/routes.ts",
+    "./admin/sharedPanel": "./admin/sharedPanel.ts",
+    "./admin/types": "./admin/types.ts",
+    "./admin/accountList": "./admin/accountList.vue",
+    "./admin/routeLink": "./admin/routeLink.vue",
+    "./member": "./member/index.vue",
+    "./member/types": "./member/types.ts",
+    "./member/ui": "./member/ui.ts",
+    "./member/account": "./member/account.vue",
+    "./member/passwordDialog": "./member/passwordDialog.vue",
+    "./host/*": {
+      "types": "./host/*.d.ts"
+    },
+    "./build/workspace": "./build/workspace.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc && vue-tsc --noEmit -p tsconfig.web.json"
+  },
+  "dependencies": {
+    "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/file": "workspace:*",
+    "@toonflow/i18n": "workspace:*",
+    "@toonflow/providers": "workspace:*",
+    "kysely": "^0.29.9",
+    "mysql2": "^3.24.6",
+    "zod": "^4.6.2"
+  },
+  "peerDependencies": {
+    "element-plus": "^2.14.5",
+    "vue": "^3.5.42",
+    "vue-router": "^5.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.8",
+    "chokidar": "^5.0.0",
+    "sass": "^1.104.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.2.2",
+    "vue-tsc": "^3.3.11",
+    "@types/express": "^5.0.6"
+  }
+}

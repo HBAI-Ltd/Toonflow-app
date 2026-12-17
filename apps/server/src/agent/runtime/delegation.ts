@@ -1,15 +1,15 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { CanvasContext } from "@toonflow/tools-scaffold/runtime";
 import type { AgentEvent, AgentPeerMessage } from "@/agent/runtime/types";
-import { run } from "@/agent/runtime";
 import { createAgentConversation, getToolResultText, registerAgentRun, trackAgentEvent, updateSubAgent } from "@/agent/runtime/sessions";
 import { addUsage, emptyUsage, type SubAgentResult } from "@/agent/runtime/subAgent";
 import { createCanvasContext } from "@/agent/bridge/canvas";
 import { createQuestionContext } from "@/agent/bridge/question";
-import { translateError, translateMessage } from "@/lib/i18n";
+import { translateMessage } from "@/lib/i18n";
+import { errorFromCause } from "@/lib/responseFormat";
 import type { ThinkingLevel } from "@/lib/modelReasoning";
 
-export async function runDelegatedAgent(options: {
+export async function runDelegatedAgent(run: typeof import("./index").run, options: {
   cwd: string; parentFile?: string; name: string; task: string; message?: AgentPeerMessage;
   providerId: string; modelId: string; thinkingLevel?: ThinkingLevel;
   canvas?: CanvasContext; signal?: AbortSignal; background?: boolean; send: (event: AgentEvent) => void; onProgress?: (text: string) => void;
@@ -48,7 +48,7 @@ export async function runDelegatedAgent(options: {
       result.status = childSignal.aborted ? "cancelled" : "completed";
     } catch (error) {
       result.status = childSignal.aborted ? "cancelled" : (error as { code?: string })?.code === "AGENT_LENGTH" ? "limited" : "error";
-      result.result = error instanceof Error ? translateError(error) : translateMessage("子任务执行失败");
+      result.result = error instanceof Error ? errorFromCause(error).message : translateMessage("子任务执行失败");
       if (parentFile && !message && result.status !== "limited") await updateSubAgent(cwd, parentFile, { ...agent, parentFile, status: result.status, result: result.result });
       if (started || !message) send({ type: "error", message: result.result });
     } finally {

@@ -50,6 +50,7 @@ export const cameraFramingSchema = z.strictObject({
   position: vector,
   target: vector,
   focalLength: z.number().finite().min(focalLimits.min).max(focalLimits.max),
+  shiftY: z.number().finite().min(-0.35).max(0.35).optional().describe("垂直移轴，占单幅画面高度的比例，正值使地平线上移"),
   roll: z.number().finite().min(-180).max(180).optional(),
 }).refine(framing => separation(framing.position, framing.target) > 0.000001, { path: ["target"], message: "摄像机位置与注视点不能重合" });
 
@@ -60,6 +61,8 @@ export const cameraFramingSchema = z.strictObject({
 export const cameraTrackingSchema = z.strictObject({
   objectId: identifier.optional(),
   point: vector.optional(),
+  // 自动近景的留白，以世界坐标相对头骨偏移，不随演员转头绕圈。
+  headOffset: vector.optional(),
   mode: z.enum(["aim", "follow"]),
   smooth: z.number().finite().min(0).max(3).optional(),
   deadzone: z.number().finite().min(0).max(30).optional(),
@@ -94,6 +97,10 @@ export const cameraShotSchema = z.strictObject({
   start: seconds,
   end: seconds,
   ...shotFields,
+  // 场标和画外音挂在切入点，画外音可连续跨过多个动作镜头。
+  sceneHeading: z.string().trim().min(1).max(500).optional(),
+  subjectIds: z.array(identifier).min(1).max(24).optional(),
+  voiceOver: z.strictObject({ note: z.string().trim().min(1).max(500), seconds: seconds.positive() }).optional(),
 }).refine(shot => shot.end - shot.start >= minShotSeconds - 0.000001, { path: ["end"], message: "镜头段不能短于0.2秒" });
 
 
@@ -138,7 +145,7 @@ function difference(a: Vector, b: Vector): Vector { return { x: a.x - b.x, y: a.
 function mixed(a: Vector, b: Vector, amount: number): Vector { return { x: a.x + (b.x - a.x) * amount, y: a.y + (b.y - a.y) * amount, z: a.z + (b.z - a.z) * amount }; }
 function normalized(value: Vector): Vector { const size = length(value); return size > 0.000001 ? scaled(value, 1 / size) : { x: 0, y: 0, z: -1 }; }
 function cross(a: Vector, b: Vector): Vector { return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }; }
-function copyFraming(framing: CameraFraming): CameraFraming { return { position: { ...framing.position }, target: { ...framing.target }, focalLength: framing.focalLength, ...(framing.roll ? { roll: framing.roll } : {}) }; }
+function copyFraming(framing: CameraFraming): CameraFraming { return { position: { ...framing.position }, target: { ...framing.target }, focalLength: framing.focalLength, ...(framing.shiftY ? { shiftY: framing.shiftY } : {}), ...(framing.roll ? { roll: framing.roll } : {}) }; }
 function withFraming(framing: CameraFraming, position: Vector, target: Vector, focalLength = framing.focalLength): CameraFraming {
   return { ...copyFraming(framing), position, target, focalLength };
 }
@@ -239,10 +246,11 @@ export function sampleCameraTake(take: CameraTake, progress: number): CameraPose
   if (separation(position, target) <= 0.000001) target = added(position, getCameraBasis(frame).forward);
   const focalLength = frame.focalLength;
   const roll = frame.roll ?? 0;
-  if (!take.keys?.length) return { position, target, focalLength, ...(Math.abs(roll) > 0.0001 ? { roll } : {}) };
+  const shift = frame.shiftY ? { shiftY: frame.shiftY } : {};
+  if (!take.keys?.length) return { position, target, focalLength, ...shift, ...(Math.abs(roll) > 0.0001 ? { roll } : {}) };
   // 镜头关键点按时间（不是缓动后的位置）过渡焦段与朝向。
   const lens = getShotKeyValues(take, t);
-  return { ...orientCamera(position, target, roll, lens.pan, lens.tilt, lens.roll), focalLength: clampFocal(lens.focal) };
+  return { ...orientCamera(position, target, roll, lens.pan, lens.tilt, lens.roll), focalLength: clampFocal(lens.focal), ...shift };
 }
 
 function wrapDegrees(value: number) { const wrapped = ((value + 180) % 360 + 360) % 360 - 180; return Math.abs(wrapped) < 0.0001 ? 0 : Math.round(wrapped * 100) / 100; }
@@ -395,7 +403,12 @@ export function getProgramSegments(cameras: readonly SceneCamera[], duration: nu
     // 没有镜头段的空档不出现在成片行里。
     if (!camera) { if (open && last) last.end = time; open = false; continue; }
     const choices = getCoveringCameras(cameras, time).map(item => item.camera.id);
-    if (open && last && last.cameraId === camera.id && last.choices.join() === choices.join()) continue;
+    if (open && last && last.cameraId === camera.id && last.choices.join() === choices.join()) {
+      const previous = getCameraShotAt(camera, last.start);
+      const current = getCameraShotAt(camera, time);
+      // 同机位的连续切镜也有独立构图，未写备注的动作插镜同样要能单独复看、修改。
+      if (previous === current) continue;
+    }
     if (open && last) last.end = time;
     segments.push({ start: time, end, cameraId: camera.id, choices });
     open = true;
@@ -454,8 +467,8 @@ export function splitCameraShot(camera: SceneCamera, shotId: string, time: numbe
     tailKeys = [{ id: newId + "-cut", at: 0, ...values }, ...shot.keys.filter(key => key.at > progress + 0.0001).map(key => ({ ...key, at: Math.max(0, (key.at - progress) / (1 - progress)) }))];
   }
   const keep = (path: PathPoint[] | undefined) => path && path.length > 1 && getPathLength(path) >= 0.05 ? { path } : {};
-  const { id: _id, start: _start, end: _end, path: _path, aimEnd: _aimEnd, keys: _keys, ...shared } = shot;
-  const before: CameraShot = { ...shared, id: shot.id, start: shot.start, end: time, ...keep(head), ...(headKeys ? { keys: headKeys } : {}),
+  const { id: _id, start: _start, end: _end, path: _path, aimEnd: _aimEnd, keys: _keys, sceneHeading, voiceOver, ...shared } = shot;
+  const before: CameraShot = { ...shared, sceneHeading, voiceOver, id: shot.id, start: shot.start, end: time, ...keep(head), ...(headKeys ? { keys: headKeys } : {}),
     ...(shot.aimEnd ? { aimEnd: baseTarget } : {}) };
   const tailFrame: CameraFraming = { position: tail ? { x: tail[0]!.x, y: tail[0]!.y, z: tail[0]!.z } : { ...frame.position }, target: baseTarget, focalLength: clampFocal(baseFocal), ...(Math.abs(baseRoll) > 0.0001 ? { roll: baseRoll } : {}) };
   const after: CameraShot = { ...shared, id: newId, start: time, end: shot.end, frame: separation(tailFrame.position, tailFrame.target) > 0.000001 ? tailFrame : toFraming(actual), ...keep(tail), ...(tailKeys ? { keys: tailKeys } : {}),
@@ -495,7 +508,7 @@ export function reframeCameraTake(take: CameraTake, from: CameraFraming, to: Cam
   const move = difference(to.position, from.position), aim = difference(to.target, from.target);
   const zoom = to.focalLength / from.focalLength, turn = (to.roll ?? 0) - (from.roll ?? 0);
   const shift = <T extends Vector>(point: T): T => ({ ...point, ...clampVector(added(point, move)) });
-  const frame: CameraFraming = { position: clampVector(added(take.frame.position, move)), target: clampVector(added(take.frame.target, aim)), focalLength: clampFocal(take.frame.focalLength * zoom), ...(Math.abs((take.frame.roll ?? 0) + turn) > 0.05 ? { roll: Math.max(-180, Math.min(180, (take.frame.roll ?? 0) + turn)) } : {}) };
+  const frame: CameraFraming = { ...(take.frame.shiftY ? { shiftY: take.frame.shiftY } : {}), position: clampVector(added(take.frame.position, move)), target: clampVector(added(take.frame.target, aim)), focalLength: clampFocal(take.frame.focalLength * zoom), ...(Math.abs((take.frame.roll ?? 0) + turn) > 0.05 ? { roll: Math.max(-180, Math.min(180, (take.frame.roll ?? 0) + turn)) } : {}) };
   if (separation(frame.position, frame.target) <= 0.000001) return take;
   return {
     ...take, frame,
@@ -670,7 +683,7 @@ export const shotSizeKinds = ["extremeWide", "wide", "medium", "close", "closeUp
 const shotSizeHeights: Record<(typeof shotSizeKinds)[number], number> = { extremeWide: 4, wide: 1.3, medium: 0.65, close: 0.4, closeUp: 0.2 };
 
 /** 运镜：推拉沿视线、横移、升降、绕注视点40°环绕写成轨迹；摇35°、焦段拉长1.8倍写成关键点；clear回到固定机位。 */
-export function applyTakeMove(take: CameraTake, kind: (typeof cameraMoveKinds)[number], createId: () => string): CameraTake {
+export function applyTakeMove(take: CameraTake, kind: (typeof cameraMoveKinds)[number], createId: () => string, strength = 1): CameraTake {
   const { path: _path, keys: _keys, aimEnd: _aim, ...base } = take;
   if (kind === "clear") return base;
   const position = base.frame.position, target = base.frame.target;
@@ -679,7 +692,7 @@ export function applyTakeMove(take: CameraTake, kind: (typeof cameraMoveKinds)[n
   const forward = { x: dx / distance, y: dy / distance, z: dz / distance }, right = { x: -dz / flat, y: 0, z: dx / flat };
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   const at = (offset: Vector, scale: number) => ({ x: position.x + offset.x * scale, y: position.y + offset.y * scale, z: position.z + offset.z * scale });
-  const line = (end: Vector) => setCameraTakePath(base, [{ ...position }, end]);
+  const line = (end: Vector) => setCameraTakePath(base, [{ ...position }, mixed(position, end, strength)]);
   const keyed = (values: { focal?: number; pan?: number }) => ({ ...base, keys: [{ id: createId(), at: 0, focal: base.frame.focalLength, pan: 0, tilt: 0, roll: 0 }, { id: createId(), at: 1, focal: values.focal ?? base.frame.focalLength, pan: values.pan ?? 0, tilt: 0, roll: 0 }] });
   switch (kind) {
     case "push": return line(at(forward, Math.min(distance * 0.35, 6)));
@@ -690,12 +703,52 @@ export function applyTakeMove(take: CameraTake, kind: (typeof cameraMoveKinds)[n
     case "craneDown": return line(at({ x: 0, y: 1, z: 0 }, -Math.min(clamp(distance * 0.25, 1, 4), Math.max(0.3, position.y - 0.4))));
     case "orbitLeft": case "orbitRight": {
       const sign = kind === "orbitLeft" ? -1 : 1, radius = Math.hypot(position.x - target.x, position.z - target.z), start = Math.atan2(position.x - target.x, position.z - target.z);
-      return setCameraTakePath(base, Array.from({ length: 5 }, (_, index) => { const angle = start + sign * (index / 4) * 40 * Math.PI / 180; return { x: target.x + Math.sin(angle) * radius, y: position.y, z: target.z + Math.cos(angle) * radius }; }));
+      return setCameraTakePath(base, Array.from({ length: 5 }, (_, index) => { const angle = start + sign * (index / 4) * 40 * strength * Math.PI / 180; return { x: target.x + Math.sin(angle) * radius, y: position.y, z: target.z + Math.cos(angle) * radius }; }));
     }
-    case "panLeft": return keyed({ pan: -35 });
-    case "panRight": return keyed({ pan: 35 });
-    case "zoomIn": return keyed({ focal: Math.min(focalLimits.max, Math.round(base.frame.focalLength * 1.8)) });
+    case "panLeft": return keyed({ pan: -35 * strength });
+    case "panRight": return keyed({ pan: 35 * strength });
+    case "zoomIn": return keyed({ focal: Math.min(focalLimits.max, Math.round(base.frame.focalLength * 1.8 ** strength)) });
   }
+}
+
+/** AI 点名的运镜按时长控制行程。长焦和竖幅按水平视角限制摇幅，留住画面里的主体。 */
+export function applyDirectedMove(take: CameraTake, kind: (typeof cameraMoveKinds)[number], createId: () => string, seconds: number, sight?: (aim: Vector, position: Vector) => boolean): CameraTake {
+  if (kind === "clear") return { frame: take.frame };
+  const { position, target, focalLength } = take.frame;
+  const pan = kind === "panLeft" || kind === "panRight";
+  let strength = clampUnit(seconds / 6);
+  if (pan) {
+    const horizontal = 2 * Math.atan(getFilmFrameHeight() * filmAspect / (2 * focalLength)) * 180 / Math.PI;
+    strength = Math.min(strength, horizontal * (take.track ? 0.24 : 0.65) / 35);
+  } else if (kind.startsWith("truck") || kind.startsWith("crane")) {
+    // 手动预设至少移动一米；拍特写时按主体距离收小，下降不能越过地面。
+    strength *= Math.min(1, separation(position, target) * 0.28);
+    if (kind === "craneDown") strength = Math.min(strength, Math.max(0, (position.y - 0.25) / 0.3));
+  }
+  // 摇镜的方向由关键点控制，跟踪云台会逐帧把镜头重新对准原目标。
+  const base = pan ? { frame: take.frame } : take;
+  const move = applyTakeMove(base, kind, createId, strength);
+  if (!sight || !move.path || kind === "push" || sight(target, position)) return move;
+  // ACT: 原地构图能看见人时，沿实际曲线抽查四处。挡住就截短行程，不改运镜方向。
+  // 这里只检查静态布景；演员实时避让后的动态遮挡留给预演。
+  for (const progress of [0.25, 0.5, 0.75, 1]) {
+    if (sight(target, sampleCameraPath(move.path, progress))) return applyTakeMove(base, kind, createId, strength * (progress - 0.25));
+  }
+  return move;
+}
+
+/** AI 改一段为固定或摇镜时，只解除这一段的跟踪。其余镜头保留原先从机位继承的跟踪。 */
+export function updateDirectedTake(camera: SceneCamera, shotId: string, patch: (take: CameraTake) => CameraTake): SceneCamera {
+  if (!camera.track) return updateCameraTake(camera, shotId, patch);
+  const { track, ...rest } = camera;
+  let detach = false;
+  const next = updateCameraTake(camera, shotId, take => {
+    const changed = patch(take.track ? take : { ...take, track });
+    detach = !changed.track;
+    return !take.track && changed.track === track ? { ...changed, track: undefined } : changed;
+  });
+  if (!detach) return next;
+  return { ...rest, shots: next.shots?.map(shot => shot.id === shotId || shot.track ? shot : { ...shot, track }) };
 }
 
 /** 景别：按被拍的人身高（米）算画面要容下的高度换算焦段（按当前画幅高）；超出12–200mm就沿视线前后挪机位，轨迹一起平移，关键点焦段按比例缩放。 */

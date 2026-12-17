@@ -35,7 +35,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { AgentContext, AgentStats } from "@toonflow/server/agent/types";
+import type { AgentContext, AgentStats } from "@toonflow/contracts/agent/types";
 import { touchScreen } from "@/lib/platform";
 
 const props = defineProps<{ usage?: AgentContext; stats?: AgentStats; contextWindow: number; disabled: boolean }>();

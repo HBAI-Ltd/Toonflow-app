@@ -11,6 +11,7 @@
     :closeOnPressEscape="!saving && !builtinSaving"
     :showClose="!saving && !builtinSaving"
     @closed="resetForm">
+    <el-alert v-if="!provider" class="thirdPartyNotice" title="各平台独立计费：添加后使用该平台的 API Key，在该平台充值的余额用于该平台的模型；Toonflow 官方模型使用 Toonflow 账号余额。" type="info" :closable="false" showIcon />
     <el-tabs v-if="!provider" v-model="addMode" class="providerTabs">
       <el-tab-pane label="内置供应商" name="builtin" :disabled="busy" />
       <el-tab-pane label="自定义供应商" name="custom" :disabled="busy" />
@@ -163,7 +164,7 @@
             </div>
             <el-button class="manualAdd" :icon="IconPlus" @click="addManualModel">手动添加模型</el-button>
             <el-text v-if="form.protocol === 'cli' && cliHint" tag="p" type="info" size="small" class="cliHint">{{ cliHint }}</el-text>
-            <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+            <el-alert v-if="formError" ref="errorAlert" :title="formError" type="error" :closable="false" showIcon />
           </el-form>
         </section>
       </el-scrollbar>
@@ -201,7 +202,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
+import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import axios from "axios";
 import { t } from "@toonflow/i18n/vue";
 import { ElCheckbox, type FormInstance, type FormRules, type Column } from "element-plus";
@@ -216,7 +217,7 @@ import {
 import { saveSettings, type CustomProvider, type CustomProviderModel } from "@/stores/settings";
 import { useBuiltinProviders, type BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import { modelIcon } from "@toonflow/model-icons";
-import { thinkingLevels, type ThinkingLevel, type ReasoningEfforts } from "@toonflow/server/modelReasoning";
+import { thinkingLevels, type ThinkingLevel, type ReasoningEfforts } from "@toonflow/contracts/modelReasoning";
 import addProviderDialog from "./addProviderDialog.vue";
 
 const props = defineProps<{ provider?: CustomProvider }>();
@@ -268,6 +269,9 @@ const resultColumns = computed<Column[]>(() => [
 const resultsVisible = ref(false);
 const fetching = ref(false);
 const formError = ref("");
+const errorAlert = ref<ComponentPublicInstance>();
+// 错误提示在滚动区底部，首屏常常看不到：出错时滚进可见区，免得以为点了没反应。
+watch(formError, message => { if (message) errorAlert.value?.$el.scrollIntoView({ block: "nearest" }); }, { flush: "post" });
 let request: AbortController | undefined;
 const rules: FormRules = {
   id: [
@@ -537,7 +541,7 @@ async function addProvider() {
 }
 </script>
 
-<style lang="scss" src="../../providerDialog.scss"></style>
+<style lang="scss" src="@toonflow/provider-web/providerDialog.scss"></style>
 
 <style lang="scss" scoped>
 .customProviderForm {

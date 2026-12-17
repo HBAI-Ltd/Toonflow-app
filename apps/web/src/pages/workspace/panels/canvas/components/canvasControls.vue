@@ -21,7 +21,7 @@
                 <el-popover trigger="contextmenu" placement="top-start" width="max-content" popperClass="canvasToolPopover" v-model:visible="undoPopoverVisible">
                   <template #reference>
                     <el-button class="toolButton" text :disabled="!canArrange" aria-label="整理画布" @click="arrangeNodes">
-                      <icon-sitemap :size="18" />
+                      <icon-layout-dashboard :size="16" />
                     </el-button>
                   </template>
                   <div class="zoomMenu">
@@ -38,7 +38,7 @@
                 :aria-pressed="showMap"
                 aria-label="显示或隐藏地图"
                 @click="showMap = !showMap">
-                <icon-map :size="18" />
+                <icon-map :size="16" />
               </el-button>
             </el-tooltip>
             <el-tooltip :showArrow="false" :content="snapEnabled ? '关闭网格吸附' : '开启网格吸附'" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
@@ -49,7 +49,7 @@
                 :aria-pressed="snapEnabled"
                 aria-label="网格吸附"
                 @click="snapEnabled = !snapEnabled">
-                <icon-magnet :size="18" />
+                <icon-magnet :size="16" />
               </el-button>
             </el-tooltip>
             <el-tooltip :showArrow="false" :content="showEdges ? '隐藏连线' : '显示连线'" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
@@ -60,12 +60,12 @@
                 :aria-pressed="showEdges"
                 aria-label="显示或隐藏连线"
                 @click="showEdges = !showEdges">
-                <icon-arrow-guide :size="18" />
+                <icon-route-2 :size="16" />
               </el-button>
             </el-tooltip>
             <el-tooltip :showArrow="false" content="适应视图" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
               <el-button class="toolButton" text aria-label="适应视图" @click="fitView({ duration: 250 })">
-                <icon-focus-centered :size="18" />
+                <icon-focus-centered :size="16" />
               </el-button>
             </el-tooltip>
           </template>
@@ -82,10 +82,10 @@
               <el-popover v-model:visible="zoomMenuVisible" trigger="click" placement="top-start" width="max-content" popperClass="canvasToolPopover">
                 <template #reference>
                   <el-button
-                    class="toolButton"
+                    class="toolButton zoomButton"
                     text
                     aria-label="缩放菜单"
-                    @wheel.stop.prevent="$event.deltaY && applyZoom(Math.min(800, Math.max(20, zoomPercent - Math.sign($event.deltaY))))">
+                    @wheel.stop.prevent="$event.deltaY && applyZoom(Math.min(800, Math.max(10, zoomPercent - Math.sign($event.deltaY))))">
                     {{ zoomPercent }}%
                   </el-button>
                 </template>
@@ -93,7 +93,7 @@
                   <el-input-number
                     class="zoomInput"
                     :modelValue="zoomPercent"
-                    :min="20"
+                    :min="10"
                     :max="800"
                     :controls="false"
                     aria-label="缩放百分比"
@@ -117,6 +117,7 @@
             placement="top"
             @search="emit('search')" />
         </template>
+        <extensionTools v-if="propertiesTarget" :key="JSON.stringify(propertiesTarget)" point="node.properties" :context="propertiesTarget" />
       </div>
     </el-card>
   </panel>
@@ -126,9 +127,11 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Panel, useVueFlow, type XYPosition } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
-import { IconMap, IconMagnet, IconFocusCentered } from "@tabler/icons-vue";
+import { IconLayoutDashboard, IconMap, IconMagnet, IconRoute2, IconFocusCentered } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
 import canvasToolButtons, { type CanvasPointerTool } from "@/pages/workspace/components/canvasToolButtons.vue";
+import extensionTools from "@/pages/workspace/components/extensionTools.vue";
+import { nodeTarget, workspaceTarget } from "@/pages/workspace/tenantTarget";
 import { generalSettings } from "@/stores/settings";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { arrangeCanvas } from "../arrangeCanvas";
@@ -149,6 +152,11 @@ const assetsVisible = defineModel<boolean>("assetsVisible", { default: false });
 const showMap = ref(false);
 const zoomMenuVisible = ref(false);
 const flow = useVueFlow();
+const propertiesTarget = computed(() => {
+  if (!props.ready || !props.active) return;
+  const canvas = workspaceTarget(props.directory, props.canvasId);
+  if (canvas) return nodeTarget(canvas, flow.getSelectedNodes.value);
+});
 const { viewport, zoomTo, zoomIn, zoomOut, fitView, setCenter, getNodes, updateNode } = flow;
 const zoomPercent = computed(() => Math.round(viewport.value.zoom * 100));
 const layoutSnapshot = ref<{ id: string; position: XYPosition }[]>();
@@ -222,7 +230,7 @@ async function undoArrange() {
 </script>
 
 <style lang="scss" scoped>
-.canvasMiniMap.vue-flow__minimap { bottom: 46px; }
+.canvasMiniMap.vue-flow__minimap { bottom: 42px; }
 
 // 触屏放大控制按钮，地图与窄屏避让距离按 42px 的卡片高度同步；须写在窄屏规则之前，避免覆盖窄屏位置。
 @media (any-pointer: coarse) {
@@ -231,8 +239,8 @@ async function undoArrange() {
 
 [data-canvas-layout="default"] {
   @container canvasWorkspace (max-width: 1040px) {
-    .canvasControlsPanel.vue-flow__panel { bottom: 46px; }
-    .canvasMiniMap.vue-flow__minimap { bottom: 92px; }
+    .canvasControlsPanel.vue-flow__panel { bottom: 42px; }
+    .canvasMiniMap.vue-flow__minimap { bottom: 84px; }
 
     @media (any-pointer: coarse) {
       .canvasControlsPanel.vue-flow__panel { bottom: 54px; }
@@ -259,7 +267,7 @@ async function undoArrange() {
   .canvasMiniMap.vue-flow__minimap.besideControls { bottom: 0; }
 }
 
-.canvasControlsCard { height: 34px; box-sizing: border-box; }
+.canvasControlsCard { height: 30px; box-sizing: border-box; }
 
 @media (any-pointer: coarse) {
   .canvasControlsCard { height: 42px; }
@@ -275,8 +283,8 @@ async function undoArrange() {
   }
 
   .toolButton {
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     flex-shrink: 0;
     margin-left: 0;
     padding: 0;
@@ -287,6 +295,9 @@ async function undoArrange() {
       width: 36px;
       height: 36px;
     }
+
+    // 缩放比例是文字，比图标宽；按最宽的三位数留出宽度，不贴到旁边的按钮和卡片边上，数字变化时卡片也不跟着伸缩。
+    &.zoomButton { min-width: 36px; }
   }
 }
 

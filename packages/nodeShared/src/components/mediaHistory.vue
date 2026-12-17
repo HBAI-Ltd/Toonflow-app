@@ -20,10 +20,10 @@
               <span v-if="item.url === current?.url.replaceAll('\\', '/')" class="currentLabel">当前结果</span>
             </button>
           </div>
-          <div class="historyPreview" v-loading="!!selected && !previewReady && !previewError" :aria-busy="preparingPreview">
+          <div class="historyPreview" v-loading="!!selected && !previewError && (mediaType === 'image' ? !previewReady : !previewUrl)" :aria-busy="preparingPreview">
             <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
             <img v-else-if="mediaSrc && mediaType === 'image'" :src="mediaSrc" alt="历史图片预览" @load="readPreview" @error="previewFailed" />
-            <video v-else-if="mediaSrc" :src="mediaSrc" controls playsinline preload="auto" aria-label="历史视频预览" @loadeddata="readPreview" @error="previewFailed" />
+            <component :is="videoPlayer" v-else-if="previewUrl && videoPlayer" class="historyPlayer" :src="previewUrl" readOnly label="历史视频预览" @ready="setVideoReady" />
           </div>
         </div>
         <el-pagination v-model:currentPage="page" :pageSize="pageSize" :total="items.length" layout="prev, pager, next" hideOnSinglePage />
@@ -37,14 +37,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, inject, ref, watch, type Component } from "vue";
 import { useNode } from "@vue-flow/core";
 import { ElAlert, ElButton, ElDialog, ElEmpty, ElLoading, ElPagination } from "element-plus";
 import { IconHistory } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import { useMediaPreview } from "../mediaPreview";
-import { getMediaMimeType } from "../mediaTypes";
+import { getMediaMimeType, isThumbnailName } from "../mediaTypes";
 
 const props = defineProps<{ mediaType: "image" | "video"; current?: NodeMediaValue; disabled?: boolean }>();
 const emit = defineEmits<{ select: [value: NodeMediaValue] }>();
@@ -88,7 +88,8 @@ watch(visible, async (open, _previous, onCleanup) => {
     const results = new Map<string, NodeMediaValue>();
     for (const entry of entries) {
       const mimeType = getMediaMimeType({ name: entry.name, type: "" });
-      if (entry.type === "file" && mimeType?.startsWith(`${props.mediaType}/`)) {
+      // 同目录里的缩略图不是生成结果。
+      if (entry.type === "file" && mimeType?.startsWith(`${props.mediaType}/`) && !isThumbnailName(entry.name)) {
         const url = entry.path.replaceAll("\\", "/");
         results.set(url, { url, mimeType });
       }
@@ -116,6 +117,12 @@ function readPreview(event: Event) {
 function previewFailed(event: Event) {
   previewReady.value = false;
   handleError(event);
+}
+
+// 共享包不依赖节点插件：播放器由用到历史记录的节点在入口 provide("videoPlayer") 提供，兼容预览和加载失败的提示也由播放器负责，这里只记录是否可以播放。
+const videoPlayer = inject<Component | undefined>("videoPlayer", undefined);
+function setVideoReady(ready: boolean) {
+  previewReady.value = ready;
 }
 
 function selectOutput() {
@@ -166,7 +173,9 @@ function selectOutput() {
       background: var(--el-fill-color-light);
       border-radius: var(--el-border-radius-base);
 
-      img, video { width: 100%; max-height: 360px; object-fit: contain; }
+      img { width: 100%; max-height: 360px; object-fit: contain; }
+      // 播放器撑满预览区，留边处露出预览区的底色。
+      .historyPlayer { --nodeMediaHeight: 100%; background: transparent; cursor: default; }
     }
   }
 

@@ -16,7 +16,7 @@
 import { computed, ref, watch } from "vue";
 import { IconChevronRight, IconClock, IconPlayerPlay, IconX } from "@tabler/icons-vue";
 import { locale, t, translate } from "@toonflow/i18n/vue";
-import type { AgentAutomation } from "@toonflow/server/agent/types";
+import type { AgentAutomation } from "@toonflow/contracts/agent/types";
 
 const props = defineProps<{ tasks: AgentAutomation[]; sessionFile?: string; cancelling: boolean }>();
 const emit = defineEmits<{ open: []; cancel: [task: AgentAutomation] }>();

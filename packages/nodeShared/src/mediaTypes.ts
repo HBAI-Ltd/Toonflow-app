@@ -6,6 +6,30 @@ export const mediaMimeTypes: Record<string, string> = {
   mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac", pcm: "audio/pcm",
 };
 
+/**
+ * 画布缩略图的档位（最长边像素）。缩略图与原文件放在同一目录，文件名是「原文件名.档位.webp」；视频的缩略图是它的封面帧。
+ * 图片的缩略图由服务端在首次读取时生成；视频最大的一档由播放器截取首帧后写入，其余档位由服务端从它缩小。
+ */
+export const thumbnailSizes = [256, 512, 1024];
+
+export function thumbnailPath(path: string, size: number) {
+  return `${path}.${size}.webp`;
+}
+
+/** 可以有缩略图的文件：静态位图和视频。动图与矢量图保留原样；.ts 多为源码，不按视频分片处理。 */
+export function thumbnailKind(name: string) {
+  const extension = name.split(".").at(-1)?.toLowerCase() ?? "";
+  const type = mediaMimeTypes[extension] ?? "";
+  if (type.startsWith("video/")) return extension === "ts" ? undefined : "video";
+  return type.startsWith("image/") && !["gif", "apng", "svg", "ico"].includes(extension) ? "image" : undefined;
+}
+
+/** 文件名是否属于缩略图；列举媒体文件（生成历史、项目封面）时据此排除。 */
+export function isThumbnailName(name: string) {
+  const match = /^(.+)\.(\d+)\.webp$/i.exec(name);
+  return !!match && thumbnailSizes.includes(Number(match[2])) && !!thumbnailKind(match[1]!);
+}
+
 export function getMediaMimeType(file: Pick<File, "name" | "type">) {
   const type = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
   return !type || type === "application/octet-stream" ? mediaMimeTypes[file.name.split(".").at(-1)?.toLowerCase() ?? ""] ?? type : type;

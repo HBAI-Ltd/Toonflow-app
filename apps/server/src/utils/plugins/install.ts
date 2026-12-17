@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { nodeBinding } from "@/utils/multiTenant/registry";
 import { t, translateMessage } from "@/lib/i18n";
 import { mkdir, mkdtemp, lstat, readFile, readdir, rename, rm, unlink, writeFile } from "@toonflow/file";
 import { dirname, join, resolve } from "node:path";
@@ -13,6 +15,7 @@ import { extDirectory, extFileName, extNameFromFile, extPaths, parseExt, resolve
 import { addMediaProvider } from "@/utils/media/provider";
 import { isSafeSegment } from "@/utils/skills/files";
 import { isWithin, lockWorkspaceFiles, writeWorkspaceFile } from "@/utils/workspace/files";
+import { localLink } from "@/utils/workspace/download";
 
 const maxBytes = 20 * 1024 * 1024;
 const require = createRequire(import.meta.url);
@@ -136,6 +139,8 @@ export async function installNode(fileName: string, source: string, force = fals
   if (!source.trim()) invalid("节点文件内容为空，请重新上传节点脚本");
   if (Buffer.byteLength(source, "utf8") > maxBytes) invalid("节点文件不能超过 20 MB", 413);
   const name = fileName.slice(0, -7);
+  const binding = nodeBinding(name);
+  if (binding === null || binding?.asset) invalid("该节点由部署清单管理，请先在模块管理中切换到标准版本", 409);
   if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(source)) {
     invalid("节点文件实际是 HTML 网页，不是节点脚本，请重新上传构建生成的 .umd.js 文件");
   }
@@ -159,7 +164,7 @@ export async function installNode(fileName: string, source: string, force = fals
     await writeWorkspaceFile(path, source, !current);
     recordInstalledAt("node", name);
   } finally { release(); }
-  return { name };
+  return { name, revision: createHash("sha256").update(source).digest("hex") };
 }
 
 export async function installExt(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
@@ -191,7 +196,7 @@ export async function installExt(fileName: string, source: string, force = false
     await unlink(resolve(extDirectory, `${name}.removed`)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
     recordInstalledAt("ext", name);
   } finally { release(); }
-  return { name };
+  return { name, revision: Bun.hash(source).toString(16) };
 }
 
 export async function installTool(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
@@ -224,7 +229,7 @@ export async function installTool(fileName: string, source: string, force = fals
     delete require.cache[path];
     recordInstalledAt("tool", name);
   } finally { release(); }
-  return { name };
+  return { name, revision: createHash("sha256").update(source).digest("hex") };
 }
 
 export function skillPath(value: string, directory = false) {
@@ -474,8 +479,11 @@ export async function installSkill(fileName: string, bytes: Uint8Array, force = 
 export async function installRemotePlugin(type: PluginInstallType, url: string, fileName?: string, force = false, marketVersion?: string, signal?: AbortSignal, marketIdentifier?: string, allowTerminal = false) {
   signal?.throwIfAborted();
   marketIdentifier = marketIdentifier?.trim();
-  const address = remoteAddress(url);
+  // 本站直接提供的链接（例如本站插件市场的插件）不经网络下载；这类链接总是带着文件名。
+  const localFile = localLink(url);
+  const address = localFile ? undefined : remoteAddress(url);
   if (fileName === undefined) {
+    if (!address) invalid("缺少插件文件名");
     try { fileName = decodeURIComponent(address.pathname.split("/").at(-1) ?? ""); }
     catch { return invalid("下载地址中的文件名编码无效，请重新生成下载链接"); }
   }
@@ -485,10 +493,12 @@ export async function installRemotePlugin(type: PluginInstallType, url: string, 
   if (!fileName) invalid(t`下载地址缺少文件名，请使用指向文件的地址，例如 ${examples[type]}`);
   if (fileName.length > 128 || /[\\/]/.test(fileName)) invalid("插件文件名无效，不能包含目录路径或超过 128 字符");
   if (!patterns[type].test(fileName)) invalid(t`下载文件名“${fileName.slice(0, 128)}”不符合 ${type} 类型规范，文件名示例：${examples[type]}；改名后请重新生成下载链接`);
-  const bytes = await download(url, type === "provider" ? 2 * 1024 * 1024 : maxBytes, { node: "节点", ext: "文件扩展", tool: "工具", skill: "技能", provider: "供应商", agent: "团队" }[type], signal);
+  const limit = type === "provider" ? 2 * 1024 * 1024 : maxBytes;
+  const bytes = localFile ? await localFile(limit)
+    : await download(url, limit, { node: "节点", ext: "文件扩展", tool: "工具", skill: "技能", provider: "供应商", agent: "团队" }[type], signal);
   signal?.throwIfAborted();
   // ACT: 市场更新以卡片版本比较已安装文件的内部版本；其他入口沿用待安装文件版本。
-  let result: { name: string };
+  let result: { name: string; revision?: string };
   if (type === "agent") result = await (await import("@/utils/teams/install")).installTeam(fileName, bytes, force, marketVersion);
   else if (type === "skill") result = await installSkill(fileName, bytes, force, marketVersion, signal, marketIdentifier);
   else {

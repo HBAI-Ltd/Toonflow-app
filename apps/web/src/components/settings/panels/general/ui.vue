@@ -1,10 +1,11 @@
 <template>
-  <div class="ui">
-    <p class="intro">让创作空间更合你的习惯，修改会自动保存。</p>
+  <div class="ui" :class="{ siteEditor: draft }">
+    <!-- 多租户管理员只有后台（个人设置页复用本组件），没有创作空间：说明换成后台的说法，画布布局模式不显示。 -->
+    <p v-if="!draft && !memberDefaults" class="intro">{{ isAdmin ? '这些设置只影响你的后台界面，修改会自动保存。' : '让创作空间更合你的习惯，修改会自动保存。' }}</p>
 
-    <section v-if="isMobile" class="settingSection" aria-labelledby="mobileScaleTitle">
+    <section v-if="isMobile || draft" class="settingSection" aria-labelledby="mobileScaleTitle">
       <div class="settingHeader">
-        <h3 id="mobileScaleTitle">界面缩放</h3>
+        <h3 id="mobileScaleTitle">{{ draft ? "移动端界面缩放" : "界面缩放" }}</h3>
         <span class="settingValue">{{ mobileScale }}%</span>
       </div>
       <p class="description">缩小后可显示更多内容，字体大小仍可单独调整。</p>
@@ -22,8 +23,15 @@
 
     <section class="settingSection" aria-labelledby="languageTitle">
       <h3 id="languageTitle"><icon-language :size="18" />语言</h3>
-      <p class="description">界面语言立即生效，默认跟随电脑语言。</p>
-      <languageSelect class="languageCards" />
+      <el-select v-if="draft" class="siteLanguage" :modelValue="uiSettings.language" aria-label="默认语言"
+        @change="language => updateUiSettings({ language })">
+        <el-option label="跟随系统" value="system" />
+        <el-option v-for="item in supportedLocales" :key="item.code" :label="item.name" :value="item.code" />
+      </el-select>
+      <template v-else>
+        <p class="description">界面语言立即生效。</p>
+        <languageSelect class="languageCards" />
+      </template>
     </section>
 
     <section class="settingSection" aria-labelledby="themeTitle">
@@ -47,12 +55,6 @@
       </el-radio-group>
     </section>
 
-    <section class="settingSection" aria-labelledby="canvasLayoutTitle">
-      <h3 id="canvasLayoutTitle"><icon-layout-grid :size="18" />画布布局模式</h3>
-      <canvasLayoutOptions :modelValue="generalSettings.canvasLayoutMode" aria-labelledby="canvasLayoutTitle"
-        @update:modelValue="mode => updateGeneralSettings({ canvasLayoutMode: mode })" />
-    </section>
-
     <section class="settingSection" aria-labelledby="colorTitle">
       <div class="settingHeader">
         <h3 id="colorTitle">
@@ -61,7 +63,7 @@
         </h3>
         <span class="settingValue">{{ uiSettings.primaryColor.toUpperCase() }}</span>
       </div>
-      <p class="description">用于按钮、选中状态与创作背景。</p>
+      <p class="description">{{ isAdmin ? '用于按钮与选中状态。' : '用于按钮、选中状态与创作背景。' }}</p>
       <div class="colorOptions">
         <el-button
           v-for="color in colors"
@@ -92,7 +94,7 @@
         </h3>
         <span class="settingValue">{{ fontScale }}%</span>
       </div>
-      <p class="description">统一调整界面、聊天和节点中的文字大小。</p>
+      <p class="description">{{ isAdmin ? '统一调整界面中的文字大小。' : '统一调整界面、聊天和节点中的文字大小。' }}</p>
       <el-slider
         v-model="fontScale"
         class="settingSlider"
@@ -123,23 +125,33 @@
         @change="(value) => typeof value === 'number' && updateUiSettings({ radius: value })" />
     </section>
 
-    <el-card class="appearancePreview" shadow="never">
+    <section v-if="!isAdmin" class="settingSection" aria-labelledby="canvasLayoutTitle">
+      <h3 id="canvasLayoutTitle"><icon-layout-grid :size="18" />画布布局模式</h3>
+      <canvasLayoutOptions :modelValue="generalSettings.canvasLayoutMode" aria-labelledby="canvasLayoutTitle"
+        @update:modelValue="mode => updateGeneralSettings({ canvasLayoutMode: mode })" />
+    </section>
+
+    <el-card v-if="!draft" class="appearancePreview" shadow="never">
       <div class="previewIcon"><icon-sparkles :size="20" /></div>
       <div class="previewText">
-        <strong>Toonflow 每一个灵感，都值得被看见</strong>
+        <strong>{{ isAdmin ? translate("后台界面预览") : brandName + " " + translate("每一个灵感，都值得被看见") }}</strong>
         <p>这是当前颜色、字体与圆角的实际效果。</p>
       </div>
       <el-tag type="primary" effect="light">预览</el-tag>
     </el-card>
 
-    <div class="settingsFooter">
-      <el-button :icon="IconRestore" @click="updateUiSettings({ ...defaultUiSettings, language: uiSettings.language, startupAnimation: uiSettings.startupAnimation })">恢复界面默认设置</el-button>
+    <div v-if="!draft && !memberDefaults" class="settingsFooter">
+      <el-button :icon="IconRestore" @click="resetAppearance">恢复界面默认设置</el-button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watchEffect } from "vue";
+import { ElMessageBox } from "element-plus";
+import { supportedLocales } from "@toonflow/i18n";
+import { translate } from "@toonflow/i18n/vue";
+import type { SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
+import { computed, nextTick, ref, watchEffect } from "vue";
 import {
   IconSun,
   IconMoon,
@@ -151,11 +163,16 @@ import {
   IconCheck,
   IconRestore,
 } from "@tabler/icons-vue";
-import { defaultUiSettings, generalSettings, uiSettings, updateGeneralSettings, updateUiSettings } from "@/stores/settings";
+import { defaultUiSettings, memberDefaults } from "@/stores/settings";
+import { useSettingsEditor } from "./editor";
+import { brandName, currentUser } from "@/stores/multiTenant";
 import { isMobile } from "@/lib/platform";
 import canvasLayoutOptions from "@/components/canvasLayoutOptions.vue";
 import languageSelect from "@/components/languageSelect.vue";
 
+const draft = defineModel<SiteDefaults>();
+const { uiSettings, generalSettings, updateGeneralSettings, updateUiSettings } = useSettingsEditor(draft);
+const isAdmin = computed(() => !draft.value && currentUser.value?.role === "admin");
 const mobileScale = ref(uiSettings.value.mobileScale);
 const fontScale = ref(uiSettings.value.fontScale);
 const radius = ref(uiSettings.value.radius);
@@ -167,7 +184,7 @@ watchEffect(() => {
 
 const themes = [
   { value: "light", label: "浅色", description: "明亮清晰", icon: IconSun },
-  { value: "dark", label: "深色", description: "沉浸创作", icon: IconMoon },
+  { value: "dark", label: "深色", description: isAdmin.value ? "柔和护眼" : "沉浸创作", icon: IconMoon },
   { value: "system", label: "跟随系统", description: "自动切换", icon: IconDeviceDesktop },
 ];
 const colors = [
@@ -178,6 +195,17 @@ const colors = [
   { value: "#e89524", label: "琥珀橙" },
   { value: "#18a17c", label: "松石绿" },
 ];
+async function resetAppearance() {
+  if (isAdmin.value) {
+    try {
+      await ElMessageBox.confirm(translate("你的界面外观将恢复默认，当前语言会保留。"), translate("恢复界面默认设置"), {
+        confirmButtonText: translate("恢复默认"), cancelButtonText: translate("取消"), closeOnClickModal: false,
+      });
+    } catch { return; }
+  }
+  updateUiSettings({ ...defaultUiSettings, language: uiSettings.value.language, startupAnimation: uiSettings.value.startupAnimation });
+}
+
 function changeColor(value: string | null) {
   if (value) updateUiSettings({ primaryColor: value });
 }
@@ -188,6 +216,10 @@ function captureThemeClickPoint(event: MouseEvent) {
   themeClickPoint = { x: event.clientX, y: event.clientY };
 }
 function changeTheme(value: string) {
+  if (draft.value) {
+    updateUiSettings({ theme: value });
+    return;
+  }
   const { x, y } = themeClickPoint;
   const root = document.documentElement;
   root.style.setProperty("--themeX", `${x}px`);
@@ -209,6 +241,14 @@ function changeTheme(value: string) {
   display: flex;
   flex-direction: column;
   gap: 24px;
+
+  &.siteEditor {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    gap: 24px 36px;
+
+    .settingSection:has(.themeOptions, .colorOptions, #canvasLayoutTitle) { grid-column: 1 / -1; }
+  }
 
   .intro,
   .description {
@@ -248,6 +288,7 @@ function changeTheme(value: string) {
     }
 
     .languageCards { margin-top: 14px; }
+    .siteLanguage { width: min(100%, 260px); }
 
     .themeOptions {
       display: grid;

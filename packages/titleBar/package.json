@@ -1,0 +1,25 @@
+{
+  "name": "@toonflow/title-bar",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./titleBar": "./src/titleBar.vue",
+    "./host": "./src/host.ts"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.42"
+  },
+  "dependencies": {
+    "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/i18n": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.2.2",
+    "vue-tsc": "^3.3.11"
+  }
+}

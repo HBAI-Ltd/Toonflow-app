@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { translate } from "@toonflow/i18n/vue";
-import type { PreviewData } from "@toonflow/server/channel";
+import type { PreviewData } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
 import { refreshProviderBalance } from "@/lib/providerBilling";
 
@@ -70,7 +70,7 @@ onBeforeUnmount(() => controller?.abort());
 .toonflowRechargeDialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
   overflow: hidden;
 
   .el-dialog__header { flex-shrink: 0; }

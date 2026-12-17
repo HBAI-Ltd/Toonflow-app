@@ -11,11 +11,12 @@ import { z } from "zod";
 import { getRuntimePlatform } from "@/lib/platform";
 import conf from "@/utils/conf";
 import { isEnabled } from "@/utils/multiTenant/mode";
-import { accountProviderSchema, getAccountProvider, getAccountToken, providerSchema } from "@/utils/ai/provider";
+import { accountProviderSchema, getAccountProvider, getAccountToken, modelIconSchema, modelTagsSchema, providerSchema } from "@/utils/ai/provider";
 import type { ProviderSources } from "@/utils/channel/types";
 import { convertAudio } from "@/utils/media/audioProcessor";
 import { createWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { lockWorkspaceFiles, writeWorkspaceFile } from "@/utils/workspace/files";
+import type { TaskLog } from "@/utils/media/taskLog";
 
 type Expression = Extract<ReturnType<typeof parseExpression>, { type: "ParenthesizedExpression" }>["expression"];
 type ObjectExpression = Extract<Expression, { type: "ObjectExpression" }>;
@@ -43,6 +44,9 @@ export const mediaModelsSchema = z.array(z.object({
     title: z.string(),
     voice: z.string(),
   }).catchall(z.json())).optional(),
+  tags: modelTagsSchema.optional(),
+  index: z.number().optional(),
+  icon: modelIconSchema.optional(),
 }).catchall(z.json())).max(2000).refine(models => new Set(models.map(model => model.id)).size === models.length, "模型 ID 不能重复");
 
 function invalid(message: string, status = 400): never {
@@ -72,6 +76,11 @@ function mediaErrorMessage(value: unknown, config: Record<string, unknown>, dept
     if (!message && typeof data.data === "string") message = mediaErrorMessage(data.data, config, depth + 1);
   }
   if (!message || /^\s*<(?:!doctype|html|head|body)\b/i.test(message)) return "";
+  return maskSecrets(message, config);
+}
+
+/** 遮盖文本里出现的供应商凭据、Bearer 令牌和查询参数值。 */
+function maskSecrets(message: string, config: Record<string, unknown>) {
   const secrets = new Set<string>();
   const pending: [unknown, boolean][] = [[config, false]];
   const seen = new WeakMap<object, boolean>();
@@ -94,6 +103,17 @@ function mediaErrorMessage(value: unknown, config: Record<string, unknown>, dept
     .replace(/([?&][^=&#\s]+)=[^&#\s"'<>]*/g, "$1=••••••")
     .replace(/((?:api[_-]?key|secret|token|password|authorization|cookie)["']?\s*[:=]\s*["']?)[^\s"',;}&<>]+/gi, "$1••••••")
     .slice(0, 4000);
+}
+
+/** 把供应商的一次请求记进生成日志：地址去掉查询参数并遮盖凭据。 */
+function logResponse(log: TaskLog, input: Parameters<typeof fetch>[0], init: RequestInit | undefined, response: Response, ms: number, config: Record<string, unknown>) {
+  const request = input instanceof Request ? input : undefined;
+  let url = "";
+  try {
+    const parsed = new URL(request?.url ?? String(input));
+    url = maskSecrets(parsed.origin + parsed.pathname, config);
+  } catch { /* 地址无法解析时只记方法和状态码。 */ }
+  log.request((init?.method ?? request?.method ?? "GET").toUpperCase(), url, response, ms);
 }
 
 function parseTaskData(value: unknown, config: Record<string, unknown>): ProviderTaskData {
@@ -308,6 +328,32 @@ function usesTerminal(program: object) {
   return false;
 }
 
+// 供应商在 VM 里运行，导入模块在加载或调用时都会被拒绝：静态导入、带来源的再导出、动态 import()，
+// 以及 require(...)（含 require.resolve 等和 TS 的 import x = require()，VM 里没有 require）在解析时就找出来。
+// 只导入类型（import type、import { type A }）会被转译删掉，不算。
+// ACT: 只认直接写出的 require 调用；把 require 赋给别的变量再调用不会被识别，运行时仍会失败。
+function usesImports(program: object) {
+  const pending: object[] = [program];
+  while (pending.length) {
+    const node = pending.pop() as Record<string, unknown>;
+    const specifiers = Array.isArray(node.specifiers) ? node.specifiers as { importKind?: unknown; exportKind?: unknown }[] : [];
+    if (node.type === "ImportDeclaration" && node.importKind !== "type"
+      && (!specifiers.length || specifiers.some(item => item.importKind !== "type"))) return true;
+    if ((node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") && node.source && node.exportKind !== "type"
+      && (node.type === "ExportAllDeclaration" || specifiers.some(item => item.exportKind !== "type"))) return true;
+    if (node.type === "Import" || node.type === "ImportExpression") return true;
+    if (node.type === "TSImportEqualsDeclaration" && node.importKind !== "type"
+      && (node.moduleReference as { type?: unknown } | null)?.type === "TSExternalModuleReference") return true;
+    if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
+      const callee = node.callee as { type?: unknown; name?: unknown; object?: { type?: unknown; name?: unknown } } | null;
+      const target = callee?.type === "MemberExpression" || callee?.type === "OptionalMemberExpression" ? callee.object : callee;
+      if (target?.type === "Identifier" && target.name === "require") return true;
+    }
+    for (const [key, value] of Object.entries(node)) if (key !== "loc" && value && typeof value === "object") pending.push(value);
+  }
+  return false;
+}
+
 function requireTerminalConfirmation(label: string): never {
   throw Object.assign(new Error(t`供应商“${label}”包含调用本机命令行（终端）的代码`), { status: 428, code: "PROVIDER_TERMINAL_CONFIRM" });
 }
@@ -370,19 +416,21 @@ function parseProvider(source: string, accountLanguage = false) {
   const rules = providerRulesSchema.safeParse(value("rules") ?? []);
   if (!rules.success) invalid("供应商 rules 必须为表单配置对象数组");
   return { object, value, modelProperty: entries.get("models"), id: id as string, label, icon, version: version?.trim(), readme, modelsUrl: modelsUrl as string | undefined, rules: rules.data, models: models.data,
-    supportsPrice: entries.has("getPrice"), supportsBalance: entries.has("getBalance"), terminal: usesTerminal(module.program) };
+    supportsPrice: entries.has("getPrice"), supportsBalance: entries.has("getBalance"), terminal: usesTerminal(module.program), imports: usesImports(module.program) };
 }
 
-function metadata(fileName: string, source: string) {
-  const { id, label, icon, version, readme, modelsUrl, rules, models, supportsPrice, supportsBalance, terminal } = parseProvider(source);
+// saving：安装、保存和解析供应商时为 true，导入了模块就拦下并说明原因；读取已保存的代码不拦，旧代码仍能打开修改。
+function metadata(fileName: string, source: string, saving = false) {
+  const { id, label, icon, version, readme, modelsUrl, rules, models, supportsPrice, supportsBalance, terminal, imports } = parseProvider(source);
   if (fileName !== `${id}.ts`) invalid("供应商 ID 与文件名不一致");
+  if (saving && imports) invalid("供应商不能导入模块，请使用 this.tool 中的宿主工具");
   return { fileName, id, label, icon, version, readme, modelsUrl, rules, models,
     supportsPrice, supportsBalance, terminal, revision: createHash("sha256").update(source).digest("hex"), loadError: "" };
 }
 
-export function validateMediaProviderSource(source: string) {
+export function validateMediaProviderSource(source: string, saving = false) {
   const { id } = parseProvider(source);
-  return metadata(`${id}.ts`, source);
+  return metadata(`${id}.ts`, source, saving);
 }
 
 export function validateTextProviderSource(source: string) {
@@ -477,7 +525,7 @@ export async function listMediaProviders() {
 
 export async function addMediaProvider(source: string, signal?: AbortSignal, allowTerminal = false) {
   signal?.throwIfAborted();
-  const result = validateMediaProviderSource(source);
+  const result = validateMediaProviderSource(source, true);
   if (result.id.toLowerCase() === "toonflow") invalid("Toonflow 供应商由账号与余额管理，请登录后刷新");
   if (result.terminal && !allowTerminal) requireTerminalConfirmation(result.label);
   const { fileName } = result;
@@ -552,7 +600,7 @@ export async function saveMediaProvider(fileName: string, content: string | z.in
     const current = await readProvider(path, fileName);
     if (current.revision !== revision) invalid("供应商文件已被修改，请刷新页面后再编辑", 409);
     const source = typeof content === "string" ? content : replaceMediaProviderModels(current.source, content);
-    const result = metadata(fileName, source);
+    const result = metadata(fileName, source, true);
     // 已安装文件损坏时按未确认处理，修复保存仍需确认命令行调用。
     const confirmed = allowTerminal || (() => { try { return parseProvider(current.source).terminal; } catch { return false; } })();
     if (result.terminal && !confirmed) requireTerminalConfirmation(result.label);
@@ -627,7 +675,7 @@ export async function deleteMediaProvider(fileName: string, revision: string) {
 }
 
 export async function loadMediaProviderSource(source: string, config: Record<string, unknown> = {}, signal?: AbortSignal, fetchRequest = fetch, cwd?: string,
-  saveTaskData?: (data: ProviderTaskData) => Promise<void>, platformAccount = false) {
+  saveTaskData?: (data: ProviderTaskData) => Promise<void>, platformAccount = false, log?: TaskLog) {
   signal?.throwIfAborted();
   const { id, value, terminal } = parseProvider(source);
   if (platformAccount && id !== "toonflow") invalid("账号媒体供应商 ID 必须为 toonflow", 403);
@@ -715,8 +763,10 @@ export async function loadMediaProviderSource(source: string, config: Record<str
         if (++pendingRequests > 1) overlappingRequests = true;
         const requestId = ++requestCount;
         failure = undefined;
+        const startedAt = Date.now();
         try {
           const response = await provider.tool.fetch(input, init);
+          if (log) logResponse(log, input, init, response, Date.now() - startedAt, provider.config);
           if (!response.ok) failure = { status: response.status, message: await responseErrorMessage(response, provider.config) };
           else {
             const readJson = response.json;

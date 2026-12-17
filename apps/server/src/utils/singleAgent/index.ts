@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { mkdir, rm } from "@toonflow/file";
 import { t } from "@/lib/i18n";
+import { errorFromCause } from "@/lib/responseFormat";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
@@ -325,7 +326,7 @@ export async function run(options: {
     if (reply.stopReason === "length") throw new Error(withCompactionError("模型回复因长度限制被截断，未能完整生成回答。"));
     send({ type: "complete", text: reply.content.filter(part => part.type === "text").map(part => part.text).join("\n"), toolResults });
   } catch (error) {
-    send({ type: "error", message: active.controller.signal.aborted ? "本次回复已停止" : error instanceof Error ? error.message : "临时对话执行失败" });
+    send({ type: "error", message: active.controller.signal.aborted ? "本次回复已停止" : error instanceof Error ? errorFromCause(error).message : "临时对话执行失败" });
   } finally {
     active.controller.signal.removeEventListener("abort", stopSdk);
     signal?.removeEventListener("abort", abort);

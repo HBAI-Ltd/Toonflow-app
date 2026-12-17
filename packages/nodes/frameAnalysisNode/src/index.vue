@@ -9,21 +9,21 @@
     :style="{ width: `${nodeWidth}px` }">
     <template #top>
       <el-card class="mediaToolbar" shadow="never" :bodyStyle="{ padding: '6px', display: 'flex', alignItems: 'center' }">
-        <el-button :icon="IconTransfer" text :disabled="busy || connected" @click="fileInput?.click()">替换视频</el-button>
+        <el-button :icon="IconReplace" text :disabled="busy || connected" @click="fileInput?.click()">替换视频</el-button>
         <el-button :icon="IconMaximize" text :disabled="!player?.ready" @click="player?.enterFullscreen()">全屏</el-button>
         <el-button :icon="IconFileText" text :disabled="!lastResultMatches" @click="openReport">查看结果</el-button>
       </el-card>
     </template>
     <div class="analysisContent">
       <div class="videoArea nodrag nopan nowheel" @pointerdown.stop @dblclick.stop>
-        <videoPlayer v-if="previewUrl" ref="player" :src="previewUrl" label="视频" @loadedmetadata="readMetadata" />
+        <videoPlayer v-if="previewUrl" ref="player" :src="previewUrl" :file="source" eager label="视频" @loadedmetadata="readMetadata" />
         <el-button v-else class="uploadButton" text :loading="uploading" :disabled="busy || connected" @click="fileInput?.click()">
           <icon-upload :size="40" stroke="1.5" aria-hidden="true" />
           <span>{{ connected ? '等待上游视频' : '选择视频' }}</span>
         </el-button>
         <input ref="fileInput" class="fileInput" type="file" accept="video/*,.mkv,.mov,.avi,.m4v,.ts" aria-label="选择视频" :disabled="busy || connected" @change="uploadVideo" />
       </div>
-      <el-button v-if="!previewUrl && !connected && files.pickAsset" class="assetButton nodrag nopan" :icon="IconFolder" text :disabled="busy" @dblclick.stop @click="selectAsset">从素材库选择</el-button>
+      <el-button v-if="!previewUrl && !connected && files.pickAsset" class="assetButton nodrag nopan" :icon="IconLibraryPhoto" text :disabled="busy" @dblclick.stop @click="selectAsset">从素材库选择</el-button>
       <div v-if="metadata.width" class="sourceInfo">
         <span>{{ formatDuration(metadata.duration) }}</span>
       </div>
@@ -41,48 +41,50 @@
     </div>
     <template #bottom>
       <el-card class="promptCard nodrag nopan nowheel" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }" @pointerdown.stop @dblclick.stop>
-        <div class="promptHeader">
-          <div class="dimensionOptions">
-            <el-checkbox v-model="settings.frames" :disabled="busy" title="每个镜头提取一张关键帧"><icon-photo :size="15" />关键帧</el-checkbox>
-            <el-checkbox v-model="settings.clips" :disabled="busy" title="按镜头边界切割视频片段"><icon-movie :size="15" />视频片段</el-checkbox>
-            <el-checkbox v-model="settings.audio" :disabled="busy" title="保留完整原声，包含人声、音乐和环境声"><icon-wave-sine :size="15" />原音轨</el-checkbox>
-          </div>
-          <el-popover placement="top-end" :width="300" trigger="click">
-            <template #reference><el-button :icon="IconAdjustmentsHorizontal" text size="small">检测设置</el-button></template>
-            <div class="settingsFields nodrag nopan nowheel" @pointerdown.stop @dblclick.stop>
-              <label class="settingRow"><span>识别方式</span><el-select v-model="settings.method" :disabled="busy" aria-label="识别方式"><el-option value="adaptive" label="自动调整" /><el-option value="content" label="固定数值" /></el-select></label>
-              <label class="settingRow"><span>画面变化幅度</span><el-input-number v-model="settings.threshold" :min="0.1" :max="255" :step="settings.method === 'adaptive' ? 0.1 : 1" controlsPosition="right" :disabled="busy" aria-label="画面变化幅度" /></label>
-              <label class="settingRow"><span>最短镜头（秒）</span><el-input-number v-model="settings.minSceneSeconds" :min="0" :max="60" :step="0.1" controlsPosition="right" :disabled="busy" aria-label="最短镜头秒数" /></label>
-              <p class="settingHint">数值越小，越容易识别出镜头切换。</p>
+        <teleport :to="promptEditor?.headerTarget || 'body'" :disabled="!promptEditor?.headerTarget">
+          <div class="promptHeader">
+            <div class="dimensionOptions">
+              <el-checkbox v-model="settings.frames" :disabled="busy" title="每个镜头提取一张关键帧"><icon-photo :size="15" />关键帧</el-checkbox>
+              <el-checkbox v-model="settings.clips" :disabled="busy" title="按镜头边界切割视频片段"><icon-movie :size="15" />视频片段</el-checkbox>
+              <el-checkbox v-model="settings.audio" :disabled="busy" title="保留完整原声，包含人声、音乐和环境声"><icon-wave-sine :size="15" />原音轨</el-checkbox>
             </div>
-          </el-popover>
-        </div>
-        <template v-if="settings.aiEnabled">
-          <promptInput v-model="focusModel" v-model:text="settings.focus" :references="[]" placeholder="填写分析重点，例如：镜头如何推动叙事、节奏如何变化…" />
-          <div class="promptHint"><span>逐镜头观察，再归纳叙事、节奏与剪辑 · 模型需支持图片理解</span><span :class="{ overLimit: settings.focus.length > 2000 }">{{ settings.focus.length }}/2000</span></div>
-        </template>
-        <p v-else class="localHint">勾选想提取的素材，分析完成后会放到画布上。</p>
-        <div class="promptFooter">
-          <modelSelect v-if="settings.aiEnabled" :modelValue="selectedModel ? settings.aiModel : ''" :empty="!models.length" class="modelSelect" :loading="modelsLoading" :disabled="busy" filterable placeholder="选择语言模型" aria-label="选择语言模型" noDataText="请先在设置中添加模型" placement="top-start" @update:modelValue="settings.aiModel = $event" @visibleChange="(visible: boolean) => visible && loadModels()">
-            <template v-if="!selectedModel" #prefix><icon-sparkles :size="17" /></template>
-            <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
-            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
-              <el-option v-for="item in provider.models" :key="item.modelId" :value="getNodeModelKey(item)" :label="item.label">
-                <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" />
-              </el-option>
-            </el-option-group>
-          </modelSelect>
-          <span v-else class="localLabel"><icon-scissors :size="17" />本地分析</span>
-          <div class="promptActions">
-            <el-switch v-model="settings.aiEnabled" :disabled="busy" activeText="AI 辅助" aria-label="AI 辅助" />
-            <el-button v-if="processing" :icon="IconPlayerStop" :disabled="cancelling" @click="cancel">{{ cancelling ? '正在取消' : '取消' }}</el-button>
-            <template v-else>
-              <el-button v-if="settings.aiEnabled && lastResultMatches" :icon="IconSparkles" text :disabled="busy || !selectedModel || settings.focus.length > 2000" @click="runAi">{{ retryOverview ? '重试总结' : 'AI 分析' }}</el-button>
-              <el-button class="sendButton" :icon="IconArrowUp" :disabled="busy || !source || !hasDimensions || (settings.aiEnabled && (!selectedModel || settings.focus.length > 2000))" @click="run">{{ lastResultMatches ? '重新分析' : '开始分析' }}</el-button>
-            </template>
+            <el-popover placement="top-end" :width="300" trigger="click">
+              <template #reference><el-button :icon="IconAdjustmentsHorizontal" text size="small">检测设置</el-button></template>
+              <div class="settingsFields nodrag nopan nowheel" @pointerdown.stop @dblclick.stop>
+                <label class="settingRow"><span>识别方式</span><el-select v-model="settings.method" :disabled="busy" aria-label="识别方式"><el-option value="adaptive" label="自动调整" /><el-option value="content" label="固定数值" /></el-select></label>
+                <label class="settingRow"><span>画面变化幅度</span><el-input-number v-model="settings.threshold" :min="0.1" :max="255" :step="settings.method === 'adaptive' ? 0.1 : 1" controlsPosition="right" :disabled="busy" aria-label="画面变化幅度" /></label>
+                <label class="settingRow"><span>最短镜头（秒）</span><el-input-number v-model="settings.minSceneSeconds" :min="0" :max="60" :step="0.1" controlsPosition="right" :disabled="busy" aria-label="最短镜头秒数" /></label>
+                <p class="settingHint">数值越小，越容易识别出镜头切换。</p>
+              </div>
+            </el-popover>
           </div>
-        </div>
-        <p v-if="settings.aiEnabled && modelError" class="errorMessage" role="alert">{{ modelError }}</p>
+        </teleport>
+        <promptInput v-if="settings.aiEnabled" ref="promptEditor" v-model="focusModel" v-model:text="settings.focus" :references="[]" placeholder="填写分析重点，例如：镜头如何推动叙事、节奏如何变化…" />
+        <p v-else class="localHint">勾选想提取的素材，分析完成后会放到画布上。</p>
+        <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
+          <div v-if="settings.aiEnabled" class="promptHint"><span>逐镜头观察，再归纳叙事、节奏与剪辑 · 模型需支持图片理解</span><span :class="{ overLimit: settings.focus.length > 2000 }">{{ settings.focus.length }}/2000</span></div>
+          <div class="promptFooter">
+            <modelSelect v-if="settings.aiEnabled" :modelValue="selectedModel ? settings.aiModel : ''" :missing="!!settings.aiModel && !selectedModel && modelsLoaded" :empty="!models.length" class="modelSelect" :loading="modelsLoading" :disabled="busy" filterable placeholder="选择语言模型" aria-label="选择语言模型" noDataText="请先在设置中添加模型" placement="top-start" @update:modelValue="settings.aiModel = $event" @visibleChange="(visible: boolean) => visible && loadModels()">
+              <template v-if="!selectedModel" #prefix><icon-sparkles :size="17" /></template>
+              <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
+              <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
+                <el-option v-for="item in provider.models" :key="item.modelId" :value="getNodeModelKey(item)" :label="item.label">
+                  <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" :tags="item.tags" :icon="item.icon" />
+                </el-option>
+              </el-option-group>
+            </modelSelect>
+            <span v-else class="localLabel"><icon-scissors :size="17" />本地分析</span>
+            <div class="promptActions">
+              <el-switch v-model="settings.aiEnabled" :disabled="busy" activeText="AI 辅助" aria-label="AI 辅助" />
+              <el-button v-if="processing" :icon="IconPlayerStopFilled" :disabled="cancelling" @click="cancel">{{ cancelling ? '正在取消' : '取消' }}</el-button>
+              <template v-else>
+                <el-button v-if="settings.aiEnabled && lastResultMatches" :icon="IconSparkles" text :disabled="busy || !selectedModel || settings.focus.length > 2000" @click="runAi">{{ retryOverview ? '重试总结' : 'AI 分析' }}</el-button>
+                <el-button class="sendButton" :icon="IconArrowUp" :disabled="busy || !source || !hasDimensions || (settings.aiEnabled && (!selectedModel || settings.focus.length > 2000))" @click="run">{{ lastResultMatches ? '重新分析' : '开始分析' }}</el-button>
+              </template>
+            </div>
+          </div>
+          <p v-if="settings.aiEnabled && modelError" class="errorMessage" role="alert">{{ modelError }}</p>
+        </teleport>
       </el-card>
     </template>
   </nodeSkeleton>
@@ -91,7 +93,7 @@
 
 <script setup lang="ts">
 import { computed, inject, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from "vue";
-import { IconMovie, IconPhoto, IconUpload, IconFolder, IconWaveSine, IconScissors, IconAdjustmentsHorizontal, IconSparkles, IconTransfer, IconMaximize, IconFileText, IconArrowUp, IconPlayerStop } from "@tabler/icons-vue";
+import { IconMovie, IconPhoto, IconUpload, IconLibraryPhoto, IconWaveSine, IconScissors, IconAdjustmentsHorizontal, IconSparkles, IconReplace, IconMaximize, IconFileText, IconArrowUp, IconPlayerStopFilled } from "@tabler/icons-vue";
 import { ElMessage, ElSelect, ElOption, ElOptionGroup, ElButton, ElCard, ElCheckbox, ElPopover, ElInputNumber, ElSwitch, ElProgress } from "element-plus";
 import {
   findNodeModel, getNodeModelKey, isNodeOutput, nodeSkeleton, useNode, useNodeInputs, useNodeModelSelection, uploadNodeFile,
@@ -156,6 +158,7 @@ const source = computed<NodeMediaValue | undefined>(() => {
   return value?.dataType === "VIDEO" && value.value && typeof value.value === "object" && "url" in value.value ? value.value as NodeMediaValue : undefined;
 });
 const player = ref<InstanceType<typeof videoPlayer>>();
+const promptEditor = ref<InstanceType<typeof promptInput>>();
 let preview: HTMLVideoElement | undefined;
 const fileInput = ref<HTMLInputElement>();
 const previewFailed = ref(false);
@@ -174,6 +177,7 @@ const nodeWidth = computed(() => metadata.width && metadata.height ? 240 * metad
 const reportVisible = ref(false);
 const models = ref<NodeAiModel[]>([]);
 const modelsLoading = ref(false);
+const modelsLoaded = ref(false);
 const modelError = ref("");
 const selectedModel = useNodeModelSelection(models, computed({ get: () => settings.aiModel, set: value => { settings.aiModel = value; } }));
 const modelGroups = computed(() => groupNodeModels(models.value));
@@ -237,6 +241,7 @@ async function loadModels() {
     const available = await ai.getModels();
     if (!disposed) {
       models.value = available;
+      modelsLoaded.value = true;
       const first = modelGroups.value[0]?.models[0];
       if (!settings.aiModel && first) settings.aiModel = getNodeModelKey(first);
     }
@@ -525,36 +530,34 @@ async function processVideo() {
   .statusText { margin: 6px 0 2px; color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.5; }
   .warningMessage { margin: 6px 0 2px; color: var(--el-color-warning); font-size: 12px; line-height: 1.6; }
 }
-.promptCard {
-  .promptHeader {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px;
-    .dimensionOptions {
-      display: flex; align-items: center; gap: 20px;
-      .el-checkbox { margin-right: 0; }
-      :deep(.el-checkbox__label) { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
-    }
+.promptHeader {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px;
+  .dimensionOptions {
+    display: flex; align-items: center; gap: 20px;
+    .el-checkbox { margin-right: 0; }
+    :deep(.el-checkbox__label) { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
   }
-  .promptHint { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--el-text-color-placeholder); font-size: 11px; line-height: 1.6; margin: 6px 0 10px; }
-  .overLimit { color: var(--el-color-danger); }
-  .localHint { margin: 12px 0 18px; color: var(--el-text-color-secondary); font-size: 12px; }
-  .promptFooter {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    .modelSelect { width: 190px; min-width: 0; flex-shrink: 0;
-      :deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
-    }
-    .localLabel { display: inline-flex; align-items: center; gap: 6px; color: var(--el-text-color-secondary); font-size: 12px; }
-    .promptActions {
-      display: flex; align-items: center; gap: 12px;
-      .el-button { margin: 0; }
-      .sendButton {
-        height: 32px; padding: 0 12px;
-        --el-button-bg-color: var(--el-text-color-primary);
-        --el-button-border-color: transparent;
-        --el-button-text-color: var(--el-bg-color);
-        --el-button-hover-bg-color: var(--el-text-color-regular);
-        --el-button-hover-border-color: transparent;
-        --el-button-hover-text-color: var(--el-bg-color);
-      }
+}
+.promptHint { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--el-text-color-placeholder); font-size: 11px; line-height: 1.6; margin: 6px 0 10px; }
+.overLimit { color: var(--el-color-danger); }
+.localHint { margin: 12px 0 18px; color: var(--el-text-color-secondary); font-size: 12px; }
+.promptFooter {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  .modelSelect { width: 190px; min-width: 0; flex-shrink: 0;
+    :deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
+  }
+  .localLabel { display: inline-flex; align-items: center; gap: 6px; color: var(--el-text-color-secondary); font-size: 12px; }
+  .promptActions {
+    display: flex; align-items: center; gap: 12px;
+    .el-button { margin: 0; }
+    .sendButton {
+      height: 32px; padding: 0 12px;
+      --el-button-bg-color: var(--el-text-color-primary);
+      --el-button-border-color: transparent;
+      --el-button-text-color: var(--el-bg-color);
+      --el-button-hover-bg-color: var(--el-text-color-regular);
+      --el-button-hover-border-color: transparent;
+      --el-button-hover-text-color: var(--el-bg-color);
     }
   }
 }

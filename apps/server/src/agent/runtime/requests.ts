@@ -8,20 +8,21 @@ import type { AgentImageReference } from "@/agent/runtime/imageAttachments";
 import { getAgentTaskId } from "@/agent/runtime/sessions";
 import { getRequestFiles, type RequestFile } from "@/utils/ai/requestFiles";
 import { createFileTransport, FileRequestLimitError } from "@/utils/ai/files";
-import { getConfiguredProviders, portableTools, publicAiMessage } from "@/utils/ai";
+import { configureAttempt, getConfiguredProviders, portableTools, publicAiMessage, withOfficialBalanceHint } from "@/utils/ai";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
-import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
-import type { ModelOutcome } from "@toonflow/multi-tenant-gateway/types";
-import { getRuntimeModelConfiguration } from "@/agent/runtime/model";
+import { platformModels, requireDirectModelAccess } from "@/utils/ai/platformModels";
+import type { PlatformAttempt, PlatformOutcome } from "@/utils/ai/platformModels";
+import { attemptProviderId, getRuntimeModelConfiguration } from "@/agent/runtime/model";
 import { t } from "@/lib/i18n";
+import { projectScope } from "@/utils/workspace/projects";
 
 function contentHash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 export function configureAgentRequests(session: AgentSession, limits?: { maxRequestImageBytes?: number; maxRequestBytes?: number }, runSignal?: AbortSignal, onRetry?: (replyTo?: string) => void) {
-  const configured = getRuntimeModelConfiguration(session.modelRuntime);
-  if (configured?.route) session.setAutoRetryEnabled(false);
+  const runtimeConfig = getRuntimeModelConfiguration(session.modelRuntime);
+  if (runtimeConfig?.route) session.setAutoRetryEnabled(false);
   for (const value of Object.values(limits ?? {})) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) throw new Error("图片请求预算必须为正安全整数");
   }
@@ -88,31 +89,45 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
     options = { ...options, signal: streamSignal };
     const output = createAssistantMessageEventStream();
     void (async () => {
+      const configured = runtimeConfig && { ...runtimeConfig };
       let partial: AssistantMessage | undefined;
       let hasOutput = false;
-      const usageTracker = createBillingUsageTracker(model.api);
-      const failure = (): ModelOutcome => !usageTracker.submitted() ? { kind: "notSubmitted" }
+      // 已经推给调用方的事件；推过就不能再换转发目标。
+      let delivered = false;
+      let usageTracker = createBillingUsageTracker(model.api);
+      const failure = (): PlatformOutcome => !usageTracker.submitted() ? { kind: "notSubmitted" }
         : usageTracker.rejected() ? { kind: "rejected", delivered: hasOutput } : { kind: "unknown" };
       const publishMessage = (message: AssistantMessage, usageKnown = false) => configured?.execution
         ? publicAiMessage(configured, message, usageKnown) as AssistantMessage : message;
-      async function execute(): Promise<Extract<AssistantMessageEvent, { type: "done" | "error" }>> {
+      async function execute(attempt?: PlatformAttempt<Parameters<typeof configureAttempt>[1]["upstream"]>): Promise<Extract<AssistantMessageEvent, { type: "done" | "error" }>> {
         if (!configured?.execution) requireDirectModelAccess();
         options?.signal?.throwIfAborted();
         if (toolFailure) { const { error } = toolFailure; toolFailure = undefined; throw error; }
         if (configured?.route && (model.provider !== configured.publicProviderId || model.id !== configured.model.id)) {
           throw new Error("模型路由与当前运行时不匹配");
         }
-        const provider = configured?.route ? configured.provider : getConfiguredProviders().find(item => item?.id === model.provider);
-        const auth = await session.modelRuntime.getAuth(model, { apiKey: options?.apiKey, env: options?.env, signal: options?.signal });
-        const apiKey = options?.apiKey ?? auth?.auth.apiKey;
+        // 失败转移：按这次尝试的转发目标取运行时里对应的模型与凭据（建运行时时每个目标都注册过）。
+        // 只有平台路由的请求才有转发目标；单机没有模型服务模块接上 platformModels()，在这之外调用它会让所有单机对话报错。
+        let targetIndex = -1;
+        if (attempt && configured?.execution) {
+          const { targetKey } = platformModels();
+          targetIndex = configured.execution.targets.findIndex(item => targetKey(item.target) === targetKey(attempt.target));
+        }
+        const attemptModel = targetIndex >= 0 ? session.modelRuntime.getModel(attemptProviderId(configured!.publicProviderId, targetIndex), attempt!.upstream.model.id) : model;
+        if (!attemptModel) throw new Error("模型运行时初始化失败");
+        const current = attempt && configured ? configureAttempt(configured, attempt) : configured;
+        if (attempt) usageTracker = createBillingUsageTracker(attemptModel.api);
+        const provider = configured?.route ? current!.provider : getConfiguredProviders().find(item => item?.id === model.provider);
+        const auth = await session.modelRuntime.getAuth(attemptModel, { apiKey: attempt ? undefined : options?.apiKey, env: options?.env, signal: options?.signal });
+        const apiKey = attempt ? auth?.auth.apiKey : options?.apiKey ?? auth?.auth.apiKey;
         if (!configured?.route && model.provider.toLowerCase() === "toonflow" && (!provider || provider.apiKey !== apiKey)) {
           throw new Error("Toonflow 账号已变更，请重新发起请求");
         }
         const files = createFileTransport({
-          apiUrl: auth?.auth.baseUrl ?? model.baseUrl,
+          apiUrl: auth?.auth.baseUrl ?? attemptModel.baseUrl,
           apiKey: apiKey ?? "",
-          protocol: model.api,
-          headers: Object.fromEntries([model.headers, auth?.auth.headers, options?.headers].flatMap(headers =>
+          protocol: attemptModel.api,
+          headers: Object.fromEntries([attemptModel.headers, auth?.auth.headers, options?.headers].flatMap(headers =>
             Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]))),
         }, { fetch: configured?.execution ? usageTracker.fetch(options?.fetch ?? globalThis.fetch) : options?.fetch, signal: options?.signal });
         const maxRequestImageBytes = limits?.maxRequestImageBytes ?? provider?.maxRequestImageBytes ?? 20 * 1024 * 1024;
@@ -206,9 +221,10 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
             messages: messages.flatMap<Message>((message, index) => {
               if (message.role !== "assistant") return [message];
               const content = invalidThinking.has(contentHash(context.messages[index])) ? message.content.filter(part => part.type !== "thinking") : message.content;
-              const identity = configured?.route && message.provider === configured.publicProviderId && message.model === configured.publicModelId
+              // ACT: 只有一个转发目标时才把历史回复认作同一模型（保留思考签名等）；多个目标时不知道历史回复来自哪个上游，按其他模型的消息处理。
+              const identity = configured?.route && configured.execution?.targets.length === 1 && message.provider === configured.publicProviderId && message.model === configured.publicModelId
                 && (message as AssistantMessage & { modelRouteRevision?: unknown }).modelRouteRevision === configured.revision
-                ? { provider: model.provider, model: model.id } : {};
+                ? { provider: attemptModel.provider, model: attemptModel.id } : {};
               return content.length ? [{ ...message, ...identity, content }] : [];
             }),
           };
@@ -217,6 +233,16 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
           let http413 = false;
           let fatalError: { error: unknown } | undefined;
           let activeImages: { reference: AgentImageReference; file: RequestFile }[] = [];
+          let requestFiles: RequestFile[] = [];
+          // 图片已能自动卸载，超限时列出仍内联的视频等附件，让用户知道该减少哪个引用。
+          function budgetError() {
+            const mib = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+            const files = requestFiles.filter(file => !file.mimeType.toLowerCase().startsWith("image/") && file.inlineBytes)
+              .sort((a, b) => b.inlineBytes - a.inlineBytes);
+            return new Error(files.length
+              ? t`模型请求超过 ${mib(maxRequestBytes)} MiB 预算，其中附件编码后占用：${files.map(file => `${file.label ?? file.mimeType} ${mib(file.inlineBytes)} MiB`).join("、")}。请减少本轮引用的视频等附件或压缩对话后重试`
+              : t`模型请求超过 ${mib(maxRequestBytes)} MiB 预算，请压缩对话后重试`);
+          }
           function offloadBytes(target: number, count = 0, useFileBytes = false) {
             const ids: string[] = [];
             let removed = 0;
@@ -242,16 +268,17 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
           }
           const request = files.fetch;
           streamSignal.throwIfAborted();
-          const stream = await raceWithAbortSignal(Promise.resolve(streamFunction(model, requestContext, {
+          const stream = await raceWithAbortSignal(Promise.resolve(streamFunction(attemptModel, requestContext, {
             ...options,
             apiKey,
-            ...(configured?.route ? { maxRetries: 0, maxTokens: configured.model.maxOutputTokens } : {}),
+            ...(configured?.route ? { maxRetries: 0, maxTokens: current!.model.maxOutputTokens } : {}),
             onPayload: async (payload, requestModel) => {
               try {
                 streamSignal.throwIfAborted();
                 const body = await options?.onPayload?.(payload, requestModel) ?? payload;
                 streamSignal.throwIfAborted();
-                const images = getRequestFiles(body).filter(file => file.mimeType.toLowerCase().startsWith("image/"));
+                requestFiles = getRequestFiles(body);
+                const images = requestFiles.filter(file => file.mimeType.toLowerCase().startsWith("image/"));
                 const imageCursors = new Map<string, number>();
                 activeImages = [];
                 for (const image of images) {
@@ -293,9 +320,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
                 const bodyBytes = Buffer.byteLength(JSON.stringify(body), "utf8");
                 // ACT: 上传后再计内联 base64 与 JSON；文件 ID 不再占用内联预算，超限仍卸载旧观察。
                 if (imageBytes > maxRequestImageBytes || bodyBytes > maxRequestBytes) {
-                  if (!offloadBytes(Math.max(imageBytes - maxRequestImageBytes, bodyBytes - maxRequestBytes))) {
-                    throw new Error(t`模型请求的非图片内容超过 ${maxRequestBytes} 字节预算，请压缩对话或减少附件内容后重试`);
-                  }
+                  if (!offloadBytes(Math.max(imageBytes - maxRequestImageBytes, bodyBytes - maxRequestBytes))) throw budgetError();
                   restart = true;
                 }
                 if (restart) throw rebuildRequest;
@@ -314,7 +339,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
               if (typeof init?.body === "string" && Buffer.byteLength(init.body, "utf8") > maxRequestBytes) {
                 try {
                   restart = offloadBytes(Buffer.byteLength(init.body, "utf8") - maxRequestBytes);
-                  if (!restart) fatalError = { error: new Error(t`模型请求的非图片内容超过 ${maxRequestBytes} 字节预算，请压缩对话或减少附件内容后重试`) };
+                  if (!restart) fatalError = { error: budgetError() };
                 } catch (error) { fatalError = { error }; }
                 return new Response(JSON.stringify({ error: { message: "请求超过本地字节限制" } }), {
                   status: 413, headers: { "content-type": "application/json", "x-should-retry": "false" },
@@ -357,6 +382,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
                 || event.type === "toolcall_start" || event.type === "toolcall_delta" || event.type === "toolcall_end") hasOutput = true;
               output.push(event);
               visible = true;
+              delivered = true;
             }
             if (retry) continue;
             const message = await raceWithAbortSignal(stream.result(), streamSignal);
@@ -372,13 +398,20 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
         }
       }
       try {
-        const result = configured?.execution ? await modelGateway.run({
+        // 同一会话的多轮请求可能跨时段，本轮预占、失败转移和回复报价共用同一份价格。
+        if (configured?.execution) {
+          const terms = await platformModels().currentTerms(configured.execution.route);
+          configured.execution = { ...configured.execution, terms };
+        }
+        const result = configured?.execution ? await platformModels().run({
           execution: configured.execution,
           context: { actor: configured.actor ?? null, requestId: randomUUID(), payload: {
             providerId: configured.publicProviderId, modelId: configured.publicModelId, context, thinkingLevel: configured.thinkingLevel,
-          }, scope: cwd },
-          async execute() {
-            const event = await execute();
+          }, scope: cwd, projectId: projectScope(cwd) },
+          async execute(_chargeId, attempt) {
+            const event = await execute(attempt);
+            // 上游报错又还没向调用方推送任何内容时抛出，让网关换下一个转发目标。
+            if (event.type === "error" && event.reason === "error" && !delivered) throw new Error(event.error.errorMessage || "模型请求失败");
             const usage = await usageTracker.usage();
             const message = event.type === "done" ? event.message : event.error;
             hasOutput ||= message.content.some(part => part.type === "toolCall" || part.type === "text" && !!part.text || part.type === "thinking" && !!part.thinking);
@@ -387,8 +420,11 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
             return { value: event.type === "done" ? { ...event, message: publicMessage } : { ...event, error: publicMessage },
               outcome: usage ? { kind: "usage", usage } as const : failure() };
           },
-          failure,
+          signal: streamSignal, failure, delivered: () => delivered || hasOutput,
         }) : { value: await execute(), billing: undefined };
+        if (!configured?.execution && result.value.type === "error" && result.value.error.errorMessage) {
+          result.value.error.errorMessage = withOfficialBalanceHint(model.provider, result.value.error.errorMessage);
+        }
         if (result.billing?.status === "held") throw new Error("模型账务处理失败，请联系管理员");
         output.push(result.value);
       } catch (error) {
@@ -396,11 +432,16 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
         const message: AssistantMessage = {
           role: "assistant", content: partial?.content ?? [], api: model.api, provider: model.provider, model: model.id,
           stopReason: options?.signal?.aborted ? "aborted" : "error",
-          errorMessage: configured?.route ? "模型请求失败，请稍后重试" : reason instanceof Error ? reason.message : String(reason),
+          // 平台路由只原样给出账务模块预占时的余额不足提示（错误码 BILLING_INSUFFICIENT_BALANCE），
+          // 其余错误（包括上游返回的 402，例如供应商文件上传失败）不向成员透露上游细节。
+          errorMessage: configured?.route
+            ? (reason instanceof Error && (reason as { code?: unknown }).code === "BILLING_INSUFFICIENT_BALANCE" ? reason.message : "模型请求失败，请稍后重试")
+            : withOfficialBalanceHint(model.provider, reason instanceof Error ? reason.message : String(reason)),
           usage: partial?.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
           timestamp: Date.now(),
         };
-        output.push({ type: "error", reason: message.stopReason as "error" | "aborted", error: publishMessage(message) });
+        // publicAiMessage 会把错误统一换成通用文案；这里的 errorMessage 已按上面的规则处理过，发布后放回。
+        output.push({ type: "error", reason: message.stopReason as "error" | "aborted", error: { ...publishMessage(message), errorMessage: message.errorMessage } });
       } finally {
         output.end();
       }

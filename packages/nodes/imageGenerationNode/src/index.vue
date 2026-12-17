@@ -10,7 +10,7 @@
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     @fullscreen="previewVisible = true"
     :bottomWidth="660"
-    :mediaAspect="previewUrl || inpaintGuideUrl ? imageAspect : 0">
+    :mediaAspect="displayFile ? imageAspect : 0">
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
     <template #topActions>
       <el-button class="panoramaButton" :icon="IconPanoramaHorizontal" :disabled="toolDialog?.busy || generating || deleting || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || panorama?.busy || !previewUrl" text title="全景图" aria-label="全景图" @click.stop="panorama?.open($event)">全景图<icon-chevron-down class="menuChevron" :size="14" /></el-button>
@@ -19,24 +19,25 @@
       <el-button :icon="IconCameraRotate" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="更换视角" aria-label="更换视角" @click.stop="openMultiAngle">更换视角</el-button>
       <el-button :icon="IconLayoutGrid" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl" :loading="gridSplit?.splitting" text title="分格切图" aria-label="分格切图" @click.stop="gridSplit?.open($event)">分格切图</el-button>
       <mediaHistory mediaType="image" :current="outputFile" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy" @select="outputs.image = { dataType: 'IMAGE', value: $event }" />
-      <el-button :icon="IconTransfer" :loading="uploading" :disabled="toolDialog?.busy || generating || deleting || lighting?.generating || multiAngle?.generating || panorama?.busy" text title="替换图片" aria-label="替换图片" @click.stop="toolMenu?.replaceSource('替换图片')">替换图片</el-button>
+      <el-button :icon="IconReplace" :loading="uploading" :disabled="toolDialog?.busy || generating || deleting || lighting?.generating || multiAngle?.generating || panorama?.busy" text title="替换图片" aria-label="替换图片" @click.stop="toolMenu?.replaceSource('替换图片')">替换图片</el-button>
       <mediaToolMenu ref="toolMenu" :tools="imageTools" :source="outputFile" sourceKind="image" :importSource="setImageFile" :disabled="toolsDisabled || toolDialog?.busy" @select="openTool($event)" />
     </template>
     <template #topRightActions>
       <el-button :icon="IconPencil" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="标记" aria-label="标记" @click.stop="startEditor('mark')" />
     </template>
-    <mediaNodePreview v-model:resolution="resolution" :src="previewUrl || inpaintGuideUrl" class="imageContent nopan">
+    <mediaNodePreview :src="previewUrl || inpaintGuideUrl" class="imageContent nopan" @size="rememberSize">
       <imageEditor
         v-if="previewUrl"
         ref="editor"
         :src="previewUrl"
+        :file="outputFile"
         :toolbarTarget="paintToolbar"
         :disabled="generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy"
         alt="生成图片"
-        @load="resizeImage"
+        :eager="sizeUnknown"
         @error="showNodeError('无法预览该图片', '图片预览失败')" />
       <div v-else-if="inpaintGuideUrl" class="inpaintGuide">
-        <img :src="inpaintGuideUrl" alt="局部重绘标注图" draggable="false" @load="resizeImage" @error="showNodeError('无法读取重绘标注图', '重绘标注读取失败')" />
+        <img :src="inpaintGuideUrl" alt="局部重绘标注图" draggable="false" @error="showNodeError('无法读取重绘标注图', '重绘标注读取失败')" />
         <span>红色标注为重绘区域</span>
       </div>
       <div v-else class="imageEmpty" role="img" aria-label="暂无生成图片">
@@ -47,70 +48,78 @@
       <div v-if="lightingVisible" ref="lightingTarget" />
       <div v-else-if="multiAngleVisible" ref="multiAngleTarget" />
       <el-card v-else class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
-        <el-button v-if="inpaintGuideUrl && editor?.mode !== 'inpaint'" class="inpaintInfo" text :icon="IconBrush" @click="inpaintPreviewVisible = true">查看重绘标注</el-button>
-        <referenceItem
-          v-if="refList.length"
-          v-model="refList"
-          @preview="setReferencePreview"
-          @remove="removeReference" />
-        <promptInput v-if="editor?.mode === 'inpaint'" v-model="data.inpaintPromptModel" v-model:text="data.inpaintPrompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" expandable />
-        <promptInput v-else v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" expandable />
-        <div class="promptFooter">
-          <modelSelect
-            v-if="editor?.mode !== 'inpaint'"
-            :empty="!models.length"
-            :modelValue="selectedModel ? data.model : ''"
-            class="modelSelect"
-            filterable
-            :loading="modelsLoading"
-            :disabled="generating || deleting"
-            placeholder="选择模型"
-            aria-label="生成模型"
-            noDataText="请先在设置中添加图片模型"
-            placement="top-start"
-            @update:modelValue="selectModel"
-            @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
-            <template v-if="!selectedModel" #prefix><icon-sparkles :size="17" /></template>
-            <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
-            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
-              <el-option
-                v-for="item in provider.models"
-                :key="item.modelId"
-                :label="item.label"
-                :value="getNodeModelKey(item)">
-                <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" />
-              </el-option>
-            </el-option-group>
-          </modelSelect>
-          <imageGenerationSettings
-            v-if="editor?.mode !== 'inpaint'"
-            v-model:size="data.size"
-            v-model:ratio="data.ratio"
-            v-model:other="data.other"
-            :model="selectedModel"
-            :sizes="sizeOptions"
-            :ratios="ratioOptions"
-            :disabled="generating || deleting || !selectedModel" />
-          <el-button v-if="editor?.mode === 'inpaint'" class="confirmButton" type="primary" :icon="IconCheck" :loading="editor.busy" :disabled="deleting || uploading || !generationPrompt" @click="confirmInpaint().catch(error => showNodeError(error, '重绘节点创建失败'))">确认</el-button>
-          <div v-else class="generationActions">
-            <mediaPrice v-if="priceInput" :quote="mediaQuote" />
-            <el-button
-              class="sendButton"
-              :icon="running ? IconPlayerStop : IconArrowUp"
-              :disabled="costBlocked || toolDialog?.busy || cancelling || deleting || uploading || (!generating && (editor?.busy || (!pendingRecovery && (!generationPrompt || !selectedModel))))"
-              :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成图片'"
-              :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成图片'"
-              @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
+        <teleport :to="promptEditor?.headerTarget || 'body'" :disabled="!promptEditor?.headerTarget">
+          <el-button v-if="inpaintGuideUrl && editor?.mode !== 'inpaint'" class="inpaintInfo" text :icon="IconBrush" @click="inpaintPreviewVisible = true">查看重绘标注</el-button>
+          <referenceItem
+            v-if="refList.length"
+            v-model="refList"
+            @preview="setReferencePreview"
+            @remove="removeReference" />
+        </teleport>
+        <promptInput v-if="editor?.mode === 'inpaint'" ref="promptEditor" v-model="data.inpaintPromptModel" v-model:text="data.inpaintPrompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" />
+        <promptInput v-else ref="promptEditor" v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" />
+        <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
+          <div class="promptFooter">
+            <modelSelect
+              v-if="editor?.mode !== 'inpaint'"
+              :empty="!models.length"
+              :modelValue="selectedModel ? data.model : ''"
+              :missing="!!data.model && !selectedModel && modelsLoaded"
+              class="modelSelect"
+              filterable
+              :loading="modelsLoading"
+              :disabled="generating || deleting"
+              placeholder="选择模型"
+              aria-label="生成模型"
+              noDataText="请先在设置中添加图片模型"
+              placement="top-start"
+              @update:modelValue="selectModel"
+              @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
+              <template v-if="!selectedModel" #prefix><icon-sparkles :size="17" /></template>
+              <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
+              <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
+                <el-option
+                  v-for="item in provider.models"
+                  :key="item.modelId"
+                  :label="item.label"
+                  :value="getNodeModelKey(item)">
+                  <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" :tags="item.tags" :icon="item.icon" />
+                </el-option>
+              </el-option-group>
+            </modelSelect>
+            <imageGenerationSettings
+              v-if="editor?.mode !== 'inpaint'"
+              v-model:size="data.size"
+              v-model:ratio="data.ratio"
+              v-model:other="data.other"
+              :model="selectedModel"
+              :sizes="sizeOptions"
+              :ratios="ratioOptions"
+              :disabled="generating || deleting || !selectedModel"
+              @update:size="modelMemory.remember"
+              @update:ratio="modelMemory.remember"
+              @update:other="modelMemory.remember" />
+            <el-button v-if="editor?.mode === 'inpaint'" class="confirmButton" type="primary" :icon="IconCheck" :loading="editor.busy" :disabled="deleting || uploading || !generationPrompt" @click="confirmInpaint().catch(error => showNodeError(error, '重绘节点创建失败'))">确认</el-button>
+            <div v-else class="generationActions">
+              <mediaPrice v-if="priceInput" :quote="mediaQuote" />
+              <el-button
+                class="sendButton"
+                :icon="running ? IconPlayerStopFilled : IconArrowUp"
+                :disabled="costBlocked || toolDialog?.busy || cancelling || deleting || uploading || (!generating && (editor?.busy || (!pendingRecovery && (!generationPrompt || !selectedModel))))"
+                :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成图片'"
+                :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成图片'"
+                @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
+            </div>
           </div>
-        </div>
+        </teleport>
       </el-card>
     </template>
   </nodeSkeleton>
-  <mediaToolDialog ref="toolDialog" :file="outputFile" :src="imagePreviewUrl" :disabled="toolsDisabled" :run="runImageTool" />
+  <mediaToolDialog v-if="toolsMounted" ref="toolDialog" :file="outputFile" :src="imagePreviewUrl" :disabled="toolsDisabled" :run="runImageTool" />
   <imageLighting v-if="lightingVisible" ref="lighting" :src="imagePreviewUrl" :source="outputFile" :target="lightingTarget" :disabled="generating || deleting || uploading || gridSplit?.splitting" @close="lightingVisible = false" />
   <imageMultiAngle v-if="multiAngleVisible" ref="multiAngle" :src="imagePreviewUrl" :source="outputFile" :target="multiAngleTarget" :disabled="generating || deleting || uploading || gridSplit?.splitting" @close="multiAngleVisible = false" />
-  <imagePanorama ref="panorama" :src="imagePreviewUrl" :source="outputFile" :disabled="generating || deleting || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting" @open="openPanorama" />
-  <imageGridSplit ref="gridSplit" :src="imagePreviewUrl" :disabled="generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy" :active="node.selected && !toolDialog?.visible" />
+  <imagePanorama v-if="toolsMounted" ref="panorama" :src="imagePreviewUrl" :source="outputFile" :disabled="generating || deleting || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting" @open="openPanorama" />
+  <imageGridSplit v-if="toolsMounted" ref="gridSplit" :src="imagePreviewUrl" :disabled="generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy" :active="node.selected && !toolDialog?.visible" />
   <el-image-viewer v-if="inpaintPreviewVisible && inpaintGuideUrl" :urlList="[inpaintGuideUrl]" teleported @close="inpaintPreviewVisible = false" />
   <el-image-viewer
     v-if="previewVisible && previewUrl"
@@ -121,10 +130,11 @@
 
 <script setup lang="ts">
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
+import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElImageViewer } from "element-plus";
-import { IconCheck, IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconChevronDown } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
+import { IconCheck, IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStopFilled, IconReplace, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconChevronDown } from "@tabler/icons-vue";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
@@ -136,7 +146,7 @@ import modelSelect from "@toonflow/node-shared/modelSelect";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
 import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { getModelFormValues, useImageModelForm } from "@toonflow/node-shared/useModelForm";
+import { getModelFormValues, useImageModelForm, useModelMemory } from "@toonflow/node-shared/useModelForm";
 import promptInput from "@toonflow/node-shared/promptInput";
 import referenceItem from "@toonflow/node-shared/referenceItem";
 import mediaHistory from "@toonflow/node-shared/mediaHistory";
@@ -175,12 +185,17 @@ data.value.other ??= {};
 const { refList, referenceMentions, materialMentions, selectMaterialReference, selectAssetReference, setReferencePreview, removeReference } = useNodeReferences();
 const models = shallowRef<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
+const modelsLoaded = ref(false);
 const uploading = ref(false);
 const toolMenu = ref<InstanceType<typeof mediaToolMenu>>();
+// 下面这些工具只能从工具栏打开：工具栏第一次出现时再创建，之后一直保留，不打断进行中的处理。
+const toolsMounted = ref(false);
+watch(toolMenu, menu => { if (menu) toolsMounted.value = true; });
 const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
 const toolsDisabled = computed(() => !!(generating.value || deleting.value || uploading.value || editor.value?.busy || lighting.value?.generating || multiAngle.value?.generating || gridSplit.value?.splitting || panorama.value?.busy));
 const gridSplit = ref<InstanceType<typeof imageGridSplit>>();
 const editor = ref<InstanceType<typeof imageEditor>>();
+const promptEditor = ref<InstanceType<typeof promptInput>>();
 const generateInpaint = useImageInpaint((input, signal, recoveryData) => generationState.generate("image", input, signal, recoveryData));
 const paintToolbar = ref<HTMLElement>();
 const lighting = ref<InstanceType<typeof imageLighting>>();
@@ -194,13 +209,11 @@ let disposed = false;
 const deleting = ref(false);
 const previewVisible = ref(false);
 const inpaintPreviewVisible = ref(false);
-const imageAspect = ref(0);
-const resolution = ref("");
 let generationController: AbortController | undefined;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
-const modelMemory = useNodeModelMemory("image");
+const modelMemory = useModelMemory("image", data, ["size", "ratio"]);
 const { sizeOptions, ratioOptions } = useImageModelForm(data, selectedModel);
 const modelGroups = computed(() => groupNodeModels(models.value));
 const generationPrompt = computed(() =>
@@ -263,6 +276,13 @@ const previewUrl = files.useFileUrl(
   (error) => showNodeError(error, "图片读取失败")
 );
 const imagePreviewUrl = computed(() => editor.value?.previewSrc || previewUrl.value);
+// 节点记住正在显示的图片（生成结果，或还没有结果时的重绘标注图）的像素尺寸：打开画布时不读原图就按最终大小排版，标题显示分辨率。
+const displayFile = computed(() => outputFile.value ?? (data.value.inpaint?.guide ? { url: data.value.inpaint.guide, mimeType: "image/png" } : undefined));
+const { resolution, aspect: imageAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(displayFile);
+watch(imageAspect, async () => {
+  await nextTick();
+  updateNodeInternals();
+});
 
 onMounted(() => {
   window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
@@ -317,11 +337,9 @@ function loadModels() {
   modelsRequest = ai.getMediaModels().then((items) => {
     if (disposed || generating.value || deleting.value) return;
     models.value = items.filter((item) => item.type === "image");
-    // ACT: 只给空配置选默认模型（优先上次手动选择的），保留暂时不可用的旧选择及其参数。
-    if (!data.value.model) {
-      const choice = findNodeModel(models.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
-      data.value.model = choice ? getNodeModelKey(choice) : "";
-    }
+    modelsLoaded.value = true;
+    // ACT: 只给空配置选默认模型（优先上次手动选择的模型和参数），保留暂时不可用的旧选择及其参数。
+    if (!data.value.model) modelMemory.apply(models.value, modelGroups.value[0]?.models[0]);
   }).finally(() => {
     modelsLoading.value = false;
     modelsRequest = undefined;
@@ -331,7 +349,7 @@ function loadModels() {
 
 function selectModel(value: string) {
   data.value.model = value;
-  if (value) modelMemory.set(value);
+  modelMemory.remember();
 }
 
 async function confirmInpaint() {
@@ -400,14 +418,6 @@ nodeEvent.on("delete", async () => {
     deleting.value = false;
   }
 });
-
-async function resizeImage(event: Event) {
-  const image = event.currentTarget as HTMLImageElement;
-  if (!image.naturalWidth || !image.naturalHeight) return;
-  imageAspect.value = image.naturalWidth / image.naturalHeight;
-  await nextTick();
-  updateNodeInternals();
-}
 
 function openTool(choice: MediaToolSelection) {
   if (toolsDisabled.value || toolDialog.value?.busy || !outputFile.value) return;
@@ -567,46 +577,44 @@ nodeTools.register({
 
 }
 
-.promptCard {
-  .inpaintInfo { margin-bottom: 8px; }
-  .promptFooter {
+.inpaintInfo { margin-bottom: 8px; }
+.promptFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+
+  .modelSelect {
+    width: 280px;
+    min-width: 0;
+
+    &:deep(.el-select__wrapper) {
+      gap: 6px;
+      padding: 0;
+      box-shadow: none;
+      background: transparent;
+    }
+  }
+
+  .confirmButton { margin-left: auto; }
+
+  .generationActions {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    gap: 12px;
+    gap: 8px;
+    margin-left: auto;
 
-    .modelSelect {
-      width: 280px;
-      min-width: 0;
-
-      &:deep(.el-select__wrapper) {
-        gap: 6px;
-        padding: 0;
-        box-shadow: none;
-        background: transparent;
-      }
-    }
-
-    .confirmButton { margin-left: auto; }
-
-    .generationActions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-left: auto;
-
-      .sendButton {
-        width: 32px;
-        height: 32px;
-        margin-left: 0;
-        padding: 0;
-        --el-button-bg-color: var(--el-text-color-primary);
-        --el-button-border-color: transparent;
-        --el-button-text-color: var(--el-bg-color);
-        --el-button-hover-bg-color: var(--el-text-color-regular);
-        --el-button-hover-border-color: transparent;
-        --el-button-hover-text-color: var(--el-bg-color);
-      }
+    .sendButton {
+      width: 32px;
+      height: 32px;
+      margin-left: 0;
+      padding: 0;
+      --el-button-bg-color: var(--el-text-color-primary);
+      --el-button-border-color: transparent;
+      --el-button-text-color: var(--el-bg-color);
+      --el-button-hover-bg-color: var(--el-text-color-regular);
+      --el-button-hover-border-color: transparent;
+      --el-button-hover-text-color: var(--el-bg-color);
     }
   }
 }

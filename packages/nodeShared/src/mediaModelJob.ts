@@ -1,4 +1,5 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 
 const endpoints = {
   image: "/api/localModels/processImage",
@@ -7,7 +8,7 @@ const endpoints = {
 };
 
 export async function requestMediaModel(endpoint: string, input: object, signal?: AbortSignal) {
-  const response = await fetch(endpoint, {
+  const response = await nodeFetch(endpoint, {
     method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1", "Accept-Language": document.documentElement.lang },
     body: JSON.stringify(input), signal,
   });

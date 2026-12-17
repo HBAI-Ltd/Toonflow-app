@@ -2,6 +2,7 @@ import { getCurrentScope, onScopeDispose } from "vue";
 import { z } from "zod";
 import { useNodeId, useVueFlow } from "@vue-flow/core";
 import type { NodeToolInfo, NodeToolsContext } from "@toonflow/tools-scaffold/runtime";
+import { mountPendingNodes } from "./nodeEvent";
 
 export { z };
 export type { NodeToolCall, NodeToolInfo, NodeToolsContext } from "@toonflow/tools-scaffold/runtime";
@@ -82,21 +83,22 @@ export const nodeTools = {
     const nodeId = useNodeId();
     if (!nodeId) throw new Error("当前组件不属于画布节点");
     if (!/^[a-z][a-zA-Z0-9]{0,63}$/.test(definition.name)) throw new Error("节点函数名必须使用小驼峰，最多 64 个字符");
-    const parameters = z.toJSONSchema(definition.parameters, { io: "input", target: "draft-07" });
-    if (!definition.description.trim() || parameters.type !== "object" || typeof definition.execute !== "function") {
+    if (!definition.description.trim() || !(definition.parameters instanceof z.ZodObject) || typeof definition.execute !== "function") {
       throw new Error("节点函数需要描述、Zod 对象参数和 execute 方法");
     }
     const { registry } = getRegistry(useVueFlow());
     const name = `node:${definition.name}` as const;
     const key = `${nodeId}:${name}`;
+    // 参数的 JSON Schema 到有人查询这个函数时才生成：每个节点挂载时都会注册，几百个节点逐个转换要占用上百毫秒。
+    let parameters: RegisteredNodeTool["parameters"] | undefined;
     const entry: RegisteredNodeTool = {
       nodeId, name, description: definition.description.trim(),
-      parameters,
+      get parameters() { return parameters ??= z.toJSONSchema(definition.parameters, { io: "input", target: "draft-07" }) as RegisteredNodeTool["parameters"]; },
       async execute(args, context) {
         const parsed = await definition.parameters.safeParseAsync(args);
         if (!parsed.success) {
           throw new Error(`节点函数 ${name} 参数校验失败，未执行。请按以下 parameters 修正 args；需要其他操作时，用 getNodeTools 查询此节点的函数后分别调用，不要原样重试。${JSON.stringify({
-            nodeId, name, description: entry.description, parameters, issues: parsed.error.issues,
+            nodeId, name, description: entry.description, parameters: entry.parameters, issues: parsed.error.issues,
           })}`);
         }
         context.signal?.throwIfAborted();
@@ -132,6 +134,8 @@ export function useNodeToolsContext(flow = useVueFlow()) {
     async call({ nodeId, name, args }, signal) {
       const timeout = AbortSignal.timeout(120000);
       const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      callSignal.throwIfAborted();
+      await mountPendingNodes(flow, nodeId);
       callSignal.throwIfAborted();
       const key = `${nodeId}:${name}`;
       const entry = registry.get(key);

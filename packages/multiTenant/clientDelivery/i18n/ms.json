@@ -1,0 +1,21 @@
+{
+  "登记回执": "Rekod penerimaan",
+  "登记交付": "Rekod Penghantaran",
+  "登记交付回执": "Rekod Penghantaran",
+  "登记客户交付": "Rekod Penghantaran Pelanggan",
+  "登记失败": "Tidak boleh mencatat penghantaran",
+  "读取台账失败": "Tidak boleh memuatkan rekod penghantaran",
+  "回执内容": "menerima butiran",
+  "交付": "Penghantaran",
+  "交付内容": "Penghantaran",
+  "交付时间": "Masa penghantaran",
+  "接收人": "Penghantar",
+  "客户": "Pelanggan",
+  "客户交付台账": "Penghantaran Log Pelanggan",
+  "客户名称": "Nama Pelanggan",
+  "签收回执": "Penghantaran penerimaan",
+  "签收失败": "Tidak boleh mengesahkan penerimaan",
+  "确认签收": "Pengesahan penerimaan",
+  "暂无交付记录": "Tiada penghantaran yang disenaraikan",
+  "最近 100 条交付": "100 penghantaran terkini"
+}

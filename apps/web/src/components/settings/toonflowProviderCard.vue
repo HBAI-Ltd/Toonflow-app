@@ -224,7 +224,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
 .toonflowCatalogDialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 48px);
+  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 48px);
   padding: 0;
   overflow: hidden;
 
@@ -310,7 +310,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
   }
 
   @media (max-width: 600px) {
-    max-height: calc(100dvh - 32px);
+    max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
 
     .el-dialog__header { padding: 16px 48px 16px 16px; }
 

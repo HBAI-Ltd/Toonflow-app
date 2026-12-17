@@ -7,7 +7,7 @@ import { createMaterialNormals } from "@/utils/localModel/image/materialNormals"
 import { createHandPose } from "@/utils/localModel/image/handPose";
 import { extractImageParts } from "@/utils/localModel/image/parts";
 import { createPreview } from "@/utils/media/preview";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 
 const resultPath = /^assets\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/([a-z]+)\.png$/i;

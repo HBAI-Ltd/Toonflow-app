@@ -3,17 +3,17 @@
     <el-popover v-model:visible="visible" trigger="click" placement="top-start" :width="300" :offset="10" :showArrow="false" popperClass="trumanMapAgentModelPopover" :popperStyle="{ padding: '16px', maxWidth: 'calc(100vw - 24px)' }">
       <template #reference>
         <el-button class="modelButton" text :disabled="disabled" aria-label="模型与思考强度设置" :title="selected ? `${selected.label}${levels.length ? ` · 思考${reasoningLabel}` : ''}` : '选择模型'">
-          <modelLabel class="modelName" :label="selected?.label ?? (loading ? '读取模型…' : '选择模型')" :providerId="selected?.providerId" :modelId="selected?.modelId" />
+          <modelLabel class="modelName" :label="selected?.label ?? (loading ? '读取模型…' : '选择模型')" :providerId="selected?.providerId" :modelId="selected?.modelId" :tags="selected?.tags" :icon="selected?.icon" />
           <template v-if="levels.length"><span class="dot">·</span><span class="reasoningLabel">{{ reasoningLabel }}</span></template>
           <component :is="visible ? IconChevronUp : IconChevronDown" :size="14" aria-hidden="true" />
         </el-button>
       </template>
       <el-form class="modelOptions" labelPosition="top" @submit.prevent>
         <el-form-item label="模型">
-          <el-select :modelValue="selected ? modelValue : ''" filterable :disabled="disabled" :teleported="false" :loading="loading" placeholder="选择模型" aria-label="选择模型" :noDataText="loading ? '读取模型…' : '请先在 Toonflow 设置中添加文本模型'" @update:modelValue="select">
+          <el-select :modelValue="selected ? modelValue : ''" filterable :disabled="disabled" :teleported="false" :loading="loading" placeholder="选择模型" aria-label="选择模型" :noDataText="loading ? '读取模型…' : getPlatformName() ? '暂无可用模型，请联系管理员开通' : '请先在 Toonflow 设置中添加文本模型'" @update:modelValue="select">
             <el-option-group v-for="group in groups" :key="group.id" :label="group.label">
               <el-option v-for="model in group.models" :key="model.key" :label="model.label" :value="model.key">
-                <modelLabel :label="model.label" :providerId="model.providerId" :modelId="model.modelId" />
+                <modelLabel :label="model.label" :providerId="model.providerId" :modelId="model.modelId" :tags="model.tags" :icon="model.icon" />
               </el-option>
             </el-option-group>
           </el-select>
@@ -37,13 +37,14 @@ import { computed, ref, useId, watch } from "vue";
 import { ElButton, ElForm, ElFormItem, ElOption, ElOptionGroup, ElPopover, ElSelect } from "element-plus";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
 import modelLabel from "@toonflow/node-shared/modelLabel";
+import { getNodeProviderLabel, getPlatformName } from "@toonflow/node-shared/groupNodeModels";
 import type { ThinkingLevel } from "../singleAgent";
 
 /**
  * 与宿主画布 Agent 输入区的模型弹层同构：按钮显示模型名 · 思考强度，点开按供应商分组选模型、按格子选思考强度。
  * modelValue 是 JSON.stringify([providerId, modelId])，和编辑器原来的 modelKey 一致。
  */
-type PickerModel = { providerId: string; providerLabel?: string; modelId: string; label: string; reasoningLevels?: readonly string[] };
+type PickerModel = { providerId: string; providerLabel?: string; modelId: string; label: string; tags?: { text: string; style: string }[]; icon?: string; reasoningLevels?: readonly string[] };
 const props = defineProps<{ models: readonly PickerModel[]; loading?: boolean; disabled?: boolean }>();
 const emit = defineEmits<{ open: [] }>();
 const modelValue = defineModel<string>({ default: "" });
@@ -58,7 +59,7 @@ const groups = computed(() => {
   for (const model of keyed.value) {
     const group = map.get(model.providerId);
     if (group) group.models.push(model);
-    else map.set(model.providerId, { id: model.providerId, label: model.providerLabel || model.providerId, models: [model] });
+    else map.set(model.providerId, { id: model.providerId, label: getNodeProviderLabel({ providerId: model.providerId, providerLabel: model.providerLabel ?? "" }) || model.providerId, models: [model] });
   }
   return [...map.values()];
 });
@@ -97,8 +98,8 @@ defineExpose({ open });
     > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
     svg { flex-shrink: 0; }
     .modelName { min-width: 0; }
-    // 对话框比宿主侧栏窄：按钮里不放“官方”标签（下拉列表里照常显示），名字多留点地方。
-    .officialTag { display: none; }
+    // 对话框比宿主侧栏窄：按钮里不放“官方/第三方”标签（下拉列表里照常显示），名字多留点地方。
+    .sourceSlot { display: none; }
     .dot, .reasoningLabel { flex-shrink: 0; color: var(--el-text-color-secondary); }
   }
 }

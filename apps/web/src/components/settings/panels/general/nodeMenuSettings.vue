@@ -75,7 +75,7 @@
                   @afterEnter="focusName">
                   <template #reference>
                     <button class="rowAction" type="button" :aria-label="`编辑${item.label}`" title="编辑" @click.stop>
-                      <icon-edit :size="14" aria-hidden="true" />
+                      <icon-pencil :size="14" aria-hidden="true" />
                     </button>
                   </template>
                   <div v-if="editing?.item.id === item.id" class="menuItemEditor" @keydown.stop @keydown.esc="setEditingVisible(item.id, false)">
@@ -132,8 +132,8 @@ import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi, IconArrowUp, IconArrowDown } from "@tabler/icons-vue";
-import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@toonflow/server/nodeMenu";
+import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconPencil, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi, IconCube3dSphere, IconMovie, IconArrowUp, IconArrowDown } from "@tabler/icons-vue";
+import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@toonflow/contracts/nodeMenu";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
 import { touchScreen } from "@/lib/platform";
 
@@ -149,6 +149,8 @@ const nodeIcons: Record<string, Component> = {
   "remote-audioGenerationNode": IconMusicBolt,
   "remote-imageGenerationNode": IconPhotoAi,
   "remote-videoGenerationNode": IconCameraAi,
+  "remote-frameAnalysisNode": IconMovie,
+  "remote-trumanMap": IconCube3dSphere,
 };
 const installedNodes = ref<{ type: string; label: string; enabled: boolean }[]>([]);
 const installedTypes = computed(() => new Set(installedNodes.value.map(node => node.type)));

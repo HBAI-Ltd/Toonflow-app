@@ -29,10 +29,11 @@
 
 <script setup lang="ts">
 import { computed, onErrorCaptured, ref, shallowRef, watch, type Component } from "vue";
+import { toolViews } from "./toolViews";
 import { getCachedToolComponent, loadToolComponent } from "@toonflow/tools-scaffold/client";
 import { IconChevronDown, IconChevronRight, IconCopy, IconTool } from "@tabler/icons-vue";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
-import type { AgentToolCall } from "@toonflow/server/agent/types";
+import type { AgentToolCall } from "@toonflow/contracts/agent/types";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import marketInstallApproval from "./marketInstallApproval.vue";
 
@@ -40,7 +41,7 @@ const { tool, directory, toolSessionId } = defineProps<{ tool: AgentToolCall; di
 const emit = defineEmits<{ copy: [content: string] }>();
 const renderer = shallowRef<Component>();
 const rendererError = ref("");
-watch(() => [tool.name, tool.question?.callId] as const, async ([name], previous, onCleanup) => {
+watch(() => [tool.name, tool.question?.callId, toolViews.value] as const, async ([name, , views], previous, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
   rendererError.value = "";
@@ -49,7 +50,8 @@ watch(() => [tool.name, tool.question?.callId] as const, async ([name], previous
     return;
   }
   if (["subAgent", "exit_plan_mode", "getGoal", "updateGoal", "manageAutomation"].includes(name)) { renderer.value = undefined; return; }
-  if (name !== previous?.[0]) renderer.value = getCachedToolComponent(name);
+  if (!views.enabled) { renderer.value = undefined; return; }
+  if (name !== previous?.[0] || views !== previous?.[2]) renderer.value = getCachedToolComponent(name);
   const initialRenderer = renderer.value;
   try {
     const component = await loadToolComponent(name);

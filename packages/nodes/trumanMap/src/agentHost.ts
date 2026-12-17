@@ -3,6 +3,8 @@
  * 画布 Agent 的系统提示词带回复风格、工作区 AGENTS.md、全局 AGENTS.md 和全局长期记忆，还能用 /skill:名字 点名技能。
  * 插件走 /api/singleAgent，宿主不会替它拼这些，这里按宿主同样的来源读出来附在插件自己的提示词后面。
  */
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
 
 /** 宿主画布 Agent“回复风格”“推进创作”的要点，压短后给内置 Agent（弱模型也要守得住）。 */
 export const hostReplyStyle = `## 回复风格（与 Toonflow 画布 Agent 一致）
@@ -15,7 +17,7 @@ const blockCharacters = 6000;
 type HostResponse<T> = { code?: number; data?: T; message?: string };
 
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { headers: { "x-toonflow-workspace": "1" }, cache: "no-store", signal });
+  const response = await nodeFetch(url, { headers: { "x-toonflow-workspace": "1" }, cache: "no-store", signal });
   const result = await response.json().catch(() => null) as HostResponse<T> | null;
   if (!response.ok || result?.code !== 200) throw new Error(result?.message || `HTTP ${response.status}`);
   return result.data as T;
@@ -35,12 +37,14 @@ export function hostAgentContext(directory: string, readWorkspaceText: (path: st
   if (contextCache?.key !== directory || Date.now() - contextCache.at > 60000) {
     const timeout = AbortSignal.timeout(8000);
     const value = (async () => {
+      // 多租户下全局 AGENTS.md 和长期记忆不开放（接口对成员返回 403），只带工作区 AGENTS.md，不去请求。
+      const personal = !getPlatformName();
       const [settings, workspaceAgents, globalAgents] = await Promise.all([
-        getJson<{ personalization?: { memoryEnabled?: boolean } }>("/api/settings/get", timeout).catch(() => undefined),
+        personal ? getJson<{ personalization?: { memoryEnabled?: boolean } }>("/api/settings/get", timeout).catch(() => undefined) : undefined,
         readWorkspaceText("AGENTS.md").catch(() => ""),
-        getJson<{ content?: string }>("/api/settings/personalization/get?document=agents", timeout).then(value => value?.content ?? "", () => ""),
+        personal ? getJson<{ content?: string }>("/api/settings/personalization/get?document=agents", timeout).then(value => value?.content ?? "", () => "") : "",
       ]);
-      const memory = settings?.personalization?.memoryEnabled === false ? "" : await getJson<{ content?: string }>("/api/settings/personalization/get?document=memory", timeout).then(value => value?.content ?? "", () => "");
+      const memory = !personal || settings?.personalization?.memoryEnabled === false ? "" : await getJson<{ content?: string }>("/api/settings/personalization/get?document=memory", timeout).then(value => value?.content ?? "", () => "");
       return [
         clipBlock(workspaceAgents) ? `## 工作区 AGENTS.md（当前项目的约定，优先于全局规范）\n${clipBlock(workspaceAgents)}` : "",
         clipBlock(globalAgents) ? `## 全局协作规范（AGENTS.md）\n${clipBlock(globalAgents)}` : "",

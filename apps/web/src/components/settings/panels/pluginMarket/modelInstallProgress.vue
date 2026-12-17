@@ -11,7 +11,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { LocalModelItem } from "@toonflow/server/localModels";
+import type { LocalModelItem } from "@toonflow/contracts/localModels";
 import { formatModelSize, installPhaseLabel } from "./modelInstallation";
 
 const { progress } = defineProps<{ progress: NonNullable<LocalModelItem["progress"]> }>();

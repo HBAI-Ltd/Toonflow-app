@@ -1,30 +1,19 @@
 import { Router } from "express";
-import { lstat } from "@toonflow/file";
-import { sendFile } from "@/utils/fileHttp";
-import { dirname, relative, resolve } from "node:path";
 import { z } from "zod";
 import u from "@/utils";
 import { validateFields } from "@/lib/middleware";
 import { error } from "@/lib/responseFormat";
 
 const router = Router();
+const query = { name: u.nodePlugins.nodeNameSchema, revision: z.string().regex(/^[a-f0-9]{64}$/).optional() };
 
-export default router.get("/", validateFields({ name: z.string().regex(/^[a-z][a-zA-Z0-9]*$/) }, "query"), async (req, res) => {
-  const name = req.query.name as string;
-  const root = dirname(u.conf.path);
-  const nodesDirectory = resolve(root, "nodes");
-  const filePath = resolve(nodesDirectory, `${name}.umd.js`);
-  const file = await lstat(filePath).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  });
-  if (!file?.isFile()) return res.status(404).json(error("节点不存在", null, 404));
-  const disabled = await lstat(resolve(nodesDirectory, `${name}.disabled`)).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  });
-  if (disabled) return res.status(404).json(error("节点已禁用", null, 404));
+export default router.get("/", validateFields(query, "query"), async (req, res) => {
   res.set("Cache-Control", "no-cache");
-  // 以数据目录为 root，避免 Linux ~/.local 等隐藏父目录被 send 拒绝。
-  await sendFile(res, relative(root, filePath), { root });
+  const node = await u.nodePlugins.readNodePackage(req.query.name as string).catch((cause: NodeJS.ErrnoException) => {
+    if (cause.code !== "ENOENT") throw cause;
+    return null;
+  });
+  if (!node) return res.status(404).json(error("节点不存在或未启用", null, 404));
+  if (req.query.revision && node.revision !== req.query.revision) return res.status(409).json(error("节点已更新，请重试", null, 409));
+  return res.type("application/javascript").send(node.bytes);
 });

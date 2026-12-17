@@ -9,7 +9,7 @@
         :title="`聚焦节点：${item.label}`"
         :aria-label="`聚焦节点：${item.label}`"
         @click="focusNode(item.nodeId)">
-        <icon-focus2 :size="14" aria-hidden="true" />
+        <icon-focus-centered :size="14" aria-hidden="true" />
         <span class="nodeFocusName">{{ item.label }}</span>
       </button>
     </div>
@@ -21,7 +21,7 @@ import { computed, inject, nextTick } from "vue";
 import { ElMessage } from "element-plus";
 import "element-plus/es/components/base/style/css";
 import "element-plus/es/components/message/style/css";
-import { IconFocus2 } from "@tabler/icons-vue";
+import { IconFocusCentered } from "@tabler/icons-vue";
 import type { ToolCall, CanvasContext } from "@toonflow/tools-scaffold/runtime";
 
 const props = defineProps<{ tool: ToolCall; directory?: string }>();

@@ -1,0 +1,29 @@
+{
+  "name": "@toonflow/multi-tenant-plugins",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./admin": "./admin/index.ts",
+    "./server": "./server/index.ts"
+  },
+  "scripts": {
+    "dev": "bun ../../multiTenantScaffold/build/cli.ts dev plugins:plugins",
+    "build": "bun ../../multiTenantScaffold/build/cli.ts build plugins:plugins",
+    "typecheck": "tsc && vue-tsc --noEmit -p tsconfig.web.json",
+    "package": "bun ../../multiTenantScaffold/build/cli.ts package plugins:plugins"
+  },
+  "dependencies": {
+    "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/i18n": "workspace:*",
+    "@toonflow/multi-tenant-scaffold": "workspace:*"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.42"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.2.2",
+    "vue-tsc": "^3.3.11"
+  }
+}

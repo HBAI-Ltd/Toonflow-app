@@ -10,6 +10,15 @@
     "vue": "^3.5.42"
   },
   "dependencies": {
-    "@lobehub/icons-static-svg": "^1.106.0"
+    "@lobehub/icons-static-svg": "^1.107.0",
+    "@toonflow/i18n": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.2.2",
+    "vue-tsc": "^3.3.11"
   }
 }

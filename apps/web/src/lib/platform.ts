@@ -35,3 +35,14 @@ export function setPlatformSimulation(value: string) {
   else url.searchParams.set("simulatePlatform", value);
   window.location.replace(url.href);
 }
+
+// 标题栏的形态，手机端没有标题栏。桌面端的窗口没有系统标题栏，始终按真实系统绘制（Linux 与 Windows 相同）；
+// 浏览器里窗口归浏览器管，不画窗口按钮，模拟桌面平台时才按模拟的系统绘制，便于调试样式。
+export const titleBarPlatform = actualPlatform.isDesktop ? (actualPlatform.isMac ? "mac" : "windows")
+  : isDesktop ? (isMac ? "mac" : "windows")
+  : isMobile ? undefined : "browser";
+
+// 自定义标题栏盖在窗口最上方，按窗口坐标定位的浮层用它让开；高度由 App 写在根元素的变量上，没有标题栏时为 0。
+export function titleBarHeight() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titleBarHeight")) || 0;
+}

@@ -4,7 +4,8 @@ import type { CanvasInfo } from "@toonflow/tools-scaffold/runtime";
 import type { AgentEvent } from "@/agent/runtime/types";
 import { validateFields } from "@/lib/middleware";
 import u from "@/utils";
-import { translateError, translateMessage } from "@/lib/i18n";
+import { translateMessage } from "@/lib/i18n";
+import { errorFromCause } from "@/lib/responseFormat";
 import { thinkingLevels } from "@/lib/modelReasoning";
 import { getAgentModelConfiguration } from "@/agent/runtime/model";
 import { timeZoneSchema } from "@/agent/runtime/schedule";
@@ -68,6 +69,8 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     unregister = u.agent.registerAgentRun(run);
     const cwd = await workspace;
     controller.signal.throwIfAborted();
+    // 对话可以写文件：多租户下项目空间已满时不再开始新的一轮。
+    await u.workspace.assertStorageAvailable(req);
     if (options.operation !== "compact") await getAgentModelConfiguration(options.providerId, options.modelId, options.thinkingLevel);
     res.set({ "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
     res.flushHeaders();
@@ -86,7 +89,8 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     send({ type: "done" });
   } catch (error) {
     if (!res.headersSent) throw error;
-    send?.({ type: "error", message: error instanceof Error ? translateError(error) : translateMessage("Agent 运行失败") });
+    // 响应头已发出，报错写进流里，说明与 JSON 报错同一套（文件错误码换成中文，多租户下不带服务端路径）。
+    send?.({ type: "error", message: error instanceof Error ? errorFromCause(error).message : translateMessage("Agent 运行失败") });
   } finally {
     clearInterval(heartbeat);
     res.off("close", close);

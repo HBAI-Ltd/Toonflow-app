@@ -61,5 +61,12 @@
   "AI 数据流提前结束，生成内容可能不完整，请重试。": "The AI data stream ended early; the generated content may be incomplete. Please try again.",
   "AI 未返回结果": "AI returned no result",
   "AI 未返回预期的 SSE 数据流，无法接收生成内容。": "The AI did not return the expected SSE stream; generated content cannot be received.",
-  "AI 已达到 40 轮调用上限，请缩小任务后重试": "The AI reached the limit of 40 call rounds. Narrow the task and try again"
+  "AI 已达到 40 轮调用上限，请缩小任务后重试": "The AI reached the limit of 40 call rounds. Narrow the task and try again",
+  "复制节点到剪贴板": "Copy node to clipboard",
+  "复制素材到剪贴板": "Copy asset to clipboard",
+  "请求超时，请重试": "Request timed out, please try again",
+  "请求失败，请检查网络连接": "Request failed, please check network connection",
+  "取消处理": "Cancel processing",
+  "素材复制失败": "Failed to copy asset",
+  "正在取消…": "Cancelling…"
 }

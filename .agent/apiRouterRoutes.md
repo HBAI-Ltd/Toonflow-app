@@ -1,5 +1,7 @@
 # 当前 API 路由清单
 
+> 2026-12-02 说明：本清单是 2026-11-05 的快照，尚未重写。阶段一已删除 `/api/multiTenant/enabled`、`hostSession`、`login`、`logout`、`setup`、`status` 与 `/api/multiTenant/user/host` 七个接口；实际注册以 [router.ts](../apps/server/src/router.ts) 为准，多租户访问规则以 [multiTenant.md](multiTenant.md) 为准。
+
 源码快照：2026-11-05。总流程及开启前后权限见 [API Router 图谱](apiRouterMap.md)。
 
 ## 清单口径
@@ -232,6 +234,7 @@
 | POST | `/api/multiTenant/login` | [multiTenant/login.ts](../apps/server/src/routes/multiTenant/login.ts) |
 | POST | `/api/multiTenant/logout` | [multiTenant/logout.ts](../apps/server/src/routes/multiTenant/logout.ts) |
 | GET | `/api/multiTenant/models/available` | [multiTenant/models/available.ts](../apps/server/src/routes/multiTenant/models/available.ts) |
+| GET | `/api/multiTenant/models/circuits` | [multiTenant/models/circuits.ts](../apps/server/src/routes/multiTenant/models/circuits.ts) |
 | POST | `/api/multiTenant/models/cloud` | [multiTenant/models/cloud.ts](../apps/server/src/routes/multiTenant/models/cloud.ts) |
 | GET | `/api/multiTenant/models/get` | [multiTenant/models/get.ts](../apps/server/src/routes/multiTenant/models/get.ts) |
 | PUT | `/api/multiTenant/models/save` | [multiTenant/models/save.ts](../apps/server/src/routes/multiTenant/models/save.ts) |
@@ -241,13 +244,26 @@
 | PUT | `/api/multiTenant/registration` | [multiTenant/registration.ts](../apps/server/src/routes/multiTenant/registration.ts) |
 | POST | `/api/multiTenant/setup` | [multiTenant/setup.ts](../apps/server/src/routes/multiTenant/setup.ts) |
 | GET | `/api/multiTenant/sourceMapping/get` | [multiTenant/sourceMapping/get.ts](../apps/server/src/routes/multiTenant/sourceMapping/get.ts) |
+| POST | `/api/multiTenant/market/review/decide` | [multiTenant/market/review/decide.ts](../apps/server/src/routes/multiTenant/market/review/decide.ts) |
+| POST | `/api/multiTenant/market/review/edit` | [multiTenant/market/review/edit.ts](../apps/server/src/routes/multiTenant/market/review/edit.ts) |
+| GET | `/api/multiTenant/market/review/list` | [multiTenant/market/review/list.ts](../apps/server/src/routes/multiTenant/market/review/list.ts) |
+| PUT | `/api/multiTenant/maintenance` | [multiTenant/maintenance.ts](../apps/server/src/routes/multiTenant/maintenance.ts) |
+| GET | `/api/multiTenant/audit/list` | [multiTenant/audit/list.ts](../apps/server/src/routes/multiTenant/audit/list.ts) |
+| GET | `/api/multiTenant/users/storage/get` | [multiTenant/users/storage/get.ts](../apps/server/src/routes/multiTenant/users/storage/get.ts) |
+| PUT | `/api/multiTenant/users/storage/save` | [multiTenant/users/storage/save.ts](../apps/server/src/routes/multiTenant/users/storage/save.ts) |
 | PUT | `/api/multiTenant/sourceMapping/save` | [multiTenant/sourceMapping/save.ts](../apps/server/src/routes/multiTenant/sourceMapping/save.ts) |
 | GET | `/api/multiTenant/state` | [multiTenant/state.ts](../apps/server/src/routes/multiTenant/state.ts) |
 | GET | `/api/multiTenant/status` | [multiTenant/status.ts](../apps/server/src/routes/multiTenant/status.ts) |
 | GET | `/api/multiTenant/user/balance` | [multiTenant/user/balance.ts](../apps/server/src/routes/multiTenant/user/balance.ts) |
 | POST | `/api/multiTenant/user/host` | [multiTenant/user/host.ts](../apps/server/src/routes/multiTenant/user/host.ts) |
 | POST | `/api/multiTenant/user/login` | [multiTenant/user/login.ts](../apps/server/src/routes/multiTenant/user/login.ts) |
+| GET | `/api/multiTenant/user/loginImage` | [multiTenant/user/loginImage.ts](../apps/server/src/routes/multiTenant/user/loginImage.ts) |
 | POST | `/api/multiTenant/user/logout` | [multiTenant/user/logout.ts](../apps/server/src/routes/multiTenant/user/logout.ts) |
+| GET | `/api/multiTenant/market/file` | [multiTenant/market/file.ts](../apps/server/src/routes/multiTenant/market/file.ts) |
+| PUT | `/api/multiTenant/market/upload` | [multiTenant/market/upload.ts](../apps/server/src/routes/multiTenant/market/upload.ts) |
+| GET | `/api/multiTenant/market/own/list` | [multiTenant/market/own/list.ts](../apps/server/src/routes/multiTenant/market/own/list.ts) |
+| POST | `/api/multiTenant/market/own/withdraw` | [multiTenant/market/own/withdraw.ts](../apps/server/src/routes/multiTenant/market/own/withdraw.ts) |
+| POST | `/api/storage/migrate` | [storage/migrate.ts](../apps/server/src/routes/storage/migrate.ts) |
 | POST | `/api/multiTenant/user/register` | [multiTenant/user/register.ts](../apps/server/src/routes/multiTenant/user/register.ts) |
 | GET | `/api/multiTenant/user/session` | [multiTenant/user/session.ts](../apps/server/src/routes/multiTenant/user/session.ts) |
 | POST | `/api/multiTenant/users/create` | [multiTenant/users/create.ts](../apps/server/src/routes/multiTenant/users/create.ts) |

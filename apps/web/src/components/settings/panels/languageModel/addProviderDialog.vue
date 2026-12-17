@@ -21,15 +21,16 @@
       </el-auto-resizer>
     </div>
     <el-text v-else-if="!fetching" type="info" size="small">{{ formValues.apiKey ? '未获取到模型' : '填写 API Key 后自动获取模型列表' }}</el-text>
-    <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+    <el-alert v-if="formError" ref="errorAlert" :title="formError" type="error" :closable="false" showIcon />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import axios from "axios";
 import { IconRefresh } from "@tabler/icons-vue";
-import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
+import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
+import { copyProviderRules } from "@toonflow/provider-web/providerRules";
 import type { BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import type { Column } from "element-plus";
@@ -49,6 +50,9 @@ const modelColumns: Column[] = [
   { key: "label", dataKey: "label", title: "显示名称", width: 180, flexGrow: 1 },
 ];
 const formError = ref("");
+const errorAlert = ref<ComponentPublicInstance>();
+// 错误提示在添加对话框滚动区底部，首屏常常看不到：出错时滚进可见区。
+watch(formError, message => { if (message) errorAlert.value?.$el.scrollIntoView({ block: "nearest" }); }, { flush: "post" });
 watch(() => props.provider, () => {
   formError.value = "";
   formValues.value = {};
@@ -112,15 +116,16 @@ async function addProvider() {
   if (saving.value || fetching.value || modelError.value || !activeProvider.value || !formApi.value) return;
   formError.value = "";
   const provider = activeProvider.value;
-  const values = formApi.value.formData();
-  const apiKey = typeof values.apiKey === "string" ? values.apiKey.trim() : "";
-  if (!apiKey) {
-    formError.value = "请填写 API Key";
-    return;
-  }
   saving.value = true;
   try {
-    if (!(await formApi.value.validate().then(() => true, () => false))) return;
+    const api = formApi.value;
+    const values = await readValidatedForm(api);
+    if (!values || api !== formApi.value || provider !== activeProvider.value) return;
+    const apiKey = typeof values.apiKey === "string" ? values.apiKey.trim() : "";
+    if (!apiKey) {
+      formError.value = "请填写 API Key";
+      return;
+    }
     const addedProvider = {
       id: provider.id,
       label: provider.label,

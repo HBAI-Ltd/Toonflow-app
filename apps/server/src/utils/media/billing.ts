@@ -1,9 +1,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import type { Response } from "express";
 import { z } from "zod";
 import { getQuoteTotal, type ProviderBalance, type ProviderPrice, type ProviderPriceRequest } from "@toonflow/providers";
 import conf from "@/utils/conf";
 import { getMediaProvider, loadMediaProviderSource } from "@/utils/media/provider";
+import * as pageEvents from "@/utils/pageEvents";
 
 type RuntimeProvider = Awaited<ReturnType<typeof loadMediaProviderSource>>;
 type BalanceSnapshot = { accountId: string; balance: ProviderBalance | null; revision: number };
@@ -12,7 +12,7 @@ type Account = BalanceSnapshot & {
   epoch: number;
   refreshRequested: boolean;
   pending?: Promise<void>;
-  connections: Set<Response>;
+  connections: Set<pageEvents.PageStream>;
 };
 
 const unitSchema = z.string().trim().min(1).max(64);
@@ -76,10 +76,7 @@ function snapshot(account: Account): BalanceSnapshot {
 
 function publish(account: Account) {
   account.revision++;
-  const message = `data: ${JSON.stringify(snapshot(account))}\n\n`;
-  for (const response of account.connections) {
-    if (!response.destroyed && !response.writableEnded) response.write(message);
-  }
+  for (const stream of account.connections) stream.send("balance", snapshot(account));
 }
 
 async function refresh(account: Account): Promise<void> {
@@ -169,26 +166,25 @@ export function beginGeneration(provider: RuntimeProvider) {
   };
 }
 
-export function connectBalanceEvents(ids: string | string[], response: Response) {
-  const subscribedAccounts = [...new Set(typeof ids === "string" ? [ids] : ids)].map(id => {
+// 页面订阅的余额账户，按页面事件流编号记录；每次订阅整体替换，事件流断开时退订。
+const balanceSubscriptions = new Map<string, Account[]>();
+
+export function subscribeBalances(streamId: string, ids: string[]) {
+  const stream = pageEvents.get(streamId);
+  const subscribed = [...new Set(ids)].map(id => {
     const account = accounts.get(id);
     if (!account) throw Object.assign(new Error("余额账户已失效，请刷新余额"), { status: 404 });
     return account;
   });
-  response.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
-  response.flushHeaders();
-  for (const account of subscribedAccounts) {
-    account.connections.add(response);
-    response.write(`data: ${JSON.stringify(snapshot(account))}\n\n`);
+  const previous = balanceSubscriptions.get(streamId);
+  for (const account of previous ?? []) account.connections.delete(stream);
+  if (!previous) stream.onClose(() => {
+    for (const account of balanceSubscriptions.get(streamId) ?? []) account.connections.delete(stream);
+    balanceSubscriptions.delete(streamId);
+  });
+  balanceSubscriptions.set(streamId, subscribed);
+  for (const account of subscribed) {
+    account.connections.add(stream);
+    stream.send("balance", snapshot(account));
   }
-  const heartbeat = setInterval(() => { if (!response.destroyed) response.write(": keepalive\n\n"); }, 20000);
-  const socket = response.socket;
-  const close = () => {
-    clearInterval(heartbeat);
-    for (const account of subscribedAccounts) account.connections.delete(response);
-    response.off("close", close);
-    socket?.off("close", close);
-  };
-  response.once("close", close);
-  socket?.once("close", close);
 }

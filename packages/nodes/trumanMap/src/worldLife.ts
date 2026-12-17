@@ -241,12 +241,15 @@ export function createWorldLife(scene: Scene) {
     return region;
   }
   function makeVisual(group: LifeGroup, index: number) {
-    const objectId = performanceTracks.get(group.id)?.objectId;
+    const track = performanceTracks.get(group.id);
+    const objectId = track?.objectId;
     const source = objectId ? templates.get(objectId) : undefined;
     if (!(source instanceof Group) || !document?.objects.some(object => object.id === objectId)) return undefined;
     let owner: Object3D = source;
     while (owner.parent) owner = owner.parent;
-    return owner === scene ? createLifeObject(source, index, settings.seed ^ hashGroup(group.id)) : undefined;
+    // 对白间隙用人台自身的松肩站姿，动作库默认待机的屈膝、抬臂会让听者一直绷着。
+    const relaxed = objectId && skeletalObjectIds.has(objectId) && track?.name?.startsWith("台词·");
+    return owner === scene ? createLifeObject(source, index, settings.seed ^ hashGroup(group.id), relaxed ? "Idle" : "cc0Idle") : undefined;
   }
   function editTransformSignature(object: SceneObject) { return JSON.stringify([object.position, object.rotation, object.scale, object.height]); }
   function sourceSignature(id: string) {
@@ -1837,13 +1840,16 @@ export function createWorldLife(scene: Scene) {
       rotation.multiply(actor.tilt);
       if (group.parent) rotation.premultiply(group.parent.getWorldQuaternion(parentRotation).invert());
       group.quaternion.copy(rotation);
-      const activity = actor.activity?.phase === "dwell" && !actor.mind.machine.in("alert") && !actor.mind.machine.in("flee") ? planFor(actor.group)?.steps[actor.activity.step] : undefined;
-      const action: LifeAction = actor.mind.machine.in("alert") ? "alert" : activity ? activity.action === "wait" ? "idle" : activity.action === "observe" ? "alert" : activity.action : !actor.activity && actor.mind.machine.in("idle") && actor.group.behavior === "forage" ? "graze" : actor.speed > 0.05 ? "walk" : "idle";
+      const step = actor.activity && planFor(actor.group)?.steps[actor.activity.step];
+      const activity = actor.activity?.phase === "dwell" && !actor.mind.machine.in("alert") && !actor.mind.machine.in("flee") ? step : undefined;
+      let action: LifeAction = actor.mind.machine.in("alert") ? "alert" : activity ? activity.action === "wait" ? "idle" : activity.action === "observe" ? "alert" : activity.action : !actor.activity && actor.mind.machine.in("idle") && actor.group.behavior === "forage" ? "graze" : actor.speed > 0.05 ? "walk" : "idle";
+      // 蹲行和侧身通行都走循环步态；拿全局秒数采样一次性片段会在片尾僵住。
+      if (action === "walk" && (actor.sideways || step?.clipKind === "move" && traversalMode(actor, step) === "crouch")) action = "crouchWalk";
       const event = activity && actor.track.events?.find(event => activity.id === "point" + event.at);
       const elapsed = activity ? Math.max(0, activity.duration - (actor.activity!.until - targetTime)) : 0;
       const sourceTime = Math.min(event?.sourceOut ?? Infinity, (event?.sourceIn ?? 0) + elapsed * (event?.rate ?? 1));
       const motion = event?.motion && activity ? { motion: event.motion, time: sourceTime, duration: event.motion.keyframes.at(-1)!.time } : undefined;
-      let library = actor.sideways && actor.speed > 0.05 ? { name: "cc0CrouchWalk", time: targetTime * 0.6 } : event?.animation ? { name: event.animation, time: sourceTime } : undefined;
+      let library = event?.animation ? { name: event.animation, time: sourceTime } : undefined;
       if (actor.traversal?.phase === "flight") {
         const flight = actor.traversal, elapsed = Math.max(0, targetTime - flight.start), fraction = MathUtils.clamp(elapsed / flight.duration, 0, 1);
         const name = flight.kind === "climb" ? "cc0ClimbUp" : fraction < 0.2 ? "cc0JumpStart" : fraction > 0.8 ? "cc0JumpLand" : "cc0JumpLoop";

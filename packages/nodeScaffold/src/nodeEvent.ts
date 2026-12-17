@@ -18,6 +18,13 @@ type NodeEventListeners = {
 
 // 挂在共享画布实例上，让独立 UMD 共用注册表；不会进入画布 JSON。
 const nodeEventsKey = Symbol.for("toonflow.nodeEvents");
+// 画布延后挂载视口外的节点时，宿主在共享画布实例上登记立即挂载的方法：传节点 ID 只挂这一个，不传挂上全部，没有要挂的返回 undefined。
+export const mountPendingNodesKey = Symbol.for("toonflow.mountPendingNodes");
+
+// 复制、删除、调用节点函数要用节点组件自己注册的处理函数：还没挂载的节点先挂上，等它注册好再继续。
+export function mountPendingNodes(canvas: ReturnType<typeof useVueFlow>, nodeId?: string) {
+  return (canvas as { [mountPendingNodesKey]?: (nodeId?: string) => Promise<void> | undefined })[mountPendingNodesKey]?.(nodeId);
+}
 
 export function useNodeEvent(nodeId = useNodeId(), canvas = useVueFlow()) {
   if (!nodeId) throw new Error("请在节点组件中使用 useNodeEvent()，或传入节点 ID");
@@ -63,10 +70,16 @@ export function useNodeEvent(nodeId = useNodeId(), canvas = useVueFlow()) {
   function emit(name: "copy"): Promise<Record<string, unknown>>;
   function emit(name: "canConnect", ...args: Parameters<ValidConnectionFunc>): boolean;
   function emit(...args: ["delete"] | ["save", "reload"?] | ["copy"] | ["canConnect", ...Parameters<ValidConnectionFunc>]) {
-    const events = registry.get(nodeId);
     if (args[0] === "canConnect") {
-      return [...events?.canConnect ?? []].every(callback => callback(args[1], args[2]) === true);
+      return [...registry.get(nodeId)?.canConnect ?? []].every(callback => callback(args[1], args[2]) === true);
     }
+    // 保存不用先挂载：没挂载的节点没有要写入的内容。
+    const mounting = args[0] === "save" ? undefined : mountPendingNodes(canvas, nodeId);
+    return mounting ? mounting.then(() => dispatch(args)) : dispatch(args);
+  }
+
+  function dispatch(args: ["delete"] | ["save", "reload"?] | ["copy"]): Promise<void | Record<string, unknown>> {
+    const events = registry.get(nodeId);
     if (args[0] === "copy") {
       return (async () => {
         const node = canvas.findNode(nodeId);

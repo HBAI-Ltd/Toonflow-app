@@ -5,7 +5,11 @@ import { isCanvasFile } from "@/pages/workspace/canvasFile";
 
 type Files = ReturnType<typeof useWorkspaceFiles>;
 type CanvasFile = { toonflowCanvas: true; nodes: Node[]; edges: Edge[]; viewport: ViewportTransform };
-export type DocumentNode = { canvasPath: string; nodeId: string; label: string; nodeType?: string; parentNode?: string };
+export type DocumentNode = {
+  canvasPath: string; nodeId: string; label: string; nodeType?: string; parentNode?: string;
+  // 文档页节点卡片的预览：第一个图片或视频输出、第一个有内容的文本输出（正文在文件里时给路径）。
+  thumbnail?: { url: string; mimeType: string }; text?: string; textPath?: string;
+};
 export type DocumentNodeOptions = { canvasPath?: string; includeGroups?: boolean; signal?: AbortSignal; onError?: (path: string, error: unknown) => void };
 
 export function remapNodeReferences(node: Pick<Node, "data">, ids: ReadonlyMap<string, string>) {
@@ -39,7 +43,7 @@ export async function findRemainingCanvas(files: Files, excludedPath: string, si
       signal?.throwIfAborted();
       if (entry.path === excludedPath || entry.path.startsWith(`${excludedPath}/`)) continue;
       if (entry.type === "directory") {
-        if (!["assets", ".agent"].includes(entry.name.toLowerCase())) folders.push(entry.path);
+        if (!["assets", ".agent", ".toonflowpresence"].includes(entry.name.toLowerCase())) folders.push(entry.path);
       } else if (/\.json$/i.test(entry.name) && await isCanvasFile(files, entry.path, signal)) {
         return { id: entry.path, name: entry.name.slice(0, -5) };
       }
@@ -59,7 +63,7 @@ export async function readCanvasFiles(files: Files, path = "", options: Omit<Doc
     const entry = entries[index]!;
     try {
       if (entry.type === "directory") {
-        if (entry.name.toLowerCase() !== "assets") entries.push(...(await files.list(entry.path, signal)).entries);
+        if (!["assets", ".toonflowpresence"].includes(entry.name.toLowerCase())) entries.push(...(await files.list(entry.path, signal)).entries);
         continue;
       }
       if (!/\.json$/i.test(entry.name) || !await isCanvasFile(files, entry.path, signal)) continue;

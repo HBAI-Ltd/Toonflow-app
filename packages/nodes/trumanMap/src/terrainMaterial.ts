@@ -61,8 +61,9 @@ export function createTerrainMaterial(initial: SceneTerrain) {
     terrainEnvSun: { value: new Color(0) }, terrainEnvSunDirection: { value: new Vector3(0, 1, 0) },
     terrainGrid: { value: new Vector2(initial.size, initial.segments) }, terrainRain: { value: 0 }, terrainSeed: { value: initial.seed % 65536 },
   };
-  const material = new MeshStandardMaterial({ roughness: 0.98, metalness: 0 });
-  const previewMaterial = new MeshStandardMaterial({ roughness: 0.98, metalness: 0 });
+  // 地面往后推一点深度：模型的地板、地毯、魔法阵常和地面同高，不推就和地面抢深度闪条纹（圆形地板闪成放射状）。
+  const material = new MeshStandardMaterial({ roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const previewMaterial = new MeshStandardMaterial({ roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const sharedTerrainShader = /* glsl */ `
       uniform sampler2D terrainSurfaces;
       uniform sampler2D terrainPaintMap;

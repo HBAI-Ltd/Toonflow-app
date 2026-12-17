@@ -1,4 +1,5 @@
 import type { SkeletalMotion } from "./skeletalMotion";
+import { findMotionPreset } from "./motionPresets";
 
 /*
  * ACT: 胶囊人（头、身子、腿三段关节，见capsuleRig.ts）的姿势，写成和骨骼人物同一种骨骼动作（motion）：
@@ -41,7 +42,7 @@ function motion(frames: ReturnType<typeof frame>[]): SkeletalMotion {
 
 /** 从一个状态换到另一个状态（坐下、起身、跪下、蹲下、倒地），换完保持到seconds。 */
 export function capsuleTransition(from: CapsuleState, to: CapsuleState, seconds: number, ramp = 0.6): SkeletalMotion {
-  const total = Math.max(ramp + 0.05, seconds);
+  const total = Math.max(ramp, seconds);
   const frames = [frame(0, poseOf(from))];
   // 倒地：先被打得往后一仰，再扑倒。
   if (to === "lie" && from !== "lie") frames.push(frame(Math.min(0.15, ramp / 3), { ...poseOf(from), spine: add(poseOf(from).spine, [-14, 0, 0]) }));
@@ -56,16 +57,22 @@ export function capsuleGesture(state: CapsuleState, gesture: CapsuleGesture, sec
   const total = Math.max(0.4, seconds);
   if (gesture === "talk") {
     const frames = [at(0, {})];
-    for (let time = 0.35, up = true; time < total - 0.1 && frames.length < 30; time += 0.35, up = !up) frames.push(at(time, { head: [up ? 7 : -2, 0, 0], spine: [up ? 2 : 0, 0, 0] }));
+    // 开口前略抬头，重音时前倾，句间留出停顿。长台词按整段分布节拍，给首尾各留一帧。
+    const beats: [number, V3, V3][] = [
+      [0.15, [-3, 2, 0], [0, 1, 0]], [0.36, [7, 0, -2], [2, 1, 0]],
+      [0.72, [0, -5, 1], [1, -2, 0]], [1.26, [2, -3, 1], [0, -1, 0]],
+      [1.51, [5, 2, 0], [2, 0, 0]], [1.96, [-1, 1, 0], [0, 1, 0]],
+    ];
+    const phrase = Math.max(2.4, total / 5);
+    for (let start = 0; start < total; start += phrase) {
+      for (const [time, head, spine] of beats) if (start + time < total - 0.12) frames.push(at(start + time, { head, spine }));
+    }
     frames.push(at(total, {}));
     return motion(frames);
   }
   if (gesture === "nod" || gesture === "shake") {
-    const frames = [at(0, {})];
-    const swing: V3 = gesture === "nod" ? [20, 0, 0] : [0, 28, 0];
-    for (let time = 0.25, side = 1; time < total - 0.15 && frames.length < 30; time += 0.25, side = -side) frames.push(at(time, { head: gesture === "nod" ? (side > 0 ? swing : zero) : [0, swing[1] * side, 0] }));
-    frames.push(at(total, {}));
-    return motion(frames);
+    const preset = findMotionPreset(gesture)!.build(total);
+    return motion(preset.keyframes.map(({ time, rotations }) => at(time, { head: rotations?.head, spine: rotations?.spine })));
   }
   if (gesture === "bow") return motion([at(0, {}), at(Math.min(0.5, total / 3), { spine: [45, 0, 0], head: [12, 0, 0] }), at(Math.max(Math.min(0.5, total / 3) + 0.05, total - 0.5), { spine: [45, 0, 0], head: [12, 0, 0] }), at(total, {})]);
   if (gesture === "shoot") return motion([at(0, {}), at(0.08, { spine: [6, 0, 0] }), at(0.18, { spine: [-12, 0, 0], head: [-6, 0, 0] }), at(Math.min(total, 0.6), {}), ...(total > 0.65 ? [at(total, {})] : [])]);

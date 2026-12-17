@@ -2,7 +2,7 @@ import { z } from "@toonflow/nodes-scaffold/runtime";
 import type { LifeAnchor, LifeGroup, SceneLife } from "./lifeDocument";
 import type { SceneObject, SceneObjectGroup } from "./sceneDocument";
 import { skeletalMotionSchema } from "./skeletalMotion";
-import { getPerformanceClips, materializePerformanceTrack, performanceClipSchema } from "./performanceClips";
+import { getPerformanceClips, getPerformanceDefaultSpeed, materializePerformanceTrack, performanceClipSchema } from "./performanceClips";
 import { getCharacterAnimation } from "./characterAnimations";
 
 const coordinate = z.number().finite().min(-10000).max(10000);
@@ -100,10 +100,7 @@ export function getPerformanceSegmentLength(track: PerformanceTrack, index: numb
 /** 单次真实预演最多请求的轨道数；群演多时由worldRehearse按这个数分批。 */
 export const maxRehearsalTracks = 60;
 
-/** 轨道默认速度：车道5.5；飞檐走壁的人默认“飞快”（飞身按直线距离计时，不会像慢动作）；其余步行1.35。 */
-export function getPerformanceDefaultSpeed(track: Pick<PerformanceTrack, "speed" | "mode" | "parkour">) {
-  return track.speed ?? (track.mode === "road" ? 5.5 : track.parkour ? 5 : 1.35);
-}
+export { getPerformanceDefaultSpeed };
 
 // 锚点编辑窗按直线距离估算未显式指定用时的分段；实际导航路网可能更长，编辑到达时间仍写入真实分段用时。飞身段播放时也按这个直线用时飞。
 export function getPerformanceSegmentDuration(track: PerformanceTrack, index: number) {

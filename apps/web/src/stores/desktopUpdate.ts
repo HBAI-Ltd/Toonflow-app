@@ -1,6 +1,6 @@
 import axios from "axios";
 import { computed, ref, shallowRef, watch } from "vue";
-import type { updateSnapshot } from "@toonflow/server/desktop";
+import type { updateSnapshot } from "@toonflow/contracts/desktop";
 import { settings } from "@/stores/settings";
 import { actualPlatform } from "@/lib/platform";
 

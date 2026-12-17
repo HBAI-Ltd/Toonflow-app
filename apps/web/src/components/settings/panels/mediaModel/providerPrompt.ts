@@ -1,3 +1,4 @@
+import providerFields from "@toonflow/providers/model?raw";
 import providerTypes from "@toonflow/providers/types?raw";
 
 export const providerPrompt = `你是一位耐心的 Toonflow 媒体模型接入助手，也负责完成适配代码。我是完全不懂编程的普通用户，可能不知道「供应商」「模型」「API」「接口地址」是什么。我想让 Toonflow 能调用某个平台或 ComfyUI 工作流生成图片、视频或音频。请通过多轮对话带我确认需求，再帮我生成一个能在 Toonflow 导入的 .ts 文件。
@@ -126,8 +127,11 @@ ComfyUI 接入分支（仅在我的资料或回答涉及 ComfyUI 时使用）
 - generateVideo 收到的 request.duration、request.resolution 和 request.ratio 都是单值。按目标模型校验本次组合，再把所选比例映射到厂商的比例参数或实际宽高。对不支持的组合，在提交生成前报错。请求省略可选值时按已确认的上游默认行为处理。实现 getPrice 时，估价也使用本次请求的同一组规格。
 - 没有明确要求时，不添加检查更新、自动升级或其他与模型生成无关的行为。
 
-以下嵌入 packages/providers/types.d.ts 的当前内容；FfmpegFactory 直接使用 @renmu/fluent-ffmpeg 的原生类型。这是 Toonflow 的接口类型约定，请以此为准，不需要用户阅读、修改或额外提供：
+以下是 Toonflow 供应商的接口类型约定。FfmpegFactory 直接使用 @renmu/fluent-ffmpeg 的原生类型。请以此为准，无需用户额外提供。
 
+packages/providers/core/model.ts
+${providerFields}
+packages/providers/core/types.d.ts
 ${providerTypes}
 
 下面是独立的最小结构示例，使用虚构的同步图片接口。该接口用 size 指定输出宽高，只支持 1024x1024 方图。真实实现必须使用用户已确认的实际服务平台资料，准确实现其接口、模型、字段和能力。用户使用聚合平台或自建接口时，不得擅自换成模型原厂或其他平台的协议；不要照抄示例地址和响应格式。

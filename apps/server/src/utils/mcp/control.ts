@@ -1,10 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
-import type { Request, Response } from "express";
+import type { Request } from "express";
 import { z } from "zod";
 import { canvasOperations } from "@toonflow/tool-canvas/runtime";
 import conf from "@/utils/conf";
 import { isMobileLinkRequest } from "@/utils/mobileLink";
 import { getRuntimePlatform } from "@/lib/platform";
+import { isEnabled } from "@/utils/multiTenant/mode";
+import * as pageEvents from "@/utils/pageEvents";
 
 export const controlStateSchema = z.object({
   directory: z.string().max(4096).nullable(),
@@ -20,7 +22,8 @@ export const controlStateSchema = z.object({
 
 type ControlState = z.infer<typeof controlStateSchema>;
 type ControlResult = { result?: unknown; error?: string };
-type Connection = { id: string; state: ControlState; revision: number; response: Response; signal: AbortSignal; pending: Map<string, { parallel: boolean; finish(result: ControlResult): void }> };
+// local：页面是不是本机打开的（登记时按请求判断），安装插件只在本机页面上确认。
+type Connection = { id: string; state: ControlState; revision: number; stream: pageEvents.PageStream; local: boolean; signal: AbortSignal; close(error: string): void; pending: Map<string, { parallel: boolean; finish(result: ControlResult): void }> };
 // ACT: 控制连接只属于当前单进程，重连重新注册，不持久化运行中的命令。
 const connections = new Map<string, Connection>();
 
@@ -34,7 +37,7 @@ export function getMcpSettings() {
 }
 
 function allowedHost(req: Request) {
-  return req.res?.locals.multiTenantWeb === true || isMobileLinkRequest(req) || !getRuntimePlatform().requiresLocalHost || ["localhost", "127.0.0.1", "[::1]"].includes(req.hostname);
+  return isEnabled() || isMobileLinkRequest(req) || !getRuntimePlatform().requiresLocalHost || ["localhost", "127.0.0.1", "[::1]"].includes(req.hostname);
 }
 
 export function getAppOrigin(req: Request) {
@@ -58,9 +61,20 @@ export function authorizeMcp(req: Request) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+// 请求带着 Toonflow 页面的标记：单机模式要求页面自带的 x-toonflow-workspace 请求头（本机应用页面的标记）；多租户不要求，
+// 多租户的跨站防护是入口 multiTenantAccess 对每个写请求核对同主机来源，加上 SameSite=Strict 的登录 Cookie，这个头不再多挡什么。
+// 这个请求头的要求只在这里定义，assertAppRequest 与单机插件管理（workspace 的 isLocalWorkspaceRequest）都调用这里。
+// 例外，各自另有规则：单机本机页面的只读请求改看浏览器的同源证明（workspace 的 isLocalPageRead）；设备互联的管理接口
+// 认 x-toonflow-mobile-link 与这个头任一个（mobileLink 的 assertMobileLinkControl）；远程连接的本机网关在 remoteConnection.ts
+// 里自己判断：移动端在设定数据目录之前就静态加载它，引入这里会连带按错误的目录初始化配置。
+export function hasAppMarker(req: Request) {
+  return isEnabled() || req.get("x-toonflow-workspace") === "1";
+}
+
+// 请求来自 Toonflow 页面：同主机的页面来源，加上上面的页面标记。
 export function assertAppRequest(req: Request) {
   getAppOrigin(req);
-  if (req.get("x-toonflow-workspace") !== "1") throw Object.assign(new Error("只允许 Toonflow 页面访问控制连接"), { status: 403 });
+  if (!hasAppMarker(req)) throw Object.assign(new Error("只允许 Toonflow 页面访问控制连接"), { status: 403 });
 }
 
 export function assertControlRequest(req: Request) {
@@ -83,26 +97,22 @@ export function getConnection(id?: string, directory?: string) {
   return matches[0];
 }
 
-export function connectControl(id: string, response: Response) {
+// 页面经它的公共事件流接收控制命令（频道 mcp，带上连接编号）；事件流断开或 MCP 设置修改时注销连接。
+export function connectControl(id: string, streamId: string, local: boolean) {
   if (connections.has(id)) throw Object.assign(new Error("控制连接已存在"), { status: 409 });
+  const stream = pageEvents.get(streamId);
   const lifetime = new AbortController();
-  const connection: Connection = { id, response, signal: lifetime.signal, revision: 0, pending: new Map(), state: { directory: null, canvasId: null, panel: "home", projectList: [], tools: [] } };
-  response.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
-  response.flushHeaders();
-  connections.set(id, connection);
-  response.write(`data: ${JSON.stringify({ type: "ready" })}\n\n`);
-  const heartbeat = setInterval(() => response.write(": keepalive\n\n"), 20000);
-  const socket = response.socket;
-  const close = () => {
-    clearInterval(heartbeat);
-    response.off("close", close);
-    socket?.off("close", close);
-    if (connections.get(id) === connection) connections.delete(id);
-    for (const call of connection.pending.values()) call.finish({ error: "Toonflow 页面已断开，操作已取消" });
-    lifetime.abort(new Error("Toonflow 页面已断开，操作已取消"));
+  const connection: Connection = {
+    id, stream, local, signal: lifetime.signal, revision: 0, pending: new Map(), state: { directory: null, canvasId: null, panel: "home", projectList: [], tools: [] },
+    close(error) {
+      if (connections.get(id) !== connection) return;
+      connections.delete(id);
+      for (const call of connection.pending.values()) call.finish({ error });
+      lifetime.abort(new Error(error));
+    },
   };
-  response.once("close", close);
-  socket?.once("close", close);
+  connections.set(id, connection);
+  stream.onClose(() => connection.close("Toonflow 页面已断开，操作已取消"));
 }
 
 export function updateControlState(id: string, revision: number, state: ControlState) {
@@ -138,7 +148,7 @@ export function callControl(connectionId: string, name: string, args: Record<str
       else resolve(result);
     };
     const abort = () => {
-      try { if (!connection.response.destroyed) connection.response.write(`data: ${JSON.stringify({ type: "cancel", callId })}\n\n`); }
+      try { connection.stream.send("mcp", { type: "cancel", connectionId: connection.id, callId }); }
       catch (error) { finish({ error: error instanceof Error ? error.message : "发送取消命令失败" }); return; }
       finish({ error: "控制命令已取消或超时" });
     };
@@ -146,15 +156,15 @@ export function callControl(connectionId: string, name: string, args: Record<str
     const timer = name === "transcribeAudio" ? undefined : setTimeout(abort, name === "developPlugin" ? 360000 : 120000);
     connection.pending.set(callId, { parallel, finish });
     signal.addEventListener("abort", abort, { once: true });
-    try { connection.response.write(`data: ${JSON.stringify({ type: "call", callId, name, args, directory, canvasId })}\n\n`); }
+    try { connection.stream.send("mcp", { type: "call", connectionId: connection.id, callId, name, args, directory, canvasId }); }
     catch (error) { finish({ error: error instanceof Error ? error.message : "发送控制命令失败" }); }
   });
 }
 
 for (const key of ["settings.mcp.enabled", "settings.mcp.token"] as const) conf.onDidChange(key, () => {
-  for (const connection of connections.values()) {
-    for (const call of connection.pending.values()) call.finish({ error: "MCP 设置已修改，控制命令已取消" });
-    connection.response.end();
+  // 页面收到 closed 后带着新的设置重新登记。
+  for (const connection of [...connections.values()]) {
+    connection.stream.send("mcp", { type: "closed", connectionId: connection.id });
+    connection.close("MCP 设置已修改，控制命令已取消");
   }
-  connections.clear();
 });

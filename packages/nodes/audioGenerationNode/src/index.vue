@@ -12,10 +12,10 @@
     style="width: 360px">
     <template #topActions>
       <el-button :icon="IconTextRecognition" :loading="transcribing" :disabled="busy || !outputFile" text title="语音转文字" aria-label="语音转文字" @click.stop="transcribe">语音转文字</el-button>
-      <el-button v-if="transcribing" :icon="IconPlayerStop" text title="取消转文字" aria-label="取消转文字" @click.stop="cancelTranscription">取消</el-button>
+      <el-button v-if="transcribing" :icon="IconPlayerStopFilled" text title="取消转文字" aria-label="取消转文字" @click.stop="cancelTranscription">取消</el-button>
       <el-button :icon="IconScissors" :disabled="busy || !previewUrl" text title="剪辑音频" aria-label="剪辑音频" @click.stop="actions?.open('audioClip', $event)">剪辑音频</el-button>
       <el-button :icon="IconGauge" :disabled="busy || !previewUrl" text title="调整播放速度" aria-label="调整播放速度" @click.stop="actions?.open('audioSpeed', $event)">调整播放速度</el-button>
-      <el-button :icon="IconTransfer" :loading="uploading" :disabled="busy" text title="替换音频" aria-label="替换音频" @click.stop="toolMenu?.replaceSource('替换音频')">替换音频</el-button>
+      <el-button :icon="IconReplace" :loading="uploading" :disabled="busy" text title="替换音频" aria-label="替换音频" @click.stop="toolMenu?.replaceSource('替换音频')">替换音频</el-button>
       <mediaToolMenu ref="toolMenu" :tools="actions?.audioSourceTools ?? []" :source="outputFile" sourceKind="audio" :importSource="setAudioFile" :disabled="busy" @select="actions?.openTool($event)" />
     </template>
     <div class="audioContent nopan">
@@ -24,42 +24,48 @@
     </div>
     <template #bottom>
       <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
-        <referenceItem v-if="refList.length" v-model="refList" @preview="setReferencePreview" @remove="removeReference" />
-        <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
-        <div class="promptFooter">
-          <modelSelect
-            :empty="!models.length"
-            :modelValue="selectedModel ? data.model : ''"
-            class="modelSelect"
-            filterable
-            :loading="modelsLoading"
-            :disabled="busy"
-            placeholder="选择模型"
-            aria-label="音频生成模型"
-            noDataText="请先在设置中添加音频模型"
-            placement="top-start"
-            @update:modelValue="selectModel"
-            @visibleChange="(visible: boolean) => visible && loadModels().catch(error => showNodeError(error, '模型读取失败'))">
-            <template v-if="!selectedModel" #prefix><icon-music-bolt :size="17" /></template>
-            <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
-            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
-              <el-option v-for="item in provider.models" :key="item.modelId" :label="item.label" :value="getNodeModelKey(item)">
-                <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" />
-              </el-option>
-            </el-option-group>
-          </modelSelect>
-          <generationSettings v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" v-model:other="data.other" :model="selectedModel" :disabled="busy || !selectedModel" />
-          <div class="generationActions">
-            <mediaPrice v-if="generationInput" :quote="mediaQuote" />
-            <el-button
-              class="sendButton"
-              :icon="running ? IconPlayerStop : IconArrowUp"
-              :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!generating && !pendingRecovery && (!generationPrompt || !selectedModel))"
-              :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
-              :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
-              @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
+        <teleport :to="promptEditor?.headerTarget || 'body'" :disabled="!promptEditor?.headerTarget">
+          <referenceItem v-if="refList.length" v-model="refList" @preview="setReferencePreview" @remove="removeReference" />
+        </teleport>
+        <promptInput ref="promptEditor" v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" placeholder="描述您想要的音频效果或输入待朗读文本" />
+        <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
+          <div class="promptFooter">
+            <modelSelect
+              :empty="!models.length"
+              :modelValue="selectedModel ? data.model : ''"
+              :missing="!!data.model && !selectedModel && modelsLoaded"
+              class="modelSelect"
+              filterable
+              :loading="modelsLoading"
+              :disabled="busy"
+              placeholder="选择模型"
+              aria-label="音频生成模型"
+              noDataText="请先在设置中添加音频模型"
+              placement="top-start"
+              @update:modelValue="selectModel"
+              @visibleChange="(visible: boolean) => visible && loadModels().catch(error => showNodeError(error, '模型读取失败'))">
+              <template v-if="!selectedModel" #prefix><icon-music-bolt :size="17" /></template>
+              <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
+              <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
+                <el-option v-for="item in provider.models" :key="item.modelId" :label="item.label" :value="getNodeModelKey(item)">
+                  <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" :tags="item.tags" :icon="item.icon" />
+                </el-option>
+              </el-option-group>
+            </modelSelect>
+            <generationSettings v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" v-model:other="data.other" :model="selectedModel" :disabled="busy || !selectedModel"
+              @update:language="modelMemory.remember" @update:sampleRate="modelMemory.remember" @update:format="modelMemory.remember" @update:other="modelMemory.remember" />
+            <div class="generationActions">
+              <mediaPrice v-if="generationInput" :quote="mediaQuote" />
+              <el-button
+                class="sendButton"
+                :icon="running ? IconPlayerStopFilled : IconArrowUp"
+                :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!generating && !pendingRecovery && (!generationPrompt || !selectedModel))"
+                :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
+                :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
+                @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
+            </div>
           </div>
-        </div>
+        </teleport>
       </el-card>
     </template>
   </nodeSkeleton>
@@ -69,8 +75,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup } from "element-plus";
-import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelMemory, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
+import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStopFilled, IconScissors, IconReplace, IconTextRecognition } from "@tabler/icons-vue";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import modelSelect from "@toonflow/node-shared/modelSelect";
@@ -80,7 +86,7 @@ import { useAudioTranscription } from "@toonflow/node-shared/useAudioTranscripti
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import type { PcmOptions } from "@toonflow/node-shared/pcmPreview";
 import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { getModelFormValues, useModelForm } from "@toonflow/node-shared/useModelForm";
+import { getModelFormValues, useModelForm, useModelMemory } from "@toonflow/node-shared/useModelForm";
 import audioPlayer from "@toonflow/node-audio/audioPlayer";
 import audioActions from "@toonflow/node-audio/audioActions";
 import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
@@ -112,11 +118,13 @@ data.value.other ??= {};
 const { refList, referenceMentions, materialMentions, selectMaterialReference, selectAssetReference, setReferencePreview, removeReference } = useNodeReferences();
 const models = shallowRef<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
+const modelsLoaded = ref(false);
 const uploading = ref(false);
 const deleting = ref(false);
 const toolMenu = ref<InstanceType<typeof mediaToolMenu>>();
 const player = ref<InstanceType<typeof audioPlayer>>();
 const actions = ref<InstanceType<typeof audioActions>>();
+const promptEditor = ref<InstanceType<typeof promptInput>>();
 const outputFile = computed(() => outputs.value.audio?.dataType === "AUDIO" ? outputs.value.audio.value : undefined);
 const pcmOptions = ref<Partial<PcmOptions>>({});
 watch(() => outputFile.value?.url, () => { pcmOptions.value = {}; }, { flush: "sync" });
@@ -127,7 +135,7 @@ let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
-const modelMemory = useNodeModelMemory("audio");
+const modelMemory = useModelMemory("audio", data, ["language", "sampleRate", "format"]);
 useModelForm(data, selectedModel);
 const modelGroups = computed(() => groupNodeModels(models.value));
 const generationPrompt = computed(() => [data.value.prompt.trim(), ...refList.value.flatMap((item, index) =>
@@ -197,11 +205,9 @@ function loadModels() {
       return;
     }
     models.value = items.filter(item => item.type === "audio");
-    // ACT: 仅空配置选择默认模型（优先上次手动选择的），临时不可用的模型保持原选择，避免静默换供应商。
-    if (!data.value.model) {
-      const choice = findNodeModel(models.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
-      data.value.model = choice ? getNodeModelKey(choice) : "";
-    }
+    modelsLoaded.value = true;
+    // ACT: 仅空配置选择默认模型（优先上次手动选择的模型和参数），临时不可用的模型保持原选择，避免静默换供应商。
+    if (!data.value.model) modelMemory.apply(models.value, modelGroups.value[0]?.models[0]);
   }).finally(() => {
     modelsLoading.value = false;
     modelsRequest = undefined;
@@ -211,7 +217,7 @@ function loadModels() {
 
 function selectModel(value: string) {
   data.value.model = value;
-  if (value) modelMemory.set(value);
+  modelMemory.remember();
 }
 
 async function startGeneration() {
@@ -373,35 +379,33 @@ nodeTools.register({
   .audioPreview { display: block; width: 100%; border-radius: var(--el-border-radius-base); }
   .audioEmpty { display: grid; place-items: center; width: 100%; min-height: 144px; color: var(--el-text-color-placeholder); }
 }
-.promptCard {
-  .promptFooter {
+.promptFooter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  .modelSelect {
+    width: 280px;
+    min-width: 0;
+    &:deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
+  }
+  .generationActions {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
+    margin-left: auto;
 
-    .modelSelect {
-      width: 280px;
-      min-width: 0;
-      &:deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
-    }
-    .generationActions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-left: auto;
-
-      .sendButton {
-        width: 32px;
-        height: 32px;
-        margin-left: 0;
-        padding: 0;
-        --el-button-bg-color: var(--el-text-color-primary);
-        --el-button-border-color: transparent;
-        --el-button-text-color: var(--el-bg-color);
-        --el-button-hover-bg-color: var(--el-text-color-regular);
-        --el-button-hover-border-color: transparent;
-        --el-button-hover-text-color: var(--el-bg-color);
-      }
+    .sendButton {
+      width: 32px;
+      height: 32px;
+      margin-left: 0;
+      padding: 0;
+      --el-button-bg-color: var(--el-text-color-primary);
+      --el-button-border-color: transparent;
+      --el-button-text-color: var(--el-bg-color);
+      --el-button-hover-bg-color: var(--el-text-color-regular);
+      --el-button-hover-border-color: transparent;
+      --el-button-hover-text-color: var(--el-bg-color);
     }
   }
 }

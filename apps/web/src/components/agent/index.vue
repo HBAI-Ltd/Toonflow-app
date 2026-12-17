@@ -17,7 +17,7 @@
       @remove="removeConversation"
       @close="visible = false">
       <template #actions>
-        <el-button v-if="!multiTenantEnabled && !selectedConversation?.parentFile" text circle :disabled="!initialized || loading"
+        <el-button v-if="!publicWeb && !selectedConversation?.parentFile" text circle :disabled="!initialized || loading"
           :aria-label="automationLabel" :title="automationLabel" @click="conversationRefs.get(conversationKey)?.openAutomations(false)">
           <el-badge isDot :hidden="!unreadRuns.size" type="primary"><icon-calendar-clock :size="16" aria-hidden="true" /></el-badge>
         </el-button>
@@ -61,14 +61,16 @@ import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
 import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import { IconCalendarClock } from "@tabler/icons-vue";
-import { useWorkspaceStore } from "@/stores/workspace";
-import { multiTenantEnabled, settings } from "@/stores/settings";
+import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
+import { settings } from "@/stores/settings";
+import { publicWeb } from "@/stores/multiTenant";
 import { mobileConnection } from "@/lib/mobile";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import http from "@/lib/http";
+import { beforeMemberAction } from "@/lib/memberActions";
 import { stopAgent } from "@/lib/agentControl";
 import type { AgentAutomationEntry, AgentConversation, AgentHistory, AgentMessage } from "./types";
-import type { AgentAutomation, AgentAutomationCommand, AgentEvent, AgentSubAgent } from "@toonflow/server/agent/types";
+import type { AgentAutomation, AgentAutomationCommand, AgentEvent, AgentSubAgent } from "@toonflow/contracts/agent/types";
 import agentMenu from "./menu.vue";
 import conversation from "./conversation.vue";
 import automationDialog from "./automationDialog.vue";
@@ -86,7 +88,9 @@ const name = computed(() => {
 });
 const sessionFile = computed(() => selectedConversation.value?.file);
 const workspaceStore = useWorkspaceStore();
-let projectDirectory = workspaceStore.project?.directory;
+// 对话属于所在工作区的项目，切换标签不会停止后台项目的对话。
+const project = useWorkspaceProject();
+let projectDirectory = project.value?.directory;
 const history = ref<AgentHistory[]>([]);
 const loading = ref(false);
 const branchingId = ref<string>();
@@ -102,8 +106,8 @@ const automationNotices = new Set<ReturnType<typeof ElNotification>>();
 const automationEntry = ref<(AgentAutomationEntry & { key: number; saved?: boolean })>();
 const automationSource = computed(() => conversations.value.find(item => item.key === automationEntry.value?.key));
 const readScope = computed(() => {
-  const directory = workspaceStore.project?.directory;
-  if (!directory || multiTenantEnabled.value) return;
+  const directory = project.value?.directory;
+  if (!directory || publicWeb.value) return;
   const account = settings.value.toonflowAccount as { info?: { phone?: string; userName?: string } } | null | undefined;
   const host = mobileConnection.value.mode === "remote" ? mobileConnection.value.url ?? "remote" : "local";
   return "toonflow.automationReadRuns." + JSON.stringify([host, directory, account?.info?.phone || account?.info?.userName || null]);
@@ -194,7 +198,7 @@ function applyAutomationList(tasks: AgentAutomation[]) {
   }
 }
 
-async function refreshTimerResults(directory: string, tasks: AgentAutomation[]) {
+async function refreshBackgroundResults(directory: string, tasks: AgentAutomation[]) {
   const latest = new Map<string, { id: string; finishedAt: number }>();
   for (const task of tasks) for (const run of task.runs) {
     if (run.sessionFile && run.finishedAt && run.finishedAt > (latest.get(run.sessionFile)?.finishedAt ?? 0)) {
@@ -203,29 +207,34 @@ async function refreshTimerResults(directory: string, tasks: AgentAutomation[]) 
   }
   for (const item of conversations.value) {
     const file = item.file;
-    const run = file && latest.get(file);
     const view = conversationRefs.get(item.key);
-    if (!file || !run || syncedRuns.get(item.key) === run.id || syncingRuns.has(item.key) || !view?.canRefreshAutomation()) continue;
+    if (!file || syncingRuns.has(item.key) || !view?.canRefreshAutomation()) continue;
+    // 单机从历史打开另一页正在生成的对话时没有回复流，复用后台轮询，在该轮结束后补齐结果。
+    const observed = item.session?.running && !item.session.scheduled && !item.parentFile && item.session.runId === view.getRunId()
+      ? item.session.runId : undefined;
+    const runId = observed ?? latest.get(file)?.id;
+    if (!runId || syncedRuns.get(item.key) === runId) continue;
     syncingRuns.add(item.key);
     try {
       const session = await readConversation(directory, file);
-      if (directory === projectDirectory && conversationRefs.get(item.key) === view && view.refreshAutomation(session)) syncedRuns.set(item.key, run.id);
+      if (directory !== projectDirectory || conversationRefs.get(item.key) !== view || (observed && view.getRunId() !== observed)) continue;
+      if (view.refreshAutomation(session)) syncedRuns.set(item.key, runId);
     } catch (cause) {
       // 已移除的历史对话无需继续拉取，其余错误留待下一次刷新。
-      if (axios.isAxiosError(cause) && cause.response?.status === 404) syncedRuns.set(item.key, run.id);
+      if (axios.isAxiosError(cause) && cause.response?.status === 404) syncedRuns.set(item.key, runId);
     } finally { syncingRuns.delete(item.key); }
   }
 }
 
 function loadAutomations() {
   if (automationRead) return automationRead;
-  const directory = workspaceStore.project?.directory;
-  if (!directory || multiTenantEnabled.value) return Promise.resolve();
+  const directory = project.value?.directory;
+  if (!directory || publicWeb.value) return Promise.resolve();
   const version = automationVersion;
   const pending = http<AgentAutomation[]>({ method: "GET", url: "/api/agent/automations/list", params: { directory } }).then(tasks => {
     if (version !== automationVersion || directory !== projectDirectory) return;
     applyAutomationList(tasks);
-    return refreshTimerResults(directory, tasks);
+    return refreshBackgroundResults(directory, tasks);
   }).finally(() => { if (automationRead === pending) automationRead = undefined; });
   automationRead = pending;
   return pending;
@@ -259,7 +268,7 @@ async function updateAutomation(directory: string, command: AgentAutomationComma
   if (scope !== readScope.value || directory !== projectDirectory) return;
   automationVersion++;
   applyAutomationList(tasks);
-  await refreshTimerResults(directory, tasks);
+  await refreshBackgroundResults(directory, tasks);
 }
 
 async function cancelFromBar(task: AgentAutomation) {
@@ -278,6 +287,7 @@ async function ensureAutomationSession() {
   if (!item || !directory) throw new Error("请先打开项目");
   if (item.file) return item.file;
   if (conversationRefs.get(item.key)?.getRunId()) throw new Error("对话正在准备，请稍后发送");
+  if (publicWeb.value) await beforeMemberAction("agent.send", "create", directory);
   const session = await http<AgentConversation>({ method: "POST", url: "/api/agent/create", data: { directory } });
   if (directory !== projectDirectory || item !== automationSource.value) throw new Error("项目已切换");
   if (!item.file) setSessionFile(item, session.file);
@@ -407,7 +417,7 @@ function setConversationRun(item: OpenConversation, runId: string) {
 
 async function newConversation(source?: { file?: string; message: AgentMessage }) {
   if (loading.value || historyLoading.value) return;
-  const directory = workspaceStore.project?.directory;
+  const directory = project.value?.directory;
   if (!directory) return ElMessage.warning("请先打开项目");
   if (source && (!source.file || !(source.message.entryId || source.message.replyTo))) return ElMessage.warning("消息尚未保存，请稍后创建分支");
   const initialModel = conversationRefs.get(conversationKey.value)?.getSelectedModel();
@@ -416,6 +426,10 @@ async function newConversation(source?: { file?: string; message: AgentMessage }
   branchingId.value = source?.message.id;
   loading.value = true;
   try {
+    if (publicWeb.value) {
+      await beforeMemberAction("agent.send", source ? "branch" : "create", directory);
+      if (currentRequest !== requestId || project.value?.directory !== directory) return;
+    }
     const { data } = await axios.post<{ code: number; data: AgentConversation; message?: string }>(source ? "/api/agent/branch" : "/api/agent/create", {
       directory,
       ...(source ? { sessionFile: source.file, ...(source.message.entryId ? { entryId: source.message.entryId } : { replyTo: source.message.replyTo }) } : {}),
@@ -447,7 +461,7 @@ async function readConversation(directory: string, file: string) {
 }
 
 async function loadHistory(openLatest = false) {
-  const directory = workspaceStore.project?.directory;
+  const directory = project.value?.directory;
   if (!directory || loading.value || historyLoading.value) return;
   const currentRequest = ++requestId;
   historyLoading.value = true;
@@ -462,7 +476,7 @@ async function loadHistory(openLatest = false) {
     // 首条回复结束前会话可能尚未落盘，仍允许从历史菜单切回。
     for (const item of conversations.value) if (item.file) setSessionFile(item, item.file);
     if (openLatest) {
-      const session = !workspaceStore.pendingAgentMessage && data.data[0] ? await readConversation(directory, data.data[0].file) : null;
+      const session = workspaceStore.pendingAgentMessage?.directory !== directory && data.data[0] ? await readConversation(directory, data.data[0].file) : null;
       if (currentRequest !== requestId) return;
       showConversation(session);
       initialized.value = true;
@@ -478,7 +492,7 @@ async function loadHistory(openLatest = false) {
 }
 
 async function selectConversation(file: string, resultRunId?: string) {
-  const directory = workspaceStore.project?.directory;
+  const directory = project.value?.directory;
   if (!directory || loading.value || historyLoading.value || (!resultRunId && file === sessionFile.value)) return;
   const existing = conversations.value.find(item => item.file === file);
   if (existing && !resultRunId) {
@@ -507,7 +521,7 @@ async function selectConversation(file: string, resultRunId?: string) {
 }
 
 async function renameConversation(file: string, value: string) {
-  const directory = workspaceStore.project?.directory;
+  const directory = project.value?.directory;
   const item = history.value.find(item => item.file === file);
   const nextName = value.trim();
   if (!directory || loading.value || historyLoading.value || (!item && file !== sessionFile.value)) return;
@@ -534,7 +548,7 @@ async function renameConversation(file: string, value: string) {
 }
 
 async function removeConversation(file: string) {
-  const directory = workspaceStore.project?.directory;
+  const directory = project.value?.directory;
   if (!directory || loading.value || historyLoading.value || history.value.length <= 1 || !history.value.some(item => item.file === file)) return;
   if (!/^[\w-]+\.jsonl$/.test(file)) return ElMessage.error("对话文件名无效");
   const currentRequest = ++requestId;
@@ -572,7 +586,7 @@ function pageHide() {
   stopProject();
 }
 
-watch(() => workspaceStore.project?.directory, directory => {
+watch(() => project.value?.directory, directory => {
   if (projectDirectory && projectDirectory !== directory) stopProject(projectDirectory);
   projectDirectory = directory;
   requestId++;
@@ -585,7 +599,9 @@ watch(() => workspaceStore.project?.directory, directory => {
   loading.value = false;
   branchingId.value = undefined;
   historyLoading.value = false;
-  showConversation(null);
+  // 等历史读取确定首个会话后再挂载输入框，避免用户刚输入就切换到另一个空会话。
+  conversationKey.value = 0;
+  if (!directory) showConversation(null);
   if (visible.value && directory) void loadHistory(true);
 }, { immediate: true, flush: "sync" });
 watch(visible, active => {

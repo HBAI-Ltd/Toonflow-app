@@ -61,5 +61,12 @@
   "AI 数据流提前结束，生成内容可能不完整，请重试。": "Aliran data AI berakhir lebih awal; kandungan yang dihasilkan mungkin tidak lengkap. Sila cuba lagi.",
   "AI 未返回结果": "AI tidak mengembalikan hasil",
   "AI 未返回预期的 SSE 数据流，无法接收生成内容。": "AI tidak mengembalikan aliran SSE yang dijangkakan; kandungan yang dijana tidak boleh diterima.",
-  "AI 已达到 40 轮调用上限，请缩小任务后重试": "AI mencapai had 40 pusingan panggilan. Kecilkan tugas dan cuba lagi"
+  "AI 已达到 40 轮调用上限，请缩小任务后重试": "AI mencapai had 40 pusingan panggilan. Kecilkan tugas dan cuba lagi",
+  "复制节点到剪贴板": "Salin nod ke papan klip",
+  "复制素材到剪贴板": "Salin aset ke papan klip",
+  "请求超时，请重试": "Permintaan tamat masa, sila cuba lagi",
+  "请求失败，请检查网络连接": "Permintaan gagal, sila semak sambungan rangkaian",
+  "取消处理": "Batalkan pemprosesan",
+  "素材复制失败": "Gagal menyalin aset",
+  "正在取消…": "Sedang membatalkan…"
 }

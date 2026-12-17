@@ -16,6 +16,28 @@ let revision = 0;
 let configRevision = 0;
 const configChanges = new Map<string, { revision: number; config: Record<string, unknown> }>();
 const definitions = vue.shallowRef<InstalledExtension[]>([]);
+// 一份脚本可以由多个工作区的文档共享。未保存的旧标签仍在使用时保留其样式。
+const users = new Map<string, number>();
+const obsolete = new Set<string>();
+function retireExtension(id: string) {
+  if (users.has(id)) { obsolete.add(id); return; }
+  obsolete.delete(id);
+  delete host.toonflowExts?.[id];
+  document.getElementById("toonflowExt-" + id)?.remove();
+}
+
+export function retainExtension(id: string) {
+  users.set(id, (users.get(id) ?? 0) + 1);
+  return () => {
+    const count = (users.get(id) ?? 0) - 1;
+    if (count > 0) users.set(id, count);
+    else {
+      users.delete(id);
+      if (obsolete.has(id)) retireExtension(id);
+    }
+  };
+}
+
 export const extensionAssociations = vue.computed<Record<string, string>>(() => {
   const value = settings.value.documentExtensions;
   return value && typeof value === "object" && !Array.isArray(value)
@@ -53,6 +75,12 @@ export function listExtensions(refresh = false): Promise<InstalledExtension[]> {
     installed = axios.get<{ data: InstalledExtension[] }>("/api/ext/list", { headers: { "x-toonflow-workspace": "1" } })
       .then(({ data }): InstalledExtension[] | Promise<InstalledExtension[]> => {
         if (requestedRevision !== revision) return listExtensions();
+        for (const previous of definitions.value) {
+          const next = data.data.find(item => item.id === previous.id);
+          if (!next?.enabled || (previous.revision ?? previous.version) !== (next.revision ?? next.version)) {
+            retireExtension(previous.id);
+          }
+        }
         definitions.value = data.data.map(extension => {
           const change = configChanges.get(extension.id);
           return change && change.revision > requestedConfigRevision ? { ...extension, config: change.config } : extension;
@@ -95,8 +123,13 @@ function loadExtension(extension: InstalledExtension) {
             if (requestedRevision !== revision) throw new Error("文件扩展已更新，请重新打开");
             const definition = host.toonflowExts?.[extension.id];
             if (!definition || definition.id !== extension.id) throw new Error("扩展没有导出对应组件");
-            resolve(defineExt(definition));
-          } catch (error) { reject(error); }
+            const loaded = defineExt(definition);
+            obsolete.delete(extension.id);
+            resolve(loaded);
+          } catch (error) {
+            retireExtension(extension.id);
+            reject(error);
+          }
         };
         script.onerror = () => { script.remove(); reject(new Error(`扩展加载失败：${extension.displayName}`)); };
         delete host.toonflowExts?.[extension.id];

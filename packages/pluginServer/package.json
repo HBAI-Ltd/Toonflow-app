@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./browserGlobals": "./src/browserGlobals.ts",
     "./protocol": "./src/protocol.ts",
     "./localModelInference": "./src/localModelInference.ts",
     "./localModels": "./src/localModels.ts",

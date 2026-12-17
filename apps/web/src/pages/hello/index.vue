@@ -1,8 +1,8 @@
 <template>
-  <main class="hello" :class="{ configuring: !multiTenantEnabled && view !== 'welcome' }">
+  <main class="hello" :class="{ configuring: !publicWeb && view !== 'welcome' }">
     <div class="pageLanguage"><languageSelect popover /></div>
     <section class="welcomePanel" aria-labelledby="welcomeTitle">
-      <div v-if="!multiTenantEnabled && view !== 'welcome'" class="providerContent">
+      <div v-if="!publicWeb && view !== 'welcome'" class="providerContent">
         <header class="providerHeader">
           <el-button text :icon="IconArrowLeft" :disabled="saving" @click="view = 'welcome'">返回</el-button>
           <h1 id="welcomeTitle">配置第三方模型</h1>
@@ -24,7 +24,7 @@
         <accountPanel v-if="!loggedIn" class="accountContent" @loggedIn="startWithAccount" />
         <el-button v-else class="startButton" type="primary" :loading="saving" @click="completeSetup">开始使用</el-button>
         <div class="secondaryActions">
-          <template v-if="!multiTenantEnabled">
+          <template v-if="!publicWeb">
             <el-button class="secondaryButton" round :disabled="saving" @click="view = 'custom'">
               <icon-key class="buttonIcon" />
               配置第三方模型
@@ -56,7 +56,8 @@ import { defineAsyncComponent, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { IconArrowLeft, IconDevices } from "@tabler/icons-vue";
-import { customProviders, multiTenantEnabled, toonflowAccountToken } from "@/stores/settings";
+import { customProviders, toonflowAccountToken } from "@/stores/settings";
+import { publicWeb } from "@/stores/multiTenant";
 import { useHelloStore } from "@/stores/hello";
 import anonymousData from "@/lib/anonymousData";
 import logoSvg from "@toonflow/assets/logo.svg?raw";
@@ -106,7 +107,7 @@ async function completeSetup() {
 
   .pageLanguage {
     position: fixed;
-    top: 16px;
+    top: calc(var(--titleBarHeight, 0px) + 16px);
     inset-inline-end: calc(50% + 8px);
     z-index: 2;
     max-width: calc(50% - 24px);
@@ -244,7 +245,7 @@ async function completeSetup() {
   }
 
   &.configuring {
-    height: 100dvh;
+    height: calc(100dvh - var(--titleBarHeight, 0px));
     min-height: 0;
     overflow: hidden;
 

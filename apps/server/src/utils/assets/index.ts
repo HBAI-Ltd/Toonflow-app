@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, opendir, readFile, realpath, rm, stat, unlink } from "@toonflow/file";
+import { lstat, mkdir, opendir, readFile, realpath, rm, stat, unlink, writeAtomic } from "@toonflow/file";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import conf from "@/utils/conf";
 import { t } from "@/lib/i18n";
 import { isWithin, lockWorkspaceFiles, protectWorkspaceRoot, renameWorkspaceFile, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { mentionAssetType, type MentionAsset, type MentionQuery } from "@/agent/mentionSources";
+import type { AssetMark } from "@/lib/assetMarks";
 
 export type AssetRemote = { name: string; path: string };
 
@@ -12,6 +13,18 @@ const maxAssetBytes = 100 * 1024 * 1024;
 type AssetSearch = { key: string; directory: string; offset: number; touched: number; busy: boolean; iterator: AsyncGenerator<MentionAsset>;
   timer: ReturnType<typeof setTimeout>; closing?: Promise<void> };
 const assetSearches = new Map<string, AssetSearch>();
+// 素材库有改动时通知已打开素材库的页面重新读取列表；设备互联的各台设备都连到这一个进程，彼此的改动由此同步。
+// ACT: 只通知经本服务完成的改动；在资源管理器或 NAS 上直接增删文件不会通知，需要时再改为监视目录。
+const changeListeners = new Set<() => void>();
+
+export function onAssetChange(listener: () => void) {
+  changeListeners.add(listener);
+  return () => { changeListeners.delete(listener); };
+}
+
+function notifyAssetChange() {
+  for (const listener of changeListeners) listener();
+}
 
 export async function getAssetsDirectory() {
   const directory = join(dirname(conf.path), "assets");
@@ -40,6 +53,7 @@ export async function resolveAssetPath(path: string) {
   const root = remote ? await openAssetRemote(remote) : await getAssetsDirectory();
   const resolved = await resolveWorkspacePath(root, remote ? rest.join("/") || "." : path);
   const offset = relative(resolved.directory, resolved.path).split(sep).join("/");
+  if (!remote && offset.toLowerCase() === assetMarksFile.toLowerCase()) throw Object.assign(new Error("素材标记文件不能作为素材读写"), { status: 400 });
   return { ...resolved, remote, assetPath: remote ? [remote.name, offset].filter(Boolean).join("/") : offset };
 }
 
@@ -69,6 +83,54 @@ export async function addAssetRemote(name: string, path: string) {
     throw Object.assign(new Error("素材库根目录已有同名文件夹或远端文件夹"), { status: 409 });
   }
   conf.set("assetRemotes", [...remotes, { name, path }]);
+  notifyAssetChange();
+}
+
+// 标签、颜色、评级随素材目录保存在根目录的独立文件里，按素材路径记录；该文件不作为素材列出，也不能经素材接口读写。
+export const assetMarksFile = ".assetMarks.json";
+let marksQueue: Promise<unknown> = Promise.resolve();
+
+export async function listAssetMarks(): Promise<Record<string, AssetMark>> {
+  try { return JSON.parse((await readFile(join(await getAssetsDirectory(), assetMarksFile))).toString()); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+// ACT: 读取、修改、整份写回在进程内排队串行；多进程同时写同一素材目录时后写覆盖先写，需要时再改为文件锁。
+function updateAssetMarks(update: (marks: Record<string, AssetMark>) => Record<string, AssetMark> | undefined) {
+  const task = marksQueue.then(async () => {
+    const marks = update(await listAssetMarks());
+    if (marks) await writeAtomic(join(await getAssetsDirectory(), assetMarksFile), JSON.stringify(marks, null, 2));
+  });
+  marksQueue = task.catch(() => {});
+  return task;
+}
+
+// 完整覆盖单个素材文件的标记；标签、颜色、评级都为空时移除该素材的记录。
+export async function markAsset(path: string, mark: AssetMark) {
+  const target = await resolveAssetTarget(path);
+  if (!(await lstat(target.path)).isFile()) throw Object.assign(new Error("只能标记素材文件"), { status: 400 });
+  const tags = [...new Set(mark.tags?.map(tag => tag.trim()).filter(Boolean))];
+  await updateAssetMarks(marks => {
+    delete marks[target.assetPath];
+    if (tags.length || mark.color || mark.rating) {
+      marks[target.assetPath] = { ...(tags.length ? { tags } : {}), ...(mark.color ? { color: mark.color } : {}), ...(mark.rating ? { rating: mark.rating } : {}) };
+    }
+    return marks;
+  });
+  notifyAssetChange();
+}
+
+// 素材移动或删除后，自身及其子路径的标记随之改到新路径或移除。
+function moveAssetMarks(path: string, target?: string) {
+  return updateAssetMarks(marks => {
+    const entries = Object.entries(marks);
+    const inside = (key: string) => key === path || key.startsWith(path + "/");
+    if (!entries.some(([key]) => inside(key))) return;
+    return Object.fromEntries(entries.flatMap(([key, mark]) => !inside(key) ? [[key, mark]] : target === undefined ? [] : [[target + key.slice(path.length), mark]]));
+  });
 }
 
 // 只移除素材库中的挂载记录，不删除远端目录里的任何文件。
@@ -76,6 +138,7 @@ export function removeAssetRemote(name: string) {
   const remotes = listAssetRemotes();
   if (!remotes.some(item => item.name === name)) throw Object.assign(new Error("远端文件夹不存在"), { status: 404 });
   conf.set("assetRemotes", remotes.filter(item => item.name !== name));
+  notifyAssetChange();
 }
 
 async function readAssetContents(path: string, signal?: AbortSignal) {
@@ -108,6 +171,7 @@ export async function writeAssetFile(path: string, content: string | Uint8Array,
       if (current !== revision) throw Object.assign(new Error("素材已被修改，请重新读取后再更新"), { status: 409, code: "ESTALE" });
     }
     await writeWorkspaceFile(target.path, content, revision === undefined);
+    notifyAssetChange();
     return { path: target.assetPath, revision: createHash("sha256").update(content).digest("hex") };
   } finally { release(); }
 }
@@ -117,6 +181,7 @@ export async function createAssetDirectory(path: string) {
   const release = lockWorkspaceFiles([target.path]);
   try { await mkdir(target.path); }
   finally { release(); }
+  notifyAssetChange();
 }
 
 export async function moveAsset(path: string, target: string) {
@@ -134,6 +199,9 @@ export async function moveAsset(path: string, target: string) {
       await closeAssetSearches(destination.path);
     }
     await renameWorkspaceFile(source.path, destination.path);
+    const offset = relative(destination.directory, destination.path).split(sep).join("/");
+    await moveAssetMarks(source.assetPath, destination.remote ? `${destination.remote.name}/${offset}` : offset);
+    notifyAssetChange();
   } finally { release(); }
 }
 
@@ -148,6 +216,8 @@ export async function removeAsset(path: string) {
     }
     else if (info.isFile()) await unlink(target.path);
     else throw new Error("只能删除普通素材文件或文件夹");
+    await moveAssetMarks(target.assetPath);
+    notifyAssetChange();
   } finally { release(); }
 }
 
@@ -193,7 +263,7 @@ async function* walkAssets(path: string, recursive: boolean, depth = 0): AsyncGe
   }
   const entries = await opendir(resolved.path);
   for await (const entry of entries) {
-    if (!entry.isFile() && !entry.isDirectory() || remotes.some(remote => remote.name === entry.name)) continue;
+    if (!entry.isFile() && !entry.isDirectory() || remotes.some(remote => remote.name === entry.name) || !resolved.assetPath && entry.name === assetMarksFile) continue;
     const relativePath = resolved.assetPath ? `${resolved.assetPath}/${entry.name}` : entry.name;
     yield { name: entry.name, path: relativePath, type: entry.isDirectory() ? "directory" : "file",
       ...(entry.isFile() ? { dataType: mentionAssetType(entry.name)?.dataType } : {}) };

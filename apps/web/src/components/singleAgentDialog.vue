@@ -54,7 +54,7 @@
 </template>
 
 <script lang="ts">
-import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@toonflow/server/singleAgent/types";
+import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@toonflow/contracts/singleAgent/types";
 import type { AgentMessage } from "./agent/types";
 
 export type SingleAgentTool = SingleAgentToolReference | (SingleAgentToolDescriptor & {
@@ -69,8 +69,8 @@ import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useSlots, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconArrowUp, IconChevronRight, IconPlayerPause, IconPlayerPlay, IconPlayerStopFilled } from "@tabler/icons-vue";
-import type { SingleAgentEvent } from "@toonflow/server/singleAgent/types";
-import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
+import type { SingleAgentEvent } from "@toonflow/contracts/singleAgent/types";
+import type { ThinkingLevel } from "@toonflow/contracts/modelReasoning";
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
 import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
 import modelPopover from "@/components/modelPopover.vue";
@@ -80,6 +80,7 @@ import { createReplyStream, readAgentEvents } from "./agent/replyStream";
 import { modelChoices, refreshModelChoices } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
 import { showNotification } from "@/lib/notification";
+import { brandName } from "@/stores/multiTenant";
 
 const props = withDefaults(defineProps<{
   tools?: SingleAgentTool[];
@@ -236,7 +237,7 @@ async function send(content = draft.value) {
       if (event.type === "text" || event.type === "thinking" || event.type === "tool" || event.type === "question" || event.type === "retry") stream.receive(event);
       if (event.type === "question" && !signal.aborted && !notifiedQuestions.has(event.callId)) {
         notifiedQuestions.add(event.callId);
-        void showNotification({ title: "Toonflow", body: translate("工具正在等待你的确认") })
+        void showNotification({ title: brandName.value, body: translate("工具正在等待你的确认") })
           .catch(error => console.warn("系统通知发送失败", error));
       }
       if (event.type === "status") changeStatus(event.status);
@@ -246,7 +247,7 @@ async function send(content = draft.value) {
         stream.finish();
         if (!notifiedCompletion && !signal.aborted) {
           notifiedCompletion = true;
-          void showNotification({ title: "Toonflow", body: translate("Agent 已完成回复") })
+          void showNotification({ title: brandName.value, body: translate("Agent 已完成回复") })
             .catch(error => console.warn("系统通知发送失败", error));
         }
         emit("complete", { text: event.text, toolResults: event.toolResults, messages: JSON.parse(JSON.stringify(msgList.value)) });
@@ -345,7 +346,7 @@ defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
 <style lang="scss">
 .singleAgentDialog.el-dialog {
   display: flex;
-  height: min(780px, calc(100dvh - 48px));
+  height: min(780px, calc(100dvh - var(--titleBarHeight, 0px) - 48px));
   flex-direction: column;
   overflow: hidden;
 

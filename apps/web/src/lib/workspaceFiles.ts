@@ -2,27 +2,30 @@ import axios from "axios";
 import { actualPlatform } from "./platform";
 import { toValue, type MaybeRefOrGetter } from "vue";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { registerApiLanguage } from "@/lib/i18n";
+import { currentUser } from "@/stores/multiTenant";
+import client from "./workspaceClient";
+import { beforeMemberAction } from "./memberActions";
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
-const client = axios.create({ baseURL: "/api/workspaces/files", headers: { "x-toonflow-workspace": "1" } });
-registerApiLanguage(client);
-const fileUrls = new Map<string, { directory: string; path: string; url: Promise<string>; users: number }>();
-// ACT: Linux 桌面的 WebKitGTK 按 Range 读取 blob 音视频会错位，并可能导致主进程崩溃，因此改用服务端签名的 HTTP 直连；图片等仍使用 blob。
-const linkedMedia = actualPlatform.isLocalDesktop && !actualPlatform.isWindows && !actualPlatform.isMac;
 
-function cachePath(path: string) {
-  return path.replaceAll("\\", "/").split("/").filter(part => part && part !== ".").join("/").toLowerCase();
-}
+export { listProjects, createProject, renameProject, removeProject, cloneAsProject, type WorkspaceProject } from "./workspaceProjects";
 
-function invalidateUrls(directory: string, path: string) {
-  // ACT: 仅失效时保守合并路径写法；实际读取仍交服务端校验，区分大小写的文件最多多读一次。
-  directory = cachePath(directory);
-  path = cachePath(path);
-  for (const [key, entry] of fileUrls) {
-    const entryPath = cachePath(entry.path);
-    if (cachePath(entry.directory) === directory && (entryPath === path || entryPath.startsWith(`${path}/`))) fileUrls.delete(key);
+// 已登录成员的一次保存只分配一个操作号。若提交后连接中断，沿用原编号核对已保存的回执。
+async function saveContent(content: string | Blob | ArrayBuffer, params: Record<string, unknown>, signal?: AbortSignal) {
+  const user = currentUser.value;
+  const operationId = user?.role === "user" ? crypto.randomUUID() : undefined;
+  const body = operationId && content instanceof ArrayBuffer ? content.slice(0) : content;
+  // 文档快照、画布和附件都从这里保存。断线重试继续使用同一次许可和同一个操作编号。
+  if (operationId) await beforeMemberAction("workspace.write", params.expectedRevision !== undefined ? "snapshot" : params.exclusive ? "create" : "write", params.directory, signal);
+  const save = () => client.put<{ data: { revision: string } }>("/write", body, {
+    params: { ...params, operationId }, signal, headers: { "Content-Type": "application/octet-stream" },
+  });
+  try { return await save(); }
+  catch (error) {
+    if (!operationId || currentUser.value?.id !== user?.id || signal?.aborted || axios.isCancel(error) || !axios.isAxiosError(error)
+      || (error.response && ![502, 503, 504].includes(error.response.status))) throw error;
+    return save();
   }
 }
 
@@ -35,7 +38,7 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   async function list(path = "", signal?: AbortSignal) {
-    const { data } = await client.get<{ data: { directory: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { directory: getDirectory(), path }, signal });
+    const { data } = await client.get<{ data: { directory: string; name?: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { directory: getDirectory(), path }, signal });
     return data.data;
   }
 
@@ -45,12 +48,16 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   async function importImage(url: string) {
-    const { data } = await client.post<{ data: { path: string; mimeType: string } }>("/importImage", { directory: getDirectory(), url });
+    const directory = getDirectory();
+    if (currentUser.value?.role === "user") await beforeMemberAction("workspace.write", "importImage", directory);
+    const { data } = await client.post<{ data: { path: string; mimeType: string } }>("/importImage", { directory, url });
     return data.data;
   }
 
   async function cloneProject(project: { url: string; name: string }, signal?: AbortSignal) {
-    const { data } = await client.post<{ data: { directory: string } }>("/clone", { directory: getDirectory(), ...project }, { baseURL: "/api/workspaces", signal });
+    const directory = getDirectory();
+    if (currentUser.value?.role === "user") await beforeMemberAction("project.create", "clone", directory, signal);
+    const { data } = await client.post<{ data: { directory: string; name?: string } }>("/clone", { directory, ...project }, { baseURL: "/api/workspaces", signal });
     return data.data;
   }
 
@@ -59,35 +66,22 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return data;
   }
 
-  function acquireUrl(path: string, mimeType?: string) {
-    const directory = getDirectory();
-    const key = JSON.stringify([directory, path, mimeType]);
-    let entry = fileUrls.get(key);
-    if (!entry) {
-      // ACT: 部分 Chromium 环境下 XHR 的 blob 响应在大文件（约 10 MB 起的视频）上会以 net::ERR_FAILED 失败，改读 ArrayBuffer 再自建 Blob；代价是读取时短暂占用双份内存。
-      const url = linkedMedia && /^(video|audio)\//.test(mimeType ?? "")
-        ? client.post<{ data: { url: string } }>("/link", { directory, path }).then(({ data }) => data.data.url)
-        : client.get<ArrayBuffer>("/read", { params: { directory, path }, responseType: "arraybuffer" })
-          .then(({ data, headers }) => URL.createObjectURL(new Blob([data], { type: mimeType || String(headers["content-type"] || "") })));
-      entry = { directory, path, url, users: 0 };
-      fileUrls.set(key, entry);
-      const current = entry;
-      void url.catch(() => { if (fileUrls.get(key) === current) fileUrls.delete(key); });
-    }
-    const current = entry;
-    current.users++;
-    let released = false;
-    return {
-      url: current.url,
-      release() {
-        if (released) return;
-        released = true;
-        if (--current.users) return;
-        if (fileUrls.get(key) === current) fileUrls.delete(key);
-        // 等待中的读取也要在最后一个使用者离开后释放，不撤销其他节点仍使用的 URL。
-        void current.url.then(url => URL.revokeObjectURL(url), () => {});
-      },
-    };
+  // 图片、音视频元素直接读取文件接口，地址只由目录与相对路径决定，没有需要回收或会失效的对象；保留租约形态供调用方沿用。
+  // 媒体文件由浏览器缓存并每次向服务端确认。画布缩小时只读缩略图，原图和视频到放大、选中或编辑时才读取。
+  function acquireUrl(path: string) {
+    const url = new URL(`/api/workspaces/files/read?${new URLSearchParams({ directory: getDirectory(), path })}`, window.location.origin).href;
+    return { url: Promise.resolve(url), release() {} };
+  }
+
+  // 画布缩小显示用的缩略图：最长边不超过 size（档位见 thumbnailSizes），服务端在原文件所在目录生成并保存，地址同样只由目录、路径和档位决定。
+  function thumbnailUrl(path: string, size: number) {
+    return new URL(`/api/workspaces/files/read?${new URLSearchParams({ directory: getDirectory(), path, thumbnail: String(size) })}`, window.location.origin).href;
+  }
+
+  // 图片的像素尺寸由服务端从文件头读出，页面不用为了排版和显示分辨率下载原图。
+  async function imageSize(path: string) {
+    const { data } = await client.get<{ data: { width: number; height: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true } });
+    return data.data;
   }
 
   async function readText(path: string, maxBytes?: number, signal?: AbortSignal) {
@@ -120,18 +114,13 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   async function writeTextSnapshot(path: string, text: string, snapshot: Pick<TextSnapshot, "revision" | "encoding">) {
     const directory = getDirectory();
-    const { data } = await client.put<{ data: { revision: string } }>("/write", text, {
-      params: { directory, path, expectedRevision: snapshot.revision, encoding: snapshot.encoding },
-      headers: { "Content-Type": "application/octet-stream" },
-    });
-    invalidateUrls(directory, path);
+    const { data } = await saveContent(text, { directory, path, expectedRevision: snapshot.revision, encoding: snapshot.encoding });
     return data.data.revision;
   }
 
   async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
     const directory = getDirectory();
-    await client.put("/write", content, { params: { directory, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" } });
-    invalidateUrls(directory, path);
+    await saveContent(content, { directory, path, exclusive }, signal);
   }
 
   function writeJson(path: string, data: unknown, exclusive = false) {
@@ -140,33 +129,35 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   async function rename(path: string, target: string) {
     const directory = getDirectory();
+    if (currentUser.value?.role === "user") await beforeMemberAction("workspace.write", "rename", directory);
     await client.post("/rename", { directory, path, target });
-    invalidateUrls(directory, path);
-    invalidateUrls(directory, target);
   }
 
   async function copy(path: string, target: string) {
     const directory = getDirectory();
+    if (currentUser.value?.role === "user") await beforeMemberAction("workspace.write", "copy", directory);
     await client.post("/copy", { directory, path, target });
-    invalidateUrls(directory, target);
   }
 
-  async function reveal(path: string) {
+  // open 为 true 时进入这个文件夹，否则在上级文件夹里选中它。
+  async function reveal(path: string, open = false) {
     if (actualPlatform.isRemoteConnection) throw new Error("远程项目文件无法在本机文件管理器中定位，请下载或导出后查看。");
     if (actualPlatform.isMobile) throw new Error("移动端暂不支持在文件管理器中定位项目文件，请使用下载或导出保存文件。");
-    await client.post("/reveal", { directory: getDirectory(), path });
+    await client.post("/reveal", { directory: getDirectory(), path, open });
   }
 
   async function remove(path: string, recursive = false) {
     const directory = getDirectory();
+    if (currentUser.value?.role === "user") await beforeMemberAction("workspace.write", "remove", directory);
     await client.delete("/remove", { data: { directory, path, recursive } });
-    invalidateUrls(directory, path);
   }
 
   async function mkdir(path: string) {
-    await client.post("/mkdir", { directory: getDirectory(), path });
+    const directory = getDirectory();
+    if (currentUser.value?.role === "user") await beforeMemberAction("workspace.write", "mkdir", directory);
+    await client.post("/mkdir", { directory, path });
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, read, importImage, cloneProject, exportZip, acquireUrl, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, rename, copy, reveal, remove, mkdir };
 }

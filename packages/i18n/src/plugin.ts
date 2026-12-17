@@ -69,9 +69,9 @@ async function readCatalogDirectory(root: string, watch?: (path: string) => void
 
 /**
  * 插件 Vite 构建使用：把 `@toonflow/i18n/vue` 换成插件自带字典的翻译器，语言与格式化取自宿主的 `toonflow:i18n`；
- * 插件存在 i18n 目录时，对插件及带 i18n 目录的工作区依赖源码执行与宿主相同的编译期文案转换。
+ * 默认只处理自带字典的插件。hostFallback 允许模块复用宿主公共词条，同时优先使用自身字典。
  */
-export function pluginI18n(root: string): Plugin {
+export function pluginI18n(root: string, options: { hostFallback?: boolean } = {}): Plugin {
   const virtualId = "\0toonflowPluginI18n";
   let catalogs: Catalogs | undefined;
   let sourceRoots: string[] = [];
@@ -82,6 +82,10 @@ export function pluginI18n(root: string): Plugin {
       const result = await readPluginCatalogs(root, path => this.addWatchFile(path));
       catalogs = result?.catalogs;
       sourceRoots = result?.roots.map(normalizePath) ?? [];
+      if (options.hostFallback) {
+        catalogs ??= {};
+        sourceRoots = [root, ...await findWorkspaceDependencies(root)].map(normalizePath);
+      }
     },
     resolveId(id) {
       if (id === "@toonflow/i18n/vue") return virtualId;
@@ -90,12 +94,12 @@ export function pluginI18n(root: string): Plugin {
     load(id) {
       if (id !== virtualId) return;
       // createTranslator 原样转出宿主实现，供随插件打包的宿主加载器（如 toolScaffold/client）使用。
-      return `import { createTranslator } from "toonflow:i18n";\nexport { createTranslator };\nexport const markMessages = value => value;\nexport const { locale, msg, translate, t } = createTranslator(${JSON.stringify(catalogs ?? {})});\n`;
+      return `import { createTranslator } from "toonflow:i18n";\nexport { createTranslator };\nexport const markMessages = value => value;\nexport const { locale, msg, translate, t } = createTranslator(${JSON.stringify(catalogs ?? {})}, ${!!options.hostFallback});\n`;
     },
     transform(source, id) {
       const path = id.replaceAll("\\", "/");
       const lowerPath = path.toLowerCase();
-      // ACT: 只转换插件与带 i18n 目录的工作区依赖；没有 i18n 目录的共享包随插件打包但不转换，其中显式的 t 使用当前插件的字典。
+      // 仅转换参与当前构建的源码，跳过外部依赖。
       if (!catalogs || lowerPath.includes("/node_modules/") || !sourceRoots.some(sourceRoot => lowerPath.startsWith(sourceRoot))) return;
       return transformSource(source, path);
     },

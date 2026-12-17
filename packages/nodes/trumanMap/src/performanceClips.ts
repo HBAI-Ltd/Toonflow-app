@@ -1,8 +1,14 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
+import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from "three";
 import { skeletalMotionSchema } from "./skeletalMotion";
-import { getPerformanceDefaultSpeed, type PerformanceEvent, type PerformanceTrack } from "./performanceDocument";
+import type { PerformanceEvent, PerformanceTrack } from "./performanceDocument";
 import type { SceneObject } from "./sceneDocument";
 import { getCharacterAnimation } from "./characterAnimations";
+
+/** 轨道默认速度：车道5.5；飞檐走壁的人默认“飞快”（飞身按直线距离计时，不会像慢动作）；其余步行1.35。 */
+export function getPerformanceDefaultSpeed(track: Pick<PerformanceTrack, "speed" | "mode" | "parkour">) {
+  return track.speed ?? (track.mode === "road" ? 5.5 : track.parkour ? 5 : 1.35);
+}
 
 const coordinate = z.number().finite().min(-10000).max(10000);
 const vector = z.tuple([coordinate, coordinate, coordinate]);
@@ -59,6 +65,34 @@ export function getPerformanceClipDuration(clip: PerformanceClip) { return (clip
 export function getPerformanceClipSourceTime(clip: PerformanceClip, elapsed: number) {
   return Math.max(clip.sourceIn, Math.min(clip.sourceOut, clip.sourceIn + Math.max(0, elapsed) * clip.rate));
 }
+// 导演取景和播放共用同一套稀疏关键帧与旋转插值。matrix 传入物件原始变换，返回当前区间是否有位移。
+export function applyClipTransform(matrix: Matrix4, clip: Extract<PerformanceClip, { kind: "transform" }>, time: number) {
+  const frames = clip.keyframes;
+  let next = 1;
+  while (next < frames.length - 1 && frames[next]!.time < time) next++;
+  const before = frames[next - 1]!, after = frames[next]!;
+  const alpha = MathUtils.clamp((time - before.time) / (after.time - before.time), 0, 1);
+  function at(index: number, field: "position" | "rotation" | "scale", fallback: [number, number, number] = [0, 0, 0]) {
+    for (; index >= 0; index--) if (frames[index]![field]) return frames[index]![field]!;
+    return fallback;
+  }
+  function rotation(index: number) {
+    const [x, y, z] = at(index, "rotation");
+    return new Quaternion().setFromEuler(new Euler(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z)));
+  }
+  const position = new Vector3(...at(next - 1, "position")), end = new Vector3(...at(next, "position"));
+  const moving = time < clip.sourceOut && time < after.time && !position.equals(end);
+  const scale = new Vector3(...at(next - 1, "scale", [1, 1, 1])).lerp(new Vector3(...at(next, "scale", [1, 1, 1])), alpha);
+  const local = new Matrix4().compose(position.lerp(end, alpha), rotation(next - 1).slerp(rotation(next), alpha), scale);
+  if (clip.pivot) {
+    const pivot = new Vector3(...clip.pivot);
+    const translation = new Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z);
+    local.premultiply(translation).multiply(translation.makeTranslation(-pivot.x, -pivot.y, -pivot.z));
+  }
+  matrix.multiply(local);
+  return moving;
+}
+
 export function splitPerformanceClip(clip: PerformanceClip, time: number): [PerformanceClip, PerformanceClip] {
   const duration = getPerformanceClipDuration(clip);
   if (!Number.isFinite(time) || time <= clip.start + 0.001 || time >= clip.start + duration - 0.001) throw new Error("切分点必须在片段内部");

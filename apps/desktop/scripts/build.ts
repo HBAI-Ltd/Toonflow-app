@@ -1,8 +1,8 @@
 import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeAtomicSync } from "@toonflow/file";
-import { dirname, resolve } from "node:path";
-import copyDocumentPackages from "../../server/scripts/copyDocumentPackages";
-import copySandboxPackages from "../../server/scripts/copySandboxPackages";
+import { dirname, relative, resolve } from "node:path";
+import copyDocumentPackages from "../../../scripts/copyDocumentPackages";
+import copySandboxPackages from "../../../scripts/copySandboxPackages";
 import signWindows from "./signWindows";
 import desktopConfig from "../../../electrobun.config";
 import prepareRuntime from "./prepareRuntime";
@@ -119,6 +119,7 @@ if (mode === "dev") {
   }
 }
 await $`${process.execPath} run build`.cwd(resolve(projectDir, "apps/web"));
+await $`${process.execPath} run build:modules`.cwd(resolve(projectDir, "apps/server"));
 await $`${process.execPath} run build`.cwd(resolve(projectDir, "packages/mcp"));
 const agentDirectory = dirname(realpathSync(Bun.resolveSync("@earendil-works/pi-coding-agent", resolve(projectDir, "apps/server"))));
 const photonDirectory = dirname(Bun.resolveSync("@silvia-odwyer/photon-node", agentDirectory));
@@ -130,7 +131,8 @@ await copySandboxPackages(resolve(projectDir, "build/desktop/node_modules"));
 const cli = resolve(projectDir, "apps/desktop/node_modules/electrobun/bin/electrobun.cjs");
 if (isMac && mode !== "dev" && process.env.TOONFLOW_EXTERNAL_RUNTIME === "1") await prepareMacRuntime();
 // ACT: SDK 调用 Windows PowerShell 压缩产物，避免继承 PowerShell 7 的同名模块。
-const buildEnv = { ...process.env };
+const modules = (await $`${process.execPath} apps/server/scripts/stageModules.ts`.cwd(projectDir).quiet()).text().trim();
+const buildEnv: NodeJS.ProcessEnv = { ...process.env, TOONFLOW_STAGED_MODULES: relative(projectDir, modules).replaceAll("\\", "/") };
 if (isWindows && mode !== "dev") buildEnv.PSModulePath = resolve(process.env.WINDIR!, "System32/WindowsPowerShell/v1.0/Modules");
 await $`${process.execPath} ${cli} ${mode === "dev" ? "dev" : "build"} ${mode === "dev" ? [] : ["--env=stable"]}`.cwd(projectDir).env(buildEnv);
 if (mode === "package") {

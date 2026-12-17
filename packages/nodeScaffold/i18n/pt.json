@@ -61,5 +61,12 @@
   "AI 数据流提前结束，生成内容可能不完整，请重试。": "O fluxo de dados de IA terminou mais cedo; o conteúdo gerado pode estar incompleto. Por favor, tente novamente.",
   "AI 未返回结果": "AI não retornou nenhum resultado",
   "AI 未返回预期的 SSE 数据流，无法接收生成内容。": "A IA não retornou o fluxo SSE esperado; o conteúdo gerado não pode ser recebido.",
-  "AI 已达到 40 轮调用上限，请缩小任务后重试": "A IA atingiu o limite de 40 rodadas de chamadas. Limite a tarefa e tente novamente"
+  "AI 已达到 40 轮调用上限，请缩小任务后重试": "A IA atingiu o limite de 40 rodadas de chamadas. Limite a tarefa e tente novamente",
+  "复制节点到剪贴板": "Copiar nó para a área de transferência",
+  "复制素材到剪贴板": "Copiar recurso para a área de transferência",
+  "请求超时，请重试": "Tempo esgotado na requisição, tente de novo",
+  "请求失败，请检查网络连接": "Falha na requisição. Verifique a conexão de rede",
+  "取消处理": "Cancelar processamento",
+  "素材复制失败": "Não foi possível copiar o recurso",
+  "正在取消…": "Cancelando…"
 }

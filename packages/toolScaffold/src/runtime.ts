@@ -91,6 +91,8 @@ export interface MediaModel {
   modelId: string;
   label: string;
   type: "image" | "video" | "audio";
+  tags?: { text: string; style: string }[];
+  icon?: string;
   mode?: unknown;
   imageSizes?: string[];
   imageRatios?: string[];
@@ -190,7 +192,7 @@ export type SkillLocation = { name: string; scope?: SkillScope; path?: string };
 export type SkillDocument = { name: string; scope: SkillScope; path: string; content: string };
 
 export interface SkillContext {
-  list(scope?: SkillScope): { name: string; description: string; scope: SkillScope; filePath: string; disableModelInvocation: boolean }[];
+  list(scope?: SkillScope): Promise<{ name: string; description: string; scope: SkillScope; filePath: string; disableModelInvocation: boolean }[]>;
   read(request: SkillLocation, signal?: AbortSignal): Promise<SkillDocument>;
   create(request: SkillLocation & { content: string }, signal?: AbortSignal): Promise<Omit<SkillDocument, "content">>;
   update(request: SkillLocation & { content: string }, signal?: AbortSignal): Promise<Omit<SkillDocument, "content">>;

@@ -64,6 +64,7 @@ import { ElButton, ElInputNumber, ElMessage } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff } from "@tabler/icons-vue";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import { getPcmOptions, isPcmMimeType, pcmFormats, pcmToWav, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
 import { getWaveformPeaks } from "../audioWaveform";
 
@@ -104,7 +105,7 @@ watch([() => src, isPcm, () => pcmOptions.value.sampleRate, () => pcmOptions.val
   if (!options) { pcmError.value = "请填写有效的采样率、声道数和采样格式，才能预览裸 PCM"; return; }
   pcmLoading.value = true;
   try {
-    const response = await fetch(value, { signal: controller.signal });
+    const response = await nodeFetch(value, { signal: controller.signal });
     if (!response.ok) throw new Error("无法读取 PCM 音频");
     const content = await response.arrayBuffer();
     controller.signal.throwIfAborted();
@@ -129,7 +130,7 @@ watch(playbackSrc, async (value, _previous, onCleanup) => {
   waveformLoading.value = !!value;
   if (!value) return;
   try {
-    const response = await fetch(value, { signal: controller.signal });
+    const response = await nodeFetch(value, { signal: controller.signal });
     if (!response.ok) throw new Error("无法读取音频");
     const content = await response.arrayBuffer();
     controller.signal.throwIfAborted();

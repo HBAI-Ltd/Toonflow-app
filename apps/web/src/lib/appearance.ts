@@ -1,7 +1,24 @@
-import { ref, watchEffect } from "vue";
-import { uiSettings } from "@/stores/settings";
+import { ref, watchEffect, type Ref } from "vue";
+import { normalizeLocale } from "@toonflow/i18n";
 
-export function registerAppearance() {
+export const defaultUiSettings = { theme: "dark", language: "system", primaryColor: "#409eff", fontScale: 100, mobileScale: 75, radius: 8, startupAnimation: true };
+
+// 登录页也使用同一套外观规则，不需要加载创作端或读取账号设置。
+export function resolveUiSettings(ui: Record<string, unknown>) {
+  return {
+    language: normalizeLocale(ui.language) ?? "system" as const,
+    theme: ui.theme === "light" || ui.theme === "dark" || ui.theme === "system" ? ui.theme : defaultUiSettings.theme,
+    primaryColor: typeof ui.primaryColor === "string" && /^#[\da-f]{6}$/i.test(ui.primaryColor) ? ui.primaryColor : defaultUiSettings.primaryColor,
+    fontScale: typeof ui.fontScale === "number" && Number.isFinite(ui.fontScale) ? Math.min(125, Math.max(85, ui.fontScale)) : defaultUiSettings.fontScale,
+    mobileScale: typeof ui.mobileScale === "number" && Number.isFinite(ui.mobileScale) ? Math.min(100, Math.max(50, ui.mobileScale)) : defaultUiSettings.mobileScale,
+    radius: typeof ui.radius === "number" && Number.isFinite(ui.radius) ? Math.min(16, Math.max(0, ui.radius)) : defaultUiSettings.radius,
+    startupAnimation: ui.startupAnimation !== false,
+  };
+}
+
+export type UiSettings = ReturnType<typeof resolveUiSettings>;
+
+export function registerAppearance(uiSettings: Readonly<Ref<UiSettings>>) {
   const hostWindow = window as Window & {
     __electrobunSendToHost?: (message: { type: "appearance"; dark: boolean; backgroundColor: string; textColor: string }) => void;
   };
