@@ -1,14 +1,11 @@
 <template>
-  <el-popover v-if="sidebar" trigger="click" placement="right-end" :width="236" :persistent="false" title="扫码联系，获得更多合作支持">
+  <el-popover v-if="sidebar" trigger="click" placement="right-end" :width="236" :persistent="false" :title="contactMessage">
     <template #reference>
       <button class="sidebarContact" :class="{ compact }" type="button" aria-label="查看商务微信大图">
         <icon-brand-wechat v-if="compact" :size="21" aria-hidden="true" />
         <template v-else>
           <q-r-code class="smallQr" v-bind="qrOptions" :size="45" aria-hidden="true" />
-          <span class="sidebarText">
-            <strong><icon-brand-wechat :size="16" aria-hidden="true" />商务微信</strong>
-            <span>扫码获取合作支持</span>
-          </span>
+          <strong class="sidebarText"><icon-brand-wechat :size="16" aria-hidden="true" />商务微信</strong>
           <icon-zoom-in class="zoomIcon" :size="16" aria-hidden="true" />
         </template>
       </button>
@@ -18,8 +15,7 @@
   <section v-else class="businessContact" :class="{ support, compact }" :aria-labelledby="titleId">
     <div class="contactInfo">
       <div class="contactLabel"><icon-brand-wechat :size="18" aria-hidden="true" />{{ support ? "添加商务微信" : "商务微信" }}</div>
-      <h3 :id="titleId">{{ support ? "扫码联系，获得更多合作支持" : "需要定制或私有化部署？" }}</h3>
-      <p v-if="!compact">{{ support ? "用微信扫一扫，咨询团队部署、功能定制或商务合作。" : "微信扫码联系商务，聊聊你的团队需求。" }}</p>
+      <h3 :id="titleId">{{ contactMessage }}</h3>
     </div>
     <div class="businessQr">
       <q-r-code v-bind="qrOptions" :size="compact ? 74 : 128" role="img" aria-label="Toonflow 商务微信二维码" />
@@ -30,10 +26,12 @@
 <script setup lang="ts">
 import { QRCode } from "tdesign-vue-next";
 import { IconBrandWechat, IconZoomIn } from "@tabler/icons-vue";
-import { useId } from "vue";
+import { translate } from "@toonflow/i18n/vue";
+import { computed, useId } from "vue";
 
 defineProps<{ support?: boolean; compact?: boolean; sidebar?: boolean }>();
 const titleId = useId();
+const contactMessage = computed(() => translate("扫码获取更优惠的模型接入价格，洽谈深度定制、资源对接与商务合作。"));
 const qrOptions = {
   value: "https://work.weixin.qq.com/u/vc66e4c7f8432af0d8?v=5.0.13.84802&bb=c03c3ad130",
   type: "svg", color: "#000000", bgColor: "#ffffff", borderless: true,
@@ -67,11 +65,7 @@ const qrOptions = {
   &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
   &.compact { justify-content: center; min-height: 40px; padding: 0; }
   .smallQr { flex: none; padding: 4px; border: 0; border-radius: 6px; }
-  .sidebarText {
-    min-width: 0;
-    strong { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
-    span { font-size: 12px; color: var(--el-text-color-regular); }
-  }
+  .sidebarText { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; font-weight: 600; }
   .zoomIcon { flex: none; margin-inline-start: auto; color: var(--el-text-color-secondary); }
 }
 
@@ -98,19 +92,11 @@ const qrOptions = {
     }
 
     h3 {
-      margin: 0 0 6px;
+      margin: 0;
       text-wrap: balance;
       color: var(--el-text-color-primary);
       font-size: 15px;
       line-height: 1.55;
-    }
-
-    p {
-      margin: 0;
-      text-wrap: pretty;
-      color: var(--el-text-color-regular);
-      font-size: 13px;
-      line-height: 1.7;
     }
   }
 
@@ -142,14 +128,9 @@ const qrOptions = {
       }
       .contactInfo {
         .contactLabel { margin-bottom: 4px; font-size: 13px; }
-        h3 { margin: 0; font-size: 14px; }
-        p { font-size: 12px; }
+        h3 { font-size: 14px; }
       }
     }
-  }
-
-  @media (max-width: 520px), (max-height: 520px) {
-    &.support .contactInfo p { display: none; }
   }
 
   &.compact {
@@ -164,7 +145,7 @@ const qrOptions = {
     .contactInfo {
       flex: 0 1 auto;
       .contactLabel { margin-bottom: 4px; }
-      h3 { margin: 0; font-size: 13px; font-weight: 500; }
+      h3 { font-size: 13px; font-weight: 500; }
     }
     .businessQr {
       padding: 8px;
