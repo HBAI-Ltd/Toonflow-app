@@ -1,3 +1,7 @@
+import { locale, translate } from "@toonflow/i18n/vue";
+import { watch } from "vue";
+import { nodeFetch } from "./nodeFetch";
+
 type ModelType = "language" | "media";
 type CatalogEntry = { models?: unknown[]; pending?: Promise<unknown[]>; expires: number };
 type CatalogState = { entries: Map<ModelType, CatalogEntry>; listeners: Set<(type: ModelType) => void> };
@@ -17,15 +21,17 @@ function createCatalog(): CatalogState {
         if (!entry.pending && entry.expires <= Date.now()) void readNodeModels(type).catch(() => {});
       }
     };
-    const invalidate = (event: Event) => {
-      if (event.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+    const invalidate = () => {
       invalidateNodeModels("language");
       invalidateNodeModels("media");
     };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("toonflow:provider-config-changed", invalidate);
-    window.addEventListener("toonflow:plugin-installed", invalidate);
+    window.addEventListener("toonflow:plugin-installed", event => {
+      if ((event as CustomEvent<{ type?: string }>).detail?.type === "provider") invalidate();
+    });
+    watch(locale, invalidate, { flush: "sync" });
   }
   return state;
 }
@@ -52,11 +58,11 @@ export async function readNodeModels<T>(type: ModelType, signal?: AbortSignal, f
     const expired = !!entry && entry.expires <= Date.now();
     const next: CatalogEntry = { models: previous, expires: Infinity };
     catalog.entries.set(type, next);
-    next.pending = fetch(type === "language" ? "/api/ai/models" : "/api/ai/media/models", {
+    next.pending = nodeFetch(type === "language" ? "/api/ai/models" : "/api/ai/media/models", {
       cache: "no-store", headers: { "x-toonflow-workspace": "1" }, signal: AbortSignal.timeout(15000),
     }).then(async response => {
       const result = await response.json();
-      if (!response.ok || result.code !== 200 || !Array.isArray(result.data)) throw new Error(result.message || "读取模型失败，请稍后重试");
+      if (!response.ok || result.code !== 200 || !Array.isArray(result.data)) throw new Error(result.message || translate("读取模型失败，请稍后重试"));
       return result.data as unknown[];
     }).then(models => {
       next.models = models;

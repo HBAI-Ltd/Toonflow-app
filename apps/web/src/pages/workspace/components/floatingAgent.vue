@@ -3,6 +3,7 @@
     <aside
       v-bind="$attrs"
       v-show="visible"
+      ref="panelElement"
       id="agentPanel"
       class="floatingAgent"
       :class="{ docked, dragging: interaction?.mode === 'move' }"
@@ -48,11 +49,16 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-vue";
 import agent from "@/components/agent/index.vue";
+import { titleBarHeight } from "@/lib/platform";
 
 const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ resize: [width: number] }>();
+// 面板传送到 body，工作区通过它量面板压住画布的范围。
+const panelElement = ref<HTMLElement>();
+defineExpose({ panelElement });
 const docked = ref(false);
-const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
+// 面板只在标题栏下方的区域里摆放：高度扣掉标题栏，样式里再整体下移同样的距离，下面的坐标都以这块区域为准。
+const viewport = reactive({ width: window.innerWidth, height: window.innerHeight - titleBarHeight() });
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
 const maxWidth = computed(() => Math.max(0, docked.value ? viewport.width * 0.45 : viewport.width - gap.value * 2));
 const preferredWidth = ref(420);
@@ -176,7 +182,7 @@ function stopInteraction(event?: PointerEvent) {
 function resizeViewport() {
   stopInteraction();
   viewport.width = window.innerWidth;
-  viewport.height = window.innerHeight;
+  viewport.height = window.innerHeight - titleBarHeight();
 }
 
 watch([visible, docked], () => stopInteraction());
@@ -198,7 +204,8 @@ onBeforeUnmount(() => {
   z-index: 1001;
   box-sizing: border-box;
   max-width: 100vw;
-  max-height: 100dvh;
+  max-height: calc(100dvh - var(--titleBarHeight, 0px));
+  margin-top: var(--titleBarHeight, 0px);
   border: 1px solid var(--el-border-color-light);
   border-radius: var(--ui-radius-large, 12px);
   background: color-mix(in srgb, var(--el-bg-color-overlay) 70%, transparent);

@@ -21,6 +21,20 @@ export type NodeOptions<T extends NodeOutputs = NodeOutputs> = {
   onModelsChanged?: () => unknown;
 };
 
+const pendingInternals = new Map<(ids: string[]) => void, Set<string>>();
+
+// ACT: 媒体加载完成各在独立任务中触发测量，逐个同步测量会让每次都强制整页布局；同一画布的请求合并到下一帧统一测量。
+function scheduleNodeInternals(update: (ids: string[]) => void, id: string) {
+  const ids = pendingInternals.get(update);
+  if (ids) return void ids.add(id);
+  pendingInternals.set(update, new Set([id]));
+  requestAnimationFrame(() => {
+    const queued = pendingInternals.get(update);
+    pendingInternals.delete(update);
+    if (queued?.size) update([...queued]);
+  });
+}
+
 export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOptions<T> = {}) {
   const { id, node } = useFlowNode<NodeData>();
   const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
@@ -71,7 +85,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
       pickAssets: pickAssets && ((accept: string, multiple?: boolean, signal?: AbortSignal) => pickAssets(id, accept, multiple, signal)),
     },
     updateNodeInternals: () => {
-      if (!documentContext?.targets.has(id)) updateNodeInternals([id]);
+      if (!documentContext?.targets.has(id)) scheduleNodeInternals(updateNodeInternals, id);
     },
   };
 }

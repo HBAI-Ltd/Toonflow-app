@@ -4,6 +4,7 @@ import { compactAnimationData } from "./animationDataCompaction.ts";
 
 const config = createNodeConfig({
   name: "trumanMap",
+  projectKind: "scene",
   displayName: "白模预演TrumanMap",
   author: "Toonflow",
   github: "https://github.com/HBAI-Ltd/Toonflow-app",

@@ -1,0 +1,36 @@
+import type { Request, Response } from "express";
+import type { HostAccess, ModuleService } from "../index";
+import type { SetupValues } from "../extension";
+import type { MemberApproval } from "../member/ui";
+import type { Identity } from "./context";
+import type { EventHook } from "./registry";
+
+export const dataDirectory: string;
+export function requestIdentity(req: Request): Identity | undefined;
+export function assertUserRequest(req: Request): void;
+export function requireAdmin(req: Request): Identity;
+export function accessControl<T>(operation: () => Promise<T>): Promise<T>;
+export function trackBackground<T>(job: Promise<T>): Promise<T>;
+
+export type HostModule = ModuleService & {
+  setup?(values: SetupValues): Promise<void>;
+  memberBase?: string;
+  memberFeatures?: readonly string[];
+  memberUi?: MemberApproval;
+  disableNotice?: string;
+  emits?: readonly string[];
+  events?: readonly EventHook[];
+  hostAccess?: Partial<HostAccess>;
+  rawTextPath?: string;
+  syncPluginPaths?: readonly string[];
+  requiresFiles?: readonly string[];
+  requiresWorkspace?: readonly string[];
+  handle?(req: Request, res: Response): Promise<boolean>;
+  beforeUnload?(): Promise<void>;
+  dispose?(): void | Promise<void>;
+  probe?(): Promise<void>;
+  session?(user: Identity | null): Promise<Record<string, unknown>>;
+  overview?(since: number): Promise<Record<string, unknown>>;
+  suspension?(): Promise<string | undefined>;
+  audit?(req: Request, res: Response, user: Identity, path: string): void;
+};

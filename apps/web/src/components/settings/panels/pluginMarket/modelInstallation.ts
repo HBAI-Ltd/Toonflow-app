@@ -1,7 +1,7 @@
 import { computed, ref, shallowReactive, shallowRef, watch } from "vue";
 import { locale, translate } from "@toonflow/i18n/vue";
 import { EventSourceParserStream } from "eventsource-parser/stream";
-import type { LocalModelItem, LocalModelsStatus } from "@toonflow/server/localModels";
+import type { LocalModelItem, LocalModelsStatus } from "@toonflow/contracts/localModels";
 import http from "@/lib/http";
 
 export function modelTitle(item: LocalModelItem) {

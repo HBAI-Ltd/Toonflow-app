@@ -1,9 +1,9 @@
 import axios from "axios";
 import { inject } from "vue";
-import type { AgentMention } from "@toonflow/server/agent/types";
-import type { MentionAsset, MentionCanvasSource, MentionNode, MentionOutput, MentionPage, MentionQuery } from "@toonflow/server/agent/mentionSources";
+import type { AgentMention } from "@toonflow/contracts/agent/types";
+import type { MentionAsset, MentionCanvasSource, MentionNode, MentionOutput, MentionPage, MentionQuery } from "@toonflow/contracts/agent/mentionSources";
 
-export type { MentionAsset, MentionNode, MentionOutput, MentionPage } from "@toonflow/server/agent/mentionSources";
+export type { MentionAsset, MentionNode, MentionOutput, MentionPage } from "@toonflow/contracts/agent/mentionSources";
 
 export function useMentionSources(getDirectory: () => string | undefined) {
   const getCanvasSource = inject<(() => MentionCanvasSource | undefined) | undefined>("mentionCanvas", undefined);

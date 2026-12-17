@@ -12,11 +12,11 @@
           <button v-if="overrunCount" type="button" class="lineFix" :disabled="disabled || interacting" :title="`有${overrunCount}个镜头太短、台词说不完：把它们拉长到台词需要的时长，后面的镜头整体往后推`" @click="emit('fixLineTiming')">⚠ 台词太长 {{ overrunCount }} 处 · 拉长</button>
           <button type="button" :disabled="disabled || interacting || cameraCount + 3 > maxCameras" aria-label="一键分镜" title="一键分镜：给主体（选中的人；没选时挑走动线最长的人，没人走动就挑画面中心最近的人）排全景、中景跟拍、近景三台机位，镜头按全景→中景→近景交替切好；选中两个人时排对话戏正反打（双人全景+两个过肩，不越轴），选中3到6人排群戏（全景+每人近景轮切）。再点一次重新生成，每段都可再拖、再切" @click="emit('autoCoverage', undefined, coveragePace)"><icon-movie :size="16" /><span class="primaryLabel">分镜</span></button>
           <el-popover trigger="click" placement="top-start" :width="300" popperClass="dialogueCoveragePopover" :disabled="disabled || interacting">
-            <template #reference><button type="button" class="coverageMore" :disabled="disabled || interacting || cameraCount + 3 > maxCameras" aria-label="按对白分镜" title="按对白分镜：粘贴“角色：台词”（两人正反打，3到6人群戏），按每句台词切到说话的人并配字幕；场景里没有的角色自动新建站位"><icon-chevron-down :size="12" /></button></template>
+            <template #reference><button type="button" class="coverageMore" :disabled="disabled || interacting || cameraCount + 3 > maxCameras" aria-label="按对白分镜" title="粘贴剧本，按场次、△动作和“角色：台词”分镜，自动为说话的角色安排站位"><icon-chevron-down :size="12" /></button></template>
             <div class="dialogueCoverage" @keydown.stop>
               <div class="coveragePace" role="radiogroup" aria-label="剪辑节奏"><span>节奏</span><button v-for="item in paceOptions" :key="item.value" type="button" role="radio" :aria-checked="coveragePace === item.value" :class="{ active: coveragePace === item.value }" :title="item.title" @click="coveragePace = item.value">{{ translate(item.name) }}</button></div>
-              <textarea v-model="dialogueScript" rows="6" maxlength="6000" placeholder="每行一句“角色：台词”；场景里没有这些角色会自动新建并站好位（也可先选中说话的人）：&#10;林冲：这风雪，怕是要下一夜了。&#10;陆谦：兄长且饮一杯。&#10;（两人对视）" aria-label="对白" />
-              <small v-if="scriptSpeakers.length" class="scriptSpeakers">识别到 {{ scriptSpeakers.length }} 个角色：{{ scriptSpeakers.join("、") }}{{ scriptSpeakers.length === 1 ? "（至少要两个人说话）" : "" }}</small>
+              <textarea v-model="dialogueScript" rows="6" :maxlength="maxScriptLength" placeholder="每行一句“角色：台词”；场景里没有这些角色会自动新建并站好位（也可先选中说话的人）：&#10;林冲：这风雪，怕是要下一夜了。&#10;陆谦：兄长且饮一杯。&#10;（两人对视）" aria-label="对白" />
+              <small v-if="scriptSpeakers.length" class="scriptSpeakers">识别到 {{ scriptSpeakers.length }} 个角色：{{ scriptSpeakers.join("、") }}</small>
               <template v-if="upstreamScenes.length > 1"><button v-for="(scene, index) in upstreamScenes" :key="index" type="button" class="paceApply" :title="'把上游剧本的这一场填进对白框：' + sceneTitle(scene)" @click="dialogueScript = scene">带入第{{ index + 1 }}场</button></template>
               <button v-else-if="upstreamScript" type="button" class="paceApply" title="把画布上连进来的上游剧本填进对白框，可再删改" @click="dialogueScript = upstreamScript">带入上游剧本</button>
               <button type="button" class="dialogueApply" :disabled="!dialogueScript.trim()" @click="emit('autoCoverage', dialogueScript, coveragePace)">按对白剪辑</button>
@@ -95,12 +95,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { nextTick } from "vue";
 import { markMessages, translate } from "@toonflow/i18n/vue";
-import { extractSpeakers, findAxisCrossings, splitScenes } from "./shotCoverage";
+import { extractSpeakers, findAxisCrossings, maxScriptLength, splitScenes } from "./shotCoverage";
 import { lineOverrun } from "./shotList";
 // 对白框里识别到的角色（按出场先后），让人点之前就知道谁会被站位、拍到。
 const scriptSpeakers = computed(() => dialogueScript.value.trim() ? extractSpeakers(dialogueScript.value) : []);
-// 上游剧本有好几场时按场带入（只列有对白的场，最多8场）。
-const upstreamScenes = computed(() => props.upstreamScript ? splitScenes(props.upstreamScript).filter(scene => extractSpeakers(scene).length >= 1).slice(0, 8) : []);
+// 保留动作场和画外音场，带入时的场号和原剧本一致。
+const upstreamScenes = computed(() => props.upstreamScript ? splitScenes(props.upstreamScript) : []);
 function sceneTitle(scene: string) { return scene.split(/\r?\n/)[0]?.trim() ?? ""; }
 import { ElPopover } from "element-plus";
 import { IconEye, IconEyeOff, IconScissors, IconChevronDown, IconChevronRight, IconTrash, IconCamera, IconCameraPlus, IconMapPinPlus, IconZoomIn, IconZoomOut, IconArrowNarrowRight, IconRoute, IconFolder, IconFolderPlus, IconFolderOff, IconMagnet, IconArrowsHorizontal, IconBroadcast, IconMovie } from "@tabler/icons-vue";
@@ -1306,10 +1306,10 @@ function removeRow(event: KeyboardEvent, row: Row) {
 </style>
 
 <style lang="scss">
-.dialogueCoveragePopover .dialogueCoverage { display: flex; flex-direction: column; gap: 8px;
+.dialogueCoveragePopover .dialogueCoverage { display: flex; flex-direction: column; gap: 8px; max-height: 72vh; overflow-y: auto;
   .coveragePace { display: flex; align-items: center; gap: 4px; font-size: 12px; span { margin-right: 4px; color: var(--el-text-color-secondary); } button { padding: 2px 10px; border: 0; border-radius: 11px; cursor: pointer; background: var(--el-fill-color-light); color: var(--el-text-color-regular); &.active { background: var(--el-color-primary); color: #fff; } } }
   .paceApply { align-self: flex-end; padding: 2px 4px; border: 0; cursor: pointer; background: none; color: var(--el-color-primary); font-size: 12px; }
-  textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); font: inherit; font-size: 12px; line-height: 1.5; resize: vertical; outline: none; &:focus { border-color: var(--el-color-primary); } }
+  textarea { flex-shrink: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); font: inherit; font-size: 12px; line-height: 1.5; resize: vertical; outline: none; &:focus { border-color: var(--el-color-primary); } }
   .dialogueApply { align-self: flex-end; padding: 4px 12px; border: 0; cursor: pointer; border-radius: 6px; background: var(--el-color-primary); color: #fff; font-size: 12px; &:disabled { opacity: 0.5; } }
 }
 </style>
@@ -1322,6 +1322,11 @@ function removeRow(event: KeyboardEvent, row: Row) {
   .exportChoices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px;
     .el-checkbox { height: 28px; margin-right: 0; }
     .el-checkbox__label { display: inline-flex; align-items: center; gap: 5px; padding-left: 6px; font-size: 12px; svg { flex-shrink: 0; color: var(--el-color-primary); } }
+  }
+  // 勾了精灵图才出现：每行几张 × 几行。
+  .spriteGrid { display: flex; align-items: center; gap: 6px; color: var(--el-text-color-secondary); font-size: 12px;
+    > span { margin-right: auto; color: var(--el-text-color-regular); }
+    .el-input-number { width: 64px; }
   }
   footer { display: flex; align-items: center; gap: 4px; padding-top: 10px; border-top: 1px solid var(--el-border-color-lighter); .el-button + .el-button { margin-left: 0; } }
 }

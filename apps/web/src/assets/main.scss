@@ -65,6 +65,30 @@ body,
   box-sizing: border-box;
 }
 
+// 自定义标题栏盖在所有弹层之上，顶部的消息提示和通知整体下移一个标题栏高度，不被挡住；没有标题栏时高度为 0。
+// 位置由组件写在行内的 top 决定，这里用外边距叠加，叠放多条时的间距照旧；固定在底部的不受影响。
+.el-message,
+.el-notification {
+  margin-top: var(--titleBarHeight, 0px);
+}
+
+// 铺满窗口的弹层（弹窗遮罩、全屏弹窗、确认框、图片查看器）同样从标题栏下方开始，
+// 否则全屏弹窗的顶栏、贴近窗口高度的弹窗标题和关闭按钮会被标题栏盖住。
+// Element Plus 的组件样式在本文件之后加载，同权重会被它自己的 top: 0 盖回去，所以带上 html:root。
+html:root {
+  .el-overlay,
+  .el-overlay-dialog,
+  .el-overlay-message-box,
+  .el-image-viewer__wrapper {
+    top: var(--titleBarHeight, 0px);
+  }
+
+  // 遮罩自带 height: 100%，改了 top 后要交给 top 和 bottom 决定高度，否则底部会多出一截。
+  .el-overlay {
+    height: auto;
+  }
+}
+
 // ACT: 去掉 WebKit 列表标记，避免下拉选项内容下移后被裁剪。
 .el-select-dropdown__item {
   list-style: none;

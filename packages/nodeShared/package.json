@@ -9,6 +9,7 @@
     "./mediaModelJob": "./src/mediaModelJob.ts",
     "./mediaPreview": "./src/mediaPreview.ts",
     "./mediaNodePreview": "./src/components/mediaNodePreview.vue",
+    "./mediaThumbnail": "./src/mediaThumbnail.ts",
     "./mediaTypes": "./src/mediaTypes.ts",
     "./pcmPreview": "./src/pcmPreview.ts",
     "./promptInput": "./src/components/promptInput.vue",

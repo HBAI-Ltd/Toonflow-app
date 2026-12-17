@@ -6,7 +6,7 @@
         <el-card class="mentionPopup" shadow="always" :bodyStyle="{ padding: '0' }" :style="{ maxHeight: `${popupHeight}px` }">
           <div class="mentionHeader"><strong>提及输出与素材</strong><el-button text circle size="small" aria-label="关闭提及" @click="closeMenu"><icon-x :size="14" /></el-button></div>
           <div class="mentionScopes" aria-label="提及来源">
-            <button v-for="item in scopes" :key="item.id" type="button" :class="{ selected: scope === item.id }" :aria-pressed="scope === item.id" @click="changeScope(item.id)">{{ item.name }}</button>
+            <button v-for="item in visibleScopes" :key="item.id" type="button" :class="{ selected: scope === item.id }" :aria-pressed="scope === item.id" @click="changeScope(item.id)">{{ item.name }}</button>
           </div>
           <div v-if="selectedNode || selectedCanvas || assetPath" class="mentionBreadcrumb">
             <el-button text circle size="small" aria-label="返回上一级" @click="goBack"><icon-chevron-left :size="15" /></el-button>
@@ -45,10 +45,12 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch, type CSSPropert
 import { ClickOutside as vClickOutside, type ScrollbarInstance } from "element-plus";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import { IconAt, IconBox, IconCheck, IconChevronLeft, IconChevronRight, IconFileText, IconFolder, IconVector, IconVideo, IconMusic, IconPhoto, IconSearch, IconX } from "@tabler/icons-vue";
-import type { AgentMention } from "@toonflow/server/agent/types";
-import { mentionAssetType } from "@toonflow/server/agent/mentionSources";
+import type { AgentMention } from "@toonflow/contracts/agent/types";
+import { mentionAssetType } from "@toonflow/contracts/agent/mentionSources";
 import { useMentionSources, type MentionAsset, type MentionNode, type MentionOutput } from "./mentionSources";
 import mentionThumbnail from "./mentionThumbnail.vue";
+import { publicWeb } from "@/stores/multiTenant";
+import { titleBarHeight } from "@/lib/platform";
 
 const props = defineProps<{ directory?: string; active: boolean; disabled: boolean; query?: string; editor?: HTMLElement; currentCanvasId?: string }>();
 const emit = defineEmits<{ select: [mentions: AgentMention[]]; dismiss: []; open: [] }>();
@@ -56,6 +58,8 @@ const sources = useMentionSources(() => props.directory);
 const listId = useId();
 const scopes = [{ id: "current", get name() { return translate("当前画布"); } }, { id: "other", get name() { return translate("其他画布"); } }, { id: "assets", get name() { return translate("全局素材"); } }] as const;
 type MentionScope = typeof scopes[number]["id"];
+// 全局素材库是所有账号共用的目录，多租户下对话里不能引用，所以不显示这个范围。
+const visibleScopes = computed(() => scopes.filter(item => item.id !== "assets" || !publicWeb.value));
 type MentionRow = { id: string; name: string; kind: "canvas" | "node" | "output" | "file" | "directory"; available: boolean; description: string; dataType?: string; thumbnail?: { url: string; mimeType: string }; outputCount: number };
 const typeLabels: Record<string, string> = { STRING: "文本", INT: "整数", FLOAT: "数字", BOOLEAN: "布尔值", IMAGE: "图片", MASK: "遮罩", VIDEO: "视频", AUDIO: "音频", FILE: "文件" };
 const scope = ref<MentionScope>("current");
@@ -291,7 +295,8 @@ watch([visible, () => props.editor], ([open, editor], _previous, onCleanup) => {
   const input = editor.closest(".messageInput") ?? editor;
   function updatePopupPosition() {
     const bounds = input.getBoundingClientRect();
-    const above = Math.max(0, bounds.top - 16);
+    // 向上展开时不能顶到标题栏下面。
+    const above = Math.max(0, bounds.top - titleBarHeight() - 16);
     const below = Math.max(0, window.innerHeight - bounds.bottom - 16);
     const openBelow = above < 220 && below > above;
     const available = openBelow ? below : above;

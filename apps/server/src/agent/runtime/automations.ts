@@ -7,6 +7,7 @@ import { getAgentModelConfiguration } from "@/agent/runtime/model";
 import type { AgentAutomation, AgentAutomationCommand, AgentAutomationRun } from "@/agent/runtime/types";
 import conf from "@/utils/conf";
 import { isEnabled } from "@/utils/multiTenant/mode";
+import { cloudStorageRoot } from "@/utils/storage";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 
 type StoredTask = { directory: string; task: AgentAutomation; manual?: boolean };
@@ -16,7 +17,6 @@ let records: StoredTask[] | undefined;
 let started = false;
 let startupFailure: unknown;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let unwatch: (() => void) | undefined;
 const activeRuns = new Map<string, { controller: AbortController; finished: Promise<void> }>();
 const retryAt = new Map<string, number>();
 
@@ -39,6 +39,9 @@ function saveStore(next: StoredTask[]) {
 function replaceTask(id: string, replacement?: StoredTask) {
   saveStore(readStore().flatMap(record => record.task.id !== id ? [record] : replacement ? [replacement] : []));
 }
+
+// ACT: 对话还没有接到云端文件存储上；使用云端存储时不运行已有的定时任务，免得它们继续读写原来的本机文件夹。
+function paused() { return isEnabled() || !!cloudStorageRoot(); }
 
 function requireIndependentMode() {
   if (isEnabled()) throw Object.assign(new Error("多租户模式下暂不支持后台自动化任务"), { status: 403 });
@@ -131,7 +134,7 @@ function dueAt(record: StoredTask) {
 
 function armTimer() {
   clearTimeout(timer);
-  if (!started || startupFailure || isEnabled()) return;
+  if (!started || startupFailure || paused()) return;
   let due = Infinity;
   for (const record of readStore()) due = Math.min(due, dueAt(record));
   // ACT: 至多每分钟校正一次系统时钟；无到期任务时不轮询。
@@ -139,7 +142,7 @@ function armTimer() {
 }
 
 function tick() {
-  if (!started || isEnabled()) return;
+  if (!started || paused()) return;
   const now = Date.now();
   for (const record of readStore()) {
     if (dueAt(record) > now) continue;
@@ -236,19 +239,13 @@ function restoreSchedule() {
 export function startAutomations() {
   if (started) return;
   started = true;
-  unwatch = conf.onDidChange("settings.multiTenantEnabled", () => {
-    if (!isEnabled()) return restoreSchedule();
-    clearTimeout(timer);
-    for (const run of activeRuns.values()) run.controller.abort(new Error("多租户模式下暂不支持后台自动化任务"));
-  });
-  if (!isEnabled()) restoreSchedule();
+  // 运行模式与文件存储在启动时确定；多租户进程不调度后台自动化任务，使用云端文件存储时也不调度。
+  if (!paused()) restoreSchedule();
 }
 
 export async function stopAutomations() {
   started = false;
   clearTimeout(timer);
-  unwatch?.();
-  unwatch = undefined;
   const running = [...activeRuns.values()];
   for (const run of running) run.controller.abort(new Error("上次运行已中断"));
   await Promise.all(running.map(run => run.finished));

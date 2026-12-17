@@ -16,6 +16,8 @@ const shape = {
 export default router.get("/", validateFields(shape, "query"), async (req, res) => {
   const args = z.object(shape).parse(req.query);
   const directory = await u.workspace.resolveWorkspace(req, args.directory);
+  // 全局素材库是所有账号共用的目录，多租户下不能在对话里引用。
+  if (u.multiTenant.isEnabled() && ["assets", "selectAsset"].includes(args.operation)) throw Object.assign(new Error("当前账号尚未开放此功能"), { status: 403 });
   const controller = new AbortController();
   const cancel = () => { if (!res.writableEnded) controller.abort(new Error("查询已取消")); };
   res.on("close", cancel);

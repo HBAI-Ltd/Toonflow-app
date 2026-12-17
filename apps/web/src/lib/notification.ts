@@ -1,5 +1,5 @@
 import axios from "axios";
-import type { DesktopRuntime } from "@toonflow/server/desktop";
+import type { DesktopRuntime } from "@toonflow/contracts/desktop";
 import { generalSettings } from "@/stores/settings";
 import { actualPlatform } from "./platform";
 

@@ -1,11 +1,16 @@
 import { onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 
 export type MediaPreviewKind = "video" | "audio" | "image";
 const previews = new Map<string, { users: number; controller: AbortController; url: Promise<string> }>();
 
 export async function createMediaPreview(source: string, kind: MediaPreviewKind, signal: AbortSignal) {
-  const original = await fetch(source, { signal });
-  if (!original.ok) throw new Error("无法读取原文件以生成兼容预览");
+  const original = await nodeFetch(source, { signal });
+  if (!original.ok) {
+    // 原文件直接来自文件接口：文件不存在、登录失效等原因以服务端的说明为准。
+    const details = await original.json().catch(() => null) as { message?: string } | null;
+    throw new Error(details?.message || "无法读取原文件以生成兼容预览");
+  }
   const maxBytes = 100 * 1024 * 1024;
   const sizeError = "兼容预览仅支持 100 MB 以内的非空媒体文件";
   if (Number(original.headers.get("content-length")) > maxBytes) {
@@ -33,14 +38,15 @@ export async function createMediaPreview(source: string, kind: MediaPreviewKind,
   if (!size) throw new Error(sizeError);
   const content = new Blob(chunks);
   signal.throwIfAborted();
-  const response = await fetch(`/api/media/preview?kind=${kind}`, {
+  const response = await nodeFetch(`/api/media/preview?kind=${kind}`, {
     method: "POST", headers: { "Content-Type": "application/octet-stream", "x-toonflow-workspace": "1" }, body: content, signal,
   });
   if (!response.ok) {
     const details = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(details?.message || "生成兼容预览失败");
   }
-  const preview = await response.blob();
+  // 部分 WebView2 环境下 blob() 读 10 MB 以上的视频会失败，读成 ArrayBuffer 再建 Blob。
+  const preview = new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") ?? "" });
   signal.throwIfAborted();
   if (!preview.size) throw new Error("生成的兼容预览为空");
   return preview;
@@ -104,7 +110,13 @@ export function useMediaPreview(source: MaybeRefOrGetter<string | undefined>, ki
     void current.url.then(url => {
       if (preview === current) src.value = url;
     }).catch(cause => {
-      if (preview === current) error.value = cause instanceof Error ? cause.message : "生成兼容预览失败";
+      if (preview !== current) return;
+      error.value = cause instanceof Error ? cause.message : "生成兼容预览失败";
+      // 兼容预览没生成出来（多为断网）不说明文件损坏：放掉这次失败的结果，原文件下次加载失败时重新尝试，不直接判为损坏。
+      attempted = false;
+      preparing.value = false;
+      preview = undefined;
+      current.release();
     }).finally(() => { if (preview === current) preparing.value = false; });
   }
 

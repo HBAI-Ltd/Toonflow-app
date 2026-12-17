@@ -23,7 +23,7 @@ const emit = defineEmits<{
   select: [project: { name: string; directory?: string; files?: File[] }];
 }>();
 const workspace = useWorkspaceStore();
-const projects = computed(() => [...workspace.projectList].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt));
+const projects = computed(() => workspace.recentProjects);
 const folderInput = ref<HTMLInputElement>();
 const archiveInput = ref<HTMLInputElement>();
 

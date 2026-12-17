@@ -1,0 +1,21 @@
+{
+  "登记回执": "Registo de Retorno",
+  "登记交付": "Registro de entrega",
+  "登记交付回执": "Registro de recibos de entrega",
+  "登记客户交付": "Registre-se para entregas de clientes",
+  "登记失败": "O registo falhou",
+  "读取台账失败": "Falha ao ler o arquivo",
+  "回执内容": "Conteúdo do relatório",
+  "交付": "Entrega",
+  "交付内容": "Conteúdo da entrega",
+  "交付时间": "Tempo de entrega",
+  "接收人": "Destinatário",
+  "客户": "Clientes",
+  "客户交付台账": "Entrega de contas",
+  "客户名称": "Nome do cliente",
+  "签收回执": "Assinar o recibo de entrega",
+  "签收失败": "Falha ao assinar",
+  "确认签收": "Confirmação de assinatura",
+  "暂无交付记录": "Nenhum registro de entrega",
+  "最近 100 条交付": "100 entregas recentes"
+}

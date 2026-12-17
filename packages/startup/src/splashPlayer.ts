@@ -2,7 +2,8 @@ import { dlopen, ptr } from "bun:ffi";
 import { readFileSync } from "@toonflow/file";
 import { join, resolve } from "node:path";
 
-export function createSplashPlayer(assetDir: string, width: number, height: number, pixels: Uint8Array) {
+// light：窗口后面是浅色背景，播放黑色主体的那一套。
+export function createSplashPlayer(assetDir: string, width: number, height: number, pixels: Uint8Array, light: boolean) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4096 || height > 4096) throw new Error("启动画面尺寸无效");
   if (pixels.byteLength !== width * height * 4) throw new Error("启动画布尺寸不匹配");
   const libraryPath = process.platform === "win32" && process.arch === "x64" ? "windowsX64/thorvg.dll"
@@ -63,8 +64,11 @@ export function createSplashPlayer(assetDir: string, width: number, height: numb
       if (!segment || !Number.isFinite(segment.tm) || !Number.isFinite(segment.dr) || segment.tm < 0 || segment.dr <= 0 || segment.tm + segment.dr > total[0]!) throw new Error(`启动动画缺少有效的 ${name} 阶段`);
       return segment;
     }
-    const loading = getSegment("loading"), ready = getSegment("ready");
+    // 同一文件里深色、浅色背景各一套，浅色背景用的标记名带 Light。
+    const variant = light ? "Light" : "";
+    const intro = getSegment(`intro${variant}`), loading = getSegment(`loading${variant}`), ready = getSegment(`ready${variant}`);
     const frameDelay = 1000 / definition.fr;
+    const introDuration = intro.dr * frameDelay;
     const loopDuration = loading.dr * frameDelay;
     // ACT: 页面已就绪时保留完整收尾帧，但最多播放 600ms，避免额外等待原动画的 2.2 秒。
     const readyDuration = Math.min(ready.dr * frameDelay, 600);
@@ -81,9 +85,10 @@ export function createSplashPlayer(assetDir: string, width: number, height: numb
     function draw(elapsedMs: number) {
       if (isClosed) throw new Error("启动动画已关闭");
       const readyElapsed = elapsedMs - readyAt;
-      const frameIndex = readyElapsed < 0
-        ? loading.tm + elapsedMs % loopDuration / frameDelay
-        : Math.min(ready.tm + readyElapsed / readyFrameDelay, ready.tm + ready.dr - 1);
+      // 开场只播一次，之后在 loading 段循环。
+      const frameIndex = readyElapsed >= 0 ? Math.min(ready.tm + readyElapsed / readyFrameDelay, ready.tm + ready.dr - 1)
+        : elapsedMs < introDuration ? intro.tm + elapsedMs / frameDelay
+        : loading.tm + (elapsedMs - introDuration) % loopDuration / frameDelay;
       const status = tvg.tvg_animation_set_frame(animation, frameIndex);
       if (status !== 2) check(status); // 同帧或差值不足 0.001 时返回 InsufficientCondition。
       check(tvg.tvg_canvas_update(canvas));

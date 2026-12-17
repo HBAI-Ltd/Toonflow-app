@@ -1,4 +1,4 @@
-import { BackSide, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Points, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
+import { BackSide, type Box3, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, Points, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
 import type { SceneLighting, SceneTime, SceneWeather, Vector3Value } from "./sceneDocument";
 import { getWeatherStrengths } from "./weatherModel";
 import { createWorldAtmosphere } from "./worldAtmosphere";
@@ -216,6 +216,34 @@ export function createWorldWeather() {
   sky.frustumCulled = false;
   group.add(sky);
 
+  // ACT: 用内景自身的有向包围盒挡雨雪，最多八处矩形布景，不模拟天井、屋面破洞和风吹入窗。
+  const covers = { count: { value: 0 }, matrices: { value: Array.from({ length: 8 }, () => new Matrix4()) } };
+  const coverSize = new Vector3(), coverCenter = new Vector3(), coverTransform = new Matrix4();
+  function setShelters(sets: readonly { group: Group; placementBounds?: Box3 }[]) {
+    covers.count.value = 0;
+    if (!rain.visible && !snow.visible) return;
+    for (const { group, placementBounds: bounds } of sets) {
+      if (!group.visible || !bounds || bounds.isEmpty()) continue;
+      bounds.getSize(coverSize).multiplyScalar(0.5).addScalar(0.01);
+      coverTransform.makeScale(coverSize.x, coverSize.y, coverSize.z).setPosition(bounds.getCenter(coverCenter));
+      group.updateWorldMatrix(true, false);
+      covers.matrices.value[covers.count.value++]!.multiplyMatrices(group.matrixWorld, coverTransform).invert();
+      if (covers.count.value === covers.matrices.value.length) break;
+    }
+  }
+  const shelterShader = /* glsl */ `
+    uniform int shelterCount;
+    uniform mat4 shelterMatrices[${covers.matrices.value.length}];
+    bool sheltered(vec3 point) {
+      for (int i = 0; i < shelterCount; i++) {
+        vec3 local = (shelterMatrices[i] * vec4(point, 1.0)).xyz;
+        if (local.y <= 1.0 && max(abs(local.x), abs(local.z)) <= 1.0) return true;
+      }
+      return false;
+    }
+  `;
+  const shelterUniforms = { shelterCount: covers.count, shelterMatrices: covers.matrices };
+
   // ACT: 固定 26000 条 GPU 雨带分近、中、远体积；只更新 uniforms，不逐帧上传雨点数组。
   const rainCount = 26000;
   const snowCount = 1800;
@@ -227,9 +255,10 @@ export function createWorldWeather() {
   rainGeometry.instanceCount = 0;
   const rainUniforms = { weatherTime: { value: 0 }, rainAmount: { value: 0 }, volumeSpan: { value: 64 }, weatherCamera: { value: new Vector3() }, windVelocity: { value: new Vector2() }, windTravel: { value: new Vector2() }, rainColor: { value: new Color("#c3d2df") }, mistColor: { value: new Color("#8b9baa") }, mistFar: { value: 150 } };
   const rainMaterial = new ShaderMaterial({
-    uniforms: rainUniforms, transparent: true, depthWrite: false, depthTest: true, side: DoubleSide,
+    uniforms: { ...rainUniforms, ...shelterUniforms }, transparent: true, depthWrite: false, depthTest: true, side: DoubleSide,
     vertexShader: /* glsl */ `
       attribute vec4 rainSeed;
+      varying vec3 dropPosition;
       uniform float weatherTime;
       uniform float rainAmount;
       uniform float volumeSpan;
@@ -248,11 +277,12 @@ export function createWorldWeather() {
         vec2 local = mod(rainSeed.xy * extent + windTravel - weatherCamera.xz + extent * 0.5, extent) - extent * 0.5;
         float y = bottom + mod(rainSeed.z * height - weatherTime * fallSpeed - bottom, height);
         vec3 center = vec3(weatherCamera.x + local.x, y, weatherCamera.z + local.y);
-        vec4 mvPosition = viewMatrix * vec4(center, 1.0);
-        vec3 velocity = mat3(viewMatrix) * vec3(windVelocity.x, -fallSpeed, windVelocity.y);
+        vec3 fall = vec3(windVelocity.x, -fallSpeed, windVelocity.y);
+        dropPosition = center + fall * (position.y - 0.5) * mix(0.014, 0.075, rainAmount);
+        vec4 mvPosition = viewMatrix * vec4(dropPosition, 1.0);
+        vec3 velocity = mat3(viewMatrix) * fall;
         vec2 side = vec2(-velocity.y, velocity.x);
         side = length(side) > 0.001 ? normalize(side) : vec2(1.0, 0.0);
-        mvPosition.xyz += velocity * (position.y - 0.5) * mix(0.014, 0.075, rainAmount);
         mvPosition.xy += side * position.x * mix(0.006, 0.026, rainAmount) * (0.6 + rainSeed.w) * (1.0 + tier * 0.6);
         dropUv = vec2(position.x, position.y);
         dropDistance = length(mvPosition.xyz);
@@ -263,6 +293,8 @@ export function createWorldWeather() {
     fragmentShader: /* glsl */ `
       uniform float rainAmount;
       uniform vec3 rainColor;
+      varying vec3 dropPosition;
+      ${shelterShader}
       uniform vec3 mistColor;
       uniform float mistFar;
       varying vec2 dropUv;
@@ -272,7 +304,7 @@ export function createWorldWeather() {
         float edge = 1.0 - smoothstep(0.12, 1.0, abs(dropUv.x));
         float taper = pow(max(sin(dropUv.y * 3.14159265), 0.0), 0.6);
         float alpha = edge * taper * dropFade * mix(0.16, 0.46, rainAmount);
-        if (alpha < 0.008) discard;
+        if (alpha < 0.008 || sheltered(dropPosition)) discard;
         vec3 color = mix(rainColor, mistColor, smoothstep(mistFar * 0.25, mistFar, dropDistance) * 0.6);
         gl_FragColor = vec4(color, alpha);
         #include <tonemapping_fragment>
@@ -289,15 +321,17 @@ export function createWorldWeather() {
   snowGeometry.setAttribute("position", snowPositions);
   snowGeometry.setAttribute("flakeSize", snowSizes);
   const snowMaterial = new ShaderMaterial({
-    uniforms: { opacity: { value: 0.8 }, halfSpan: { value: 30 }, flakeColor: { value: new Color("#edf5ff") } },
+    uniforms: { ...shelterUniforms, opacity: { value: 0.8 }, halfSpan: { value: 30 }, flakeColor: { value: new Color("#edf5ff") } },
     transparent: true, depthWrite: false, depthTest: true,
     vertexShader: /* glsl */ `
       attribute float flakeSize;
+      ${shelterShader}
       uniform float halfSpan;
       varying float edgeFade;
       void main() {
         vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
         edgeFade = 1.0 - smoothstep(0.72, 1.0, max(abs(position.x), abs(position.z)) / halfSpan);
+        if (sheltered((modelMatrix * vec4(position, 1.0)).xyz)) edgeFade = 0.0;
         gl_PointSize = clamp(flakeSize * 55.0 / max(1.0, -viewPosition.z), 1.0, 8.0);
         gl_Position = projectionMatrix * viewPosition;
       }
@@ -535,5 +569,5 @@ export function createWorldWeather() {
   }
 
   update(undefined, 0);
-  return { group, update, animate, dispose };
+  return { group, update, animate, setShelters, dispose };
 }

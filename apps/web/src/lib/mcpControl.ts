@@ -1,3 +1,4 @@
+import { notifyPluginChange } from "@/lib/pluginChanges";
 import { locale } from "@toonflow/i18n/vue";
 import { onScopeDispose, shallowRef, watch, type WatchSource } from "vue";
 import { useRouter } from "vue-router";
@@ -6,6 +7,7 @@ import { invalidateNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
 import { saveSettings, settings } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";
+import { onPageEvent, pageStream } from "@/lib/pageEvents";
 
 type ControlCall = { type: "call"; callId: string; name: string; args: Record<string, unknown>; directory?: string; canvasId?: string };
 type WorkspaceControl = {
@@ -135,8 +137,7 @@ export function useMcpControl() {
               });
               invalidateNodeModels("media");
             }
-            window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type, name: typeof name === "string" ? name : "" } }));
-            if (type === "ext" && typeof name === "string") window.dispatchEvent(new CustomEvent("toonflow:ext-updated", { detail: { name } }));
+            notifyPluginChange(type, typeof name === "string" ? name : "", "updated");
             result = { refreshed: true };
           } else if (request.name === "openProject") {
             const directory = request.args.directory;
@@ -173,40 +174,34 @@ export function useMcpControl() {
           connectionCalls.delete(request.callId);
         }
       }
+      // 命令从页面公共事件流的 mcp 频道下发。先收本连接的命令再登记，登记后立刻到达的命令也不会漏掉；
+      // 服务端注销连接（MCP 设置已修改）或事件流换了时断开，3 秒后重新登记。
+      const stopEvents = onPageEvent<(ControlCall | { type: "cancel"; callId: string } | { type: "closed" }) & { connectionId: string }>("mcp", event => {
+        if (event.connectionId !== connectionId) return;
+        if (event.type === "cancel") connectionCalls.get(event.callId)?.abort(new Error("MCP 调用已取消"));
+        else if (event.type === "call") void execute(event).catch(error => { if (!signal.aborted) connection.abort(error); });
+        else connection.abort();
+      });
       try {
-        const response = await fetch(`/api/mcp/control/events?connectionId=${encodeURIComponent(connectionId)}`, { headers: { ...headers, "Accept-Language": locale.value }, signal });
-        if (!response.ok || !response.body) throw new Error(`MCP 连接失败（${response.status}）`);
+        const stream = await waitForControlValue(() => pageStream.value?.stream, signal);
+        const response = await fetch("/api/mcp/control/connect", {
+          method: "POST", headers: { ...headers, "Content-Type": "application/json", "Accept-Language": locale.value },
+          body: JSON.stringify({ connectionId, stream }), signal,
+        });
+        if (!response.ok) throw new Error(`MCP 连接失败（${response.status}）`);
         stopState = watch(() => JSON.stringify(getState()), state => {
           void post("state", { state: JSON.parse(state) }).catch(error => { if (!signal.aborted) connection.abort(error); });
         }, { immediate: true, flush: "post" });
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-        let pending = "";
-        let data: string[] = [];
-        try {
-          while (true) {
-            const { value, done } = await reader.read();
-            signal.throwIfAborted();
-            if (done) break;
-            pending += value;
-            const lines = pending.split("\n");
-            pending = lines.pop() ?? "";
-            for (const rawLine of lines) {
-              const line = rawLine.replace(/\r$/, "");
-              if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-              if (line || !data.length) continue;
-              const event = JSON.parse(data.join("\n")) as ControlCall | { type: "cancel"; callId: string };
-              data = [];
-              if (event.type === "cancel") connectionCalls.get(event.callId)?.abort(new Error("MCP 调用已取消"));
-              else if (event.type === "call") void execute(event).catch(error => { if (!signal.aborted) connection.abort(error); });
-            }
-          }
-        } finally {
-          await reader.cancel().catch(() => {});
-          reader.releaseLock();
-        }
+        await new Promise<void>(resolve => {
+          const stopStream = watch(() => pageStream.value?.stream, current => { if (current !== stream) connection.abort(); }, { immediate: true });
+          const done = () => { stopStream(); resolve(); };
+          if (signal.aborted) done();
+          else signal.addEventListener("abort", done, { once: true });
+        });
       } catch (error) {
         if (!signal.aborted) console.warn("MCP 控制连接已中断", error);
       } finally {
+        stopEvents();
         stopState();
         connection.abort();
         if (!lifetime.signal.aborted) reconnect = setTimeout(() => void connect(), 3000);

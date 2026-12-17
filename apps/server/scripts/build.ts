@@ -1,9 +1,9 @@
 import { $ } from "bun";
 import { cp, mkdir, realpath, rm } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
-import config from "../../../electrobun.config";
-import copyDocumentPackages from "./copyDocumentPackages";
-import copySandboxPackages from "./copySandboxPackages";
+import { appVersion } from "../../../appVersion";
+import copyDocumentPackages from "../../../scripts/copyDocumentPackages";
+import copySandboxPackages from "../../../scripts/copySandboxPackages";
 
 const projectDir = resolve(import.meta.dirname, "../../..");
 const outputDirectory = resolve(projectDir, "build/server");
@@ -16,7 +16,7 @@ await mkdir(outputDirectory, { recursive: true });
 // ACT: 移除旧版构建遗留的宿主 SDK，避免增量构建继续把它带入发布目录。
 await rm(resolve(outputDirectory, "pluginSdk"), { recursive: true, force: true });
 // ACT: Photon、anydoc 与沙盒依赖保留运行时目录，WASM/Worker 不依赖源码目录或启动位置。
-await $`${process.execPath} build src/index.ts --target=bun --minify --external @silvia-odwyer/photon-node --external @firecrawl/anydoc --external @firecrawl/anydoc-wasm --external just-bash --define ${`process.env.appVersion:${JSON.stringify(config.app.version)}`} --outdir ${outputDirectory}`.cwd(resolve(projectDir, "apps/server"));
+await $`${process.execPath} build src/index.ts src/clusterWorker.ts src/startSite.ts --target=bun --minify --external @silvia-odwyer/photon-node --external @firecrawl/anydoc --external @firecrawl/anydoc-wasm --external just-bash --define ${`process.env.appVersion:${JSON.stringify(appVersion)}`} --outdir ${outputDirectory}`.cwd(resolve(projectDir, "apps/server"));
 await $`${process.execPath} build packages/ffmpeg/src/ffmpegWorker.ts --target=bun --minify --outdir ${outputDirectory}`.cwd(projectDir);
 await $`${process.execPath} build apps/server/src/utils/localModel/onnx/localModelProcess.ts --target=bun --minify --outdir ${outputDirectory}`.cwd(projectDir);
 await $`${process.execPath} build packages/tools/sandbox/src/sandboxProcess.ts --target=bun --minify --external just-bash --outdir ${outputDirectory}`.cwd(projectDir);

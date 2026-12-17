@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, realpath } from "@toonflow/file";
 import { dirname, join } from "node:path";
 import conf from "@/utils/conf";
+import { isEnabled } from "@/utils/multiTenant/mode";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 
 export type PersonalizationDocument = "memory" | "agents";
@@ -11,7 +12,10 @@ const documents = { memory: "memories/memory.md", agents: "AGENTS.md" };
 const labels = { memory: "全局记忆", agents: "全局 AGENTS.md" };
 export const maxDocumentLength = 20000;
 
+// ACT: 全局记忆与全局 AGENTS.md 是单机使用者自己的；多租户下所有账号共用同一个数据目录，还没有按账号保存，
+// 所以对话里一律不读不写，避免一个账号的记忆出现在另一个账号的对话里。以后要支持时改为按账号存进数据库。
 export function isMemoryEnabled() {
+  if (isEnabled()) return false;
   const value = conf.get("settings", {}).personalization;
   return !value || typeof value !== "object" || Array.isArray(value) || (value as Record<string, unknown>).memoryEnabled !== false;
 }
@@ -52,12 +56,14 @@ function documentError(action: "read" | "save", document: PersonalizationDocumen
 }
 
 export async function readDocument(document: PersonalizationDocument) {
+  if (isEnabled()) return result("");
   try {
     return result(await readContent(await documentPath(document)));
   } catch (err) { throw documentError("read", document, err); }
 }
 
 export async function saveDocument(document: PersonalizationDocument, content: string, revision: string) {
+  if (isEnabled()) throw Object.assign(new Error("当前账号尚未开放此功能"), { status: 403 });
   try {
     content = content.replace(/^\uFEFF/, "");
     if (content.length > maxDocumentLength) throw Object.assign(new Error(t`个性化文档不能超过 ${maxDocumentLength} 个字符`), { status: 413 });

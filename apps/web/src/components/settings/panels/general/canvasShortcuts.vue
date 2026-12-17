@@ -11,7 +11,7 @@
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="listen" :icon="IconKeyboard">按键录制</el-dropdown-item>
-              <el-dropdown-item command="input" :icon="IconEdit">手动填写</el-dropdown-item>
+              <el-dropdown-item command="input" :icon="IconPencil">手动填写</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -49,7 +49,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
-import { IconRestore, IconChevronDown, IconChevronUp, IconKeyboard, IconEdit, IconHandTwoFingers, IconMouse } from "@tabler/icons-vue";
+import { IconRestore, IconChevronDown, IconChevronUp, IconKeyboard, IconPencil, IconHandTwoFingers, IconMouse } from "@tabler/icons-vue";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
 import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcutAction } from "@/lib/canvasShortcuts";
 import keyInput from "./keyInput.vue";

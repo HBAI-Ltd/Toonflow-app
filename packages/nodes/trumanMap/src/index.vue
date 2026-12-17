@@ -7,7 +7,7 @@
     <p v-if="errorMessage && !editing" class="nodeError" role="alert">{{ errorMessage }}</p>
   </nodeSkeleton>
   <el-dialog v-if="editing || closing" :modelValue="editing" class="trumanMapDialog" fullscreen appendToBody :destroyOnClose="true" :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" :beforeClose="closeEditor" @closed="closing = false">
-    <sceneStudio ref="editor" v-model="document" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="project ? closeProject() : closeEditor()" />
+    <sceneStudio ref="editor" v-model="document" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="getPlatformName() ? undefined : generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="project ? closeProject() : closeEditor()" />
   </el-dialog>
 </template>
 
@@ -17,7 +17,9 @@ import { ElDialog } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
 import { IconCube3dSphere } from "@tabler/icons-vue";
-import { nodeSkeleton, useNode, uploadNodeFile, type NodeHandle, type WorkspaceFiles, type NodeAiModel, z } from "@toonflow/nodes-scaffold/runtime";
+import { nodeSkeleton, useNode, uploadNodeFile, type WorkspaceFiles, type NodeAiModel, z } from "@toonflow/nodes-scaffold/runtime";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import nodeOptions from "./nodeOptions";
 import { useNodePersistence, useNodeProject, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import sceneStudio from "./sceneStudio.vue";
 import { imageTypes } from "./promptImages";
@@ -28,89 +30,79 @@ import { sceneToolNames, snapshotSceneAnchor } from "./aiScene";
 import { parseSceneDocument } from "./sceneValidation";
 import { createHolodeckDraft, createHolodeckPrompt, holodeckSchemas } from "./holodeckAgent";
 import { isStageOnlyRequest, needsAdvancedStage } from "./stageRouting";
+import { maxScriptLength, pastedScript, splitScenes } from "./shotCoverage";
+import { matchSetTemplate } from "./setTemplates";
+import { stageDirections } from "./scriptDirector";
 import { readHostToolNames, runHolodeckAgent, type ThinkingLevel } from "./singleAgent";
 import { hostAgentContext, hostReplyStyle, listHostSkills, skillInstruction } from "./agentHost";
 import { createSceneObserver } from "./sceneObservation";
 import { renderModel } from "./modelGeometry";
 import { rehearsePerformance } from "./performanceRehearsal";
-import type { CanvasExportBundle } from "./exportBundle";
+import { exportItemInfo, type CanvasExportBundle, type ExportAsset } from "./exportBundle";
 import { editorEvents, summarizeScene, type EditorEventArgs, type EditorEventName, type StudioEventFile, type StudioEventInput, type StudioEventName } from "./editorEvents";
 
-defineOptions({
-  inheritAttrs: false,
-  icon: IconCube3dSphere,
-  // ACT: 上游剧本接入：连上文本节点（剧本、分场、对白），Agent每轮都带上这份剧本，分镜对白框可一键带入。
-  handles: [{ id: "in", type: "target", dataType: "STRING", label: "剧本、说明文字" }] satisfies NodeHandle[],
-  // 声明支持被宿主当独立项目打开（useNodeProject）：宿主据此拒绝旧版本，而不是挂上去干等。
-  nodeProject: true,
-});
+defineOptions({ inheritAttrs: false, ...nodeOptions });
 const { id, node, nodeProps, files, nodeEvent, nodeTools, ai } = useNode({ label: "白模预演TrumanMap" });
 const getPersistence = useNodePersistence();
 // 白模预演把本节点当独立项目全屏打开：没有画布，导出存进全局素材库，关闭即退出项目。
 const project = useNodeProject();
-// ACT: 导出包交付到画布（导出面板“导出到画布”、总Agent的editorExport）：本节点右侧找一块空地，左边一列放整场的（场景微缩图、分镜总览、
-// 分镜脚本文本、预演小样视频），右边每镜一行：分镜图、四视图（图片节点 outputs.image）、白模视频（视频节点 outputs.video），可直接连到图生图、图生视频、视频参考节点。
+// ACT: 导出包交付到画布（导出面板“导出到画布”、拍照、总Agent的editorExport）：本节点右侧找一块空地，左边一列放整场的（首帧总览、尾帧总览、精灵图、整场视频），
+// 右边每镜一行：首帧、尾帧、精灵图（图片节点 outputs.image）、分镜视频、NormWire、线稿、深度视频（视频节点 outputs.video），可直接连到图生图、图生视频、视频参考节点。
 const flow = useVueFlow();
-const imageNode = "remote-imageNode", videoNode = "remote-videoNode", textNode = "remote-textNode";
+const imageNode = "remote-imageNode", videoNode = "remote-videoNode";
+const isVideo = (asset: ExportAsset) => asset.file.type.startsWith("video/");
 const exportCanvas = {
   check(needs: { image: boolean; video: boolean }) {
     if (needs.image && !flow.nodeTypes?.value?.[imageNode]) throw new Error("请先启用图片节点插件，再把图片导出到画布（也可以点“下载”打包）");
     if (needs.video && !flow.nodeTypes?.value?.[videoNode]) throw new Error("请先启用视频节点插件，再把视频导出到画布（也可以点“下载”打包）");
   },
   async deliver(bundle: CanvasExportBundle, signal: AbortSignal, onNode?: () => void) {
-    exportCanvas.check({ image: !!(bundle.overview || bundle.sheet || bundle.shots.some(shot => shot.frame || shot.views)), video: !!(bundle.previs || bundle.shots.some(shot => shot.clip)) });
+    const assets = [...bundle.scene, ...bundle.shots.flat().filter((asset): asset is ExportAsset => !!asset)];
+    exportCanvas.check({ image: assets.some(asset => !isVideo(asset)), video: assets.some(isVideo) });
     const targetFiles = files.getWorkspaceFiles();
-    const gap = 24, image = { width: 240 * 16 / 9 + 18, height: 320 }, video = { width: 480, height: 340 }, text = { width: 360, height: 420 };
-    const script = bundle.script && flow.nodeTypes?.value?.[textNode] ? bundle.script : undefined;
-    type SideItem = { kind: "image" | "video"; file: File; label: string; size: typeof image } | { kind: "text"; size: typeof image };
-    const side: SideItem[] = [
-      ...(bundle.overview ? [{ kind: "image" as const, ...bundle.overview, size: image }] : []),
-      ...(bundle.sheet ? [{ kind: "image" as const, ...bundle.sheet, size: image }] : []),
-      ...(script ? [{ kind: "text" as const, size: text }] : []),
-      ...(bundle.previs ? [{ kind: "video" as const, ...bundle.previs, size: video }] : []),
-    ];
-    const columns = (["frame", "views", "clip"] as const).filter(key => bundle.shots.some(shot => shot[key]));
-    const columnWidth = (key: (typeof columns)[number]) => key === "clip" ? video.width : image.width;
-    const rowHeight = columns.includes("clip") ? video.height : image.height;
-    const sideWidth = side.length ? Math.max(...side.map(item => item.size.width)) + gap * 2 : 0;
-    const origin = findCanvasSpot(sideWidth + columns.reduce((sum, key) => sum + columnWidth(key) + gap, 0), Math.max(side.reduce((sum, item) => sum + item.size.height + gap, 0), bundle.shots.length * (rowHeight + gap)), gap);
+    const gap = 24, image = { width: 240 * 16 / 9 + 18, height: 320 }, video = { width: 480, height: 340 };
+    const size = (asset: ExportAsset) => isVideo(asset) ? video : image;
+    // 每列按放的是图还是视频定宽，整列都空就不占位置。
+    const columns = Array.from({ length: Math.max(0, ...bundle.shots.map(row => row.length)) }, (_, index) => { const sample = bundle.shots.map(row => row[index]).find(Boolean); return sample ? size(sample).width : 0; });
+    const rowHeight = Math.max(0, ...bundle.shots.flat().map(asset => asset ? size(asset).height : 0));
+    const sideWidth = bundle.scene.length ? Math.max(...bundle.scene.map(asset => size(asset).width)) + gap * 2 : 0;
+    const origin = findCanvasSpot(sideWidth + columns.reduce((sum, width) => sum + (width ? width + gap : 0), 0), Math.max(bundle.scene.reduce((sum, asset) => sum + size(asset).height + gap, 0), bundle.shots.length * (rowHeight + gap)), gap);
     let created = 0;
-    const add = async (kind: "image" | "video", file: File, label: string, x: number, y: number) => {
+    const add = async (asset: ExportAsset, x: number, y: number) => {
       signal.throwIfAborted();
       const nodeId = crypto.randomUUID();
-      const path = await uploadNodeFile(targetFiles, nodeId, file);
+      const path = await uploadNodeFile(targetFiles, nodeId, asset.file);
       signal.throwIfAborted();
-      const value = { url: path, mimeType: file.type };
-      flow.addNodes({ id: nodeId, type: kind === "image" ? imageNode : videoNode, position: { x, y }, data: { label, outputs: kind === "image" ? { image: { dataType: "IMAGE", value } } : { video: { dataType: "VIDEO", value } } } });
+      const value = { url: path, mimeType: asset.file.type };
+      flow.addNodes({ id: nodeId, type: isVideo(asset) ? videoNode : imageNode, position: { x, y }, data: { label: asset.label, outputs: isVideo(asset) ? { video: { dataType: "VIDEO", value } } : { image: { dataType: "IMAGE", value } } } });
       created++;
       onNode?.();
     };
     let y = origin.y;
-    for (const item of side) {
-      if (item.kind === "text") { flow.addNodes({ id: crypto.randomUUID(), type: textNode, position: { x: origin.x, y }, data: { label: (script?.split(/\r?\n/)[0] ?? "").replace(/^#\s*/, "").slice(0, 60) || "分镜脚本", outputs: { text: { dataType: "STRING", value: script } } } }); created++; onNode?.(); }
-      else await add(item.kind, item.file, item.label, origin.x, y);
-      y += item.size.height + gap;
-    }
+    for (const asset of bundle.scene) { await add(asset, origin.x, y); y += size(asset).height + gap; }
     for (const [row, shot] of bundle.shots.entries()) {
       let x = origin.x + sideWidth;
-      for (const key of columns) {
-        const item = shot[key];
-        if (item) await add(key === "clip" ? "video" : "image", item.file, item.label, x, origin.y + row * (rowHeight + gap));
-        x += columnWidth(key) + gap;
+      for (const [column, width] of columns.entries()) {
+        const asset = shot[column];
+        if (asset) await add(asset, x, origin.y + row * (rowHeight + gap));
+        if (width) x += width + gap;
       }
     }
     return created;
   },
 };
-/** 本节点右侧找一块放得下 width×height 的地方：整块往下挪，避开右侧已有的节点。 */
+/**
+ * 本节点右侧找一块放得下 width×height 的地方：整块往下挪，避开右侧已有的节点。
+ * 编辑器全屏盖着画布时，刚建的图片、视频节点还没载入画面，量到的只有占位高度（实测视频节点128），按导出节点的大小兜底，宁可多让一点也不压住。
+ */
 function findCanvasSpot(width: number, height: number, gap: number) {
   const self = flow.findNode(id);
   if (!self) throw new Error("找不到当前节点，请重新打开场景后再导出");
   const x = self.computedPosition.x + (self.dimensions.width || 320) + 80;
   let y = self.computedPosition.y;
   for (const other of [...flow.getNodes.value].sort((a, b) => a.computedPosition.y - b.computedPosition.y)) {
-    const position = other.computedPosition;
-    if (other.id !== id && position.x < x + width && position.x + (other.dimensions.width || 320) > x && position.y < y + height && position.y + (other.dimensions.height || 300) > y) y = position.y + (other.dimensions.height || 300) + gap;
+    const position = other.computedPosition, size = { width: Math.max(other.dimensions.width, 320), height: Math.max(other.dimensions.height, 340) };
+    if (other.id !== id && position.x < x + width && position.x + size.width > x && position.y < y + height && position.y + size.height > y) y = position.y + size.height + gap;
   }
   return { x, y };
 }
@@ -273,7 +265,7 @@ async function openEditor() {
   try {
     workspace = files.getWorkspaceFiles();
     persistence = getPersistence?.();
-    if (!persistence) throw new Error("当前宿主未提供画布保存能力，请更新 Toonflow 后重试");
+    if (!persistence) throw new Error(getPlatformName() ? "当前站点不支持保存画布，请联系管理员更新" : "当前宿主未提供画布保存能力，请更新 Toonflow 后重试");
     await loadScene();
     if (!disposed) editing.value = true;
   } catch (error) { reportError(error); }
@@ -332,8 +324,8 @@ async function listSkills(signal: AbortSignal) {
 }
 async function generateText(input: { modelKey: string; systemPrompt: string; prompt: string; signal: AbortSignal }) {
   const selectedModel = aiModels.value.find(model => JSON.stringify([model.providerId, model.modelId]) === input.modelKey);
-  if (!selectedModel) throw new Error("请先选择已配置的 Toonflow 文本模型");
-  const signal = AbortSignal.any([input.signal, controller.signal, AbortSignal.timeout(120000)]);
+  if (!selectedModel) throw new Error(getPlatformName() ? "请先选择可用的文本模型，没有可选的模型时请联系管理员开通" : "请先选择已配置的 Toonflow 文本模型");
+  const signal =AbortSignal.any([input.signal, controller.signal, AbortSignal.timeout(120000)]);
   const result = await ai.generate({ providerId: selectedModel.providerId, modelId: selectedModel.modelId, systemPrompt: input.systemPrompt, prompt: input.prompt, signal });
   signal.throwIfAborted();
   return result.text;
@@ -394,7 +386,7 @@ async function validateWorldAsset(asset: SceneAsset, targetFiles: WorkspaceFiles
     }
   }
 }
-function makeWorldDraft(scene: SceneDocument, assets: SceneAsset[], context: WorldContext, mode: "scene" | "model", selectedId?: string, publishObservation = false, anchor?: SceneAnchor, feedback?: AiCreationInput, toolset: "stage" | "full" = "full", capsule = false) {
+function makeWorldDraft(scene: SceneDocument, assets: SceneAsset[], context: WorldContext, mode: "scene" | "model", selectedId?: string, publishObservation = false, anchor?: SceneAnchor, feedback?: AiCreationInput & { upstreamScript: string }, toolset: "stage" | "full" = "full", capsule = false) {
   const observedFiles = new Map<string, string>();
   const observerSignal = feedback?.signal ? AbortSignal.any([feedback.signal, controller.signal]) : controller.signal;
   let observedDocument = scene;
@@ -432,6 +424,10 @@ function makeWorldDraft(scene: SceneDocument, assets: SceneAsset[], context: Wor
   }
   let draft: ReturnType<typeof createHolodeckDraft>;
   try { draft = createHolodeckDraft({
+    upstreamScript: feedback?.upstreamScript ?? upstreamText.value,
+    scriptAttachments: feedback?.documents?.map(document => document.text),
+    pastedScript: feedback && pastedScript(feedback.userPrompt ?? feedback.prompt),
+    scriptRequest: feedback?.userPrompt ?? feedback?.prompt,
     // 导演工具用视口里已载入的真实模型（含导入的GLB）量占地、找座面、查视线。
     stageGeometry: () => editor.value?.stageProbe?.(),
     document: scene, assets, mode, toolset, capsule, performanceOnly: feedback?.performanceOnly, lifeGroupId: feedback?.lifeGroupId, performanceClipId: feedback?.performanceClipId, selectedId, anchor: snapshotSceneAnchor(anchor, scene),
@@ -444,11 +440,11 @@ function makeWorldDraft(scene: SceneDocument, assets: SceneAsset[], context: Wor
       await validateLoadedFiles(value, operationSignal);
       return observer.inspect(value, operationSignal);
     },
-    observe: async (value, signal) => {
+    observe: async (value, signal, review) => {
       const operationSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-      observedDocument = value;
+      if (!review || !("shots" in review)) observedDocument = value;
       await validateLoadedFiles(value, operationSignal);
-      const observation = await observer.observe(value, operationSignal);
+      const observation = await observer.observe(value, operationSignal, review);
       if (!publishObservation) return observation;
       const frames: { path: string; mimeType: string }[] = [];
       for (const part of observation.content) if (part.type === "image") {
@@ -512,35 +508,53 @@ async function saveWorldRevision(scene: SceneDocument, context: WorldContext, si
   signal.throwIfAborted();
   return path;
 }
+// 内置 Agent 走 /api/singleAgent，多租户下尚未开放（保持 403）：编辑器里不提供它，对话区直接说明；宿主画布 Agent 用世界工具驱动场景不受影响。
 async function generateAi(input: AiCreationInput) {
   if (agentRunning || publicBusy) throw new Error("当前世界已有Agent任务，请等待或停止后重试");
   const selectedModel = aiModels.value.find(model => JSON.stringify([model.providerId, model.modelId]) === input.modelKey);
-  if (!selectedModel) throw new Error("请先选择已配置的 Toonflow 文本模型");
-  const images: NonNullable<AiCreationInput["images"]> = [];
+  if (!selectedModel) throw new Error(getPlatformName() ? "请先选择可用的文本模型，没有可选的模型时请联系管理员开通" : "请先选择已配置的 Toonflow 文本模型");
+  const images:NonNullable<AiCreationInput["images"]> = [];
   function imageLabels(attachments?: AiCreationInput["images"]) {
     return attachments?.length ? `\n附图：${attachments.map(image => { images.push(image); return `图片 ${images.length}（${JSON.stringify(image.name)}）`; }).join("、")}` : "";
   }
   // 分流（为了快）：场景对话里只排表演、镜头的请求也走演绎通道；只排表演镜头的走导演快速通道（见 stageRouting.ts）。
   const said = (input.userPrompt ?? input.prompt).trim();
-  const routedStage = !input.performanceOnly && !input.lifeGroupId && !input.images?.length && input.document.objects.length > 0 && isStageOnlyRequest(said);
+  const routedStage = !input.performanceOnly && !input.lifeGroupId && !input.images?.length && !input.documents?.length && input.document.objects.length > 0 && isStageOnlyRequest(said);
   const lifeOnly = !!(input.performanceOnly || input.lifeGroupId || routedStage);
   // 这段对话里最近一次说到人物素材时要的是胶囊人（没改口要骨骼人物），导演工具就不把胶囊人换成骨骼人物。
   const capsuleWish = [said, ...(input.history ?? []).filter(item => item.role === "user").map(item => item.content).reverse()].find(text => /胶囊|骨骼人物/.test(text));
   const capsule = !!capsuleWish && /胶囊/.test(capsuleWish) && !/不(要|用)胶囊|别用胶囊/.test(capsuleWish);
-  const fast = lifeOnly && !input.images?.length && !needsAdvancedStage(said, !!input.performanceClipId);
   const history = input.history ?? [];
   const memory = input.historySummary?.trim();
+  // 本轮提示词与导演工具使用同一份上游快照，等待模型返回期间换线不会串剧本。
+  const upstreamScript = upstreamText.value;
+  // 空场首次按剧本排演时，让模型直接调选景、选角和动作联排。先建简模会使自动导演误判为用户已有布景。
+  const pasted = pastedScript(said);
+  const attachment = input.documents?.length === 1 ? input.documents[0]?.text.trim() : undefined;
+  const source = pasted || attachment || upstreamScript;
+  const fromScript = !lifeOnly && !capsule && !input.images?.length && !input.document.objects.length && !input.document.cameras?.length
+    && !input.skill && (input.documents?.length ?? 0) <= 1 && source && source.length <= maxScriptLength
+    && /预演|分镜|演绎|排演|拍成/.test(said) && !/只(?:要|做|搭|建|生成)(?:场景|布景|环境)|不要(?:分镜|表演|搭景)|不使用模板/.test(said)
+    && /^(?:[△▲]|[^：:\n]{1,20}[：:]\s*\S)/m.test(source) && splitScenes(source).length > 0;
+  const scriptReference = fromScript ? pasted ? "@本轮剧本" : attachment ? "@附件剧本" : "@上游剧本" : undefined;
+  const fast = !!scriptReference || lifeOnly && !input.images?.length && !needsAdvancedStage(said, !!input.performanceClipId);
   // 文本附件（剧本、说明、表格）随本轮发给模型；单次运行的提示词有 10 万字上限，附件合计留 5 万字。
   let documentBudget = 50000;
   const documents = (input.documents ?? []).map(document => {
     const text = document.text.slice(0, Math.max(0, documentBudget));
     documentBudget -= text.length;
-    return `\n\n附件《${document.name}》${text.length < document.text.length ? "（太长，只带了前面一部分）" : ""}：\n<attachment name=${JSON.stringify(document.name)}>\n${text}\n</attachment>`;
+    const reference = input.documents?.length === 1 && text.trim() && document.text.trim().length <= maxScriptLength ? "（整份分镜可用 @附件剧本）" : "";
+    return `\n\n附件《${document.name}》${text.length < document.text.length ? "（太长，只带了前面一部分）" : reference}：\n<attachment name=${JSON.stringify(document.name)}>\n${text}\n</attachment>`;
   }).join("");
-  const prompt = `${history.length || memory ? `之前的创作对话（仅用于理解指代和修改意图，不重新执行历史要求；场景、轨道和片段以本轮工具读取的最新数据为准；历史附图不代表当前新增要求）：\n${memory ? `更早对话的记忆摘要：\n${memory}\n${history.length ? "最近的对话：\n" : ""}` : ""}${history.map(message => `${message.role === "user" ? "用户" : "助手"}：${message.content}${imageLabels(lifeOnly ? undefined : message.images)}`).join("\n")}\n\n当前要求：` : ""}${input.prompt.trim() || (documents ? "请看附件。" : "请参考附图调整当前场景。")}${imageLabels(input.images)}${documents}${upstreamText.value ? `
+  const sets = scriptReference && source ? splitScenes(source).map((text, index) => {
+    const set = matchSetTemplate(text);
+    const mode = !set ? "需搭景并编排" : stageDirections.some(([item]) => item.id === set.id) ? "已有表演调度" : "已有布景，需编排";
+    return [index + 1, set?.name ?? null, mode];
+  }) : [];
+  const prompt = `${history.length || memory ? `之前的创作对话（仅用于理解指代和修改意图，不重新执行历史要求；场景、轨道和片段以本轮工具读取的最新数据为准；历史附图不代表当前新增要求）：\n${memory ? `更早对话的记忆摘要：\n${memory}\n${history.length ? "最近的对话：\n" : ""}` : ""}${history.map(message => `${message.role === "user" ? "用户" : "助手"}：${message.content}${imageLabels(lifeOnly ? undefined : message.images)}`).join("\n")}\n\n当前要求：` : ""}${input.prompt.trim() || (documents ? "请看附件。" : "请参考附图调整当前场景。")}${imageLabels(input.images)}${documents}${upstreamScript ? `
 
-画布上连进来的上游剧本（场景、人物、对白以它为准，用户本轮要求优先）：
-${upstreamText.value}` : ""}`;
+画布上连进来的上游剧本（用户本轮要求优先，${upstreamScript.length > maxScriptLength ? "篇幅超限，仅带前段，不能引用整份剧本" : "整份分镜可用 @上游剧本"}）：
+${upstreamScript.slice(0, maxScriptLength)}` : ""}${sets.length ? `\n\n剧本分场 [场次序号,预设名,调度方式]。已有表演调度的场次首排仅写 cue 和 seconds，不写 sets 或 blocking，以免覆盖原有连续动作。\n${JSON.stringify(sets)}` : ""}`;
   agentRunning = true;
   clearPublicDraft();
   const signal = AbortSignal.any([input.signal, controller.signal]);
@@ -551,12 +565,11 @@ ${upstreamText.value}` : ""}`;
     const context = await getWorldContext(signal);
     // 演绎里只给场景已有素材和人物（新增群演/NPC用），其余素材在场景对话里添加。
     const assets = lifeOnly ? [...new Map([...builtinAssets.filter(asset => asset.shape === "riggedPerson" || asset.shape === "person"), ...input.document.objects.map(object => object.asset)].map(asset => [asset.id, asset])).values()] : [...new Map([...builtinAssets, ...input.assets].map(asset => [asset.id, asset])).values()];
-    draft = makeWorldDraft(input.document, assets, context, "scene", input.selectedId, false, input.anchor, { ...input, performanceOnly: lifeOnly }, fast ? "stage" : "full", capsule);
+    draft = makeWorldDraft(input.document, assets, context, "scene", input.selectedId, false, input.anchor, { ...input, performanceOnly: lifeOnly, upstreamScript }, fast ? "stage" : "full", capsule);
     // 演绎通道：舞台简报直接附在消息末尾（和stageRead同一份），模型不用先读一轮。
     const brief = lifeOnly ? `\n\n当前舞台（已经读好，就是stageRead的结果）：\n${JSON.stringify(draft.stageBrief())}` : "";
-    // 快速通道的活都由导演工具算，不需要长时间思考：用户没手动选思考强度时用“低”（模型支持才用），一次往返快很多；手动选了就照用户的。
+    // 导演通道只精简工具。多人调度和分镜也会走这里，思考强度沿用用户选择或模型默认值。
     const reasoningLevels = (selectedModel as { reasoningLevels?: ThinkingLevel[] }).reasoningLevels;
-    const thinkingLevel = input.thinkingLevel ?? (fast ? (["low", "minimal", "off"] as const).find(level => reasoningLevels?.includes(level)) : undefined);
     // 和宿主画布 Agent 对齐：接上宿主启用的工具插件（快速通道只接提问器，保持往返轻），带上 AGENTS.md、全局记忆和回复风格，/skill: 点名的技能正文。
     const [hostToolNames, hostContext] = await Promise.all([
       readHostToolNames(signal).catch(() => [] as string[]),
@@ -564,9 +577,9 @@ ${upstreamText.value}` : ""}`;
     ]);
     const hostTools = fast ? hostToolNames.filter(name => name === "askUser") : hostToolNames;
     const skillNote = input.skill ? await skillInstruction(input.skill, hostTools.includes("skillOperator"), signal) : "";
-    const systemPrompt = [createHolodeckPrompt("scene", input.lifeGroupId, lifeOnly, { fast, briefAttached: lifeOnly }), fast ? "" : hostReplyStyle, hostContext].filter(Boolean).join("\n\n");
+    const systemPrompt = [createHolodeckPrompt("scene", input.lifeGroupId, lifeOnly, { fast, briefAttached: lifeOnly, scriptReference }), fast ? "" : hostReplyStyle, hostContext].filter(Boolean).join("\n\n");
     const result = await runHolodeckAgent({
-      directory: context.directory, providerId: selectedModel.providerId, modelId: selectedModel.modelId, thinkingLevel, reasoningLevels,
+      directory: context.directory, providerId: selectedModel.providerId, modelId: selectedModel.modelId, thinkingLevel: input.thinkingLevel, reasoningLevels,
       prompt: (skillNote ? `${skillNote}\n\n` : "") + prompt + brief, request: said, images,
       systemPrompt, tools: draft.agentTools, hostTools, takeSteering: input.takeSteering, lifeGroupId: input.lifeGroupId, performanceOnly: lifeOnly, signal, onStatus: input.onStatus, onProgress: input.onProgress,
     });
@@ -654,6 +667,11 @@ for (const [name, schema] of Object.entries(holodeckSchemas)) if (name !== "batc
       const current = await getPublicDraft(signal);
       const tool = current.draft.tools.find(tool => tool.name === name)!;
       const result = await tool.execute(args as Record<string, unknown>, signal);
+      if (name === "stageRead" && "shots" in args && Array.isArray(args.shots)) {
+        const review = result as { details: { revision: string; observation: { frames: { path: string; mimeType: string }[]; viewport: unknown } } };
+        const { frames, viewport } = review.details.observation;
+        return { revision: review.details.revision, frames, viewport, next: "用工作区read工具看每镜的前、中、后三帧。需要修正时用stageShots.edit只改对应镜号。" };
+      }
       if (name === "worldSubmit") {
         // 外部宿主收不了内联图片：和worldObserve一样只回工作区图片路径；本修订已观察过时没有新截图。
         const submitted = result as { details: { viewport?: { frames?: { path: string; mimeType: string }[] } } };
@@ -824,7 +842,7 @@ async function runEditorEvent(name: EditorEventName, args: Record<string, unknow
   if (name === "editorExport") {
     // 画布缺图片/视频节点插件时先报，别等整段渲染完才发现建不了节点。
     const { items, to } = args as EditorEventArgs<"editorExport">;
-    if (to !== "files") exportCanvas.check({ image: items.some(item => item === "overview" || item === "frames" || item === "views"), video: items.some(item => item === "clips" || item === "previs") });
+    if (to !== "files") exportCanvas.check({ image: items.some(item => !exportItemInfo[item].layer), video: items.some(item => !!exportItemInfo[item].layer) });
   }
   if (name === "editorClose") {
     if (!editing.value) return { closed: true, note: "编辑器本来就没打开" };
@@ -954,7 +972,7 @@ nodeEvent.on("copy", async () => {
 });
 const upstreamText = ref("");
 nodeEvent.on("input:in", (values: { dataType: string | string[]; value: unknown }[]) => {
-  upstreamText.value = values.filter(item => item.dataType === "STRING" && typeof item.value === "string" && item.value.trim()).map(item => (item.value as string).trim()).join("\n\n").slice(0, 8000);
+  upstreamText.value = values.filter(item => item.dataType === "STRING" && typeof item.value === "string" && item.value.trim()).map(item => (item.value as string).trim()).join("\n\n");
 });
 nodeEvent.on("delete", () => { if (saving.value || agentRunning || publicBusy) throw new Error("场景正在保存或执行Agent任务，请稍后删除节点"); });
 onBeforeUnmount(() => {

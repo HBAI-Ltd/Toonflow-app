@@ -94,7 +94,7 @@ import { translate } from "@toonflow/i18n/vue";
 import { IconChevronRight, IconSearch } from "@tabler/icons-vue";
 import { modelIcon } from "@toonflow/model-icons";
 import DOMPurify from "dompurify";
-import type { ModelData, ModelPriceStep, ModelType } from "@toonflow/server/channel";
+import type { ModelData, ModelPriceStep, ModelType } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
 
 const props = withDefaults(defineProps<{ visible: boolean; token: string; scope?: "all" | "text" | "media" }>(), { scope: "all" });
@@ -369,7 +369,7 @@ defineExpose({ refresh });
 .modelDetailsDialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 48px);
+  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 48px);
 
   .el-dialog__header { flex-shrink: 0; }
 
@@ -380,7 +380,7 @@ defineExpose({ refresh });
   }
 
   @media (max-width: 600px) {
-    max-height: calc(100dvh - 32px);
+    max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
   }
 }
 </style>

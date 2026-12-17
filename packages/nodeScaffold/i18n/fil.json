@@ -61,5 +61,12 @@
   "AI 数据流提前结束，生成内容可能不完整，请重试。": "Maagang natapos ang stream ng data ng AI; maaaring hindi kumpleto ang nabuong nilalaman. Pakisubukang muli.",
   "AI 未返回结果": "Walang ibinalik na resulta ang AI",
   "AI 未返回预期的 SSE 数据流，无法接收生成内容。": "Hindi ibinalik ng AI ang inaasahang SSE stream; hindi matatanggap ang nabuong nilalaman.",
-  "AI 已达到 40 轮调用上限，请缩小任务后重试": "Naabot ng AI ang limitasyon na 40 round ng tawag. Paliitin ang gawain at subukang muli"
+  "AI 已达到 40 轮调用上限，请缩小任务后重试": "Naabot ng AI ang limitasyon na 40 round ng tawag. Paliitin ang gawain at subukang muli",
+  "复制节点到剪贴板": "Kopyahin ang node sa clipboard",
+  "复制素材到剪贴板": "Kopyahin ang asset sa clipboard",
+  "请求超时，请重试": "Nag-time out ang kahilingan, pakisubukang muli",
+  "请求失败，请检查网络连接": "Nabigo ang kahilingan, pakisuri ang koneksyon sa network",
+  "取消处理": "Kanselahin ang pagproseso",
+  "素材复制失败": "Hindi nakopya ang asset",
+  "正在取消…": "Kinakansela…"
 }

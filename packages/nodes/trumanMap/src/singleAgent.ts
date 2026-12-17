@@ -1,4 +1,6 @@
 import type { NodeAiTool } from "@toonflow/nodes-scaffold/runtime";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
 
 export type AgentContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 export type AgentToolResult = { content: AgentContent[]; details: unknown };
@@ -114,7 +116,7 @@ function requestError(path: string, status: number, value: unknown) {
 }
 
 async function post<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path.startsWith("/api/") ? path : `/api/singleAgent/${path}`, {
+  const response = await nodeFetch(path.startsWith("/api/") ? path : `/api/singleAgent/${path}`, {
     method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
     body: JSON.stringify(body), signal,
   });
@@ -124,7 +126,7 @@ async function post<T>(path: string, body: unknown, signal: AbortSignal): Promis
 }
 
 async function readInstalledTools(signal: AbortSignal) {
-  const response = await fetch("/api/tools/get", { headers: { "x-toonflow-workspace": "1" }, cache: "no-store", signal });
+  const response = await nodeFetch("/api/tools/get", { headers: { "x-toonflow-workspace": "1" }, cache: "no-store", signal });
   const result = await response.json().catch(() => null);
   if (!response.ok || result?.code !== 200) throw requestError("/api/tools/get", response.status, result);
   if (!result.data || !Array.isArray(result.data.tools)) throw new Error("宿主返回的工具列表无效");
@@ -191,7 +193,7 @@ export async function runHolodeckAgent(input: {
     worldPerform: "安排个体动线与事件", worldAnimate: "编排主体动画", worldEditAnimation: "修改已有动画片段", worldPerformanceRemove: "移除主体轨道",
     worldRehearse: "预演场景动作",
     stageRead: "看舞台", stageAct: "安排表演", stageShots: "摆镜头",
-    worldSubmit: "提交并查看场景", batch: "批量执行",
+    worldRoom: "按参考图搭景并校准机位", worldSubmit: "提交并查看场景", batch: "批量执行",
     listAssets: "检索素材", listAssetVariants: "查看素材款式", inspectScene: "读取草稿", createModel: "生成基础模型", useSetTemplate: "铺整套景",
     addAsset: "摆放物体", updateObject: "调整物体", removeObject: "删除物体", replaceAsset: "替换素材",
     readModelParts: "读取现有模型部件", updateModelParts: "局部修改模型部件",
@@ -222,6 +224,7 @@ export async function runHolodeckAgent(input: {
     const record = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const count = name === "batch" ? (Array.isArray(record.calls) ? record.calls.length : 0) : Math.max(Array.isArray(record.ids) ? record.ids.length : 0, Array.isArray(record.items) ? record.items.length : 0);
     const label = labels[name] || name;
+    if (name === "stageRead" && Array.isArray(record.shots) && record.shots.every(Number.isInteger)) return `复看第${record.shots.join("、")}镜`;
     return count > 1 ? `${label}（${count} ${name === "batch" ? "个操作" : "件"}）` : label;
   }
   function publishImages(id: string, label: string, result: unknown) {
@@ -270,11 +273,13 @@ export async function runHolodeckAgent(input: {
       tools: [...hostTools, ...(lifeOnly ? [] : [{ plugin: "trumanMap", names: ["kilnPrepare", "kilnTool", "kilnExport"] }]), ...input.tools.map(({ name, description, parameters }) => ({ name, description, parameters, executionMode: "sequential" }))],
     }, AbortSignal.timeout(20000));
     const missingNodeService = (error: unknown) => error instanceof Error && "path" in error && error.path === "create" && "status" in error && error.status === 400 && "rawMessage" in error && error.rawMessage === "工具插件 trumanMap 未安装或未启用";
+    // 403 是当前账号或站点没开放内置 Agent（多租户下 singleAgent 保持 403），和宿主工具无关，去掉宿主工具重试也一样被拒。
+    const forbidden = (error: unknown) => error instanceof Error && "status" in error && error.status === 403;
     // 宿主工具插件没接上（刚被停用、载入失败、和场景工具重名）：去掉它们重建，场景工具照常用，不让整轮失败。
     const openSession = async () => {
       try { return await createSession(); }
       catch (error) {
-        if (!hostTools.length || signal.aborted || missingNodeService(error)) throw error;
+        if (!hostTools.length || signal.aborted || missingNodeService(error) || forbidden(error)) throw error;
         updateStatus(`宿主工具没有接上，本轮只用场景工具：${error instanceof Error ? error.message.slice(0, 300) : "创建会话失败"}`, true);
         hostTools = [];
         return await createSession();
@@ -282,7 +287,8 @@ export async function runHolodeckAgent(input: {
     };
     // 建模工具随宿主内置安装；被卸载或停用时提示到插件市场处理，不再由节点自行安装。
     const session = await openSession().catch((error: unknown) => {
-      if (missingNodeService(error)) throw new Error("建模工具“白模预演TrumanMap”未安装或已停用，请在“设置 → 插件市场”中启用后重试");
+      if (missingNodeService(error)) throw new Error(getPlatformName() ? "建模工具“白模预演TrumanMap”未安装或已停用，请联系管理员启用" : "建模工具“白模预演TrumanMap”未安装或已停用，请在“设置 → 插件市场”中启用后重试");
+      if (forbidden(error) && getPlatformName()) throw new Error("当前站点暂未开放白模预演的 Agent，请联系管理员");
       throw error;
     });
     if (!session.sessionId || typeof session.sessionId !== "string") throw new Error("宿主未返回有效的 Agent 会话");
@@ -296,7 +302,7 @@ export async function runHolodeckAgent(input: {
     // 每一轮（含截断后的接续）用新的runId；同一会话的历史在宿主里保留。
     let runId = "";
     let runNumber = 0;
-    const startRun = (prompt: string, thinkingLevel: ThinkingLevel | undefined, withImages: boolean) => fetch("/api/singleAgent/run", {
+    const startRun = (prompt: string, thinkingLevel: ThinkingLevel | undefined, withImages: boolean) => nodeFetch("/api/singleAgent/run", {
       method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
       body: JSON.stringify({ sessionId, runId: runId = crypto.randomUUID(), providerId: input.providerId, modelId: input.modelId, thinkingLevel, prompt, ...(withImages && attachImages && images.length ? { images } : {}), ...(compact ? { includeToolResults: false } : {}), ...(inRunCompaction ? { compaction: true } : {}) }), signal,
     });
@@ -543,7 +549,7 @@ export async function runHolodeckAgent(input: {
     if (!completed && (truncated || stopping)) {
       const reason = lastSaturated ? `对话太长，模型已经没有输出空间（换了 ${handoffs} 次新对话仍然如此）` : `模型回复${stalled >= maxStalledContinuations ? `连续 ${stalled} 次接着生成都没有进展` : `接着生成了 ${attempts} 次`}，仍然超出单次输出上限`;
       // 一件都没做成才算失败；做成过的修改都在草稿里、交付前还会提交并核对，不因为最后没写出总结就整轮作废。
-      if (!progress) throw new Error(`${reason}，本轮草稿未应用。${lastSaturated ? "请把要求拆成几步分开发，或换一个上下文更长的模型。" : "请在 Toonflow 模型设置里调高该模型的最大输出长度，或把思考档位调低后重试。"}`);
+      if (!progress) throw new Error(`${reason}，本轮草稿未应用。${lastSaturated ? "请把要求拆成几步分开发，或换一个上下文更长的模型。" : getPlatformName() ? "请把思考档位调低后重试；仍然不行请联系管理员调高该模型的最大输出长度。" : "请在 Toonflow 模型设置里调高该模型的最大输出长度，或把思考档位调低后重试。"}`);
       const last = journal.at(-1);
       completed = { text: "", incomplete: `${reason}，没能全部做完${last ? `（中断前在做：${last.slice(0, 120)}）` : ""}。已经做成的修改照常提交核对后交付，发“继续”可以接着做剩下的部分。` };
     }

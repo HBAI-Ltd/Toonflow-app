@@ -6,7 +6,10 @@ import { resolveInstalledModel } from "@/utils/localModel";
 
 let activeRuns = 0;
 const idle = new Map<string, { group: string; child: ChildProcess; timer: ReturnType<typeof setTimeout> }>();
-const pairedModels: Record<string, string> = { ppOcrV5Det: "subtitles", ppOcrV5Rec: "subtitles", migan: "subtitles", palmDetection: "hands", handPose: "hands" };
+const pairedModels: Record<string, string> = { ppOcrV5Det: "subtitles", ppOcrV5Rec: "subtitles", bigLama: "subtitles", sttn: "subtitles", raft: "subtitles", palmDetection: "hands", handPose: "hands",
+  vitTrack: "objectErase", ormbg: "objectErase" };
+// 同组模型交替调用时保留的会话数。擦除字幕在检测、多帧修补、光流三个模型间来回切换，少于 3 个会反复重新加载。
+const groupSessions = 3;
 
 function discardWorker(key: string, entry: { child: ChildProcess; timer: ReturnType<typeof setTimeout> }) {
   idle.delete(key);
@@ -23,7 +26,7 @@ function takeWorker(key: string, group: string) {
     previous.child.kill("SIGKILL");
   }
   for (const [id, entry] of idle) {
-    if (!group || entry.group !== group || idle.size >= 2) discardWorker(id, entry);
+    if (!group || entry.group !== group || idle.size >= groupSessions) discardWorker(id, entry);
   }
   const entry = new URL(import.meta.url.endsWith(".ts") ? "./localModelProcess.ts" : "./localModelProcess.js", import.meta.url);
   return spawn(process.execPath, [fileURLToPath(entry)], {
@@ -32,9 +35,9 @@ function takeWorker(key: string, group: string) {
 }
 
 function keepWorker(key: string, group: string, child: ChildProcess) {
-  // 两阶段模型交替调用，各保留一个会话。其他模型仍只保留最近一次使用的会话。
+  // 同组模型交替调用，各保留一个会话。其他模型仍只保留最近一次使用的会话。
   for (const [id, entry] of idle) {
-    if (group && entry.group === group && id !== key && idle.size < 2) continue;
+    if (group && entry.group === group && id !== key && idle.size < groupSessions) continue;
     discardWorker(id, entry);
   }
   const timer = setTimeout(() => { idle.delete(key); child.kill("SIGKILL"); }, 20000);

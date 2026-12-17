@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { once } from "node:events";
-import { translateError } from "@/lib/i18n";
-import { success } from "@/lib/responseFormat";
+import { errorFromCause, success } from "@/lib/responseFormat";
 import u from "@/utils";
 
 export default Router().get("/", async (req, res) => {
@@ -39,7 +38,7 @@ export default Router().get("/", async (req, res) => {
   } catch (error) {
     if (!controller.signal.aborted) {
       if (!res.headersSent) throw error;
-      await send("error", { message: translateError(error) });
+      await send("error", { message: errorFromCause(error).message });
     }
   } finally {
     clearInterval(heartbeat);

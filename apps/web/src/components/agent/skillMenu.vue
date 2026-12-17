@@ -26,10 +26,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
 import axios from "axios";
-import { IconArrowsMinimize, IconBook, IconCalendarClock, IconClock, IconListDetails, IconTarget } from "@tabler/icons-vue";
+import { IconArrowsMinimize, IconBook, IconCalendarClock, IconClock, IconGauge, IconListDetails, IconTargetArrow } from "@tabler/icons-vue";
 import { ClickOutside as vClickOutside } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
-import { multiTenantEnabled } from "@/stores/settings";
+import { publicWeb } from "@/stores/multiTenant";
 
 const props = defineProps<{ directory?: string; active: boolean; disabled: boolean; commandsEnabled: boolean; commandsOnly?: boolean; running: boolean; query?: string; editor?: HTMLElement }>();
 const emit = defineEmits<{ select: [token: string]; dismiss: [] }>();
@@ -48,10 +48,11 @@ const groups = computed(() => {
   const commands = props.commandsEnabled ? [
     ...(props.running ? [] : [
       { token: "/plan", name: translate("计划模式"), description: translate("先制定计划，再执行"), icon: IconListDetails, command: true },
-      { token: "/goal", name: translate("目标模式"), description: translate("设定持续推进的目标"), icon: IconTarget, command: true },
+      { token: "/goal", name: translate("目标模式"), description: translate("设定持续推进的目标"), icon: IconTargetArrow, command: true },
       { token: "/compact", name: translate("压缩上下文"), description: translate("总结已有对话，释放上下文空间"), icon: IconArrowsMinimize, command: true },
+      { token: "/autocompact", name: translate("自动压缩阈值"), description: translate("设置上下文用到多少时自动压缩"), icon: IconGauge, command: true },
     ]),
-    ...(multiTenantEnabled.value ? [] : [
+    ...(publicWeb.value ? [] : [
       { token: "/automations", name: translate("自动化任务"), description: translate("管理项目的定时任务"), icon: IconCalendarClock, command: true },
       { token: "/timer", name: translate("定时器"), description: translate("定时在当前对话继续"), icon: IconClock, command: true },
     ]),

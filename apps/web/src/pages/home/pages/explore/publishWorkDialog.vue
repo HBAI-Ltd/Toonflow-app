@@ -75,14 +75,15 @@ import { ElMessage, type ButtonInstance } from "element-plus";
 import { IconArrowLeft, IconCloudUpload, IconFolder, IconPhotoPlus, IconPlus } from "@tabler/icons-vue";
 import axios from "axios";
 import { zip } from "fflate";
-import type { ExploreSubmission, ExploreUploadSignature, ExploreUploadSignatureParams } from "@toonflow/server/channel";
+import type { ExploreSubmission, ExploreUploadSignature, ExploreUploadSignatureParams } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { toonflowAccountToken } from "@/stores/settings";
+import { usePublication } from "./publication";
 import videoPlayer from "@/components/videoPlayer.vue";
 import publishProjectPicker from "./publishProjectPicker.vue";
 
 const emit = defineEmits<{ closed: [] }>();
+const publication = usePublication();
 const visible = ref(true);
 const name = ref("");
 const description = ref("");
@@ -182,13 +183,13 @@ async function prepareProject(project: NonNullable<typeof selectedProject.value>
   return new File([archive], "project.zip", { type: "application/zip" });
 }
 
-async function uploadFile(file: File, kind: ExploreUploadSignatureParams["kind"], token: string, signal: AbortSignal): Promise<string> {
+async function uploadFile(file: File, kind: ExploreUploadSignatureParams["kind"], headers: Record<string, string> | undefined, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
   uploadStatus.value = kind === "cover" ? "正在上传封面…" : kind === "video" ? "正在上传作品视频…" : "正在上传项目…";
   uploadProgress.value = 0;
   const signature = await http<ExploreUploadSignature>({
     method: "POST", url: "/api/channel/community/getExploreUploadSignature", data: { kind, fileName: file.name },
-    signal, headers: { Authorization: `Bearer ${token}` },
+    signal, headers,
   });
   signal.throwIfAborted();
   await axios.put(signature.uploadUrl, file, {
@@ -203,8 +204,10 @@ async function uploadFile(file: File, kind: ExploreUploadSignatureParams["kind"]
 
 async function publishWork() {
   if (submitting.value || projectPickerVisible.value || !visible.value) return;
-  const token = toonflowAccountToken.value;
-  if (!token) { ElMessage.warning("请先在账号设置中登录"); return; }
+  const policy = publication.value;
+  if (!policy || policy.signal?.aborted) return;
+  if (policy.warning) { ElMessage.warning(policy.warning); return; }
+  const { headers } = policy;
   const title = name.value.trim();
   if (!title || title.length > 80) { ElMessage.warning("请填写不超过 80 字的作品名称"); return; }
   if (!work.value || !cover.value) { ElMessage.warning("请选择作品视频和封面"); return; }
@@ -214,26 +217,28 @@ async function publishWork() {
   const detail = description.value.trim();
   const request = new AbortController();
   controller = request;
+  const signal = policy.signal ? AbortSignal.any([policy.signal, request.signal]) : request.signal;
   submitting.value = true;
   uploadError.value = "";
   uploadProgress.value = null;
   uploadStatus.value = project ? "正在打包项目…" : "正在准备上传…";
   try {
-    const archive = project ? await prepareProject(project, request.signal) : undefined;
-    const coverKey = await uploadFile(image, "cover", token, request.signal);
-    const videoKey = await uploadFile(video, "video", token, request.signal);
-    const downloadKey = archive ? await uploadFile(archive, "download", token, request.signal) : undefined;
+    const archive = project ? await prepareProject(project, signal) : undefined;
+    const coverKey = await uploadFile(image, "cover", headers, signal);
+    const videoKey = await uploadFile(video, "video", headers, signal);
+    const downloadKey = archive ? await uploadFile(archive, "download", headers, signal) : undefined;
     uploadStatus.value = "正在提交审核…";
     uploadProgress.value = null;
+    signal.throwIfAborted();
     await http<ExploreSubmission>({
       method: "POST", url: "/api/channel/community/uploadExploreProject", data: { title, description: detail, coverKey, videoKey, downloadKey },
-      signal: request.signal, headers: { Authorization: `Bearer ${token}` }, timeout: 65000,
+      signal, headers, timeout: 65000,
     });
-    request.signal.throwIfAborted();
-    ElMessage.success("作品已提交，等待审核");
+    signal.throwIfAborted();
+    ElMessage.success(policy.submitted);
     visible.value = false;
   } catch (error) {
-    if (!request.signal.aborted) uploadError.value = error instanceof Error ? error.message : "作品提交失败，请重试";
+    if (!signal.aborted) uploadError.value = error instanceof Error ? error.message : "作品提交失败，请重试";
   } finally {
     if (controller === request) {
       submitting.value = false;
@@ -242,10 +247,10 @@ async function publishWork() {
   }
 }
 
-watch(toonflowAccountToken, () => {
+watch([() => publication.value?.headers?.Authorization, () => publication.value?.signal, () => !!publication.value], () => {
   if (!submitting.value) return;
   controller?.abort();
-  uploadError.value = "账号已变更，请确认登录账号后重新提交";
+  if (publication.value && !publication.value.signal) uploadError.value = "账号已变更，请确认登录账号后重新提交";
 }, { flush: "sync" });
 
 onBeforeUnmount(() => {
@@ -259,7 +264,7 @@ onBeforeUnmount(() => {
 .publishWorkDialog.el-dialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
   padding: 24px;
   overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);

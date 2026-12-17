@@ -1,4 +1,4 @@
-import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, shallowRef, toRaw, watch } from "vue";
 import { debounce } from "lodash-es";
 import { useVueFlow, type Node, type Edge } from "@vue-flow/core";
 import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
@@ -16,31 +16,75 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
   const edgeRuntimeFields = new Set(["data", "selected", "sourceNode", "targetNode", "sourceX", "sourceY", "targetX", "targetY", "events", "initialized"]);
   let revision = 0;
   let dragging = false;
+  const remoteNodes = new Map<string, Node | null>();
+  const remoteEdges = new Map<string, Edge | null>();
   const canUndo = computed(() => !!binding() && !applying.value && !grouping.value && cursor.value > 0);
   const canRedo = computed(() => !!binding() && !applying.value && !grouping.value && cursor.value < snapshots.value.length - 1);
+  // 读原始对象再序列化，逐字段经响应式代理复制在拖动开始、结束时要多花数毫秒；结果只用于生成快照，不需要建立依赖。
+  // 逐个键复制，不为每个节点先建一份键值对数组：几千个节点时每次提交能省一半。
+  const fields = (element: object, runtimeFields: Set<string>) => {
+    const source = toRaw(element) as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const key in source) if (!runtimeFields.has(key)) result[key] = source[key];
+    return result;
+  };
+  // ACT: 只复制结构和名称；删除后恢复内容由节点、连线引用保留。
+  const nodeEntry = (node: Node) => ({ ...fields(node, nodeRuntimeFields), data: { label: node.data?.label } });
+  const edgeEntry = (edge: Edge) => fields(edge, edgeRuntimeFields);
 
-  function capture(): CanvasSnapshot {
+  function captureKey() {
     const nodes = flow.getNodes.value.filter(isPersistent);
     const edges = flow.getEdges.value.filter(isPersistent);
     nodes.forEach(node => nodeReferences.set(node.id, node));
     edges.forEach(edge => edgeReferences.set(edge.id, edge));
-    const fields = (element: Node | Edge, runtimeFields: Set<string>) => Object.fromEntries(
-      Object.entries(element).filter(([key]) => !runtimeFields.has(key)),
-    );
-    // ACT: 只复制结构和名称；删除后恢复内容由上面的节点、连线引用保留。
-    const key = JSON.stringify({
-      nodes: nodes.map(node => ({ ...fields(node, nodeRuntimeFields), data: { label: node.data?.label } })),
-      edges: edges.map(edge => fields(edge, edgeRuntimeFields)),
+    return JSON.stringify({ nodes: nodes.map(nodeEntry), edges: edges.map(edgeEntry) });
+  }
+
+  // 只比较是否变化时用 captureKey，不解析出快照副本。
+  const capture = (key = captureKey()): CanvasSnapshot => ({ ...JSON.parse(key), key });
+
+  // 他人的修改记为一直存在：写入全部历史快照，撤销和重做只回退本人改动，已被他人改过的元素跳过。
+  function rebase(nodes: Node[], edges: Edge[], removedNodes: string[], removedEdges: string[]) {
+    for (const node of nodes) remoteNodes.set(node.id, JSON.parse(JSON.stringify(nodeEntry(node))));
+    for (const edge of edges) remoteEdges.set(edge.id, JSON.parse(JSON.stringify(edgeEntry(edge))));
+    for (const id of removedNodes) remoteNodes.set(id, null);
+    for (const id of removedEdges) remoteEdges.set(id, null);
+  }
+
+  function merge<T extends { id: string }>(items: T[], changes: Map<string, T | null>) {
+    const result = items.flatMap(item => changes.has(item.id) ? changes.get(item.id) ?? [] : [item]);
+    const existing = new Set(items.map(item => item.id));
+    for (const [id, item] of changes) if (item && !existing.has(id)) result.push(item);
+    return result;
+  }
+
+  function applyRebase() {
+    if (!remoteNodes.size && !remoteEdges.size) return;
+    // ACT: 合并时重算每份快照的键，代价是历史步数 × 画布规模；只在有他人修改后的下一次提交或撤销时发生。
+    const merged: CanvasSnapshot[] = [];
+    let next = cursor.value;
+    snapshots.value.forEach((snapshot, index) => {
+      const key = JSON.stringify({ nodes: merge(snapshot.nodes, remoteNodes), edges: merge(snapshot.edges, remoteEdges) });
+      // 本人改动被他人撤掉后，这一步与上一步相同，合并掉，避免撤销时按下却没有变化。
+      if (key === merged.at(-1)?.key) {
+        if (index <= cursor.value) next--;
+        return;
+      }
+      merged.push({ ...JSON.parse(key), key });
     });
-    return { ...JSON.parse(key), key };
+    snapshots.value = merged;
+    cursor.value = next;
+    remoteNodes.clear();
+    remoteEdges.clear();
   }
 
   function commit() {
     if (!binding() || applying.value || grouping.value) return;
-    const snapshot = capture();
-    if (snapshot.key === snapshots.value[cursor.value]?.key) return;
+    applyRebase();
+    const key = captureKey();
+    if (key === snapshots.value[cursor.value]?.key) return;
     // ACT: 最多保存 100 步画布结构；节点内部内容、生成结果和外部文件不属于撤销历史。
-    snapshots.value = [...snapshots.value.slice(0, cursor.value + 1), snapshot].slice(-101);
+    snapshots.value = [...snapshots.value.slice(0, cursor.value + 1), capture(key)].slice(-101);
     cursor.value = snapshots.value.length - 1;
     const nodeIds = new Set(snapshots.value.flatMap(item => item.nodes.map(node => node.id)));
     const edgeIds = new Set(snapshots.value.flatMap(item => item.edges.map(edge => edge.id)));
@@ -51,20 +95,26 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
   const record = debounce(commit, 0);
 
   function restoreFields(element: Node | Edge, snapshot: Node | Edge, runtimeFields: Set<string>) {
+    // 值为 undefined 的字段序列化后本来就不在快照里（如 Vue Flow 给每个节点放的 parentNode），不删：删了会让所有节点重新渲染，Vue Flow 随后又会加回来。
     for (const key of Object.keys(element)) {
-      if (!runtimeFields.has(key) && !Object.hasOwn(snapshot, key) && typeof Reflect.get(element, key) !== "function") Reflect.deleteProperty(element, key);
+      const value = Reflect.get(element, key);
+      if (!runtimeFields.has(key) && !Object.hasOwn(snapshot, key) && value !== undefined && typeof value !== "function") Reflect.deleteProperty(element, key);
     }
+    // 只写回变了的字段：快照是解析出来的新对象，原样写回会让每个元素的位置、样式都换成新对象，画布上所有节点都要重新渲染。
+    // 快照字段本来就是序列化得到的，按序列化结果比较即可。
     for (const [key, value] of Object.entries(snapshot)) {
-      if (!runtimeFields.has(key)) Reflect.set(element, key, value);
+      if (!runtimeFields.has(key) && JSON.stringify(toRaw(Reflect.get(element, key))) !== JSON.stringify(value)) Reflect.set(element, key, value);
     }
   }
 
   async function restore(index: number) {
+    if (!binding() || applying.value || grouping.value) return;
+    applyRebase();
     const target = snapshots.value[index];
-    if (!target || !binding() || applying.value || grouping.value) return;
+    if (!target) return;
     const snapshot = JSON.parse(JSON.stringify(target)) as CanvasSnapshot;
     const currentRevision = revision;
-    const before = capture();
+    const before = captureKey();
     const nodeIds = new Set(snapshot.nodes.map(node => node.id));
     const removedNodes = flow.getNodes.value.filter(node => isPersistent(node) && !nodeIds.has(node.id));
     applying.value = true;
@@ -76,7 +126,7 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
         await useNodeEvent(node.id, flow).emit("delete");
         if (currentRevision !== revision) return;
       }
-      if (capture().key !== before.key || removedNodes.some(node => flow.findNode(node.id) !== node)) {
+      if (captureKey() !== before || removedNodes.some(node => flow.findNode(node.id) !== node)) {
         throw new Error("画布已发生变化，请重新撤销或重做");
       }
       const restoredNodes = snapshot.nodes.map(saved => {
@@ -171,6 +221,8 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
     cursor.value = -1;
     nodeReferences.clear();
     edgeReferences.clear();
+    remoteNodes.clear();
+    remoteEdges.clear();
     applying.value = false;
     grouping.value = 0;
     dragging = false;
@@ -179,5 +231,5 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
   onScopeDispose(() => { revision++; record.cancel(); });
 
   const getRetainedNodes = () => [...nodeReferences.values(), ...flow.getNodes.value.filter(isPersistent)];
-  return { canUndo, canRedo, record, commit, undo, redo, batch, getRetainedNodes };
+  return { canUndo, canRedo, record, commit, undo, redo, batch, rebase, getRetainedNodes };
 }

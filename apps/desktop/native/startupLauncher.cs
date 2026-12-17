@@ -36,6 +36,12 @@ internal static class startupLauncher
                 }
             }
             exitCode = startApp(bin, compatibility);
+            // 应用里“立即重启”以这个退出码退出（与 src/index.ts 的 relaunchExitCode 一致）：重新启动，不再带着已确认过的更新事务。
+            while (exitCode == 99)
+            {
+                Environment.SetEnvironmentVariable("TOONFLOW_UPDATE_TRANSACTION", null);
+                exitCode = startApp(bin, compatibility);
+            }
             if (exitCode == 0) return 0;
             detail = "退出码：" + exitCode + "（0x" + exitCode.ToString("X8") + "）";
         }
@@ -72,10 +78,11 @@ internal static class startupLauncher
         };
         if (compatibility)
             options.Arguments = "\"" + Path.GetFullPath(Path.Combine(bin, "../Resources/main.js")) + "\"";
-        options.EnvironmentVariables.Remove("ELECTROBUN_LAUNCHER_PID");
-        options.EnvironmentVariables.Remove("ELECTROBUN_INSTALL_ROOT_NAME");
+        // 环境里有仅大小写不同的同名变量（如 HTTPS_PROXY 与 https_proxy）时，读取 options.EnvironmentVariables 会抛 ArgumentException；改写本进程环境，由子进程原样继承。
+        Environment.SetEnvironmentVariable("ELECTROBUN_LAUNCHER_PID", null);
+        Environment.SetEnvironmentVariable("ELECTROBUN_INSTALL_ROOT_NAME", null);
         using (Process current = Process.GetCurrentProcess())
-            options.EnvironmentVariables["TOONFLOW_STARTUP_PID"] = current.Id.ToString();
+            Environment.SetEnvironmentVariable("TOONFLOW_STARTUP_PID", current.Id.ToString());
         using (Process child = Process.Start(options))
         {
             if (child == null) throw new InvalidOperationException("无法取得 Toonflow 启动进程。");

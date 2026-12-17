@@ -22,7 +22,7 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
-import { IconBook2, IconCamera, IconPackage, IconUser } from "@tabler/icons-vue";
+import { IconBook, IconCamera, IconPackage, IconUser } from "@tabler/icons-vue";
 
 /**
  * 与宿主输入框的 @ 提及菜单、/ 技能菜单同构：输入 @ 列出场景里的人、物、机位，输入 / 列出技能；
@@ -31,7 +31,7 @@ import { IconBook2, IconCamera, IconPackage, IconUser } from "@tabler/icons-vue"
 export type PromptMenuItem = { id: string; label: string; hint?: string; kind: "person" | "object" | "camera" | "skill"; value: string };
 const props = defineProps<{ open: boolean; kind: "mention" | "skill"; items: PromptMenuItem[]; loading?: boolean }>();
 const emit = defineEmits<{ select: [item: PromptMenuItem]; dismiss: [] }>();
-const icons = { person: IconUser, object: IconPackage, camera: IconCamera, skill: IconBook2 };
+const icons = { person: IconUser, object: IconPackage, camera: IconCamera, skill: IconBook };
 const active = ref(0);
 const root = ref<HTMLElement>();
 

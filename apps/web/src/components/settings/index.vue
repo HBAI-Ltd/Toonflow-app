@@ -1,12 +1,13 @@
 <template>
-  <el-dialog v-model="visible" title="设置" width="min(1080px, calc(100vw - 32px))" alignCenter appendToBody>
-    <div class="settings">
+  <el-dialog v-model="visible" title="设置" width="min(1080px, calc(100vw - 32px))" alignCenter appendToBody @open="dialogOpen">
+    <div class="settings" :class="{ memberSettings: publicWeb }">
       <aside class="sidebar" aria-label="设置分类">
         <template v-for="item in settingsPanels" :key="item.id">
           <h3 v-if="item.groupLabel" class="settingsGroupLabel">{{ item.groupLabel }}</h3>
           <button
             class="settingsItem"
             type="button"
+            :disabled="item.disabled"
             :title="item.label"
             :aria-label="item.id === 'about' && hasDesktopUpdate ? `${item.label}，有新版本可用` : item.label"
             :aria-pressed="activePanel.id === item.id"
@@ -20,14 +21,17 @@
       </aside>
       <section class="content" :aria-label="activePanel.label" tabindex="0">
         <h2 class="panelTitle">{{ activePanel.label }}</h2>
-        <div class="panelContent">
-          <keep-alive include="personalization">
-            <userAccount v-if="publicWeb && activePanel.id === 'account'" :request="http" :userName="currentUser?.userName ?? ''" :role="currentUser?.role" @loggedOut="loggedOut">
-              <template #actions><providerCostSettings providerId="multiTenant" providerLabel="Toonflow" /></template>
-            </userAccount>
+        <div ref="panelContent" class="panelContent">
+          <keep-alive :include="publicWeb ? [] : 'personalization'">
+            <component :is="userAccount" v-if="publicWeb && activePanel.id === 'account'" :request="http" :modules="memberModules" :userName="currentUser?.userName ?? ''" :role="currentUser?.role" :visible="visible" @loggedOut="loggedOut">
+              <template #actions>
+                <providerCostSettings v-if="balanceFeature && catalogFeature" providerId="multiTenant" :providerLabel="brandName" />
+              </template>
+            </component>
             <component
               v-else
               :is="activePanel.component"
+              :key="activePanel.id"
               v-bind="
                 ['account', 'pluginMarket', 'languageModel', 'mediaModel', 'personalization', 'deviceLink'].includes(activePanel.id) ? { visible } : {}
               " />
@@ -40,12 +44,13 @@
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
-import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
-import userAccount from "@toonflow/multi-tenant-user-web/account";
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch, type Component } from "vue";
+import { memberModules, tenantWeb } from "@/pages/multiTenant/modules";
+import { useTenantFeature, useTenantItems } from "@/pages/multiTenant/tenantUi";
+import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
 import providerCostSettings from "./panels/mediaModel/providerCostSettings.vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
-import { multiTenantEnabled } from "@/stores/settings";
-import { currentUser, publicWeb } from "@/stores/multiTenant";
+import { brandName, currentUser, publicWeb } from "@/stores/multiTenant";
 import http from "@/lib/http";
 import { isMobile } from "@/lib/platform";
 import {
@@ -60,9 +65,16 @@ import {
   IconDevices,
   IconUserCircle,
   IconUsersGroup,
+  IconDatabase,
+  IconPuzzle,
 } from "@tabler/icons-vue";
 
-const allSettingsPanels = [
+const userAccount = computed(() => tenantWeb("memberShell")?.account ?? moduleUnavailable);
+const balanceFeature = useTenantFeature("home.balance");
+const catalogFeature = useTenantFeature("models.catalog");
+const tenantPanels = useTenantItems("settings.panel");
+type SettingsPanel = { id: string; label: string; groupLabel?: string; icon: Component; component: Component; disabled?: boolean };
+const allSettingsPanels: SettingsPanel[] = [
   { id: "account", label: "账号与余额", icon: IconUserCircle, component: defineAsyncComponent(() => import("./panels/account/index.vue")) },
   { id: "general", label: "通用设置", icon: IconSettings, component: defineAsyncComponent(() => import("./panels/general/index.vue")) },
   {
@@ -92,30 +104,81 @@ const allSettingsPanels = [
     component: defineAsyncComponent(() => import("./panels/personalization/index.vue")),
   },
   { id: "developer", label: "开发者选项", icon: IconCode, component: defineAsyncComponent(() => import("./panels/developer/index.vue")) },
-  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: defineAsyncComponent(() => import("./panels/multiTenant/developmentNotice.vue")) },
+  { id: "storage", get label() { return translate("文件存储"); }, icon: IconDatabase, component: defineAsyncComponent(() => import("./panels/storage/index.vue")) },
+  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: defineAsyncComponent(() => import("./panels/multiTenant/index.vue")) },
   { id: "about", label: "关于", icon: IconInfoCircle, component: defineAsyncComponent(() => import("./panels/about/index.vue")) },
 ];
-const publicAccountPanel = { ...allSettingsPanels[0]!, get label() { return translate("账号"); } };
-const settingsPanels = computed(() => allSettingsPanels.filter(item => {
-  if (publicWeb.value && currentUser.value?.role === "user") return ["account", "general", "about"].includes(item.id);
-  if (publicWeb.value && ["multiTenant", "deviceLink", "mcp", "developer", "pluginMarket"].includes(item.id)) return false;
-  return !multiTenantEnabled.value || !["languageModel", "mediaModel", "developer"].includes(item.id);
-}).map(item => publicWeb.value && item.id === "account" ? publicAccountPanel : item));
+// 设置分类用独立的文案，不和登录框、表格里表示用户名的“账号”共用词条。
+const publicAccountPanel = { ...allSettingsPanels[0]!, get label() { return translate("我的账号"); } };
+const settingsPanels = computed(() => {
+  if (!publicWeb.value) return allSettingsPanels;
+  const panels = allSettingsPanels.filter(item => ["account", "general", "about"].includes(item.id))
+    .map(item => item.id === "account" ? publicAccountPanel : item);
+  for (const item of tenantPanels.value) {
+    if (!item.component || panels.some(panel => panel.id === item.key)) continue;
+    panels.push({ id: item.key, label: item.label, icon: IconPuzzle, component: item.component, disabled: item.disabled });
+  }
+  return panels;
+});
 const activePanel = shallowRef(settingsPanels.value[0]!);
 const visible = defineModel<boolean>({ default: false });
+const panelContent = ref<HTMLElement>();
+let revealing: AbortController | undefined;
+let openSection = "";
 
 watch(settingsPanels, panels => {
-  activePanel.value = panels.find(item => item.id === activePanel.value.id) ?? panels[0]!;
+  const panel = panels.find(item => item.id === activePanel.value.id && !item.disabled);
+  activePanel.value = panel ?? panels[0]!;
+  if (!panel) {
+    openSection = "";
+    void nextTick(() => placeContent(""));
+  }
 });
+watch([visible, activePanel], () => revealing?.abort());
 
 function loggedOut() { window.location.reload(); }
 
-function openPanel(id: string) {
-  const panel = settingsPanels.value.find(item => item.id === id);
+// section 是面板里某个区块的元素 id（例如账号页的 mySubmissions），打开后把它滚到顶部。
+function openPanel(id: string, section = "") {
+  const panel = settingsPanels.value.find(item => item.id === id && !item.disabled);
   if (!panel) return false;
   activePanel.value = panel;
-  visible.value = true;
+  if (visible.value) void nextTick(() => placeContent(section));
+  else {
+    openSection = section;
+    visible.value = true;
+  }
   return true;
+}
+
+// 弹窗关闭不销毁内容，会留着上次的滚动位置（包括定位区块时滚到的位置），所以每次打开都重新放：不带 section 回到顶部。
+// openPanel 只记下要定位的区块，统一在弹窗的 open 事件里放，这时内容已经渲染并显示出来。
+function dialogOpen() {
+  placeContent(openSection);
+  openSection = "";
+}
+
+function placeContent(section: string) {
+  revealing?.abort();
+  if (section) revealSection(section);
+  else if (panelContent.value) panelContent.value.scrollTop = 0;
+}
+
+// 区块和它上面的内容要等各自的数据读完才出现或变高，所以在用户自己滚动、点按或按键之前，面板内容每次变化都重新对齐一次。
+function revealSection(section: string) {
+  const container = panelContent.value;
+  if (!container) return;
+  const controller = new AbortController();
+  revealing = controller;
+  const reveal = () => {
+    const target = container.querySelector(`#${CSS.escape(section)}`);
+    if (target) container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  };
+  const observer = new MutationObserver(reveal);
+  observer.observe(container, { childList: true, subtree: true });
+  controller.signal.addEventListener("abort", () => observer.disconnect());
+  for (const name of ["wheel", "touchstart", "pointerdown", "keydown"]) container.addEventListener(name, () => controller.abort(), { passive: true, signal: controller.signal });
+  reveal();
 }
 
 defineExpose({ openPanel });
@@ -168,7 +231,12 @@ defineExpose({ openPanel });
         overflow-wrap: break-word;
       }
 
-      &:hover {
+      &:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+
+      &:hover:not(:disabled) {
         background: var(--el-fill-color-light);
       }
 
@@ -231,6 +299,33 @@ defineExpose({ openPanel });
 
     .content {
       padding-inline: 16px 8px;
+    }
+
+    &.memberSettings {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 12px;
+
+      .sidebar {
+        display: flex;
+        overflow-x: auto;
+
+        .settingsItem {
+          flex: 1 0 auto;
+          width: auto;
+          margin: 0;
+          gap: 6px;
+          padding: 9px 6px;
+
+          .itemLabel { display: inline; white-space: nowrap; }
+        }
+      }
+
+      .content {
+        padding: 0;
+
+        .panelTitle { display: none; }
+      }
     }
   }
 }

@@ -14,7 +14,7 @@ export default router.post("/", validateFields({ directory: z.string().min(1).ma
   u.workspaceFile.protectWorkspaceRoot(target.directory, target.path);
   target.path = resolve(dirname(target.path), basename(resolve(source.directory, req.body.target)));
   const release = u.workspaceFile.lockWorkspaceFiles([source.path, target.path]);
-  try { await u.workspaceFile.renameWorkspaceFile(source.path, target.path); }
+  try { await u.workspace.withProjectMutation(req.body.directory, () => u.workspaceFile.renameWorkspaceFile(source.path, target.path)); }
   finally { release(); }
   res.json(success());
 });

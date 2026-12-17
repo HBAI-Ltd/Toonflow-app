@@ -10,7 +10,8 @@ const router = Router();
 const runFile = promisify(execFile);
 
 export default router.post("/", async (req, res) => {
-  const native = getRuntimePlatform().nativeDevelopment && u.workspace.isLocalHostRequest(req);
+  // 使用云端文件存储时工作目录在存储里，不弹本机的文件夹选择框，由页面在应用里浏览。
+  const native = getRuntimePlatform().nativeDevelopment && u.workspace.isLocalHostRequest(req) && !u.storage.cloudStorageRoot();
   res.set("Cache-Control", "no-store");
   if (!native) return res.json(success({ native: false, directory: null }));
 

@@ -61,5 +61,12 @@
   "AI 数据流提前结束，生成内容可能不完整，请重试。": "Yapay zeka veri akışı erken sona erdi; oluşturulan içerik eksik olabilir. Lütfen tekrar deneyin.",
   "AI 未返回结果": "AI sonuç döndürmedi",
   "AI 未返回预期的 SSE 数据流，无法接收生成内容。": "Yapay zeka, beklenen SSE akışını döndürmedi; oluşturulan içerik alınamıyor.",
-  "AI 已达到 40 轮调用上限，请缩小任务后重试": "Yapay zeka 40 çağrı turu sınırına ulaştı. Görevi daraltın ve tekrar deneyin"
+  "AI 已达到 40 轮调用上限，请缩小任务后重试": "Yapay zeka 40 çağrı turu sınırına ulaştı. Görevi daraltın ve tekrar deneyin",
+  "复制节点到剪贴板": "Düğümü panoya kopyala",
+  "复制素材到剪贴板": "Varlığı panoya kopyala",
+  "请求超时，请重试": "İstek zaman aşımına uğradı, lütfen tekrar deneyin",
+  "请求失败，请检查网络连接": "İstek başarısız oldu, lütfen ağ bağlantısını kontrol edin",
+  "取消处理": "İşlemi iptal et",
+  "素材复制失败": "Varlık kopyalanamadı",
+  "正在取消…": "İptal ediliyor…"
 }

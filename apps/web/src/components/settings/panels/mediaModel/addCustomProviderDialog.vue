@@ -10,6 +10,7 @@
     :closeOnClickModal="false"
     :closeOnPressEscape="!saving"
     :showClose="!saving">
+    <el-alert v-if="!provider" class="thirdPartyNotice" title="各平台独立计费：添加后使用该平台的 API Key，在该平台充值的余额用于该平台的模型；Toonflow 官方模型使用 Toonflow 账号余额。" type="info" :closable="false" showIcon />
     <el-tabs v-if="!provider" v-model="mode" class="providerTabs">
       <el-tab-pane label="内置供应商" name="builtin" :disabled="navigationDisabled" />
       <el-tab-pane label="自定义供应商" name="custom" :disabled="navigationDisabled" />
@@ -53,7 +54,7 @@
             <el-table-column prop="id" label="模型 ID" minWidth="220" showOverflowTooltip />
             <el-table-column prop="label" label="显示名称" minWidth="180" showOverflowTooltip />
           </el-table>
-          <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+          <el-alert v-if="formError" ref="errorAlert" :title="formError" type="error" :closable="false" showIcon />
         </section>
         <section v-else v-loading="loadingSource" class="providerContent dialogContent">
           <el-form class="importForm" labelPosition="top" :disabled="saving || loadingSource || (!!provider && !revision)" @submit.prevent>
@@ -104,7 +105,7 @@
               <el-input v-if="promptExpanded" :modelValue="developmentPrompt" type="textarea" :rows="10" resize="none" readonly aria-label="供应商开发提示词" />
             </details>
           </section>
-          <el-alert v-if="formError" class="formError" :title="formError" type="error" :closable="false" showIcon />
+          <el-alert v-if="formError" ref="errorAlert" class="formError" :title="formError" type="error" :closable="false" showIcon />
         </section>
       </el-scrollbar>
     </div>
@@ -119,8 +120,9 @@
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch, type Component } from "vue";
-import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch, type Component, type ComponentPublicInstance } from "vue";
+import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
+import { copyProviderRules } from "@toonflow/provider-web/providerRules";
 import { IconFileCode, IconCode, IconFolderOpen, IconCopy, IconSparkles, IconLink } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
 import { useBuiltinProviders } from "@/lib/builtinProviders";
@@ -168,6 +170,7 @@ const askUserEnabled = ref(false);
 const providerAgentDialog = shallowRef<Component>();
 let agentOpening: AbortController | undefined;
 const formError = ref("");
+const errorAlert = ref<ComponentPublicInstance>();
 const formApi = shallowRef<Api>();
 const addedProvider = shallowRef<MediaProvider>();
 const navigationDisabled = computed(() => saving.value || openingAgent.value || agentVisible.value || !!addedProvider.value);
@@ -185,6 +188,8 @@ watch([mode, activeTab, selectedProvider], () => {
   addedProvider.value = undefined;
 });
 watch([mode, activeProvider], () => { formApi.value = undefined; }, { flush: "sync" });
+// 错误提示在滚动区底部，首屏常常看不到：出错时滚进可见区，免得以为点了没反应。
+watch(formError, message => { if (message) errorAlert.value?.$el.scrollIntoView({ block: "nearest" }); }, { flush: "post" });
 
 watch(visible, value => {
   sourceLoading?.abort();
@@ -291,8 +296,9 @@ async function addProvider() {
     }
     let values: Record<string, unknown> | undefined;
     if (mode.value === "builtin") {
-      if (!(await formApi.value!.validate().then(() => true, () => false))) return;
-      values = formApi.value!.formData();
+      const api = formApi.value;
+      values = await readValidatedForm(api);
+      if (!values || api !== formApi.value) return;
       if ("apiKey" in values) {
         values.apiKey = typeof values.apiKey === "string" ? values.apiKey.trim() : "";
         if (!values.apiKey) throw new Error("请填写 API Key");
@@ -486,4 +492,4 @@ async function copyPrompt() {
 }
 </style>
 
-<style lang="scss" src="../../providerDialog.scss"></style>
+<style lang="scss" src="@toonflow/provider-web/providerDialog.scss"></style>

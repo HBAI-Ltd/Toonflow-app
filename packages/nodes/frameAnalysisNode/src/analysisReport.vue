@@ -47,7 +47,7 @@
                 <div v-if="previewFile" class="previewStage">
                   <p v-if="previewError" class="previewMessage" role="alert">{{ previewError }}</p>
                   <img v-else-if="previewUrl && previewFile.mimeType === 'image/jpeg'" :key="previewUrl" :src="previewUrl" :alt="`镜头 S${String(selectedScene.index).padStart(2, '0')} 关键帧`" @error="previewError = '关键帧无法预览，文件可能已被移动或删除'" />
-                  <video v-else-if="previewUrl" ref="previewVideo" :key="previewUrl" :src="previewUrl" controls playsinline preload="metadata" :aria-label="`镜头 S${String(selectedScene.index).padStart(2, '0')} 视频片段`" @error="previewError = '视频片段无法预览，文件可能已被移动或删除'" />
+                  <videoPlayer v-else-if="previewUrl" ref="previewVideo" :key="previewUrl" class="scenePlayer" :src="previewUrl" readOnly :label="`镜头 S${String(selectedScene.index).padStart(2, '0')} 视频片段`" />
                   <p v-else class="previewMessage" role="status">正在读取画面…</p>
                 </div>
                 <div v-if="selectedScene.annotation" class="sceneAnnotation">
@@ -90,6 +90,7 @@ import { ElAlert, ElButton, ElDialog, ElRadioButton, ElRadioGroup, ElScrollbar, 
 import { IconClock, IconDownload, IconMovie, IconSparkles, IconWaveSine } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
+import videoPlayer from "@toonflow/node-video/videoPlayer";
 import type { AnalysisResult } from "./videoAnalysis";
 import { formatSceneTime } from "./resultNodes";
 
@@ -99,7 +100,7 @@ const files = useNodeFiles();
 const activeTab = ref("scenes");
 const selectedIndex = ref(0);
 const previewKind = ref("image");
-const previewVideo = ref<HTMLVideoElement>();
+const previewVideo = ref<InstanceType<typeof videoPlayer>>();
 const detailScroll = ref<InstanceType<typeof ElScrollbar>>();
 const selectedScene = computed(() => props.result.scenes.find(scene => scene.index === selectedIndex.value) ?? props.result.scenes[0]);
 const previewFile = computed<NodeMediaValue | undefined>(() => {
@@ -237,7 +238,8 @@ watch(() => props.result.overview, overview => {
         border-radius: var(--ui-radius-large, 12px);
         background: var(--el-fill-color-light);
 
-        img, video { display: block; width: 100%; height: 100%; object-fit: contain; }
+        img { display: block; width: 100%; height: 100%; object-fit: contain; }
+        .scenePlayer { --nodeMediaHeight: 100%; background: transparent; cursor: default; }
         .previewMessage { margin: 0; padding: 24px; text-align: center; color: var(--el-text-color-secondary); font-size: 13px; }
       }
 

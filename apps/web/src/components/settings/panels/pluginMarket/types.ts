@@ -1,5 +1,5 @@
 import type { Rule } from "@form-create/element-ui";
-import type { Plugin as MarketPlugin } from "@toonflow/server/channel";
+import type { Plugin as MarketPlugin } from "@toonflow/contracts/channel";
 import type { Raw } from "vue";
 
 export type PluginType = "node" | "skill" | "tool" | "agent" | "ext";
@@ -22,6 +22,8 @@ export interface Plugin {
   readme?: string;
   github?: string;
   version?: string;
+  revision?: string;
+  origin?: "disk" | "module";
   installedAt?: number;
   enabled?: boolean;
   builtin?: boolean;

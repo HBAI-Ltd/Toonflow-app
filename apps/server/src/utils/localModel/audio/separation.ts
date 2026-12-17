@@ -8,7 +8,7 @@ import { runLocalModel } from "@/utils/localModel/inference";
 import { audioFormatArgs, processSpeech } from "@/utils/localModel/audio/speech";
 import { transcribeSpeech } from "@/utils/localModel/audio/whisper";
 import { runAudioCommand } from "@/utils/localModel/audio/command";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
 
 const resultPath = /^assets\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/([a-z]+\.[a-z]+)$/i;

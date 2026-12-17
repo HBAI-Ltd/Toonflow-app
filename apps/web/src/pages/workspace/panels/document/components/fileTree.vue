@@ -1,7 +1,8 @@
 <template>
   <aside class="fileTree" aria-label="工作区文件">
     <header class="treeHeader" :class="{ dropTarget: dropTargetKey === 'root' }" @dragover.stop="dragOver($event, rootItem)" @dragleave="dragLeave" @drop.stop="dropFiles($event, rootItem)">
-      <span class="treeTitle"><icon-folder :size="16" aria-hidden="true" />工作区文件</span>
+      <!-- 画布与文档的切换按钮放在文件树顶部，文档页不再单独留一条顶栏。 -->
+      <panelSwitcher />
       <span class="treeActions">
         <el-button text circle size="small" :disabled="!directory || creating || busy" aria-label="新建文件" title="在当前目录新建文件" @click="createEntry(false)">
           <icon-file-plus :size="15" aria-hidden="true" />
@@ -98,6 +99,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
 import { extensionCandidates, extensionIcon, listExtensions } from "../extensions";
 import { getNodeIcon } from "../../canvas/loadNodeComponent";
+import panelSwitcher from "@/pages/workspace/components/panelSwitcher.vue";
 import type { DocumentNode, DocumentNodeOptions } from "../../canvas/canvasFiles";
 
 type CanvasNodeSelection = { canvasPath: string; nodeId: string; label: string };
@@ -316,6 +318,8 @@ function canDrop(item: FileTreeItem) {
 function dragOver(event: DragEvent, item: FileTreeItem) {
   if (!event.dataTransfer?.types.includes(treeDragType) || !canDrop(item)) {
     clearDropTarget();
+    // 事件在这里停止冒泡，窗口上的拦截收不到：不取消默认行为时 dropEffect 不生效，拖进来的外部文件松手会被浏览器直接打开。
+    event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
     return;
   }
@@ -575,7 +579,7 @@ function selectNode(item: FileTreeItem, preview = false) {
   if (item.nodeType === "canvasGroup") return;
   const selection: TreeSelection | undefined = item.type === "node" && item.nodeId
     ? { canvasPath: item.path, nodeId: item.nodeId, label: item.name }
-    : item.type === "file" ? { filePath: item.path, label: item.name } : undefined;
+    : item.type === "file" || item.type === "canvas" ? { filePath: item.path, label: item.name } : undefined;
   if (!selection) return;
   emit("selectNode", selection);
   emit("open", selection, preview);
@@ -584,9 +588,10 @@ function selectNode(item: FileTreeItem, preview = false) {
 
 function syncCurrentSelection() {
   const selection = activeSelection.value;
+  const canvasKey = selection && "filePath" in selection ? JSON.stringify(["canvas", selection.filePath]) : "";
   const key = locatingKey ?? (!selection ? undefined : "nodeId" in selection
     ? JSON.stringify(["node", selection.canvasPath, selection.nodeId])
-    : JSON.stringify(["file", selection.filePath]));
+    : rowIndexes.value.has(canvasKey) ? canvasKey : JSON.stringify(["file", selection.filePath]));
   currentKey.value = key;
   if (locatingKey) {
     const index = rowIndexes.value.get(locatingKey);
@@ -863,16 +868,8 @@ function loadChildren(item: FileTreeItem): Promise<void> {
     align-items: center;
     justify-content: space-between;
     flex-shrink: 0;
-    padding: 8px 10px 6px;
+    padding: 8px 10px 6px 8px;
     font-size: 12px;
-
-    .treeTitle {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      color: var(--el-text-color-primary);
-      font-weight: 600;
-    }
 
     .treeActions {
       display: flex;

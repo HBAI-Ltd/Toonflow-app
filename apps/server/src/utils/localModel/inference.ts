@@ -4,9 +4,9 @@ import { localModelElementBytes, localModelTensorBytes, type LocalModelRunReques
 import { getRegisteredModel } from "@/utils/localModel";
 import { getDeploymentModelRunner } from "@/utils/localModel/runners";
 import { runOnnxModel } from "@/utils/localModel/onnx/runner";
-import { runWhisper } from "@/utils/localModel/audio/whisper";
+import { runWhisper } from "@/utils/localModel/audio/whisperRunner";
 import { runDeepFilterNet } from "@/utils/localModel/audio/deepFilterNet";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 
 const name = z.string().min(1).max(1024).refine(value => !value.includes("\0") && !["__proto__", "constructor", "prototype"].includes(value));
 const tensor = z.strictObject({

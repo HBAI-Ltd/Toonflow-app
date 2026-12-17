@@ -10,5 +10,6 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   u.mcpControl.assertAppRequest(req);
   const input = inputSchema.parse(req.body);
   const directory = await u.workspace.resolveWorkspace(req, input.directory);
+  await u.workspace.assertStorageAvailable(req);
   res.json(success(await u.chatImages.importImage(directory, input.url)));
 });

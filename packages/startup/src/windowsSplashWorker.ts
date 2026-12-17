@@ -1,9 +1,9 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { showWindowsSplash } from "./windowsSplash";
 
-if (!parentPort || typeof workerData !== "string") throw new Error("启动动画必须在工作线程中运行。");
+if (!parentPort || typeof workerData?.assetDir !== "string" || typeof workerData?.iconPath !== "string") throw new Error("启动动画必须在工作线程中运行。");
 const port = parentPort;
-const splash = showWindowsSplash(workerData, () => {
+const splash = showWindowsSplash(workerData.assetDir, workerData.iconPath, () => {
   port.postMessage("cancelled");
   close();
 });

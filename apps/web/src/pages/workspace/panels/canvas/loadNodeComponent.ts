@@ -15,38 +15,66 @@ import { createTranslator } from "@toonflow/i18n/vue";
 type NodeComponent = Exclude<NodeTypesObject[string], string>;
 
 const components = shallowReactive(new Map<string, NodeComponent>());
-const requests = new Map<string, Promise<NodeComponent>>();
+const requests = new Map<string, { revision: string; generation: number; result: Promise<NodeComponent> }>();
+const revisions = new Map<string, string>();
 // 节点 UMD 脚本从这里取宿主共享的运行时；画布与白模预演都经此加载节点。
 (window as typeof window & { toonflowNodeHost?: unknown }).toonflowNodeHost = {
   vue: vueRuntime, vueFlow: vueFlowRuntime, elementPlus: elementPlusRuntime, three: threeRuntime, modelIcons, ai: { runAgentLoop, createAssistantMessageEventStream },
   i18n: { createTranslator },
 };
 
+const generations = new Map<string, number>();
+export function unloadNodeComponent(name: string) {
+  generations.set(name, (generations.get(name) ?? 0) + 1);
+  components.delete(name);
+  revisions.delete(name);
+  document.getElementById("toonflowNode-" + name)?.remove();
+  const host = window as typeof window & { toonflowNodes?: NodeTypesObject };
+  delete host.toonflowNodes?.[name];
+}
+
 export function getNodeIcon(type?: string): Component | undefined {
   if (!type?.startsWith("remote-")) return;
   return (components.get(type.slice(7)) as { icon?: Component } | undefined)?.icon;
 }
 
-export function loadNodeComponent(name: string, url: string, force = false): Promise<NodeComponent> {
+export function loadNodeComponent(name: string, url: string, force = false, revision = ""): Promise<NodeComponent> {
+  const generation = generations.get(name) ?? 0;
   const pending = requests.get(name);
-  if (pending) return pending;
+  if (pending) {
+    if (pending.revision === revision && pending.generation === generation) return pending.result;
+    return pending.result.catch(() => {}).then(() => {
+      if ((generations.get(name) ?? 0) !== generation) throw new Error("节点版本已撤下");
+      return loadNodeComponent(name, url, force, revision);
+    });
+  }
   const nodeWindow = window as typeof window & { toonflowNodes?: NodeTypesObject };
   const cached = components.get(name) ?? (Object.hasOwn(nodeWindow.toonflowNodes ?? {}, name) ? nodeWindow.toonflowNodes?.[name] : undefined);
-  if (!force && cached && (typeof cached === "object" || typeof cached === "function")) {
+  if (!force && (!revision || revisions.get(name) === revision) && cached && (typeof cached === "object" || typeof cached === "function")) {
     components.set(name, cached);
     return Promise.resolve(cached);
   }
   components.delete(name);
   // ACT: 同名节点只加载一份脚本，所有画布共享进行中的重载，避免互相清除全局导出。
   const request = (async () => {
+    if (revision) {
+      if (!/^[0-9a-f]{64}$/.test(revision)) throw new Error("节点版本摘要无效");
+      url += "&revision=" + revision;
+    }
     const scriptUrl = force ? `${url}${url.includes("?") ? "&" : "?"}reload=${crypto.randomUUID()}` : url;
     const response = await fetch(scriptUrl);
     if (!response.ok) throw new Error(`节点脚本加载失败（HTTP ${response.status}）`);
     const code = await response.text();
     if (code.includes("toonflowTiptapHost")) await import("@/lib/tiptapHost");
     return new Promise<NodeComponent>((resolve, reject) => {
+      if ((generations.get(name) ?? 0) !== generation) return reject(new Error("节点版本已撤下"));
       delete nodeWindow.toonflowNodes?.[name];
+      document.getElementById("toonflowNode-" + name)?.remove();
       const script = document.createElement("script");
+      if (revision) {
+        const digest = revision.match(/../g)!.map(value => Number.parseInt(value, 16));
+        script.integrity = "sha256-" + btoa(String.fromCharCode(...digest));
+      }
       script.src = scriptUrl;
       script.onload = () => {
         script.remove();
@@ -65,9 +93,17 @@ export function loadNodeComponent(name: string, url: string, force = false): Pro
       document.head.append(script);
     });
   })().then(component => {
+    if ((generations.get(name) ?? 0) !== generation) {
+      throw new Error("节点版本已撤下");
+    }
+    revisions.set(name, revision);
     components.set(name, component);
     return component;
+  }).catch(error => {
+    document.getElementById("toonflowNode-" + name)?.remove();
+    delete nodeWindow.toonflowNodes?.[name];
+    throw error;
   }).finally(() => requests.delete(name));
-  requests.set(name, request);
+  requests.set(name, { generation, revision, result: request });
   return request;
 }

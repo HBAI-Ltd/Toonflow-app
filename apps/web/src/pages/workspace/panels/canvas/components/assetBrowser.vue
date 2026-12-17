@@ -1,7 +1,7 @@
 <template>
   <div class="assetBrowser" role="region" aria-label="素材库">
     <aside class="browserSidebar" aria-label="素材目录">
-      <button class="allAssets" :class="{ active: folder === '.' }" type="button" :disabled="navigationLocked" @click="navigateTo('.')">
+      <button class="allAssets" :class="{ active: folder === '.' && !selectedTag }" type="button" :disabled="navigationLocked" @click="navigateTo('.')">
         <icon-layout-grid :size="19" aria-hidden="true" />
         <span>全部素材</span>
         <span class="assetCount">{{ allFiles.length }}</span>
@@ -10,12 +10,23 @@
       <el-scrollbar class="directoryScroll">
         <el-tree class="directoryTree" :data="directoryTree" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :expandOnClickNode="false" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent emptyText="" @nodeClick="selectDirectory" @nodeExpand="(entry: DirectoryEntry) => emit('expandFolder', entry.path)" @nodeCollapse="(entry: DirectoryEntry) => emit('collapseFolder', entry.path)">
           <template #default="{ data, node }">
-            <span class="directoryEntry" :title="data.name" :aria-disabled="navigationLocked" @contextmenu.prevent.stop="!canSelect && emit('menu', $event, data.source)">
-              <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="17" aria-hidden="true" />
-              <span>{{ data.name }}</span>
+            <span class="directoryEntry" :title="data.source.error ? data.name + '：' + data.source.error : data.name" :aria-disabled="navigationLocked" @contextmenu.prevent.stop="!canSelect && emit('menu', $event, data.source)">
+              <span class="folderIcon">
+                <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="17" aria-hidden="true" />
+                <component :is="data.source.error ? IconCloudOff : IconCloud" v-if="data.source.remote" class="remoteBadge" :class="{ unavailable: data.source.error }" :size="10" role="img" :aria-label="data.source.error ? '远端文件夹无法访问' : '远端文件夹'" />
+              </span>
+              <span class="directoryName">{{ data.name }}</span>
             </span>
           </template>
         </el-tree>
+        <template v-if="tagCounts.length">
+          <div class="directoryHeading"><span>标签</span><span>{{ tagCounts.length }}</span></div>
+          <button v-for="[tag, count] in tagCounts" :key="tag" class="tagButton" :class="{ active: selectedTag === tag }" type="button" :aria-pressed="selectedTag === tag" :disabled="navigationLocked" @click="selectTag(tag)">
+            <icon-tag :size="16" aria-hidden="true" />
+            <span class="tagName" :title="tag">{{ tag }}</span>
+            <span class="assetCount">{{ count }}</span>
+          </button>
+        </template>
       </el-scrollbar>
     </aside>
 
@@ -31,7 +42,7 @@
         <div class="headingRow">
           <div class="directoryTitle">
             <div class="titleLine">
-              <h2>{{ currentDirectory?.name ?? '全部素材' }}</h2>
+              <h2>{{ currentDirectory?.name ?? selectedTag ?? '全部素材' }}</h2>
               <el-button v-if="currentDirectory && !canSelect" class="directoryMore" text :icon="IconDots" :aria-label="'更多 ' + currentDirectory.name" title="目录操作" @click="emit('menu', $event, currentDirectory)" />
             </div>
             <p>{{ scopeFiles.length }} 个素材<span v-if="scopeDirectories.length"> · {{ scopeDirectories.length }} 个文件夹</span></p>
@@ -39,6 +50,7 @@
           <div class="headerActions">
             <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" :placeholder="folder === '.' ? '搜索全部素材' : '搜索当前文件夹'" aria-label="搜索素材" clearable @keydown.esc="clearSearch" />
             <el-button v-if="!canSelect" class="createButton" :icon="IconFolderPlus" :disabled="newFolderParent !== undefined || loading" @click="emit('startFolder')">新建文件夹</el-button>
+            <el-button v-if="!canSelect" class="remoteButton" :icon="IconCloudPlus" :disabled="newFolderParent !== undefined || loading" @click="emit('addRemote')">添加远端文件夹</el-button>
             <el-button v-if="!canSelect" class="uploadButton" type="primary" :icon="IconUpload" :loading="uploading" :disabled="newFolderParent !== undefined || loading || selecting" @click="emit('upload')">本地上传</el-button>
           </div>
         </div>
@@ -46,6 +58,17 @@
           <button v-for="item in filters" :key="item.value" class="filterButton" :class="{ active: selectedKind === item.value }" type="button" :aria-pressed="selectedKind === item.value" @click="selectedKind = item.value">
             {{ item.label }}<span>{{ item.count }}</span>
           </button>
+          <div class="markFilter">
+            <button v-if="selectedTag || selectedColor || minRating" class="filterButton" type="button" @click="clearMarkFilters">清除筛选</button>
+            <div class="colorFilter" role="group" aria-label="按颜色筛选">
+              <button v-for="(color, name) in assetColors" :key="name" class="colorDot" :class="{ active: selectedColor === name }" type="button" :aria-pressed="selectedColor === name" :aria-label="translate(color.label)" :title="translate(color.label)" :style="{ background: color.value }" @click="selectedColor = selectedColor === name ? undefined : name" />
+            </div>
+            <div class="ratingFilter" role="group" aria-label="按评级筛选">
+              <button v-for="star in 5" :key="star" class="ratingStar" :class="{ active: star <= minRating }" type="button" :aria-pressed="star === minRating" :aria-label="t`${star} 星及以上`" :title="t`${star} 星及以上`" @click="minRating = minRating === star ? 0 : star">
+                <icon-star :size="16" :fill="star <= minRating ? 'currentColor' : 'none'" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -68,8 +91,9 @@
                 <icon-file v-else :size="52" stroke="1.25" aria-hidden="true" />
                 <span v-if="selectionOrder?.has(entry.path)" class="selectionBadge" aria-hidden="true">{{ selectionOrder.get(entry.path) }}</span>
                 <span v-if="mediaKind(entry)" class="mediaBadge">{{ typeLabel(entry) }}</span>
+                <span v-if="entry.rating" class="ratingBadge" role="img" :aria-label="t`${entry.rating} 星`"><icon-star v-for="star in entry.rating" :key="star" :size="12" fill="currentColor" aria-hidden="true" /></span>
               </span>
-              <span class="assetName" :title="entry.name">{{ entry.name }}</span>
+              <span class="assetName" :title="entry.tags?.length ? `${entry.name}\n${entry.tags.join('、')}` : entry.name"><span v-if="entry.color" class="nameColor" :style="{ background: assetColors[entry.color].value }" role="img" :aria-label="translate(assetColors[entry.color].label)" />{{ entry.name }}</span>
             </component>
             <div class="cardFooter">
               <span class="assetDetails" :title="entry.path">{{ entry.type === 'directory' ? `${entry.children?.length ?? 0} 个项目` : folder === '.' && entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : typeLabel(entry) }}</span>
@@ -81,7 +105,7 @@
         <div v-else-if="!loading" class="emptyState">
           <icon-search v-if="searchQuery.trim()" :size="40" stroke="1.25" aria-hidden="true" />
           <icon-folder v-else :size="44" stroke="1.25" aria-hidden="true" />
-          <span>{{ searchQuery.trim() ? '没有找到匹配的素材' : '暂无素材' }}</span>
+          <span>{{ searchQuery.trim() ? '没有找到匹配的素材' : currentDirectory?.error ?? '暂无素材' }}</span>
         </div>
       </el-scrollbar>
     </section>
@@ -93,12 +117,13 @@ import { acceptsMediaFile, getMediaMimeType } from "@toonflow/node-shared/mediaT
 import { computed, nextTick, ref, watch } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
 import type { InputInstance } from "element-plus";
-import { IconChevronRight, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconLayoutGrid, IconMusic, IconPhoto, IconPlayerPlay, IconSearch, IconUpload, IconVideo } from "@tabler/icons-vue";
-import { mentionAssetType } from "@toonflow/server/agent/mentionSources";
+import { IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconLayoutGrid, IconMusic, IconPhoto, IconPlayerPlay, IconSearch, IconStar, IconTag, IconUpload, IconVideo } from "@tabler/icons-vue";
+import { mentionAssetType } from "@toonflow/contracts/agent/mentionSources";
+import { assetColors, type AssetColor, type AssetMark } from "@toonflow/contracts/assetMarks";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
 import { generalSettings } from "@/stores/settings";
 
-type AssetEntry = { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean };
+type AssetEntry = AssetMark & { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean; remote?: boolean; error?: string };
 type MediaKind = "image" | "audio" | "video";
 type DirectoryEntry = { name: string; path: string; children: DirectoryEntry[]; source: AssetEntry };
 
@@ -122,6 +147,7 @@ const newFolderName = defineModel<string>("newFolderName", { default: "" });
 const emit = defineEmits<{
   upload: [];
   startFolder: [];
+  addRemote: [];
   saveFolder: [];
   cancelFolder: [];
   preview: [entry: AssetEntry];
@@ -169,10 +195,22 @@ const filters = computed(() => [
   { value: "audio" as const, label: translate("音频"), count: scopeFiles.value.filter(entry => props.mediaKind(entry) === "audio").length },
   { value: "other" as const, label: translate("其他"), count: scopeFiles.value.filter(entry => !props.mediaKind(entry)).length },
 ].filter(item => !props.accept || item.value === "all" || item.count > 0));
+// 标签像智能文件夹一样作用于全部素材；颜色与评级在当前范围内叠加筛选，评级为“至少 N 星”。
+const selectedTag = ref<string>();
+const selectedColor = ref<AssetColor>();
+const minRating = ref(0);
+const tagCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const entry of allFiles.value) entry.tags?.forEach(tag => counts.set(tag, (counts.get(tag) ?? 0) + 1));
+  return [...counts].toSorted(([left], [right]) => left.localeCompare(right, "zh-CN", { numeric: true }));
+});
 const displayEntries = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase();
+  const marked = selectedTag.value || selectedColor.value || minRating.value;
   return scopeEntries.value.filter(entry => {
-    if (query && !entry.name.toLocaleLowerCase().includes(query)) return false;
+    if (query && !entry.name.toLocaleLowerCase().includes(query) && !entry.tags?.some(tag => tag.toLocaleLowerCase().includes(query))) return false;
+    if (marked && (entry.type !== "file" || (selectedTag.value && !entry.tags?.includes(selectedTag.value))
+      || (selectedColor.value && entry.color !== selectedColor.value) || (entry.rating ?? 0) < minRating.value)) return false;
     if (selectedKind.value === "all") return true;
     return entry.type === "file" && (props.mediaKind(entry) ?? "other") === selectedKind.value;
   }).toSorted((left, right) => Number(right.type === "directory") - Number(left.type === "directory") || left.name.localeCompare(right.name, "zh-CN", { numeric: true }));
@@ -186,6 +224,19 @@ function navigateTo(path: string) {
   if (navigationLocked.value) return;
   folder.value = path;
   selectedKind.value = "all";
+  selectedTag.value = undefined;
+}
+
+function selectTag(tag: string) {
+  if (selectedTag.value === tag) return navigateTo(".");
+  navigateTo(".");
+  selectedTag.value = tag;
+}
+
+function clearMarkFilters() {
+  selectedTag.value = undefined;
+  selectedColor.value = undefined;
+  minRating.value = 0;
 }
 
 function openEntry(entry: AssetEntry) {
@@ -217,6 +268,7 @@ watch(() => props.newFolderParent, async parent => {
 
 watch(allEntries, () => {
   if (folder.value !== "." && !currentDirectory.value) folder.value = ".";
+  if (selectedTag.value && !tagCounts.value.some(([tag]) => tag === selectedTag.value)) selectedTag.value = undefined;
 });
 
 // 进入子文件夹时展开其上级目录，保证目录树中的当前位置可见。
@@ -240,7 +292,6 @@ watch(folder, path => {
     outline: 2px solid var(--el-color-primary);
     outline-offset: -2px;
   }
-
   .browserSidebar {
     display: flex;
     flex: 0 0 210px;
@@ -290,6 +341,29 @@ watch(folder, path => {
       flex: 1;
       min-height: 0;
 
+      // 左内边距与目录树的展开箭头占位等宽，标签图标和文件夹图标对齐。
+      .tagButton {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 38px;
+        padding: 0 12px 0 24px;
+        border: 0;
+        border-radius: var(--el-border-radius-base);
+        color: var(--el-text-color-regular);
+        background: transparent;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+
+        &:hover { background: var(--el-fill-color); }
+        &.active { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+        > svg { flex-shrink: 0; }
+        .tagName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .assetCount { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.75; }
+      }
+
       .directoryTree {
         background: transparent;
         --el-tree-node-hover-bg-color: var(--el-fill-color);
@@ -313,8 +387,24 @@ watch(folder, path => {
           padding-right: 10px;
           font-size: 13px;
 
-          svg { flex-shrink: 0; }
-          span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .folderIcon {
+            position: relative;
+            display: flex;
+            flex-shrink: 0;
+
+            .remoteBadge {
+              position: absolute;
+              right: -4px;
+              bottom: -3px;
+              padding: 1px;
+              border-radius: 50%;
+              color: var(--el-color-primary);
+              background: var(--el-bg-color-overlay);
+
+              &.unavailable { color: var(--el-color-danger); }
+            }
+          }
+          .directoryName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         }
       }
     }
@@ -397,12 +487,13 @@ watch(folder, path => {
           gap: 12px;
 
           .searchInput { width: 230px; }
-          .createButton, .uploadButton { margin-left: 0; }
+          .createButton, .remoteButton, .uploadButton { margin-left: 0; }
         }
       }
 
       .filterRow {
         display: flex;
+        align-items: center;
         gap: 8px;
         overflow-x: auto;
         scrollbar-width: none;
@@ -428,6 +519,53 @@ watch(folder, path => {
           span { opacity: 0.6; font-size: 12px; font-variant-numeric: tabular-nums; }
           &:hover { color: var(--el-text-color-primary); }
           &.active { color: var(--el-text-color-primary); background: var(--el-fill-color); font-weight: 600; }
+        }
+
+        // 标记筛选靠右，与左侧的类型筛选分开；清除按钮出现在最左，不挤动颜色和星标。
+        .markFilter {
+          display: flex;
+          flex-shrink: 0;
+          align-items: center;
+          gap: 16px;
+          margin-left: auto;
+          padding-left: 12px;
+
+          .colorFilter {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+
+            .colorDot {
+              width: 18px;
+              height: 18px;
+              padding: 0;
+              border: 1px solid var(--el-border-color);
+              border-radius: 50%;
+              cursor: pointer;
+
+              &.active { border: 2px solid var(--el-color-primary); box-shadow: inset 0 0 0 2px var(--el-bg-color); }
+            }
+          }
+
+          .ratingFilter {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            padding-left: 16px;
+            border-left: 1px solid var(--el-border-color-lighter);
+
+            .ratingStar {
+              display: flex;
+              padding: 2px;
+              border: 0;
+              color: var(--el-text-color-placeholder);
+              background: transparent;
+              cursor: pointer;
+
+              &.active { color: var(--el-color-warning); }
+              &:hover { color: var(--el-color-warning-light-3); }
+            }
+          }
         }
       }
     }
@@ -543,6 +681,20 @@ watch(folder, path => {
                 font-weight: 600;
               }
 
+              .ratingBadge {
+                position: absolute;
+                inset-block-start: 9px;
+                inset-inline-start: 10px;
+                display: flex;
+                align-items: center;
+                gap: 1px;
+                height: 21px;
+                padding: 0 7px;
+                border-radius: var(--ui-radius-small);
+                color: var(--el-color-warning);
+                background: color-mix(in srgb, var(--el-bg-color-overlay) 90%, transparent);
+              }
+
               .mediaBadge {
                 position: absolute;
                 bottom: 9px;
@@ -565,6 +717,16 @@ watch(folder, path => {
               line-height: 20px;
               text-overflow: ellipsis;
               white-space: nowrap;
+
+              .nameColor {
+                display: inline-block;
+                width: 9px;
+                height: 9px;
+                margin-inline-end: 6px;
+                border: 1px solid var(--el-border-color);
+                border-radius: 50%;
+                vertical-align: 1px;
+              }
             }
           }
 

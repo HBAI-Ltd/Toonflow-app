@@ -92,6 +92,6 @@ const visible = computed(() => matches.value.slice((currentPage.value - 1) * pag
   .galleryPages { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--el-text-color-secondary); font-size: 12px; }
 }
 .pickerFooter { display: flex; align-items: center; gap: 8px; span { margin-inline-end: auto; font-size: 12px; color: var(--el-text-color-secondary); } .el-button { margin: 0; } }
-:global(.mediaCanvasDialog.el-dialog) { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+:global(.mediaCanvasDialog.el-dialog) { display: flex; flex-direction: column; max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px); }
 :global(.mediaCanvasDialog .el-dialog__body) { min-height: 0; overflow: auto; }
 </style>

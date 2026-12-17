@@ -1,6 +1,7 @@
 <template>
   <div class="editorTab" :class="{ previewTab: params.params.view.preview }" :title="session.context.resource.path" @dblclick.stop="params.params.action('keepOpen')" @contextmenu.stop.prevent="openMenu" @mousedown.middle.stop.prevent="close" @auxclick.middle.stop.prevent>
     <img v-if="session.extension.icon" class="fileIcon" :src="session.extension.icon" alt="" />
+    <component v-else-if="session.extension.id === 'canvasCards'" :is="session.context.resource.path ? IconVector : IconLayoutGrid" :size="14" />
     <icon-file-text v-else :size="14" />
     <span class="tabLabel">{{ session.context.resource.label }}</span>
     <span v-if="params.params.view.description" class="tabDescription">{{ params.params.view.description }}</span>
@@ -28,7 +29,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from "vue";
 import type { DropdownInstance } from "element-plus";
-import { IconFileText, IconX } from "@tabler/icons-vue";
+import { IconFileText, IconLayoutGrid, IconVector, IconX } from "@tabler/icons-vue";
 import type { IDockviewPanelHeaderProps } from "dockview-vue";
 import type { EditorParams } from "../documentSession";
 

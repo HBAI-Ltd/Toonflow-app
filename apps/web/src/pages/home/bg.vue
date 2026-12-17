@@ -4,12 +4,12 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { brandLogo } from "@/stores/multiTenant";
 
 type FogPoint = { x: number; y: number; nx: number; ny: number; ink: number; halo: number; variation: number; pixelIndex: number };
 type LogoMask = { pixels: Uint8ClampedArray; halo: Uint8ClampedArray };
 
-const props = defineProps<{ scrollTop: number }>();
+const props = defineProps<{ scrollTop: number; paused: boolean }>();
 const fogCanvas = ref<HTMLCanvasElement>();
 const events = new AbortController();
 const maskSize = 320;
@@ -20,7 +20,6 @@ let context: CanvasRenderingContext2D | null = null;
 let fogLayer: HTMLCanvasElement;
 let fogContext: CanvasRenderingContext2D | null = null;
 let fogPixels: ImageData;
-let image: HTMLImageElement;
 let logo: LogoMask | undefined;
 let points: FogPoint[] = [];
 let resizeObserver: ResizeObserver;
@@ -34,20 +33,39 @@ let height = 0;
 let pixelRatio = 1;
 let inkColor = "";
 
-function sampleLogo(): LogoMask | undefined {
+function sampleLogo(image: HTMLImageElement): LogoMask | undefined {
   const mask = document.createElement("canvas");
   mask.width = mask.height = maskSize;
   const maskContext = mask.getContext("2d", { willReadFrequently: true });
   if (!maskContext) return;
   maskContext.drawImage(image, 0, 0, maskSize, maskSize);
-  let pixels = maskContext.getImageData(0, 0, maskSize, maskSize).data;
+  const sample = maskContext.getImageData(0, 0, maskSize, maskSize);
+  const source = sample.data;
+  // ACT: 先看四角，圆角图标再向内取样。只扣除统一底色，复杂底图建议直接上传透明标识。
+  const contrast = (i: number, base: number) => Math.max(Math.abs(source[i]! - source[base]!),
+    Math.abs(source[i + 1]! - source[base + 1]!), Math.abs(source[i + 2]! - source[base + 2]!));
+  let background: number | undefined;
+  for (const near of [0, Math.round(maskSize * 0.08)]) {
+    const far = maskSize - 1 - near;
+    const base = (near * maskSize + near) * 4;
+    const corners = [base, (near * maskSize + far) * 4, (far * maskSize + near) * 4, (far * maskSize + far) * 4];
+    if (corners.every(i => source[i + 3]! > 240 && contrast(i, base) < 24)) {
+      background = base;
+      break;
+    }
+  }
   let left = maskSize;
   let top = maskSize;
   let right = 0;
   let bottom = 0;
   for (let y = 0; y < maskSize; y++) {
     for (let x = 0; x < maskSize; x++) {
-      if (pixels[(y * maskSize + x) * 4 + 3]! < 96) continue;
+      const i = (y * maskSize + x) * 4;
+      if (background !== undefined) source[i + 3] = source[i + 3]! * Math.min(1, Math.max(0, (contrast(i, background) - 12) / 84));
+      if (source[i + 3]! < 96) {
+        source[i + 3] = 0;
+        continue;
+      }
       left = Math.min(left, x);
       top = Math.min(top, y);
       right = Math.max(right, x);
@@ -55,26 +73,28 @@ function sampleLogo(): LogoMask | undefined {
     }
   }
   if (right < left || bottom < top) return;
-  const scale = Math.min((maskSize - 44) / (right - left + 1), (maskSize - 44) / (bottom - top + 1));
-  const logoWidth = (right - left + 1) * scale;
-  const logoHeight = (bottom - top + 1) * scale;
-  maskContext.clearRect(0, 0, maskSize, maskSize);
-  maskContext.drawImage(image, left / maskSize * image.naturalWidth, top / maskSize * image.naturalHeight,
-    (right - left + 1) / maskSize * image.naturalWidth, (bottom - top + 1) / maskSize * image.naturalHeight,
+  maskContext.putImageData(sample, 0, 0);
+  const sourceWidth = (right - left + 1) / maskSize * image.naturalWidth;
+  const sourceHeight = (bottom - top + 1) / maskSize * image.naturalHeight;
+  const scale = (maskSize - 44) / Math.max(sourceWidth, sourceHeight);
+  const logoWidth = sourceWidth * scale;
+  const logoHeight = sourceHeight * scale;
+  const scaled = document.createElement("canvas");
+  scaled.width = scaled.height = maskSize;
+  const scaledContext = scaled.getContext("2d");
+  if (!scaledContext) return;
+  scaledContext.drawImage(mask, left, top, right - left + 1, bottom - top + 1,
     (maskSize - logoWidth) / 2, (maskSize - logoHeight) / 2, logoWidth, logoHeight);
-  pixels = maskContext.getImageData(0, 0, maskSize, maskSize).data;
-  const blurred = document.createElement("canvas");
-  blurred.width = blurred.height = maskSize;
-  const blurredContext = blurred.getContext("2d");
-  if (!blurredContext) return;
-  blurredContext.filter = "blur(7px)";
-  blurredContext.drawImage(mask, 0, 0);
-  return { pixels, halo: blurredContext.getImageData(0, 0, maskSize, maskSize).data };
+  const pixels = scaledContext.getImageData(0, 0, maskSize, maskSize).data;
+  maskContext.clearRect(0, 0, maskSize, maskSize);
+  maskContext.filter = "blur(7px)";
+  maskContext.drawImage(scaled, 0, 0);
+  return { pixels, halo: maskContext.getImageData(0, 0, maskSize, maskSize).data };
 }
 
 function resize() {
   const canvas = fogCanvas.value;
-  if (!canvas || !context || !logo) return;
+  if (!canvas || !context) return;
   width = canvas.clientWidth;
   height = canvas.clientHeight;
   if (!width || !height) return syncAnimation();
@@ -101,7 +121,7 @@ function resize() {
 }
 
 function updateScrollPoints() {
-  if (!logo || !width || !height) return;
+  if (!width || !height) return;
   const logoSize = Math.min(height * 0.86, width * 0.82, 560);
   const logoX = width * (width < 600 ? 0.53 : 0.76);
   const logoY = height * 0.45;
@@ -112,8 +132,8 @@ function updateScrollPoints() {
     const maskY = Math.floor((contentY - logoY) / logoSize * maskSize + maskSize / 2);
     const index = (maskY * maskSize + maskX) * 4 + 3;
     const inMask = maskX >= 0 && maskX < maskSize && maskY >= 0 && maskY < maskSize;
-    point.ink = inMask ? logo.pixels[index]! / 255 : 0;
-    point.halo = inMask ? logo.halo[index]! / 255 : 0;
+    point.ink = logo && inMask ? logo.pixels[index]! / 255 : 0;
+    point.halo = logo && inMask ? logo.halo[index]! / 255 : 0;
   }
 }
 
@@ -167,9 +187,13 @@ function draw() {
   context.globalCompositeOperation = "source-over";
 }
 
+function canAnimate() {
+  return width > 0 && height > 0 && !props.paused && !document.hidden && !reducedMotion.matches && !events.signal.aborted;
+}
+
 function tick(timestamp: number) {
   animationFrame = 0;
-  if (events.signal.aborted || document.hidden || reducedMotion.matches || !width || !height) return;
+  if (!canAnimate()) return;
   if (!lastFrame || timestamp - lastFrame >= 1000 / 30) {
     elapsed += lastFrame ? Math.min((timestamp - lastFrame) / 1000, 0.07) : 0;
     lastFrame = timestamp;
@@ -186,10 +210,10 @@ function syncAnimation() {
   animationFrame = 0;
   lastFrame = 0;
   draw();
-  if (logo && width && height && !document.hidden && !reducedMotion.matches && !events.signal.aborted) {
-    animationFrame = requestAnimationFrame(tick);
-  }
+  if (canAnimate()) animationFrame = requestAnimationFrame(tick);
 }
+
+watch(() => props.paused, syncAnimation);
 
 function updateColor() {
   const color = getComputedStyle(fogCanvas.value!).color;
@@ -208,13 +232,16 @@ onMounted(() => {
   reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const options = { passive: true, signal: events.signal };
   updateColor();
-  image = new Image();
-  image.onload = () => {
-    if (events.signal.aborted) return;
-    logo = sampleLogo();
-    resize();
-  };
-  image.src = logoUrl;
+  watch(brandLogo, (url, _, onCleanup) => {
+    const image = new Image();
+    onCleanup(() => { image.onload = image.onerror = null; });
+    image.onload = image.onerror = () => {
+      logo = image.naturalWidth ? sampleLogo(image) : undefined;
+      updateScrollPoints();
+      draw();
+    };
+    image.src = url;
+  }, { immediate: true });
   resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(canvas);
   themeObserver = new MutationObserver(updateColor);
@@ -241,7 +268,6 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(animationFrame);
   resizeObserver?.disconnect();
   themeObserver?.disconnect();
-  if (image) image.onload = null;
 });
 </script>
 

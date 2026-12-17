@@ -2,9 +2,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Application, Request, Response } from "express";
 import { z } from "zod";
 import { base64ToBytes, normalizeServicePath, pluginServerLimits, validateSocketClose } from "@toonflow/plugin-server/protocol";
-import { translateError, translateMessage } from "@/lib/i18n";
+import { translateMessage } from "@/lib/i18n";
+import { errorFromCause } from "@/lib/responseFormat";
 import { assertAppRequest, getAppOrigin } from "@/utils/mcp/control";
-import { authenticateWeb } from "@/utils/multiTenant";
+import { modules } from "@/utils/multiTenant/modules";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { isMobileLinkRequest, getMobileLinkConfig } from "@/utils/mobileLink";
 import { closeService, scheduleGatewayStop, serviceUrl } from "./gateway";
@@ -42,7 +43,7 @@ export function createConnection(req: Request) {
   const runtime = requireRuntime(req.app);
   const enabled = isEnabled();
   const user = req.res?.locals.multiTenantUser as { id: string; role: string } | undefined;
-  if (enabled && (!req.res?.locals.multiTenantWeb || !user)) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+  if (enabled && !user) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
   const origin = getAppOrigin(req);
   const deviceToken = isMobileLinkRequest(req) ? req.get("x-toonflow-device-token") ?? "" : undefined;
   const identity = user ? `${user.role}:${user.id}` : deviceToken ? `device:${digest(deviceToken)}` : `host:${origin}`;
@@ -60,7 +61,7 @@ export function createConnection(req: Request) {
       if (!checking) checking = (async () => {
         if (enabled !== isEnabled()) throw Object.assign(new Error("运行模式已变化，请重新连接插件服务"), { status: 401 });
         if (enabled) {
-          const current = await authenticateWeb(req);
+          const current = await modules.identity.authenticate(req);
           if (!current || `${current.role}:${current.id}` !== identity) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
         }
         if (deviceToken && !getMobileLinkConfig().devices.some(device => device.tokenHash === digest(deviceToken))) {
@@ -175,7 +176,7 @@ export async function handleMessage(req: Request, connectionId: string, value: u
       owner.registrations.delete(message.requestId);
       scheduleGatewayStop(runtime);
       if (!owner.closed && !registration.controller.signal.aborted) owner.send({ type: "registerFailed", requestId: message.requestId,
-        error: cause instanceof Error ? translateError(cause) : translateMessage("插件服务启动失败") });
+        error: cause instanceof Error ? errorFromCause(cause).message : translateMessage("插件服务启动失败") });
     }
     return;
   }

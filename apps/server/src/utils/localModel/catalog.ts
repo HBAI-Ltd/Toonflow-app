@@ -5,7 +5,9 @@ import { mattingNormalAssets } from "@/utils/localModel/assets/mattingNormals";
 import { deepFilterAssets } from "@/utils/localModel/assets/speech";
 import { videoProductionAssets } from "@/utils/localModel/assets/videoProduction";
 
-export type ModelAsset = Omit<LocalModelItem, "installed" | "installing" | "canRun" | "remoteAvailable" | "requiredAssetIds" | "progress"> & { sha256: string };
+// parts 与 build：上游没有现成的单个文件时，从同一下载源取这几个文件（各自校验），由 build 合成 fileName，再按 size、sha256 校验合成结果。
+export type ModelAsset = Omit<LocalModelItem, "installed" | "installing" | "canRun" | "remoteAvailable" | "requiredAssetIds" | "progress"> & { sha256: string;
+  parts?: { fileName: string; size: number; sha256: string }[]; build?: (files: Uint8Array[]) => Uint8Array };
 
 
 function anime4k(id: string, displayName: string, channels: number, size: number, sha256: string): ModelAsset {

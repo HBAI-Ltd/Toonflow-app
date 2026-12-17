@@ -56,7 +56,23 @@ process.once("SIGTERM",()=>controller.abort());
 `;
 let runtime: Promise<KilnRuntime> | undefined;
 let preparation: Promise<KilnRuntime> | undefined;
-let compiling = false;
+// ACT: 一个进程同时只编译一个模型（每个编译子进程最多 512MB）；别的会话排队等，不再直接报“正在编译另一个模型”让 Agent 失败放弃。
+// 上限：多人同时建模时要排队（每个最多 45 秒）；以后要提速可按 CPU 核数开几个编译槽。
+let compileQueue: Promise<void> = Promise.resolve();
+
+/** 排到自己时 ready 完成；排队时被取消就立刻放弃（release 仍要调用，后面的人才接得上）。 */
+function waitCompileTurn(signal?: AbortSignal) {
+  const previous = compileQueue;
+  let release!: () => void;
+  const mine = new Promise<void>(resolve => { release = resolve; });
+  compileQueue = previous.then(() => mine);
+  const ready = new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal!.reason instanceof Error ? signal!.reason : new Error("Kiln 编译已取消"));
+    signal?.addEventListener("abort", abort, { once: true });
+    void previous.then(() => { signal?.removeEventListener("abort", abort); resolve(); });
+  });
+  return { ready, release };
+}
 
 async function loadRuntime(): Promise<KilnRuntime> {
   const manifest = JSON.parse(await readFile(join(resourceDirectory, "node_modules", "@instruktlabs", "kiln", "package.json"), "utf8"));
@@ -133,9 +149,8 @@ export async function evaluateKiln(code: string, options: Record<string, unknown
   const deadlineMs = Math.min(45000, controls.deadlineMs ?? 45000);
   const maxGlbBytes = Math.min(16 * 1024 * 1024, controls.maxGlbBytes ?? Infinity);
   const maxResponseBytes = Math.min(28 * 1024 * 1024, controls.maxResponseBytes ?? Infinity);
-  if (compiling) throw new Error("Kiln 正在编译另一个模型，请等待后重试");
-  compiling = true;
-  try { return await new Promise<KilnRenderResult>((resolve, reject) => {
+  const turn = waitCompileTurn(controls.signal);
+  try { await turn.ready; return await new Promise<KilnRenderResult>((resolve, reject) => {
     const child = spawn(loaded.nodePath, ["--max-old-space-size=512", "--disable-proto=delete", bridgePath], { env: loaded.evaluator.sanitizedEvaluatorEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const chunks: Buffer[] = [];
     let bytes = 0;
@@ -173,5 +188,5 @@ export async function evaluateKiln(code: string, options: Record<string, unknown
     });
     child.stdin.write(`${JSON.stringify({ code, options: { ...options, instance: "off", geometryPolicy: "strict" }, controls: { deadlineMs, maxGlbBytes, maxResponseBytes } })}\n`);
     if (controls.signal?.aborted) abort();
-  }); } finally { compiling = false; }
+  }); } finally { turn.release(); }
 }

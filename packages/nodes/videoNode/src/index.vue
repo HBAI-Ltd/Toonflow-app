@@ -7,18 +7,18 @@
     topWidth="max-content"
     :downloadUrl="!exporting && outputFile ? previewUrl : ''"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
-    :mediaAspect="previewUrl ? videoAspect : 0"
-    @pointerenter="hovered = $event.pointerType !== 'touch'"
+    :mediaAspect="previewFile ? videoAspect : 0"
+    @pointerover="hovered = $event.pointerType !== 'touch' && !($event.target as Element).closest('.floatingSlot')"
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
     <template #topActions>
-      <el-button :icon="IconMovie" text :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
+      <el-button :icon="IconCameraAi" text :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
       <el-button :icon="IconMusic" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
       <el-button :icon="IconLayersSubtract" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('separate')">分离音视频</el-button>
       <el-button :icon="IconScissors" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('trim')">截取片段</el-button>
       <el-button :icon="IconMovie" text :loading="actions?.creatingAnalysis" :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createFrameAnalysis()">逐帧拉片</el-button>
       <el-button
-        :icon="IconTransfer"
+        :icon="IconReplace"
         :loading="uploading"
         :disabled="actions?.processing || exporting"
         text
@@ -39,7 +39,7 @@
         </template>
       </el-dropdown>
     </template>
-    <mediaNodePreview v-model:resolution="resolution" :src="exporting ? '' : previewUrl" class="videoContent nopan" :inert="!!task">
+    <mediaNodePreview :src="exporting ? '' : previewUrl" class="videoContent nopan" :inert="!!task" @size="rememberSize">
       <div v-if="exporting" class="exportLoading" role="status" aria-label="视频导出中">
         <el-progress type="circle" :percentage="exportProgress" :width="64" :strokeWidth="3" />
         <span>正在导出视频</span>
@@ -48,8 +48,9 @@
         v-else-if="previewUrl"
         ref="player"
         :src="previewUrl"
-        :hoverPlaying="hovered && !task"
-        @loadedmetadata="resizeVideo" />
+        :file="previewFile"
+        :eager="sizeUnknown"
+        :hoverPlaying="hovered && !task" />
       <input ref="fileInput" class="fileInput" type="file" accept="video/*" aria-label="选择视频" :disabled="uploading || exporting || actions?.processing" @change="uploadVideo" />
       <div v-if="!task && !exporting && !outputs.video" class="emptyActions">
         <el-button
@@ -64,7 +65,7 @@
         <el-button
           v-if="files.pickAsset"
           class="nodrag nopan"
-          :icon="IconFolder"
+          :icon="IconLibraryPhoto"
           text
           :disabled="uploading"
           title="从素材库选择视频"
@@ -74,13 +75,14 @@
       </div>
     </mediaNodePreview>
   </nodeSkeleton>
-  <videoActions ref="actions" :file="outputFile" :src="previewUrl" :disabled="uploading || exporting" />
+  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="uploading || exporting" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, provide, ref, watch } from "vue";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
-import { IconVideo, IconUpload, IconFolder, IconTransfer, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
+import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
+import { IconVideo, IconUpload, IconLibraryPhoto, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconCameraAi, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
 import { ElButton, ElMessage, ElProgress, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import videoPlayer from "./components/videoPlayer.vue";
@@ -97,23 +99,33 @@ defineOptions({
 const { node, nodeProps, outputs, nodeEvent, files, updateNodeInternals } = useNode({
   label: "视频",
 });
+// 媒体工具等共享组件不依赖节点插件，其中播放视频用的播放器由节点提供。
+provide("videoPlayer", videoPlayer);
 const { task, preview } = useMediaToolResult(node.id, "video");
 const fileInput = ref<HTMLInputElement>();
 const toolMenu = ref<InstanceType<typeof mediaToolMenu>>();
+// 下面这些工具只能从工具栏打开：工具栏第一次出现时再创建，之后一直保留，不打断进行中的处理。
+const toolsMounted = ref(false);
+watch(toolMenu, menu => { if (menu) toolsMounted.value = true; });
 const uploading = ref(false);
 const hovered = ref(false);
 const player = ref<InstanceType<typeof videoPlayer>>();
 const actions = ref<InstanceType<typeof videoActions>>();
 const exportProgress = computed(() => (node.data as typeof node.data & { exportProgress?: number }).exportProgress);
 const exporting = computed(() => typeof exportProgress.value === "number");
-const videoAspect = ref(0);
-const resolution = ref("");
 
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
+const previewFile = computed(() => outputFile.value ?? preview.value);
 const previewUrl = files.useFileUrl(
-  () => outputFile.value ?? preview.value,
+  previewFile,
   (error) => showError(error, "视频读取失败")
 );
+// 节点记住视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
+const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(previewFile);
+watch(videoAspect, async () => {
+  await nextTick();
+  updateNodeInternals();
+});
 
 nodeEvent.on("save", (reason) => {
   if (uploading.value) throw new Error("视频处理中，请完成后再切换或刷新节点");
@@ -149,14 +161,6 @@ nodeTools.register({
     }
   },
 });
-
-async function resizeVideo(event: Event) {
-  const video = event.currentTarget as HTMLVideoElement;
-  if (!video.videoWidth || !video.videoHeight) return;
-  videoAspect.value = video.videoWidth / video.videoHeight;
-  await nextTick();
-  updateNodeInternals();
-}
 
 function uploadVideo(event: Event) {
   const input = event.target as HTMLInputElement;

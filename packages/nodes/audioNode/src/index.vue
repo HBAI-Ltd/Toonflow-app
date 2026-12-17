@@ -10,11 +10,11 @@
     style="width: 360px">
     <template #topActions>
       <el-button :icon="IconTextRecognition" :loading="transcribing" :disabled="!outputFile || uploading || actions?.processing" text title="语音转文字" aria-label="语音转文字" @click.stop="transcribe">语音转文字</el-button>
-      <el-button v-if="transcribing" :icon="IconPlayerStop" text title="取消转文字" aria-label="取消转文字" @click.stop="cancelTranscription">取消</el-button>
+      <el-button v-if="transcribing" :icon="IconPlayerStopFilled" text title="取消转文字" aria-label="取消转文字" @click.stop="cancelTranscription">取消</el-button>
       <el-button :icon="IconScissors" :disabled="!previewUrl || uploading || transcribing || actions?.processing" text title="剪辑音频" aria-label="剪辑音频" @click.stop="actions?.open('audioClip', $event)">剪辑音频</el-button>
       <el-button :icon="IconGauge" :disabled="!previewUrl || uploading || transcribing || actions?.processing" text title="调整播放速度" aria-label="调整播放速度" @click.stop="actions?.open('audioSpeed', $event)">调整播放速度</el-button>
       <el-button
-        :icon="IconTransfer"
+        :icon="IconReplace"
         :loading="uploading"
         :disabled="transcribing || actions?.processing"
         text
@@ -46,7 +46,7 @@
         <el-button
           v-if="files.pickAsset"
           class="nodrag nopan"
-          :icon="IconFolder"
+          :icon="IconLibraryPhoto"
           text
           :disabled="uploading"
           title="从素材库选择音频"
@@ -61,7 +61,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { IconMusic, IconUpload, IconFolder, IconTransfer, IconScissors, IconGauge, IconTextRecognition, IconPlayerStop } from "@tabler/icons-vue";
+import { IconMusic, IconUpload, IconLibraryPhoto, IconReplace, IconScissors, IconGauge, IconTextRecognition, IconPlayerStopFilled } from "@tabler/icons-vue";
 import { ElButton, ElMessage } from "element-plus";
 import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { useAudioTranscription } from "@toonflow/node-shared/useAudioTranscription";

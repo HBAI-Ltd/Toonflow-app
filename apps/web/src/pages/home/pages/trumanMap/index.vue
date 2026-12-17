@@ -17,15 +17,16 @@
 
     <div class="intro">
       <h1 id="trumanMapTitle">白模预演<span class="titleLatin">TrumanMap</span></h1>
-      <p class="introDescription">一句话搭出白模场景，排好人物走位和镜头路线，开拍前先把整场戏走一遍。</p>
+      <p v-if="publicWeb" class="introDescription">用场景预设安排人物走位和镜头。新建场景会创建一个项目，占用个人项目空间。</p>
+      <p v-else class="introDescription">一句话搭出白模场景，排好人物走位和镜头路线，开拍前先把整场戏走一遍。</p>
     </div>
 
-    <sceneComposer ref="composer" v-model="prompt" v-model:directory="sceneDirectory" v-model:selectedModel="selectedModel" v-model:reasoningEffort="reasoningEffort"
+    <sceneComposer v-if="agentAvailable" ref="composer" v-model="prompt" v-model:directory="sceneDirectory" v-model:selectedModel="selectedModel" v-model:reasoningEffort="reasoningEffort"
       v-model:aspectRatio="aspectRatio" v-model:duration="duration" :busy="busy" :canGenerate="canGenerate" :generating="generating" :attachments="imagePreviews"
       @paste="pasteImages" @remove="images.splice($event, 1)" @generate="generate" />
-    <p v-if="!sceneDirectory" class="folderHint" role="status">请先选择一个空文件夹，白模场景和导出的素材会保存在这里。</p>
+    <p v-if="agentAvailable && !sceneDirectory" class="folderHint" role="status">请先选择一个空文件夹，白模场景和导出的素材会保存在这里。</p>
 
-    <div class="suggestions" role="group" aria-label="示例描述">
+    <div v-if="agentAvailable" class="suggestions" role="group" aria-label="示例描述">
       <button v-for="option in suggestionOptions" :key="option.label" class="suggestion" type="button" @click="prompt = translate(option.label)">
         <span>{{ translate(option.label) }}</span>
         <icon-arrow-up-right :size="14" aria-hidden="true" />
@@ -33,23 +34,26 @@
     </div>
 
     <section class="sceneList" aria-labelledby="trumanMapScenesTitle">
-      <h2 id="trumanMapScenesTitle">我的白模场景</h2>
+      <div class="sceneHeading">
+        <h2 id="trumanMapScenesTitle">我的白模场景</h2>
+        <el-button v-if="publicWeb" :icon="IconFolderOpen" :disabled="busy" @click="chooseScene">从项目打开</el-button>
+      </div>
       <div class="sceneGrid">
-        <button v-loading="creating" class="sceneCreate" type="button" :disabled="!!projectDirectory || picker?.selecting" :aria-busy="creating" @click="createScene">
+        <button v-loading="creating" class="sceneCreate" type="button" :disabled="busy" :aria-busy="creating" @click="createScene">
           <span class="createFloor" aria-hidden="true" />
           <span class="createIcon"><icon-plus :size="22" aria-hidden="true" /></span>
           <span class="createTitle">新建场景</span>
         </button>
-        <projectCard v-for="scene in workspaceStore.sceneList" :key="scene.directory" :project="scene" :disabled="!!projectDirectory || picker?.selecting" @select="projectDirectory = scene.directory">
+        <projectCard v-for="scene in workspaceStore.recentScenes" :key="scene.directory" :project="scene" :disabled="busy" @select="openScene(scene.directory)">
           <template #actions>
-            <el-dropdown-item :icon="IconEdit" @click="renameScene(scene)">重命名</el-dropdown-item>
+            <el-dropdown-item :icon="IconPencil" @click="renameScene(scene)">重命名</el-dropdown-item>
             <el-dropdown-item class="removeAction" :icon="IconTrash" divided title="从列表移除，不删除文件" @click="workspaceStore.removeScene(scene.directory)">移除场景</el-dropdown-item>
           </template>
         </projectCard>
       </div>
     </section>
-    <workspacePicker ref="picker" hideTrigger />
-    <sceneProject v-if="projectDirectory" :directory="projectDirectory" :request="sceneRequest" @close="projectDirectory = ''; sceneRequest = undefined; creating = false" />
+    <workspacePicker ref="picker" hideTrigger existingOnly />
+    <sceneProject v-if="projectDirectory" ref="scene" :nodeName="nodeName" :directory="projectDirectory" :request="sceneRequest" :creating="creating" @close="projectDirectory = ''; sceneRequest = undefined; creating = false" />
   </section>
 </template>
 
@@ -59,11 +63,12 @@ import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import { imageTypes, validatePromptImages } from "@toonflow/node-truman-map/promptImages";
 import axios from "axios";
 import { computed, defineAsyncComponent, ref } from "vue";
+import { publicWeb } from "@/stores/multiTenant";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconEdit, IconTrash } from "@tabler/icons-vue";
+import { IconFolderOpen, IconPencil, IconTrash } from "@tabler/icons-vue";
 import sceneComposer, { durationOptions } from "./sceneComposer.vue";
 import { getClipboardFiles } from "@/lib/clipboard";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import useWorkspaceFiles, { createProject } from "@/lib/workspaceFiles";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import workspacePicker from "../../workspacePicker.vue";
 import projectCard from "../projects/projectCard.vue";
@@ -72,7 +77,12 @@ import type { SceneRequest } from "./sceneProject.vue";
 
 // 承载 TrumanMap 时要加载 three 等节点运行时，打开场景时才载入。
 const sceneProject = defineAsyncComponent(() => import("./sceneProject.vue"));
+defineProps<{ nodeName: string }>();
+const scene = ref<InstanceType<typeof sceneProject>>();
+defineExpose({ openScene, saveBeforeChange: () => scene.value?.saveBeforeChange() });
 const workspaceStore = useWorkspaceStore();
+// 白模插件的生成入口依赖 singleAgent，成员端只有普通画布对话，不能发送预演请求。
+const agentAvailable = computed(() => !publicWeb.value);
 const picker = ref<InstanceType<typeof workspacePicker>>();
 // 正在打开的场景文件夹；有值时承载 TrumanMap 场景编辑器，退出后清空。打开成功的场景记入“我的白模场景”。
 const projectDirectory = ref("");
@@ -80,19 +90,36 @@ const projectDirectory = ref("");
 const creating = ref(false);
 
 async function createScene() {
-  const directory = await picker.value?.chooseDirectory();
-  if (!directory) return;
+  if (busy.value) return;
   creating.value = true;
-  projectDirectory.value = directory;
+  try {
+    const directory = publicWeb.value ? (await createProject(translate("未命名白模场景"))).id : await picker.value?.chooseDirectory();
+    if (directory) projectDirectory.value = directory;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : translate("无法新建白模场景，请重试"));
+  } finally {
+    if (!projectDirectory.value) creating.value = false;
+  }
 }
 
-// 只改列表里显示的名称，不改文件夹名。
+async function chooseScene() {
+  const directory = await picker.value?.chooseDirectory();
+  if (directory) openScene(directory);
+}
+
+function openScene(directory: string) {
+  if (!busy.value) projectDirectory.value = directory;
+}
+
+// 成员端按项目名查找和交接，单机仍使用本地场景别名。
 async function renameScene(scene: Project) {
-  const result = await ElMessageBox.prompt("请输入名称", "重命名场景", {
+  const result = await ElMessageBox.prompt(publicWeb.value ? "场景所在的项目会一起改名" : "请输入名称", "重命名场景", {
     inputValue: scene.name, confirmButtonText: "保存", cancelButtonText: "取消",
     inputValidator: value => !!value?.trim() || "场景名称不能为空",
   }).catch(() => null);
-  if (result) workspaceStore.renameScene(scene.directory, result.value);
+  if (!result) return;
+  if (publicWeb.value) await workspaceStore.renameProject(scene.directory, result.value);
+  else workspaceStore.renameScene(scene.directory, result.value);
 }
 
 const prompt = ref("");
@@ -106,7 +133,7 @@ const composer = ref<InstanceType<typeof sceneComposer>>();
 const sceneDirectory = ref("");
 const sceneRequest = ref<SceneRequest>();
 const generating = ref(false);
-const busy = computed(() => generating.value || !!projectDirectory.value || !!picker.value?.selecting || !!composer.value?.selecting);
+const busy = computed(() => creating.value || generating.value || !!projectDirectory.value || !!picker.value?.selecting || !!composer.value?.selecting);
 const canGenerate = computed(() => !busy.value && !pendingPastes.value && (!!prompt.value.trim() || !!images.value.length));
 
 // 首页在插件载入前就显示这些校验提示，宿主字典也要收录。
@@ -387,11 +414,20 @@ const activeShot = 3;
   .sceneList {
     margin: 56px 0 40px;
 
-    h2 {
-      margin: 0 0 16px;
-      font-size: 18px;
-      font-weight: 600;
-      line-height: 1.5;
+    .sceneHeading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+
+      h2 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.5;
+      }
     }
 
     .sceneGrid {

@@ -1,0 +1,26 @@
+{
+  "name": "@toonflow/contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./desktop": "./src/desktop.ts",
+    "./pluginDevelopment": "./src/pluginDevelopment.ts",
+    "./documentFormats": "./src/documentFormats.ts",
+    "./nodeMenu": "./src/nodeMenu.ts",
+    "./modelReasoning": "./src/modelReasoning.ts",
+    "./localModels": "./src/localModels.ts",
+    "./channel": "./src/channel.ts",
+    "./agent/types": "./src/agent/types.ts",
+    "./singleAgent/types": "./src/singleAgent/types.ts",
+    "./agent/mentionSources": "./src/agent/mentionSources.ts",
+    "./assetMarks": "./src/assetMarks.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@toonflow/plugin-server": "workspace:*",
+    "@toonflow/tools-scaffold": "workspace:*",
+    "zod": "^4.6.2"
+  }
+}

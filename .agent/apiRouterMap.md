@@ -1,5 +1,7 @@
 # 当前 API Router 图谱
 
+> 2026-12-02 说明：本页是旧方案（私有端口加 `10888` 双入口、主机启动密钥、运行时开关）的快照。阶段一之后多租户只有一个入口，管理员与成员共用登录接口，`hostSession`、`user/host`、`login`、`logout`、`enabled`、`setup`、`status` 七个接口已删除。当前规则以 [multiTenant.md](multiTenant.md) 为准，本页尚未重写。
+
 根据 2026-11-05 当前工作区源码整理。描述实际代码分支，不把规划当作已经实现的能力。本次只生成文档，没有启动服务、调用模型或修改业务代码。
 
 若要判断“哪些功能真正接入多租户、哪些仍走旧链路”，请先看 [多租户功能接入清单](multiTenantCoverage.md)。本页只描述连接和调用走向，不能用 URL 前缀判断功能是否已完成租户化。
@@ -170,13 +172,13 @@ flowchart TB
   catalog --> price["POST /api/ai/media/price"]
   catalog --> mediaRun["POST /api/ai/media/generate"]
   mediaRun --> status["POST /api/ai/media/tasks/status<br/>POST /api/ai/media/tasks/cancel"]
-  language --> source{"multiTenantEnabled"}
+  language --> source{"isEnabled()（运行模式）"}
   media --> source
   textRun --> source
   price --> source
   source -->|"关闭"| legacy["原供应商配置、目录与报价<br/>原 SDK / .ts 供应商执行"]
   source -->|"开启"| gateway["统一 modelGateway<br/>平台目录、路由、价格与账务"]
-  mediaRun --> mediaMode{"媒体请求：multiTenantEnabled"}
+  mediaRun --> mediaMode{"媒体请求：isEnabled()（运行模式）"}
   mediaMode -->|"关闭"| legacy
   mediaMode -->|"开启"| tasks["必经持久媒体任务<br/>无 taskId 也由后端创建并等待"]
   tasks --> gateway
@@ -206,7 +208,7 @@ flowchart TB
   finalize --> held["结果未知／交付后缺用量／结算失败<br/>held：SQL 仍为 reserved"]
 ```
 
-`backend` 表示 Bun 直接请求平台配置的供应商，不代表模型在本机计算。真实上游费用由平台供应商账号／专用云凭据承担；内部用户售价与上游成本是两个字段。
+`backend` 表示 Bun 直接请求平台配置的供应商，不代表模型在本机计算。真实上游费用由平台供应商账号／专用云凭据承担；路由只记用户售价，不计算上游成本。
 
 | 环节 | 文本 | 图片／视频／音频 |
 | --- | --- | --- |
@@ -246,10 +248,10 @@ flowchart TB
 | 用户管理 | `GET users/list`、`POST users/create`、`PUT users/state`、`PUT users/password` | 普通账号列表、新增、启禁用、密码重置；不会分配旧项目 |
 | 供应商管理 | `GET providers/get`、`POST providers/inspect`、`PUT providers/save` | 平台供应商 source/config，沿用原供应商抽象 |
 | 专用云凭据 | `POST models/cloud` | 经 channel 获取／校验云供应商能力后加密持久化，无个人云 token 回退 |
-| 模型路由 | `GET models/get`、`GET models/available`、`PUT models/save` | 对外别名 → 实际模型／来源 |
-| 价格配置 | 同一 `models/get`、`models/save` | 路由的 salePrice／costPrice，不是另一套价格系统 |
+| 模型路由 | `GET models/get`、`GET models/available`、`PUT models/save`、`GET models/circuits` | 对外别名 → 按权重分档的多个转发目标；`circuits` 返回所有实例共用的熔断状态 |
+| 模型路由与价格（同一页） | 同一 `models/get`、`models/save` | 价格是路由的 salePrice（按量／阶梯／按次／按秒／规则匹配），没有 costPrice；未建路由的供应商模型在页面上按原名列为“未定价” |
 | 用户余额与账目 | `GET billing/user`、`POST billing/credit`、`POST billing/release` | 幂等充值、查询、带审计原因释放预占 |
-| 数据源映射 | `GET sourceMapping/get`、`PUT sourceMapping/save` | 供应商来源／插件／社区草稿，当前 `applied:false` |
+| 数据源映射 | `GET sourceMapping/get`、`PUT sourceMapping/save` | 插件／社区两项草稿，当前 `applied:false` |
 
 本表省略共同前缀 `/api/multiTenant/`，准确路径以[完整接口清单](apiRouterRoutes.md)为准。
 
@@ -263,34 +265,32 @@ adminWeb 当前管理上述已经接入的内容，并不等于所有旧平台�
 
 ```mermaid
 flowchart TB
-  settings["GET /api/settings/get<br/>PUT /api/settings/save"] --> identity{"请求身份与模式"}
-  identity -->|"独立模式"| global["data/settings.json<br/>原配置与 stores 项目列表"]
-  identity -->|"10888 超管"| scope["只读写主机创作白名单<br/>范围外平台字段保留"]
-  scope --> global
-  identity -->|"10888 普通账号"| personal["SQL 用户 settings<br/>revision CAS"]
-  management["账号／注册策略／模型／钱包／来源草稿"] --> orm["multiTenant/db → Drizzle"]
+  settings["GET /api/settings/get<br/>PUT /api/settings/save"] --> identity{"isEnabled()（运行模式）"}
+  identity -->|"单机"| global["data/settings.json<br/>原配置与 stores 项目列表"]
+  identity -->|"多租户（管理员与成员相同）"| personal["账号行的 settings 字段<br/>白名单字段＋revision 条件更新"]
+  management["账号／注册策略／模型／钱包／来源草稿"] --> orm["multiTenant/db → Kysely"]
   personal --> orm
-  datasource["data/multiTenant/dataSource.json"] -.-> orm
+  datasource["startup.json 的 database（数据库驱动）"] -.-> orm
   orm --> sqlite["默认：multiTenant.sqlite<br/>单实例"]
   orm --> mysql["可选：MySQL 8.0<br/>独立集中式数据库"]
   workspace["/api/workspaces/*"] --> access["resolveWorkspace<br/>归属＋真实路径＋文件边界"]
-  access --> old["超管：既有项目目录"]
-  access --> own["普通账号<br/>data/multiTenant/workspaces/userId/"]
-  tasks["媒体执行任务"] --> taskFiles["data/mediaTasks/...<br/>任务快照仍存文件"]
+  access --> old["单机：原有目录规则"]
+  access --> own["多租户成员（管理员没有项目）<br/>项目存储位置/账号编号/项目名"]
+  tasks["媒体执行任务"] --> taskFiles["多租户：multiTenant/mediaTasks/项目编号/<br/>任务快照仍存文件"]
   tasks --> generated["项目 assets/generated/...<br/>交付素材仍存文件"]
 ```
 
 | 存储 | 当前内容 |
 | --- | --- |
-| `settings.json` | 独立配置、平台启停、主机旧 stores；超管创作白名单沿原文件保存 |
-| SQL `multiTenantAdmin / multiTenantUser / multiTenantWebSession` | 超管、普通账号、创作会话；用户 settings 与 settingsRevision 在 User 表；管理会话另绑定当前进程 |
+| `settings.json` | 单机配置与 stores 项目列表；多租户下个人偏好不写这里，管理员与成员都存在账号行 |
+| SQL `multiTenantUser / multiTenantWebSession` | 账号（管理员与成员同表，按 `role` 区分）与会话；个人偏好 `settings`、`settingsRevision` 在 `multiTenantUser` 行；早期的 `multiTenantAdmin` 不再读取 |
 | SQL `multiTenantSettings` | 平台注册策略 registrationEnabled，不是用户偏好表 |
 | SQL `multiTenantModelRouting` | 路由、售价／成本、加密供应商／云配置、共享 revision |
 | SQL `multiTenantWallet / multiTenantBillingLedger` | 钱包、幂等充值、预占、结算、释放及审计 |
 | SQL `multiTenantSourceMapping` | 业务来源草稿与 revision，不是数据库连接信息 |
 | 工作区与 `data/mediaTasks` | 画布、素材、对话、任务文件；没有全量改为 SQL |
 
-主机创作白名单是 `ui/general/privacy/stores/helloCompleted/agentSystemPrompt/agentNodeTools`；普通账号只取前五项。主机保存有进程内队列但没有新增 CAS，不能把用户 SQL CAS 推广成“全部文件与配置都支持并发冲突检测”。
+多租户个人偏好的白名单是 `ui/general/privacy/stores/helloCompleted/mediaCostReminders/agentNodeTools/documentExtensions`，管理员与成员相同，白名单外的字段丢弃；单机保存有进程内队列，读取时在 `X-Toonflow-Settings-Revision` 返回按保存内容算的修订号，保存带 `expectedRevision` 才核对（不一致 `409`），不带的调用方照旧直接覆盖；不能把设置的条件更新推广成“全部文件与配置都支持并发冲突检测”。
 
 当前实现是超管＋普通账号隔离，尚无组织租户／成员／项目共享／稳定 projectId 登记的完整模型。MySQL 适配不等于已有分布式任务调度；媒体任务文件、进程内运行态和共享文件协调仍有单实例边界。
 
@@ -306,9 +306,10 @@ flowchart TB
 | `user/session` | 启动分流 | 查询 Web 会话 | 查询 Web 会话 |
 | `user/login/register/logout/host` | 403 | 账号入口自身校验；host 需原生 proof | 登录／注册／退出；无 proof 不能使用 host |
 | 统一模型目录、生成、媒体报价 | 403 | 允许，内部免扣 | 允许，消费本人钱包 |
-| 设置 get/save | 403 | 主机创作白名单 | 本人 SQL 白名单＋CAS |
+| 设置 get/save | 403 | 本人账号行白名单＋revision（与成员相同，后台“个人设置”页用） | 本人账号行白名单＋revision |
 | 工作区文件 | 403 | 旧项目及获准目录 | 仅本人根目录；reveal 不开放 |
 | 本人余额 | 403 | 返回空内部钱包 | 本人钱包／安全账目 |
+| 我的投稿 `GET market/own/list`、`POST market/own/withdraw` | 403 | 403（只有成员能用） | 本人投稿的状态与原因，撤回待审核的投稿 |
 | nodes get/files、ext list/read、tools get | 403 | 允许 | 精确只读入口允许 |
 | 社区六个只读接口 | 403 | 允许 | 精确只读入口允许 |
 | Agent、singleAgent、全局素材、FFmpeg、媒体预览等旧创作能力 | 403 | 仍受各自业务条件约束 | 403 |

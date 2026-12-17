@@ -72,7 +72,7 @@ watch([() => props.directory, () => props.image.node.url, () => !!props.image.no
     const saved = remoteImage.value ? await files.importImage(url.startsWith("//") ? `https:${url}` : url) : undefined;
     if (cancelled) return;
     const path = saved?.path ?? decodeURIComponent(url.split(/[?#]/, 1)[0]!);
-    const preview = files.acquireUrl(path, saved?.mimeType);
+    const preview = files.acquireUrl(path);
     release = preview.release;
     const resolvedUrl = await preview.url;
     if (!cancelled) imageUrl.value = resolvedUrl;

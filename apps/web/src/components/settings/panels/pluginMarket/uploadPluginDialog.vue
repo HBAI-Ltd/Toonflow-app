@@ -66,7 +66,7 @@ import { ElMessage } from "element-plus";
 import { t, translate } from "@toonflow/i18n/vue";
 import http from "@/lib/http";
 import videoPlayer from "@/components/videoPlayer.vue";
-import type { PluginUploadSignature } from "@toonflow/server/channel";
+import type { PluginUploadSignature } from "@toonflow/contracts/channel";
 import type { Plugin, PluginType } from "./types";
 
 const props = defineProps<{ plugin?: Plugin; pluginFile?: File; marketPlugin?: Plugin; token: string }>();
@@ -135,18 +135,20 @@ async function loadFile() {
   fileError.value = "";
   uploadError.value = "";
   try {
-    const { data } = await axios.get<Blob>("/api/plugins/export", {
-      params: { type: plugin.type, name: plugin.name }, responseType: "blob", signal: request.signal,
+    // 部分 WebView2 环境下 blob 响应读 10 MB 以上的文件会失败，读成 ArrayBuffer 再建 Blob。
+    const { data, headers } = await axios.get<ArrayBuffer>("/api/plugins/export", {
+      params: { type: plugin.type, name: plugin.name }, responseType: "arraybuffer", signal: request.signal,
       headers: { "x-toonflow-workspace": "1", "Cache-Control": "no-cache" },
     });
     if (request.signal.aborted) return;
-    const message = validateFile(data, fileName.value);
+    const content = new Blob([data], { type: String(headers["content-type"] || "") });
+    const message = validateFile(content, fileName.value);
     if (message) throw new Error(message);
-    file.value = data;
+    file.value = content;
   } catch (error) {
     let message = error instanceof Error ? error.message : translate("读取插件文件失败");
-    if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
-      const body = await error.response.data.text().then(JSON.parse).catch(() => null);
+    if (axios.isAxiosError(error) && error.response?.data instanceof ArrayBuffer) {
+      const body = await new Blob([error.response.data]).text().then(JSON.parse).catch(() => null);
       if (typeof body?.message === "string") message = body.message;
     }
     if (!request.signal.aborted) fileError.value = message;

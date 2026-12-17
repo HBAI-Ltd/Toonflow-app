@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import * as zod from "zod";
 import { toolMetadataSchema, toolNameSchema, type ToolMetadata, type ToolPlugin } from "@toonflow/tools-scaffold/runtime";
 import conf from "@/utils/conf";
+import { errorFromCause } from "@/lib/responseFormat";
 import type { ModelPlugin } from "./modelContext";
 
 export { toolNameSchema } from "@toonflow/tools-scaffold/runtime";
@@ -82,14 +83,20 @@ export async function listTools() {
         const { metadata, revision, installedAt } = await readTool(name);
         return { ...metadata, enabled, config: getToolConfig(metadata), revision, installedAt, loadError: "" };
       } catch (err) {
-        const loadError = translateMessage(err instanceof Error ? err.message : "工具文件无法读取");
+        const loadError = err instanceof Error ? errorFromCause(err).message : translateMessage("工具文件无法读取");
         return { name, version: "", displayName: name, description: loadError, author: "", github: "", components: [], configRules: [], enabled, config: {}, revision: "", installedAt: conf.get("pluginInstalledAt", {})[`tool:${name}`] ?? 0, loadError };
       }
     }));
 }
 
-export async function loadTool(name: string, directory = toolsDirectory) {
+export async function loadTool(name: string, directory = toolsDirectory, expectedRevision?: string) {
   const { path, metadata, revision } = await readTool(name, directory);
+  if (expectedRevision) {
+    const marker = await lstat(resolve(directory, name + ".disabled")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (marker || revision !== expectedRevision) throw new Error("工具已更新或停用，请重试");
+  }
   return loadToolModule(path, metadata, directory === toolsDirectory ? { kind: "tool", name, revision } : undefined);
 }
 

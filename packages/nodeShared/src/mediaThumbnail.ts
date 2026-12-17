@@ -1,0 +1,237 @@
+import { computed, inject, onScopeDispose, readonly, ref, shallowRef, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
+import { useNode } from "@vue-flow/core";
+import { useNodeFiles, useNodePreviewReady, useZoomLevel, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { thumbnailKind, thumbnailSizes } from "./mediaTypes";
+
+// 视口附近的缩略图合计最多这么多像素（每张按 16:9 估算），约合 256MB 的解码位图。
+const thumbnailPixelBudget = 64_000_000;
+
+/** 节点是否在视口附近（由节点骨架提供）。视口外的节点不换缩略图档位，也不为放大读取原文件，缩放时的开销只和看得见的节点有关。 */
+export function useNodeVisible() {
+  return inject<Ref<boolean>>("nodeVisible", ref(true));
+}
+
+/** 节点有没有露在视口里（不留余量）：和 useNodeVisible 不同，选中、拖动中的节点移出视口后同样为 false。 */
+export function useNodeInViewport() {
+  return inject<Ref<boolean>>("nodeInViewport", ref(true));
+}
+
+/**
+ * 画布上按缩放显示的缩略图：取节点在屏幕上的最长边刚好够用的一档，缩放停下后档位不合适时换一档；放大到最大一档也不够时仍用最大一档。
+ * image 是已经解码、可以直接显示的缩略图；换档或改为显示原文件时，在新画面就绪前继续用它占位。
+ * active 为 false 时只能显示原文件：文件不做缩略图、宿主不提供，或读不到（missing：视频还没有封面、图片无法缩小）。
+ * coarse 表示现在用的这一档不够清晰（放大到超过最大一档，或同屏节点太多而少用了高档位）。调用方只在用户看这个节点时（指针移上去、选中）
+ * 改为显示原文件，不为视口里的每个节点都读一份：节点叠在一起时，放大后和视口相交的节点可以有上百个，原文件一起读进来会占满内存、卡住画面。
+ */
+export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
+  const { node } = useNode();
+  const { level, nearby } = useZoomLevel();
+  const visible = useNodeVisible();
+  const { getWorkspaceFiles } = useNodeFiles();
+  const reloads = ref(0);
+  const source = computed(() => {
+    const path = toValue(file)?.url;
+    if (!path || !thumbnailKind(path)) return;
+    try {
+      const files = getWorkspaceFiles();
+      return files.thumbnailUrl ? { path, files } : undefined;
+    } catch { return; }
+  });
+  // 节点在屏幕上最长边的像素数；尚未测量时为 0，先不读取，免得先读一档再换一档。
+  const pixels = computed(() => {
+    const { width, height } = node.dimensions;
+    return width && height ? Math.max(width, height) * level.value : 0;
+  });
+  // 用哪一档：刚好够用的一档，最大一档也不够时用最大一档。
+  // ACT: 视口附近的节点很多时整体少用高档位，让它们的缩略图合计不超过 thumbnailPixelBudget：几百张高档位的图同时显示会超出浏览器的图片解码缓存，
+  // 每次重绘都要重新解码，画面会停住。节点数只在视口停下时统计，也不区分节点有没有被别的节点挡住。
+  const tier = computed(() => {
+    if (!pixels.value) return 0;
+    const wanted = thumbnailSizes.find(item => item >= pixels.value) ?? thumbnailSizes.at(-1)!;
+    return thumbnailSizes.filter(item => item <= wanted && nearby.value * item * item * 9 / 16 <= thumbnailPixelBudget).at(-1) ?? thumbnailSizes[0]!;
+  });
+  const url = computed(() => source.value && tier.value ? source.value.files.thumbnailUrl!(source.value.path, tier.value) : "");
+  const image = shallowRef<HTMLImageElement>();
+  // 读不到缩略图的文件：各档都一样，换档时不再试，重新读取（reload）后再试。
+  const failed = ref("");
+  const missing = computed(() => !!source.value && failed.value === source.value.path);
+  watch(() => toValue(file)?.url, () => { image.value = undefined; }, { flush: "sync" });
+  watch([url, reloads, visible], ([address, , shown], _previous, onCleanup) => {
+    // 视口外保持现状，回到视口附近时再按当时的档位读取。
+    if (!shown || !address || image.value?.src === address || missing.value) return;
+    const { path } = source.value!;
+    let current = true;
+    // 不挂到页面上的图片按低优先级读取，不排在普通接口前面；解码完成后再显示，换档时不会闪出空白。
+    const loading = new Image();
+    loading.fetchPriority = "low";
+    loading.src = address;
+    onCleanup(() => {
+      current = false;
+      if (image.value !== loading) loading.src = "";
+    });
+    loading.decode().then(() => { if (current) image.value = loading; }, () => {
+      if (!current) return;
+      image.value = undefined;
+      failed.value = path;
+    });
+  }, { immediate: true });
+  return {
+    image,
+    missing,
+    // 这个文件做不做缩略图（文件类型支持、宿主也提供）。
+    supported: computed(() => !!source.value),
+    active: computed(() => !!source.value && !missing.value),
+    coarse: computed(() => pixels.value > tier.value),
+    reload: () => {
+      failed.value = "";
+      reloads.value++;
+    },
+  };
+}
+
+/**
+ * 节点记住当前媒体文件的像素尺寸（node.data.mediaSize，随画布保存）：再次打开画布时不必读取原文件，
+ * 节点一开始就按最终尺寸排版，标题也能显示分辨率。
+ * 图片的尺寸在节点靠近视口后向宿主查询一次。视频、宿主不提供查询或查询不到时 unknown 为 true，
+ * 调用方加载原文件，并在读到尺寸后调用 remember。
+ */
+export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
+  const { node } = useNode();
+  const { getWorkspaceFiles } = useNodeFiles();
+  const ready = useNodePreviewReady();
+  const querying = ref(false);
+  const size = computed(() => savedMediaSize(node.data, toValue(file)?.url));
+  function remember(width: number, height: number) {
+    const path = toValue(file)?.url;
+    if (!path || !(width > 0) || !(height > 0) || (size.value?.width === width && size.value.height === height)) return;
+    (node.data as { mediaSize?: unknown }).mediaSize = { url: path, width, height };
+  }
+  watch([() => toValue(file)?.url, ready, () => !!size.value], ([path, visible, known], _previous, onCleanup) => {
+    querying.value = false;
+    if (!path || !visible || known || thumbnailKind(path) !== "image") return;
+    let query: Promise<{ width: number; height: number }> | undefined;
+    try { query = getWorkspaceFiles().imageSize?.(path); } catch { /* 没有工作区时由原文件给出尺寸 */ }
+    if (!query) return;
+    let current = true;
+    onCleanup(() => { current = false; });
+    querying.value = true;
+    query.then(result => { if (current) remember(result.width, result.height); }, () => {}).finally(() => { if (current) querying.value = false; });
+  }, { immediate: true });
+  // 换文件后尺寸还不知道时沿用上一个比例，节点不会先缩回默认大小。
+  const aspect = ref(0);
+  watch(size, value => { if (value) aspect.value = value.width / value.height; }, { immediate: true, flush: "sync" });
+  return {
+    resolution: computed(() => size.value ? `${size.value.width}x${size.value.height}` : ""),
+    aspect,
+    unknown: computed(() => !size.value && !querying.value),
+    remember,
+  };
+}
+
+/** 节点记住的当前文件的像素尺寸（见 useMediaSize），记的不是这个文件或没有记时为 undefined。 */
+export function savedMediaSize(data: unknown, path: string | undefined) {
+  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown } }).mediaSize;
+  return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && saved.width > 0 && saved.height > 0
+    ? { width: saved.width, height: saved.height } : undefined;
+}
+
+// ACT: 页面上同时加载的原文件（原图、视频本身）按估算的内存合计不超过这么多：原图按解码后每像素 4 字节算，视频按 originalVideoCost 算，
+// 不算原图的压缩数据和浏览器自己的缓存。约合同时看 6 张 2000 万像素的原图；不够用时再调大，或按设备内存算。
+const originalBudget = 512 * 1024 * 1024;
+/** 视频本身计入原文件额度的估算内存（解码器和预读的缓冲），不按分辨率细算。 */
+export const originalVideoCost = 64 * 1024 * 1024;
+/** 要原文件的急迫程度，越大越优先。pinned 是用户正在用的（编辑、播放、全屏、挂到文档），总是给，也计入合计。 */
+export const originalDemand = { background: 1, selected: 2, attended: 3, pinned: 4 } as const;
+const originalBudgetKey = Symbol.for("toonflow.originalBudget");
+type OriginalClaim = { level: number; since: number; cost: number; granted: boolean; grant(value: boolean): void };
+type OriginalBudget = { claims: Set<OriginalClaim>; clock: number; pending: boolean };
+
+// 先给级别高的，同一级别先给最近提出或升级的；放不下的跳过，后面小一些的放得下仍然给。级别最高的一个非 pinned 需求总会给，单张超过额度的原图也看得到。
+function allocateOriginals(budget: OriginalBudget) {
+  budget.pending = false;
+  let total = 0;
+  let first = true;
+  for (const claim of [...budget.claims].sort((a, b) => b.level - a.level || b.since - a.since)) {
+    const pinned = claim.level >= originalDemand.pinned;
+    const granted = pinned || first || total + claim.cost <= originalBudget;
+    if (!pinned) first = false;
+    if (granted) total += claim.cost;
+    if (claim.granted === granted) continue;
+    claim.granted = granted;
+    claim.grant(granted);
+  }
+}
+
+/**
+ * 原文件（原图、视频本身）的加载名额，整个页面共用一份额度（见 originalBudget）：同屏、选中的节点再多，同时加载的原文件也有上限，不会占满页面的内存。
+ * level 返回现在要不要原文件、有多急（originalDemand 里的级别，0 是不要）；cost 返回估算的内存字节数。
+ * 返回值为 true 时才加载。额度不够时已给的名额也会收回，调用方随之放掉原文件、回到缩略图；前面的需求撤掉后，排在后面的自动补上。
+ * ACT: 名额按需求一起重新分配，同一轮的变化合并到一个微任务里算一次；需求有几百个时也只是排一次序。
+ */
+export function useOriginalSlot(level: () => number, cost: () => number) {
+  // 每个插件各自打包这份代码：额度放在全局，所有插件的节点共用一份。
+  const host = globalThis as typeof globalThis & { [originalBudgetKey]?: OriginalBudget };
+  const budget = host[originalBudgetKey] ??= { claims: new Set(), clock: 0, pending: false };
+  const granted = ref(false);
+  const claim: OriginalClaim = { level: 0, since: 0, cost: 0, granted: false, grant: value => { granted.value = value; } };
+  function schedule() {
+    if (budget.pending) return;
+    budget.pending = true;
+    queueMicrotask(() => allocateOriginals(budget));
+  }
+  watch([level, cost], ([value, bytes], previous) => {
+    if (value !== previous?.[0]) claim.since = ++budget.clock;
+    claim.level = value;
+    claim.cost = bytes;
+    if (value) budget.claims.add(claim);
+    else if (budget.claims.delete(claim)) {
+      claim.granted = false;
+      claim.grant(false);
+    } else return;
+    schedule();
+  }, { immediate: true });
+  onScopeDispose(() => {
+    if (budget.claims.delete(claim)) schedule();
+  });
+  return readonly(granted);
+}
+
+const loadQueueKey = Symbol.for("toonflow.mediaLoadQueue");
+
+/**
+ * 只是为了读尺寸或截封面而加载视频时先排队，整个页面同时最多加载两个：打开还没有封面的旧画布时，不会几十个视频一起解码、截帧造成卡顿。
+ * granted 在轮到时兑现；加载完成、失败或不再需要时调用 release，把名额让给下一个。拿到名额 20 秒后自动让出，卡住的加载不会堵住队列。
+ */
+export function acquireMediaLoad() {
+  const host = globalThis as typeof globalThis & { [loadQueueKey]?: { running: number; waiting: (() => void)[] } };
+  const queue = host[loadQueueKey] ??= { running: 0, waiting: [] };
+  let state: "waiting" | "running" | "released" = "waiting";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let start = () => {};
+  const granted = new Promise<void>(resolve => {
+    start = () => {
+      state = "running";
+      timer = setTimeout(release, 20000);
+      resolve();
+    };
+  });
+  function release() {
+    if (state === "released") return;
+    const running = state === "running";
+    state = "released";
+    clearTimeout(timer);
+    if (!running) {
+      const index = queue.waiting.indexOf(start);
+      if (index >= 0) queue.waiting.splice(index, 1);
+      return;
+    }
+    const next = queue.waiting.shift();
+    if (next) next();
+    else queue.running--;
+  }
+  if (queue.running < 2) {
+    queue.running++;
+    start();
+  } else queue.waiting.push(start);
+  return { granted, release };
+}

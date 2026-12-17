@@ -1,10 +1,10 @@
 <template>
   <footer class="variationFooter">
-    <modelSelect :modelValue="selectedModel ? settings.model : ''" :empty="!models.length" class="modelSelect" filterable :loading="modelsLoading" :disabled="busy" placeholder="选择图片模型" :aria-label="`${label}模型`" noDataText="请先在设置中添加图片模型" placement="top-start" @update:modelValue="settings.model = $event" @visibleChange="(visible: boolean) => visible && refreshModels()">
-      <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
+    <modelSelect :modelValue="selectedModel ? settings.model : ''" :missing="!!settings.model && !selectedModel && modelsLoaded" :empty="!models.length" class="modelSelect" filterable :loading="modelsLoading" :disabled="busy" placeholder="选择图片模型" :aria-label="`${label}模型`" noDataText="请先在设置中添加图片模型" placement="top-start" @update:modelValue="settings.model = $event" @visibleChange="(visible: boolean) => visible && refreshModels()">
+      <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
       <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
         <el-option v-for="model in provider.models" :key="model.modelId" :label="model.label" :value="getNodeModelKey(model)">
-          <modelLabel :label="model.label" :providerId="model.providerId" :modelId="model.modelId" />
+          <modelLabel :label="model.label" :providerId="model.providerId" :modelId="model.modelId" :tags="model.tags" :icon="model.icon" />
         </el-option>
       </el-option-group>
     </modelSelect>
@@ -49,6 +49,7 @@ const getNodeTools = useNodeToolsContext();
 const createVariation = useImageVariationNode();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
+const modelsLoaded = ref(false);
 const busy = computed(() => props.disabled || generating.value);
 const modelGroups = computed(() => groupNodeModels(models.value));
 const selectedModel = useNodeModelSelection(models, computed({ get: () => props.settings.model, set: value => { props.settings.model = value; } }));
@@ -92,6 +93,7 @@ async function refreshModels() {
       inheritModelConfig = false;
     }
     models.value = result.filter(item => item.type === "image");
+    modelsLoaded.value = true;
     if (!props.settings.model) {
       const choice = modelGroups.value[0]?.models[0];
       props.settings.model = choice ? getNodeModelKey(choice) : "";

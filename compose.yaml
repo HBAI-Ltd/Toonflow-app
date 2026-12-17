@@ -3,6 +3,9 @@ services:
     build: .
     init: true
     restart: unless-stopped
+    environment:
+      TOONFLOW_SERVER_PORT: "3000"
+      TOONFLOW_ADVERTISE_LOOPBACK: "1"
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

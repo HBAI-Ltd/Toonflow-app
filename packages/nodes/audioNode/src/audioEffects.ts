@@ -1,4 +1,4 @@
-import { IconAdjustments, IconArrowsJoin, IconArrowBackUp, IconChartBar, IconEar, IconFilter, IconGauge, IconMicrophone, IconMusic, IconRepeat, IconScissors, IconVolume, IconWaveSine } from "@tabler/icons-vue";
+import { IconAdjustments, IconArrowsJoin, IconPlayerTrackPrev, IconChartBar, IconEar, IconFilter, IconGauge, IconMicrophone, IconMusic, IconRepeat, IconScissors, IconVolume, IconWaveSine } from "@tabler/icons-vue";
 import type { BrowserFfmpegFactory } from "@toonflow/ffmpeg/browser";
 import { markMessages } from "@toonflow/i18n/vue";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
@@ -22,7 +22,7 @@ export const audioEffects = markMessages<MediaTool[]>([
   splitTool,
   { id: "audioMerge", label: "拼接音频", group: timeline, icon: IconArrowsJoin, accept: "audio/*", multiple: true, attachmentLabel: "拼接顺序" },
   { id: "audioLoop", label: "循环播放", group: timeline, icon: IconRepeat, fields: [control("count", "总播放次数", 2, 2, 20)] },
-  { id: "audioReverse", label: "倒放音频", group: timeline, icon: IconArrowBackUp },
+  { id: "audioReverse", label: "倒放音频", group: timeline, icon: IconPlayerTrackPrev },
   { id: "replaceDialogue", label: "替换一段对白", group: voice, icon: IconMicrophone, accept: "audio/*", attachmentLabel: "选择补录音频",
     fields: [control("start", "替换起点（秒）", 0, 0, 86400, 0.01), control("end", "替换终点（秒）", 1, 0.01, 86400, 0.01)] },
   { id: "audioDenoise", label: "减轻背景噪声", group: repair, icon: IconEar, fields: [control("reduction", "降噪强度（dB）", 12, 1, 40)] },

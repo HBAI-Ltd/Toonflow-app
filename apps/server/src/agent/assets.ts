@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from "@toonflow/file";
 import { assetRequestSchema } from "@toonflow/tool-asset-operator/runtime";
 import type { ToolContext } from "@toonflow/tools-scaffold/runtime";
 import { resolve } from "node:path";
-import { createAssetDirectory, getAssetsDirectory, importAssetFile, moveAsset, readAssetFile, removeAsset, writeAssetFile } from "@/utils/assets";
+import { createAssetDirectory, importAssetFile, moveAsset, readAssetFile, removeAsset, resolveAssetPath, writeAssetFile } from "@/utils/assets";
 import { lockWorkspaceFiles, protectWorkspaceRoot, resolveWorkspacePath } from "@/utils/workspace/files";
 import { queryMentionAssets } from "./mentionFiles";
 import { mentionAssetType } from "./mentionSources";
@@ -45,8 +45,7 @@ export function createAssetContext(cwd: string): NonNullable<ToolContext["assets
         if (dataType !== "STRING" && !isImage && !isDocument) {
           return { content: [{ type: "text", text: `${JSON.stringify(details)}\n此格式不直接展示内容；使用 import 复制到工作区后预览或交给相应节点。` }], details };
         }
-        const root = await getAssetsDirectory();
-        const absolutePath = resolve(root, file.path);
+        const { directory: root, path: absolutePath } = await resolveAssetPath(file.path);
         const allowSnapshot = (candidate: string) => {
           signal?.throwIfAborted();
           if (resolve(candidate) !== absolutePath) throw new Error("只能读取本次已授权的素材快照");

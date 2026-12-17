@@ -1,27 +1,29 @@
 import {
-  AnimationClip, Bone, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CapsuleGeometry, Euler, Group,
+  AnimationClip, Bone, Box3, BufferAttribute, BufferGeometry, Euler, Group,
   MathUtils, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh,
-  Sphere, SphereGeometry, Vector3, VectorKeyframeTrack,
+  Sphere, Vector3, VectorKeyframeTrack,
 } from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { createCharacterAnimationClips } from "./characterAnimations";
+import { mannequinColors, type SceneObject } from "./sceneDocument";
 
 let personClips: AnimationClip[] | undefined;
 
 // 所有尺寸以米为单位，正面 +Z；脚底绑定在 Y=0，骨骼随网格一起克隆和释放。
-export function createRiggedPerson(color: string): Group {
+export function createRiggedPerson(color: string, look?: SceneObject["scriptLook"]): Group {
   const group = new Group();
   group.name = "riggedPerson";
+  const child = look === "child" || look === "girl" || look === "boy";
+  // 保留标准肩宽和臂长的绑定关系，合掌等需要双手接触的动作在蒙皮后随整体收窄。
+  if (child) group.scale.x = 0.83;
+  if (look === "mother" || look === "woman") group.scale.x = 0.87;
   const bones: Bone[] = [];
   const boneIndices = new Map<string, number>();
-  const restPositions = new Map<string, Vector3>();
   function addBone(name: string, parent: Bone | undefined, x: number, y: number, z = 0) {
     const bone = new Bone();
     bone.name = name;
     bone.position.set(x, y, z);
     parent?.add(bone);
     boneIndices.set(name, bones.length);
-    restPositions.set(name, new Vector3(x, y, z).add(parent ? restPositions.get(parent.name)! : new Vector3()));
     bones.push(bone);
     return bone;
   }
@@ -43,103 +45,116 @@ export function createRiggedPerson(color: string): Group {
     addBone(`${side}Toe`, foot, 0, -0.035, 0.12);
   }
 
-  const materials = [color, "#202124"]
-    .map(value => new MeshStandardMaterial({ color: value, roughness: 0.78, metalness: 0 }));
-  materials[0]!.userData.sceneObjectColor = true;
-  const parts: BufferGeometry[][] = materials.map(() => []);
-  const point = new Vector3();
-  function addPart(geometry: BufferGeometry, material: number, chain: readonly string[]) {
-    const positions = geometry.getAttribute("position");
-    const skinIndices = new Uint16Array(positions.count * 4);
-    const skinWeights = new Float32Array(positions.count * 4);
-    const joints = chain.map(name => ({ index: boneIndices.get(name)!, y: restPositions.get(name)!.y }));
-    for (let index = 0; index < positions.count; index++) {
-      point.fromBufferAttribute(positions, index);
-      let parent = joints[0]!;
-      let child = parent;
-      let weight = 0;
-      for (let joint = 1; joint < joints.length; joint++) {
-        const current = joints[joint]!;
-        const previous = joints[joint - 1]!;
-        const spacing = Math.abs(current.y - previous.y);
-        const nextSpacing = joint + 1 < joints.length ? Math.abs(joints[joint + 1]!.y - current.y) : spacing;
-        const halfWidth = Math.min(0.05, spacing * 0.35, nextSpacing * 0.35);
-        const distance = (point.y - current.y) * Math.sign(current.y - previous.y);
-        if (distance <= -halfWidth) break;
-        child = current;
-        if (distance < halfWidth) {
-          weight = MathUtils.smoothstep(distance, -halfWidth, halfWidth);
-          break;
-        }
-        parent = current;
+  // 每个外壳只绑定一根骨骼，关节球心与旋转轴重合。屈肘、屈膝时外壳互相让位，避免软蒙皮被挤扁。
+  // 按毫米定义截面，所有部件合到同一张蒙皮，只有壳体、关节和标记三组材质。
+  const positions: number[] = [], indices: number[] = [], weights: number[] = [];
+  const shell: number[] = [], joints: number[] = [], ink: number[] = [];
+  function vertex(bone: string, x: number, y: number, z: number) {
+    if (bone === "head") {
+      const scale = child ? 1.18 : 1;
+      x *= scale / group.scale.x;
+      y = 1510 + (y - 1510) * scale;
+      z *= scale;
+    }
+    positions.push(x / 1000, y / 1000, z / 1000);
+    indices.push(boneIndices.get(bone)!, 0, 0, 0);
+    weights.push(1, 0, 0, 0);
+    return positions.length / 3 - 1;
+  }
+  type Section = [y: number, width: number, depth: number, x?: number, z?: number];
+  function part(bone: string, rings: Section[], surface = shell, count = 20) {
+    const first = positions.length / 3;
+    for (const [level, [y, w, d, x = 0, z = 0]] of rings.entries()) {
+      for (let i = 0; i < count; i++) {
+        const angle = i * 2 * Math.PI / count;
+        const c = vertex(bone, x + Math.sin(angle) * w, y, z + Math.cos(angle) * d);
+        if (!level) continue;
+        const a = c - count, b = i + 1 === count ? a + 1 - count : a + 1;
+        surface.push(a, b, c, b, b + count, c);
       }
-      skinIndices[index * 4] = parent.index;
-      skinIndices[index * 4 + 1] = child.index;
-      skinWeights[index * 4] = 1 - weight;
-      skinWeights[index * 4 + 1] = weight;
     }
-    geometry.setAttribute("skinIndex", new BufferAttribute(skinIndices, 4));
-    geometry.setAttribute("skinWeight", new BufferAttribute(skinWeights, 4));
-    parts[material]!.push(geometry);
+    for (const end of [false, true]) {
+      const [y, , , x = 0, z = 0] = rings[end ? rings.length - 1 : 0]!;
+      const center = vertex(bone, x, y, z);
+      const base = first + (end ? rings.length - 1 : 0) * count;
+      for (let i = 0; i < count; i++) {
+        const a = base + i, b = base + (i + 1) % count;
+        if (end) surface.push(center, a, b);
+        else surface.push(center, b, a);
+      }
+    }
   }
-  const torsoChain = ["hips", "spine", "chest", "neck"];
-  const headChain = ["head", "headTip"];
-  addPart(new CapsuleGeometry(0.205, 0.41, 6, 16, 18).scale(1, 1, 0.72).translate(0, 1.07, 0), 0, torsoChain);
-  addPart(new SphereGeometry(0.16, 24, 16).translate(0, 1.59, 0), 0, headChain);
+  function joint(bone: string, x: number, y: number, z: number, radius: number) {
+    part(bone, Array.from({ length: 11 }, (_, i): Section => {
+      const angle = (i - 5) * Math.PI / 10.5;
+      const width = radius * Math.cos(angle);
+      return [y + radius * Math.sin(angle), width, width, x, z];
+    }), joints, 16);
+  }
+  part("hips", [[806, 76, 73, 0, -3], [822, 124, 99, 0, -5], [875, 161, 109, 0, -6], [939, 163, 113], [972, 145, 102], [982, 132, 94]]);
+  part("spine", [[938, 108, 77], [1014, 123, 90], [1110, 126, 93], [1180, 138, 96], [1240, 121, 86]], joints);
+  part("spine", [[990, 126, 93], [1000, 139, 100], [1045, 141, 102], [1112, 149, 107], [1126, 142, 102]]);
+  part("chest", [[1135, 135, 95], [1148, 152, 105], [1208, 181, 120], [1240, 192, 130], [1352, 199, 130], [1397, 189, 112], [1438, 147, 88], [1454, 85, 69]], shell, 32);
+  part("neck", [[1416, 61, 60], [1486, 54, 55], [1552, 51, 53]], joints);
+  part("head", [[1503, 35, 46, 0, 21], [1512, 60, 74, 0, 18], [1540, 82, 95, 0, 12],
+    [1579, 99, 109, 0, 6], [1610, 104, 114, 0, 3], [1641, 104, 114, 0, 3],
+    [1678, 98, 108, 0, 1], [1705, 83, 94], [1729, 61, 71], [1744, 35, 41], [1750, 11, 13]], shell, 36);
+
+  // 标记沿头、胸的弧面铺设，低头和转身时不漂移。眼线只在正面可见。
+  function mark(bone: string, y: number, halfWidth: number, halfHeight: number, w: number, d: number, offset: number) {
+    for (let i = 0; i <= 28; i++) {
+      const x = (i / 14 - 1) * halfWidth;
+      const z = offset + d * Math.sqrt(1 - (x / w) ** 2);
+      const a = vertex(bone, x, y - halfHeight, z);
+      vertex(bone, x, y + halfHeight, z);
+      if (i) ink.push(a - 2, a, a - 1, a - 1, a, a + 1);
+    }
+  }
+  mark("head", 1626, 92, 10, 104, 114, 4.5);
+  mark("chest", 1296, 53 / group.scale.x, 53, 199, 130, 1.75);
+
   for (const [side, sign] of [["left", 1], ["right", -1]] as const) {
-    const armChain = [`${side}UpperArm`, `${side}ForeArm`, `${side}Hand`, `${side}Fingers`];
-    const armJoints = armChain.map(name => restPositions.get(name)!);
-    const arm = new CapsuleGeometry(0.065, 0.53, 6, 16, 20).translate(0, 1.115, 0);
-    const armPositions = arm.getAttribute("position");
-    for (let index = 0; index < armPositions.count; index++) {
-      point.fromBufferAttribute(armPositions, index);
-      let joint = 0;
-      while (joint < armJoints.length - 2 && point.y < armJoints[joint + 1]!.y) joint++;
-      const start = armJoints[joint]!;
-      const end = armJoints[joint + 1]!;
-      const blend = MathUtils.clamp((start.y - point.y) / (start.y - end.y), 0, 1);
-      armPositions.setXYZ(index, point.x + MathUtils.lerp(start.x, end.x, blend), point.y, point.z + MathUtils.lerp(start.z, end.z, blend));
+    joint(side + "UpperArm", sign * 255, 1380, 0, 68);
+    part(side + "Clavicle", [[1332, 35, 30, sign * 199], [1377, 53, 54, sign * 199], [1412, 34, 27, sign * 196]], joints, 16);
+    part(side + "UpperArm", [[1158, 39, 41, 286 * sign, 5], [1170, 48, 48, 285 * sign, 5],
+      [1240, 56, 60, 275 * sign, 4], [1324, 66, 68, 263 * sign], [1342, 60, 61, 260 * sign]]);
+    joint(side + "ForeArm", sign * 290, 1125, 5, 46);
+    part(side + "ForeArm", [[927, 28, 32, 301 * sign, 10], [939, 34, 36, 300 * sign, 10],
+      [1048, 47, 51, 294 * sign, 7], [1089, 48, 49, 292 * sign, 5], [1096, 42, 43, 291 * sign, 5]]);
+    joint(side + "Hand", 302 * sign, 905, 10, 31);
+    part(side + "Hand", [[810, 23, 43, 300 * sign, 27], [833, 28, 51, 301 * sign, 24], [868, 29, 47, 302 * sign, 17], [887, 22, 31, 302 * sign, 11]], shell, 16);
+    part(side + "Hand", [[801, 6, 7, 269 * sign, 72], [809, 13, 13, 270 * sign, 70], [845, 15, 18, 281 * sign, 57], [866, 13, 15, 292 * sign, 44]], shell, 12);
+    for (const [z, tip] of [[-7, 766], [15, 754], [37, 749], [59, 759]] as const) {
+      part(side + "Fingers", [[tip, 6, 6, 285 * sign, z], [tip + 6, 10, 9, 286 * sign, z],
+        [790, 12, 10, 296 * sign, z], [822, 12, 11, 300 * sign, z]], shell, 10);
     }
-    arm.computeVertexNormals();
-    // ACT: 连续肢体仅在关节邻域混权；骨段主体保留刚性，极端弯曲仍可能产生局部压缩。
-    addPart(arm, 0, armChain);
-    const clavicle = restPositions.get(`${side}Clavicle`)!;
-    const shoulder = armJoints[0]!;
-    const shoulderDirection = shoulder.clone().sub(clavicle);
-    const bridge = new CapsuleGeometry(0.07, shoulderDirection.length(), 6, 16, 4);
-    bridge.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), shoulderDirection.normalize()));
-    bridge.translate(...clavicle.clone().add(shoulder).multiplyScalar(0.5).toArray());
-    addPart(bridge, 0, [`${side}Clavicle`]);
-    addPart(new CapsuleGeometry(0.085, 0.70, 6, 16, 24).translate(sign * 0.11, 0.435, 0), 0, [`${side}Thigh`, `${side}Shin`, `${side}Foot`, `${side}Toe`]);
+
+    const x = sign * 105;
+    joint(side + "Thigh", x, 875, 0, 78);
+    part(side + "Thigh", [[509, 49, 51, x], [522, 58, 61, x], [622, 70, 76, x, 7],
+      [746, 83, 93, x, 2], [806, 83, 87, x, -3], [823, 71, 71, x, -4]]);
+    joint(side + "Shin", x, 465, 0, 59);
+    part(side + "Shin", [[122, 35, 36, x], [135, 39, 42, x, -2], [237, 46, 52, x, -12],
+      [336, 61, 65, x, -16], [404, 58, 60, x, -5], [421, 50, 50, x, -1]]);
+    joint(side + "Foot", x, 90, 0, 42);
+    part(side + "Foot", [[0, 49, 121, x, 55], [9, 56, 133, x, 57], [30, 57, 133, x, 57],
+      [46, 54, 120, x, 48], [65, 49, 81, x, 14], [74, 37, 51, x, 1]]);
   }
 
-  const eyeBar = new CapsuleGeometry(0.009, 0.155, 4, 8, 6).rotateZ(Math.PI / 2).translate(0, 1.61, 0);
-  const eyes = eyeBar.getAttribute("position");
-  for (let index = 0; index < eyes.count; index++) {
-    point.fromBufferAttribute(eyes, index);
-    eyes.setZ(index, Math.sqrt(Math.max(0, 0.16 ** 2 - point.x ** 2 - (point.y - 1.59) ** 2)) + point.z * 0.2 + 0.0015);
-  }
-  eyeBar.computeVertexNormals();
-  addPart(eyeBar, 1, headChain);
-  const chestMark = new BoxGeometry(0.10, 0.10, 0.004, 4, 4, 1).translate(0, 1.17, 0);
-  const mark = chestMark.getAttribute("position");
-  for (let index = 0; index < mark.count; index++) {
-    point.fromBufferAttribute(mark, index);
-    mark.setZ(index, Math.sqrt(Math.max(0, 0.205 ** 2 - point.x ** 2)) * 0.72 + point.z + 0.002);
-  }
-  chestMark.computeVertexNormals();
-  addPart(chestMark, 1, torsoChain);
-
-  const materialParts: BufferGeometry[] = [];
-  let geometry: BufferGeometry | undefined;
+  const material = new MeshStandardMaterial({ color, roughness: 0.65 });
+  material.userData.sceneObjectColor = true;
+  const materials = [material, new MeshStandardMaterial({ color: mannequinColors.joint, roughness: 0.52 }),
+    new MeshStandardMaterial({ color: mannequinColors.mark, roughness: 0.9 })];
+  const geometry = new BufferGeometry();
   try {
-    for (const entries of parts) {
-      const merged = mergeGeometries(entries, false);
-      if (!merged) throw new Error("人物几何合并失败");
-      materialParts.push(merged);
-    }
-    geometry = mergeGeometries(materialParts, true) ?? undefined;
-    if (!geometry) throw new Error("人物材质分组合并失败");
+    geometry.addGroup(0, shell.length, 0);
+    geometry.addGroup(shell.length, joints.length, 1);
+    geometry.addGroup(shell.length + joints.length, ink.length, 2);
+    geometry.setIndex([...shell, ...joints, ...ink]);
+    geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+    geometry.setAttribute("skinIndex", new BufferAttribute(new Uint16Array(indices), 4));
+    geometry.setAttribute("skinWeight", new BufferAttribute(new Float32Array(weights), 4));
+    geometry.computeVertexNormals();
     const mesh = new SkinnedMesh(geometry, materials);
     mesh.name = "riggedPersonBody";
     mesh.add(hips);
@@ -156,12 +171,9 @@ export function createRiggedPerson(color: string): Group {
     group.animations = [...personClips, ...createCharacterAnimationClips()];
     return group;
   } catch (error) {
-    geometry?.dispose();
-    materials.forEach(material => material.dispose());
+    geometry.dispose();
+    for (const current of materials) current.dispose();
     throw error;
-  } finally {
-    parts.flat().forEach(part => part.dispose());
-    materialParts.forEach(part => part.dispose());
   }
 }
 

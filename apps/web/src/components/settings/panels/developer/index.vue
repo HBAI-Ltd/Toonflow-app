@@ -28,7 +28,7 @@
           <h3>首次使用引导</h3>
           <p>当前{{ hello.completed ? '已完成' : '未完成' }}。重置后打开引导页，保留已配置的模型。</p>
         </div>
-        <el-button :icon="IconRefresh" :loading="resettingHello" :disabled="importingStorage || writingStorage" @click="resetHello">重置并打开引导页</el-button>
+        <el-button :icon="IconRestore" :loading="resettingHello" :disabled="importingStorage || writingStorage" @click="resetHello">重置并打开引导页</el-button>
       </div>
       <div class="developerRow">
         <div class="toolDescription">
@@ -49,7 +49,7 @@
           <h3>Agent 系统提示词</h3>
           <p>编辑 Agent 的基础指令，保存后下一条消息生效。</p>
         </div>
-        <el-button :icon="IconEdit" @click="systemPromptVisible = true">编辑提示词</el-button>
+        <el-button :icon="IconPencil" @click="systemPromptVisible = true">编辑提示词</el-button>
       </div>
       <div v-if="!isRemoteConnection" class="developerRow">
         <div class="toolDescription">
@@ -75,7 +75,7 @@
         </div>
         <el-checkbox v-model="forceInstall" :disabled="!!installing">强制安装（允许覆盖同版本或降级）</el-checkbox>
         <input ref="fileInput" class="fileInput" type="file" :accept="selectedInstaller.accept" @change="installFile" />
-        <el-button :icon="IconFileUpload" :loading="installing === 'file'" :disabled="!!installing" @click="fileInput?.click()">选择本地{{ selectedInstaller.label }}文件</el-button>
+        <el-button :icon="IconFolderOpen" :loading="installing === 'file'" :disabled="!!installing" @click="fileInput?.click()">选择本地{{ selectedInstaller.label }}文件</el-button>
         <div class="urlInstaller">
           <el-input v-model="pluginUrl" :disabled="!!installing" :placeholder="`https://example.com/${selectedInstaller.example}`" :aria-label="`${selectedInstaller.label}文件地址`" clearable @keyup.enter="installUrl" />
           <el-button type="primary" :icon="IconDownload" :loading="installing === 'url'" :disabled="!!installing || !pluginUrl.trim()" @click="installUrl">从 URL 安装</el-button>
@@ -91,7 +91,7 @@
           </div>
           <div class="storageToolbar">
             <input ref="storageFileInput" type="file" accept=".json,application/json" hidden @change="importStorage" />
-            <el-button :icon="IconFileUpload" :loading="importingStorage" :disabled="storageBusy" @click="storageFileInput?.click()">导入</el-button>
+            <el-button :icon="IconUpload" :loading="importingStorage" :disabled="storageBusy" @click="storageFileInput?.click()">导入</el-button>
             <el-button :icon="IconDownload" :disabled="storageBusy" @click="exportStorage">导出</el-button>
             <el-button :icon="IconRefresh" :disabled="storageBusy" @click="loadStorage">刷新列表</el-button>
           </div>
@@ -102,7 +102,7 @@
           <div class="storageHeader">
             <span class="storageKey">{{ entry.key || '（空键名）' }}</span>
             <div class="storageActions">
-              <el-button :icon="IconEdit" text :disabled="storageBusy" :aria-label="`修改 ${entry.key}`" @click="editStorage(entry)">修改</el-button>
+              <el-button :icon="IconPencil" text :disabled="storageBusy" :aria-label="`修改 ${entry.key}`" @click="editStorage(entry)">修改</el-button>
               <el-popconfirm title="确定删除这条缓存？" confirmButtonText="删除" cancelButtonText="取消" @confirm="writeStorage(entry, null)">
                 <template #reference>
                   <el-button :icon="IconTrash" type="danger" text :disabled="storageBusy" :aria-label="`删除 ${entry.key}`">删除</el-button>
@@ -134,6 +134,7 @@
 </template>
 
 <script setup lang="ts">
+import { notifyPluginChange } from "@/lib/pluginChanges";
 import { locale, msg, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -141,13 +142,13 @@ import { useDeveloperStore } from "@/stores/developer";
 import { useHelloStore } from "@/stores/hello";
 import { saveSettings, settings } from "@/stores/settings";
 import { desktopUpdateSnapshot } from "@/stores/desktopUpdate";
-import type { updateSnapshot } from "@toonflow/server/desktop";
+import type { updateSnapshot } from "@toonflow/contracts/desktop";
 import saveFile from "@/lib/saveFile";
 import { actualPlatform, isRemoteConnection, platformSimulation, setPlatformSimulation } from "@/lib/platform";
 import { installPluginFile } from "../../installPluginFile";
 import { ElMessage } from "element-plus";
 import axios from "axios";
-import { IconCode, IconTerminal2, IconFileUpload, IconFileText, IconDownload, IconRefresh, IconEdit, IconTrash } from "@tabler/icons-vue";
+import { IconCode, IconTerminal2, IconFolderOpen, IconFileText, IconDownload, IconRefresh, IconRestore, IconPencil, IconTrash, IconUpload } from "@tabler/icons-vue";
 
 const developerStore = useDeveloperStore();
 const hello = useHelloStore();
@@ -374,8 +375,7 @@ async function installPlugin(sourceType: "file" | "url", file?: File) {
       const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url: pluginUrl.value.trim(), force: forceInstall.value }, { headers: { "x-toonflow-workspace": "1" } });
       if (data.code !== 200) throw new Error(data.message || "安装失败");
       installedName.value = data.data.name;
-      window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type, name: data.data.name } }));
-      if (type === "ext") window.dispatchEvent(new CustomEvent("toonflow:ext-updated", { detail: { name: data.data.name } }));
+      notifyPluginChange(type, data.data.name, "installed", data.data.revision);
     }
   } catch (err) {
     installError.value = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || "安装失败，请检查网络后重试" : err instanceof Error ? err.message : "安装失败";

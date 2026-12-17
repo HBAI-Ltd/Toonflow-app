@@ -1,10 +1,14 @@
 <template>
   <panel class="canvasMenuPanel" position="top-left">
+    <!-- 切换按钮排在最前，和文档面板里的位置一致，切换面板时不跳位置。 -->
+    <panelSwitcher :class="{ afterWorkspaceMenu: !titleBarPlatform }" />
     <el-card class="canvasMenu" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="menuContent">
-        <el-input v-model="projectNameDraft" class="workspaceNameInput" :style="{ '--workspaceName': JSON.stringify(projectNameDraft || ' ') }" size="small" :title="directory" :disabled="!workspaceStore.project" aria-label="项目名称"
+        <!-- 有标题栏时，项目名在标题栏的标签上显示和修改，这里只留画布切换；手机端没有标题栏，项目名仍在这里。 -->
+        <span v-if="!titleBarPlatform && workspaceProject?.shared" class="sharedProject" :title="workspaceName"><span>共享</span>{{ workspaceName }}</span>
+        <el-input v-else-if="!titleBarPlatform" v-model="projectNameDraft" class="workspaceNameInput" :style="{ '--workspaceName': JSON.stringify(projectNameDraft || ' ') }" size="small" :title="directory" :disabled="!workspaceProject" aria-label="项目名称"
           @keydown.stop @keydown.enter="saveProjectName" @keydown.esc.prevent="projectNameDraft = workspaceName" @blur="saveProjectName" />
-        <el-divider direction="vertical" />
+        <el-divider v-if="!titleBarPlatform" direction="vertical" />
         <el-popover v-model:visible="canvasListVisible" trigger="click" placement="bottom-start" :width="320" :showArrow="false" :disabled="!directory">
           <template #reference>
             <el-button class="canvasTrigger" text :loading="busy" :disabled="busy || !directory" aria-label="切换画布" :aria-expanded="canvasListVisible">
@@ -17,7 +21,9 @@
               <el-button class="iconButton" text :icon="IconFolderPlus" :disabled="pickerBusy || editingId !== null || folderDraft !== null" title="新建文件夹" aria-label="新建画布文件夹" @click="startFolder" />
               <el-button class="iconButton" text :icon="IconPlus" :disabled="pickerBusy || editingId !== null || folderDraft !== null" title="新增画布" aria-label="新增画布" @click="handleAddCanvas" />
             </div>
-            <el-scrollbar v-loading="loadingTree" maxHeight="min(440px, calc(100dvh - 198px))">
+            <!-- ACT: 弹层常驻（条目菜单挂在 canvasPicker 内），面板随画布页重渲时这里也会更新；自绘滚动条每次更新都读尺寸、强制整页布局，
+                 打开大画布时累计数百毫秒，改用全局样式的原生滚动条。 -->
+            <el-scrollbar v-loading="loadingTree" native maxHeight="min(440px, calc(100dvh - 198px))">
               <el-tree v-if="canvasListVisible" ref="canvasTree" class="canvasTree" :data="treeEntries" nodeKey="path" :props="{ label: 'name', isLeaf: entry => entry.type === 'file' || entry.draft || entry.empty === true }" lazy :load="loadTreeNode" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" :icon="IconChevronRight" :currentNodeKey="activeCanvasId" :filterNodeMethod="filterEntry" highlightCurrent emptyText="" @nodeClick="selectEntry" @nodeExpand="expandFolder" @nodeCollapse="collapseFolder">
                 <template #default="{ data, node }">
                   <div class="canvasEntry" :title="data.path" @contextmenu="openItemMenu($event, data)">
@@ -39,18 +45,10 @@
     </el-card>
     <div class="menuExtension"><slot /></div>
   </panel>
-  <panel v-if="showToonflowBalance || otherProviderBalances.length" class="balanceMenuPanel" position="top-right">
-    <div class="balanceList" tabindex="0" aria-label="供应商余额">
-      <toonflowBalance v-if="showToonflowBalance" :token="toonflowAccountToken" />
-      <el-card v-for="item in otherProviderBalances" :key="item.id" class="balanceCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
-        <el-button class="balanceTrigger" text :loading="item.loading" :title="item.error || `点击刷新 ${item.label} 余额`" :aria-label="`刷新 ${item.label} 余额`" @click="refreshProviderBalance(item.id)">
-          <span class="providerLabel">{{ item.label }}</span>
-          <span>{{ item.balance ? `${balanceFormat.format(Math.min(item.balance.balance, item.balance.keyBalance ?? Infinity))} ${item.balance.unit}` : '—' }}</span>
-        </el-button>
-      </el-card>
-    </div>
+  <panel v-if="!titleBarPlatform" class="balanceMenuPanel" position="top-right">
+    <providerBalances />
   </panel>
-  <el-dropdown ref="itemMenu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" :hideOnClick="false" :appendTo="canvasPicker" popperClass="canvasActionMenu" @command="handleItemCommand" @visibleChange="(opened: boolean) => { if (!opened) moveVisible = false; }">
+  <el-dropdown ref="itemMenu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" :persistent="false" :hideOnClick="false" :appendTo="canvasPicker" popperClass="canvasActionMenu" @command="handleItemCommand" @visibleChange="(opened: boolean) => { if (!opened) moveVisible = false; }">
     <template #dropdown>
       <el-dropdown-menu v-if="menuEntry">
         <el-dropdown-item command="move" :disabled="pickerBusy">
@@ -73,40 +71,46 @@
 
 <script setup lang="ts">
 import axios from "axios";
-import { locale, translate } from "@toonflow/i18n/vue";
+import { translate } from "@toonflow/i18n/vue";
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from "vue";
 import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
 import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFunction, type InputInstance, type LoadFunction, type TreeInstance } from "element-plus";
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
-import { useWorkspaceStore } from "@/stores/workspace";
+import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
+import { currentUser, publicWeb } from "@/stores/multiTenant";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
 import { findRemainingCanvas } from "../canvasFiles";
-import { providerBalances, refreshProviderBalance } from "@/lib/providerBilling";
-import { multiTenantEnabled, toonflowAccountToken } from "@/stores/settings";
-import toonflowBalance from "./toonflowBalance.vue";
+import providerBalances from "@/components/providerBalances.vue";
+import panelSwitcher from "@/pages/workspace/components/panelSwitcher.vue";
+// 余额有标题栏时显示在标题栏，没有标题栏（手机端）时才显示在画布右上角。
+import { titleBarPlatform } from "@/lib/platform";
 
 const props = defineProps<{
   directory?: string;
   initialCanvasId?: string;
+  /** 未指定 initialCanvasId 时优先打开的画布，不存在时照常打开第一个。 */
+  preferredCanvasId?: string;
   activateCanvas?: (id: string, signal?: AbortSignal) => Promise<void>;
   flushSave: (action?: () => Promise<void>) => Promise<void>;
   getSnapshot: () => FlowExportObject;
+  /** 画布内容读到后、放入画布前等待；画布用它等第一批节点类型登记完。 */
+  beforeApply?: () => Promise<void>;
+  /** 打开画布时给出读到的磁盘版本（内容摘要），在画布 id 更新前调用；保存时带上它，磁盘被别处改过就先合并再写。 */
+  setRevision?: (revision: string | undefined) => void;
 }>();
 const workspaceStore = useWorkspaceStore();
-const showToonflowBalance = computed(() => !multiTenantEnabled.value && !!toonflowAccountToken.value);
-const otherProviderBalances = computed(() => providerBalances.value.filter(item => item.id !== "toonflow"));
-const balanceFormat = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 6 }));
-const workspaceName = computed(() => workspaceStore.project?.name || translate("未命名工作区"));
+const workspaceProject = useWorkspaceProject();
+const workspaceName = computed(() => workspaceProject.value?.name || translate("未命名工作区"));
 const projectNameDraft = ref("");
-watch([() => workspaceStore.project?.directory, workspaceName], () => {
+watch([() => workspaceProject.value?.directory, workspaceName], () => {
   projectNameDraft.value = workspaceName.value;
 }, { immediate: true });
 
 function saveProjectName(event: Event) {
   if (event instanceof KeyboardEvent && event.isComposing) return;
-  const project = workspaceStore.project;
-  if (project) workspaceStore.renameProject(project.directory, projectNameDraft.value);
+  const project = workspaceProject.value;
+  if (project && !project.shared) workspaceStore.renameProject(project.directory, projectNameDraft.value);
   projectNameDraft.value = workspaceName.value;
 }
 
@@ -129,7 +133,31 @@ const newCanvasId = ref<string | null>(null);
 const nameInput = ref<InputInstance>();
 const canvasName = ref("");
 const renameError = ref("");
-const { setNodes, setEdges, setViewport } = useVueFlow();
+const { setNodes, setEdges, setViewport, viewport } = useVueFlow();
+function viewportKey(directory: string, id: string) {
+  return JSON.stringify(["toonflow.canvasViewport", currentUser.value?.id, directory, id]);
+}
+
+// 工具栏缩放不会触发手势结束事件。直接观察视口，等动画停止后再记住本标签页的位置。
+if (publicWeb.value) watch(viewport, ({ x, y, zoom }, _, onCleanup) => {
+  if (!props.directory || !activeCanvasId.value || !currentUser.value) return;
+  const key = viewportKey(props.directory, activeCanvasId.value);
+  const timer = setTimeout(() => {
+    try { sessionStorage.setItem(key, JSON.stringify({ x, y, zoom })); }
+    catch { /* 浏览器禁用临时存储时不影响编辑。 */ }
+  }, 150);
+  onCleanup(() => clearTimeout(timer));
+}, { deep: true });
+
+function restoredViewport(directory: string, id: string) {
+  if (!publicWeb.value || !currentUser.value) return;
+  try {
+    const raw = sessionStorage.getItem(viewportKey(directory, id));
+    if (!raw) return;
+    const { x, y, zoom } = JSON.parse(raw) as FlowExportObject["viewport"];
+    if ([x, y, zoom].every(Number.isFinite) && zoom > 0) return { x, y, zoom };
+  } catch { /* 临时视口不可用时沿用文件中的视口。 */ }
+}
 type CanvasEntry = { path: string; name: string; type: "file" | "directory"; children?: CanvasEntry[]; empty?: boolean; draft?: boolean };
 const folders = inject<ShallowRef<CanvasEntry[]>>("canvasFolders", shallowRef<CanvasEntry[]>([]));
 const loadedDirectories = inject<ShallowRef<string[]>>("canvasLoadedDirectories", shallowRef<string[]>([]));
@@ -151,7 +179,7 @@ const moveVisible = ref(false);
 let treeRequest = 0;
 const treeEntries = computed(() => {
   const entries: CanvasEntry[] = [];
-  const visibleCanvases = canvases.value.filter(canvas => !canvas.id.split("/").slice(0, -1).some(name => ["assets", ".agent"].includes(name.toLowerCase())));
+  const visibleCanvases = canvases.value.filter(canvas => !canvas.id.split("/").slice(0, -1).some(name => ["assets", ".agent", ".toonflowpresence"].includes(name.toLowerCase())));
   const directories = new Map<string, CanvasEntry & { children: CanvasEntry[] }>();
   for (const folder of folders.value) directories.set(folder.path, { ...folder, children: [] });
   for (const canvas of visibleCanvases) {
@@ -174,7 +202,11 @@ function parentPath(path: string) { return path.slice(0, path.lastIndexOf("/") +
 const filterEntry: FilterNodeMethodFunction = (query: string, entry) => !!entry.draft || String(entry.path).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 watch([searchQuery, treeEntries], async () => { await nextTick(); canvasTree.value?.filter(searchQuery.value); });
 watch(canvasListVisible, opened => {
-  if (!opened) { treeRequest++; loadingTree.value = false; itemMenu.value?.handleClose(); cancelFolder(); }
+  if (!opened) { treeRequest++; loadingTree.value = false; itemMenu.value?.handleClose(); cancelFolder(); return; }
+  // 多人协同时其他成员可能新建了画布，每次打开列表重新扫描。
+  if (!busy.value) void refreshTree().catch(error => {
+    if (!axios.isCancel(error) && !(error instanceof Error && error.name === "AbortError")) renameError.value = errorMessage(error, "读取文件夹失败");
+  });
 });
 onBeforeUnmount(() => treeController.abort());
 
@@ -306,6 +338,11 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
       return;
     }
     await loadDirectory("");
+    // 优先打开的画布在子文件夹里时逐层读到它那一层；文件夹已不在时忽略，照常打开第一个。
+    const preferred = props.preferredCanvasId;
+    for (let index = preferred?.indexOf("/") ?? -1; preferred && index > 0 && !cancelled; index = preferred.indexOf("/", index + 1)) {
+      await loadDirectory(preferred.slice(0, index)).catch(() => {});
+    }
     // ACT: 根目录无画布时逐层查找，找到即停止；其余目录仍按需加载。
     for (let index = 0; !canvases.value.length && index < folders.value.length; index++) {
       await loadDirectory(folders.value[index]!.path);
@@ -330,7 +367,8 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
       }
     }
     if (cancelled) return;
-    if (canvases.value[0]) await applyCanvas(canvases.value[0].id, directory, controller.signal);
+    const first = canvases.value.find(canvas => canvas.id === preferred) ?? canvases.value[0];
+    if (first) await applyCanvas(first.id, directory, controller.signal);
   } catch (err) {
     if (!cancelled) {
       loadError.value = errorMessage(err, "读取画布失败");
@@ -342,7 +380,8 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
 }, { immediate: true });
 
 function errorMessage(err: unknown, fallback: string) {
-  return axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || fallback : err instanceof Error ? err.message : fallback;
+  // 没有响应时 http.ts 已把 axios 的原文换成当前界面语言的说明（断网、超时），直接显示。
+  return axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || err.message : err instanceof Error ? err.message : fallback;
 }
 
 function peekCanvases() {
@@ -383,15 +422,20 @@ async function applyCanvas(canvasId: string, directory: string, signal?: AbortSi
     checkCanvasDirectory(directory, signal);
     return;
   }
+  // 从缓存打开（刚新建的画布、同一实例切回原画布）时没有版本，第一次保存先读磁盘合并再写。
+  let revision: string | undefined;
   if (!nextCanvas.flow) {
-    const data = await useWorkspaceFiles(directory).readJson<Partial<NonNullable<Canvas["flow"]>> & { toonflowCanvas?: boolean } | null>(nextCanvas.id);
+    const snapshot = await useWorkspaceFiles(directory).readTextSnapshot(nextCanvas.id);
     checkCanvasDirectory(directory, signal);
+    const data = JSON.parse(snapshot.text) as Partial<NonNullable<Canvas["flow"]>> & { toonflowCanvas?: boolean } | null;
+    revision = snapshot.revision;
     if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
       || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
     // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
     for (const node of data.nodes) if (node.type === "remote-videoNode" && node.data) delete node.data.exportProgress;
     nextCanvas.flow = { nodes: data.nodes, edges: data.edges, viewport: data.viewport };
   }
+  await props.beforeApply?.();
   await props.flushSave();
   checkCanvasDirectory(directory, signal);
   if (currentCanvas) currentCanvas.flow = props.getSnapshot();
@@ -400,10 +444,12 @@ async function applyCanvas(canvasId: string, directory: string, signal?: AbortSi
   setNodes(nextCanvas.flow.nodes);
   // 命中宽度由画布统一配置，不使用旧文件中的覆盖值。
   setEdges(nextCanvas.flow.edges.map(({ interactionWidth, ...edge }) => edge));
-  await setViewport(nextCanvas.flow.viewport);
+  const view = revision ? restoredViewport(directory, nextCanvas.id) : undefined;
+  await setViewport(view ?? nextCanvas.flow.viewport);
   await nextTick();
   checkCanvasDirectory(directory);
   boundCanvas.value = nextCanvas;
+  props.setRevision?.(revision);
   activeCanvasId.value = nextCanvas.id;
   signal?.throwIfAborted();
 }
@@ -516,7 +562,7 @@ async function listCanvasEntries(directory: string, path = "", recursive = false
   for (let index = 0; index < entries.length; index++) {
     checkCanvasDirectory(directory, signal);
     const entry = entries[index]!;
-    if (entry.type !== "directory" || ["assets", ".agent"].includes(entry.name.toLowerCase())) continue;
+    if (entry.type !== "directory" || ["assets", ".agent", ".toonflowpresence"].includes(entry.name.toLowerCase())) continue;
     const folder: CanvasEntry = { ...entry };
     folders.push(folder);
     if (recursive) {
@@ -821,34 +867,24 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
   left: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: calc(50% - 90px);
+  gap: 8px;
+  // 面板切换按钮排在这一行里，不再占用顶部正中；这一行最多占到左半边，右半边留给余额。
+  max-width: calc(50% - 21px);
+
+  // 没有标题栏时，左上角还有工作区的退出和设置按钮，这一行排在它右边。
+  .afterWorkspaceMenu { margin-left: 76px; }
 }
 
 .balanceMenuPanel.vue-flow__panel {
   max-width: calc(50% - 90px);
 
-  .balanceList {
-    display: flex;
-    gap: 6px;
-    max-width: 520px;
-    overflow-x: auto;
-    scrollbar-width: thin;
+  // 余额浮在画布上时，底色和边框与画布上的其他悬浮卡片一致；横向滚动区域会把外阴影裁成矩形，不加阴影。
+  :deep(.providerBalances .balanceItem) {
+    background: color-mix(in srgb, var(--el-bg-color-overlay) 70%, transparent);
+    border-color: var(--el-border-color-light);
+    backdrop-filter: blur(6px);
 
-    // 横向滚动区域会把卡片的外阴影裁成矩形。
-    :deep(.balanceCard) { box-shadow: none; }
-
-    .balanceCard {
-      flex-shrink: 0;
-      font-variant-numeric: tabular-nums;
-      .providerLabel { color: var(--el-text-color-secondary); font-size: 12px; }
-      .balanceTrigger {
-        height: 28px;
-        padding: 0 3px;
-        font-size: 13px;
-        :deep(> span) { display: flex; align-items: center; gap: 4px; }
-      }
-    }
+    &:hover { background: var(--el-fill-color-light); }
   }
 }
 
@@ -857,6 +893,9 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
     top: 50px;
     max-width: calc(100% - 30px);
   }
+
+  // 余额换到下一行后，这一行只需给右上角的搜索或 Agent 按钮留出位置。
+  .canvasMenuPanel.vue-flow__panel { max-width: calc(100% - 76px); }
 }
 
 .canvasPicker {
@@ -931,7 +970,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 }
 
 .canvasMenu {
-  margin-left: 76px;
   min-width: 0;
 
   .menuContent {
@@ -940,6 +978,16 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
     gap: 2px;
 
     .el-divider { margin: 0 3px; }
+
+    .sharedProject {
+      padding-inline: 4px;
+      max-width: 180px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: 13px;
+      span { margin-inline-end: 5px; color: var(--el-color-primary); font-size: 12px; }
+    }
 
     .workspaceNameInput {
       width: auto;

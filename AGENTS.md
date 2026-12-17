@@ -38,11 +38,23 @@
 - 跨插件共享组件与业务逻辑统一放在 `packages/nodeShared`，作为独立包 `@toonflow/node-shared`，按公开子路径导入。
 - `packages/nodeScaffold` 仅提供通用的节点基础能力、构建配置与宿主接口；插件专属功能和上述共享业务不能混入脚手架。
 
+## 视频播放
+
+- 给用户播放视频（预览弹窗、详情页、结果展示、编辑器里的预览）统一用播放器组件，不直接写带 `controls` 的 `<video>`。
+- 宿主 `apps/web` 用全局播放器 `apps/web/src/components/videoPlayer.vue`：`import videoPlayer from "@/components/videoPlayer.vue"`，模板写 `<videoPlayer :src="url" :label="name" />`。传原始地址即可，兼容预览、加载失败提示、多语言和快捷键都在播放器里；调用处不再为视频套 `useMediaPreview`，也不另写“正在生成兼容预览”和错误提示。弹窗里用 `v-if` 或 `destroyOnClose` 让播放器随弹窗关闭卸载；留在页面上但被遮住时传 `:active="false"` 暂停。
+- 节点插件不能引用宿主组件，用 `@toonflow/node-video/videoPlayer`。弹窗和编辑器里的预览传 `readOnly`（不连接节点和工作区，不截帧、不写封面），高度用 CSS 变量 `--nodeMediaHeight` 指定；可播放状态看 `ready` 事件，需要直接定位或跟随进度时从 `loadedmetadata` 事件取视频元素。
+- 节点播放器的全屏用宿主的全局播放器：宿主在应用入口 `provide("hostVideoPlayer", …)`，节点播放器全屏自己的容器、在里面挂上它，进入和退出时交接播放位置；不再给 `<video>` 加原生 `controls` 全屏。宿主没有提供时没有全屏。
+- `packages/nodeShared` 不依赖节点插件：其中要播放视频的组件（历史记录、媒体工具里的素材预览）用 `inject("videoPlayer")` 取播放器，由用到它们的视频类节点在入口 `provide("videoPlayer", videoPlayer)` 提供；没有提供播放器的节点里，视频只显示画面。
+- `<video>` 只用于不出现播放控件的场景：静音缩略图、读取时长或截帧用的隐藏元素、摄像头画面，以及由播放器或编辑器驱动的画面层。
+
 ## 统一文件操作入口
 
 - 自有代码的磁盘操作统一使用 `@toonflow/file`；Bun 文件对象与写入使用 `@toonflow/file/bun`。直接调用原生 `fs`、`fs/promises`、`Bun.file`、`Bun.write` 仅限 `packages/file` 的实现，不在各模块重复封装底层操作。CI 尚未安装依赖的准备步骤、没有源码和依赖的发布步骤保留运行器原语；已安装工作区依赖的 CI 脚本仍使用统一入口。
-- `file` 子包只负责文件原语、原子写入和按路径协调队列。全局文件与工作区文件的统一入口放在各自业务模块，路径授权、工作区边界校验和业务冲突锁继续由模块负责。
+- `file` 子包只负责文件原语、原子写入、按路径协调队列，以及文件存储的挂载与后端（见下一条）。全局文件与工作区文件的统一入口放在各自业务模块，路径授权、工作区边界校验和业务冲突锁继续由模块负责。
 - 覆盖保存 JSON、画布、配置记录等完整快照时显式使用 `writeAtomic`；必须同步保存时使用 `writeAtomicSync`。仅新建使用 `exclusive` 或保留原有 `flag: "wx"`，不能用先检查存在再覆盖代替。
+- 文件存储：`@toonflow/file` 的 `mountStorage(root, backend)` 把存储根下面的路径交给后端，其余路径仍是本机磁盘；没有挂载时全部读写原样走本机。后端的实现从 `@toonflow/file/s3`（S3 协议，自己在请求头里签第 4 版签名）、`@toonflow/file/webdav`（WebDAV）取得，或由驱动在 `@toonflow/file/objectStore` 之上按那家服务的原生接口实现，不引入 SDK。业务代码不直接调用后端，也不自己判断本机还是云端：继续用同一套读写接口，由路径决定去向。
+- 云端存储按驱动接入，单机与多租户相同：驱动（`@toonflow/file` 的 `StorageDriver`）声明配置项、校验配置并创建后端，写法与工具插件一致。一家服务一个驱动，按这家服务自己的官方文档实现（原生接口、签名、地域与访问域名照文档逐条录入），用它自己的说法声明配置项，不做让使用者自己填协议细节的通用驱动：内置驱动放在 `apps/server/src/utils/storage/drivers/`（阿里云 OSS、腾讯云 COS、飞牛 NAS、Amazon S3 各一个文件），外部驱动是数据目录里的 `storageDrivers/<名称>.storage.ts`（单个 TypeScript 文件，只能引用运行环境自带的模块），在设置的“文件存储”面板里用“安装驱动”安装（选文件、粘贴代码，或让 AI 生成）和卸载。设置界面、启动配置和环境变量只处理“驱动名称 + 驱动自己的配置”，不在驱动之外写某一家云的字段或判断。
+- 落在存储路径上的代码不使用同步接口、符号链接、可写的文件句柄、流式写入和 `@toonflow/file/bun`，这些在存储路径上会明确报 `ENOTSUP`，不会悄悄落到本机磁盘。需要把文件交给外部程序时，由所属子包（例如 ffmpeg）向存储取临时文件并把结果写回，不在各调用处各写一套。
 - HTTP 传输适配、SDK 持久化、安装备份与回滚等事务留在所属模块，不放进 `file` 子包，也不全局修改原生 `fs` 或重写第三方 SDK 的磁盘协议。
 
 ## 前端工作区文件操作
@@ -92,14 +104,14 @@ async function renameJsonFile(path: string, target: string) {
 | `read(path)` | 读取二进制，返回 `ArrayBuffer`。 |
 | `readText(path, maxBytes?)` | 读取文本，返回字符串；传入正整数 `maxBytes` 时通过 HTTP Range 只读取文件头指定字节数。 |
 | `readJson<T = unknown>(path)` | 读取并解析 JSON，返回 `T`；泛型仅提供类型提示，不校验文件结构。 |
-| `write(path, content, exclusive = false)` | 写入字符串、`Blob` 或 `ArrayBuffer`；默认创建或覆盖整个文件，第三个参数传 `true` 时只允许新建。 |
+| `write(path, content, exclusive = false)` | 写入字符串、`Blob` 或 `ArrayBuffer`；默认创建或覆盖整个文件，上级目录须已存在；第三个参数传 `true` 时只允许新建，缺少的上级目录由服务端在空间检查通过后随写入创建，不用先 `mkdir`。 |
 | `writeJson(path, data, exclusive = false)` | 将数据格式化为 JSON 后写入；第三个参数传 `true` 时只允许新建。 |
 | `rename(path, target)` | 在工作区内改名或移动文件、目录；目标已存在时不覆盖。 |
 | `remove(path, recursive = false)` | 删除文件或空目录；显式传 `true` 才递归删除目录内容。 |
 | `mkdir(path)` | 创建目录；父目录须存在，不自动递归创建。 |
 
 - 文件的标记字段和业务结构由调用方负责，例如画布的 `toonflowCanvas`、对话的 `toonflowAgent`；不能因调用了 `readJson<T>` 就假定结构有效。
-- 所有请求错误原样抛给调用方处理，JSON 解析失败抛出 `SyntaxError`；不要吞掉写入失败或无条件重试。新增文件的自动编号只处理服务端明确返回的同名冲突。
+- 所有请求错误原样抛给调用方处理（仍是原来的 `AxiosError`，`message` 已由 `lib/http.ts` 换成服务端说明，或当前界面语言的超时、网络、状态码提示，可直接显示），JSON 解析失败抛出 `SyntaxError`；不要吞掉写入失败或无条件重试。新增文件的自动编号只处理服务端明确返回的同名冲突。
 - 此封装只负责工作区文件；全局设置继续使用设置接口，项目列表继续由 Pinia 持久化，移除列表项不等于删除工作区文件。
 
 ## Server 开发规范
@@ -174,6 +186,14 @@ apps/server/
 - `validateFields` 当前只校验，不将解析结果写回请求。不能假定 Zod 的默认值、转换或裁剪已应用到 `req.body` 等对象；需要规范化时显式处理。
 - JSON 响应复用 `success`、`error`，保持 `{ code, data, message }` 结构。这两个函数只包装响应体，不设置 HTTP 状态；需要时显式使用 `res.status(...)`，使错误状态码与响应语义一致。不要在单个接口另造响应格式。
 - 普通异常交由 `app.ts` 的统一错误处理中间件处理，禁止吞掉写入失败后返回成功。流式接口已发送响应头后，应沿用流内错误处理和资源清理方式。
+- 统一错误处理经 `lib/responseFormat.ts` 的 `errorFromCause` 换成中文说明，新增错误码映射放在这里，不在各接口另写：
+  - 请求体解析错误按 `type` 换说明，不论有没有 `status`。
+  - 文件系统错误码对两类错误映射：不带 `status` 的，状态码取映射表；带 `status` 但仍是原始系统错误的（带 `syscall` 或 `expose === false`，例如 send、http-errors 包装过的），换说明、状态码沿用错误自带的。
+  - 其余自带 `status` 的错误沿用自己的说明。要改写系统错误的说明时新建 Error 并带上 `status`（可再带 `cause`、`code`），说明才会原样保留；只带映射表里的 `code`、不带 `status` 时仍按映射表换说明。不在原错误上改 message。
+  - 多租户下，兜底原文像带服务端路径时换成通用说明，自带 `status` 的也一样。
+  - 流式接口（NDJSON、SSE）在响应头发出后写进流的错误，以及多租户成员能读到的成功响应里带的错误说明（例如插件列表的 `loadError`），都用 `errorFromCause(cause).message`，不用 `translateError` 或 `message` 原文。成员读不到的（单机供应商列表、只有管理员能看的团队列表、未开放的 ffmpeg）保留原文，便于排查。
+  - 工具报错（进入模型上下文和工具卡片）经 `toolErrorMessage(cause, cwd)`：单机用原文；多租户下工作区内的路径换成相对路径，其余按 `errorFromCause` 映射，不把校验错误换成“参数错误”，中断原样抛出。给开发者看的供应商调试流只在单机运行，保持原文。
+  - 不存在的 `/api/*` 统一返回 JSON 404“接口不存在”。
 
 ### 配置与持久化
 
@@ -181,7 +201,7 @@ apps/server/
 - 配置统一存为数据目录下的 `settings.json`，保持 `configName: "settings"`、`configFileMode: 0o600`。开发环境使用仓库根目录 `data/`，该目录必须被 Git 忽略；生产环境使用安装目录下的 `data/`，不再使用默认用户配置目录。
 - 启动入口通过 `createApp` 在路由加载前确定 `TOONFLOW_DATA_DIR`，读写必须使用同一目录。独立 server 从源码或 `build/server` 所在位置定位应用根目录；桌面开发脚本显式传入仓库根目录的 `data/`，不要依赖启动时的 `process.cwd()`。
 - Windows 桌面使用实际安装根目录的 `data/`（与可更新的 `app/` 同级），macOS 使用 `.app` 所在目录的 `data/`。不要写入可被更新替换的程序资源或应用包内部。
-- 当前保存接口接收 `{ settings: { ... } }`，使用 `z.record(z.string(), z.json())` 校验设置对象；完整覆盖保存，读取时返回 `settings`，未保存时返回 `{}`。
+- 当前保存接口接收 `{ settings: { ... } }`，使用 `z.record(z.string(), z.json())` 校验设置对象；完整覆盖保存，读取时返回 `settings`，未保存时返回 `{}`。读取在响应头 `X-Toonflow-Settings-Revision` 返回修订号（单机按保存内容算摘要），保存带上 `expectedRevision` 时先核对，不一致返回 `409`，由前端合并后再存。
 - 未经相关需求，不将完整覆盖改成部分合并。工具实例与文件占用状态是进程内单例，不支持多进程并发写入同一工作区。
 
 ### 验证要求
@@ -197,6 +217,8 @@ apps/server/
 - 代码实现优先提供最小可运行案例，除非用户要求完整实现
 - **只实现用户当前明确要求的内容，不主动完善或扩展功能。** 用户要求新建组件、弹窗或面板时，仅搭建指定结构与交互；未要求的内部内容保持空白，不自行添加占位文案、空状态、输入框、按钮、示例数据、模拟回复或后端逻辑。
 - **按用户指定的阶段推进。** 完成当前要求并做必要验证后停止，等待用户明确提出下一步；清空组件内容时，仅保留用户已要求的外壳与交互。
+- **翻译工作由用户主动触发。** 新增或修改文案时只写中文源文案，不自行补词条、翻译各语言字典、运行抽取或同步 `messageSources.json`；用户明确要求翻译时再做。
+- **默认破坏性修改，不兼容旧数据。** 用户没有明确要求兼容旧数据时，改动数据库表结构、配置与存档格式、接口与回调协议，一律直接改成新结构：不写旧格式的兼容读取、旧字段的过滤或转换、旧值的映射与回退分支，也不为了避开迁移而沿用旧取值。破坏性修改不等于删除数据：不写自动删表、清空或清理旧记录的代码，上面“线上 OSS 与数据库保护”照常适用；旧数据由用户自行处理，交付时说明哪些旧数据不再能用。多租户数据库已经定了标准，不适用这一条：更新必须用新迁移在原库上升级，见 [.agent/multiTenant.md](.agent/multiTenant.md)“数据源与 ORM”。
 
 # ACT 资深开发模式
 

@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
-export async function showNativeSplash(assetDir: string, onClose: () => void) {
+// iconPath 只在 Windows 用：任务栏按窗口图标显示。macOS 的程序坞用应用包自己的图标。
+export async function showNativeSplash(assetDir: string, iconPath: string, onClose: () => void) {
   if (process.platform === "win32" && process.arch === "x64") {
     // ACT: Win32 窗口与消息循环都归 Worker 所有，主线程加载服务/WebView2 时动画仍能响应。
-    const worker = new Worker(join(assetDir, "windowsSplashWorker.js"), { workerData: assetDir });
+    const worker = new Worker(join(assetDir, "windowsSplashWorker.js"), { workerData: { assetDir, iconPath } });
     const ready = Promise.withResolvers<void>();
     const finished = Promise.withResolvers<void>();
     let isReady = false;

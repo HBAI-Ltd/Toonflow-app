@@ -22,7 +22,8 @@ export interface MediaTool {
   icon?: Component;
   actionLabel?: string;
   editor?: Component;
-  group: string;
+  /** 不填时直接列在“更多”菜单的第一层。 */
+  group?: string;
   fields?: ToolField[];
   presets?: { label: string; values: Record<string, string | number> }[];
   accept?: string;

@@ -1,14 +1,14 @@
+import { notifyPluginChange } from "@/lib/pluginChanges";
 import axios from "axios";
 import { t, translate } from "@toonflow/i18n/vue";
 import { ElMessage } from "element-plus";
 import { invalidateNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
-import type { PluginInstallRequest, PluginInstallType } from "@toonflow/server/desktop";
+import type { PluginInstallRequest } from "@toonflow/contracts/desktop";
 import { confirmPluginInstall, pluginTypeLabels, withTerminalConfirm } from "./pluginInstallConfirmation";
 
 declare global {
   interface WindowEventMap {
     "toonflow:install-plugin": CustomEvent<PluginInstallRequest>;
-    "toonflow:plugin-installed": CustomEvent<{ type: PluginInstallType; name: string }>;
   }
 }
 
@@ -48,8 +48,7 @@ export function registerDesktopProtocol() {
       if (data?.code !== 200) throw new Error(typeof data?.message === "string" && data.message.trim() ? data.message : "安装接口返回的响应无效，无法确认安装结果。请先检查插件列表，若未安装，请重启或更新 Toonflow 后重试。");
       if (typeof data.data?.name !== "string" || !data.data.name.trim()) throw new Error("安装接口未返回有效的插件名称，请先检查插件列表，确认插件是否已安装。");
       if (request.type === "provider") invalidateNodeModels("media");
-      window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: request.type, name: data.data.name } }));
-      if (request.type === "ext") window.dispatchEvent(new CustomEvent("toonflow:ext-updated", { detail: { name: data.data.name } }));
+      notifyPluginChange(request.type, data.data.name, "installed", data.data.revision);
       ElMessage({ type: "success", message: `${pluginTypeLabels[request.type]}已安装` });
     } catch (error) {
       let message = error instanceof Error ? error.message : translate("安装失败，请稍后重试");

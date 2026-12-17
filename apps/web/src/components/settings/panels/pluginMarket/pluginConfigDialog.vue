@@ -12,7 +12,7 @@
 <script setup lang="ts">
 import axios from "axios";
 import { computed, ref, shallowRef, toRaw, watch } from "vue";
-import formCreate, { type Api, type Options } from "@toonflow/provider-web/formCreate";
+import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
 import { ElMessage } from "element-plus";
 import type { Plugin } from "./types";
 import { extensionConfig, saveExtensionConfig } from "@/pages/workspace/panels/document/extensions";
@@ -39,13 +39,15 @@ async function saveConfig() {
   saving.value = true;
   configError.value = "";
   try {
-    if (!(await formApi.value.validate().catch(() => false))) return;
+    const api = formApi.value;
+    const config = await readValidatedForm(api);
+    if (!config || api !== formApi.value) return;
     const path = plugin.type === "ext" ? "ext" : plugin.type === "node" ? "nodes" : "tools";
     if (plugin.type === "ext") {
-      await saveExtensionConfig(plugin.name, formApi.value.formData());
+      await saveExtensionConfig(plugin.name, config);
       plugin.config = extensionConfig(plugin.name);
     } else {
-      const { data } = await axios.put(`/api/${path}/save`, { name: plugin.name, config: formApi.value.formData() }, { headers: { "x-toonflow-workspace": "1" } });
+      const { data } = await axios.put(`/api/${path}/save`, { name: plugin.name, config }, { headers: { "x-toonflow-workspace": "1" } });
       if (data.code !== 200) throw new Error(data.message || "保存插件配置失败");
       plugin.config = data.data;
     }

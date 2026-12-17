@@ -128,8 +128,12 @@ export function t(strings: TemplateStringsArray, ...values: unknown[]): string {
 export function markMessages<T>(value: T): T { return value; }
 
 // 插件使用自带字典翻译，语言由宿主提供：Web 读取响应式语言，Server 读取请求语言。
-export function createTranslator(dictionaries: Catalogs, getLanguage: () => Locale = getLocale) {
-  const translateText = (message: string | MessageDescriptor, values?: Record<string, unknown>) =>
-    translate(message, values, getLanguage(), dictionaries);
+export function createTranslator(dictionaries: Catalogs, getLanguage: () => Locale = getLocale, hostFallback = false) {
+  const translateText = (message: string | MessageDescriptor, values?: Record<string, unknown>) => {
+    const language = getLanguage();
+    const id = typeof message === "string" ? message : message.id;
+    const local = dictionaries[language];
+    return translate(message, values, language, hostFallback && (!local || !Object.hasOwn(local, id)) ? catalogs : dictionaries);
+  };
   return { msg, translate: translateText, t: (strings: TemplateStringsArray, ...values: unknown[]) => translateText(msg(strings, ...values)) };
 }

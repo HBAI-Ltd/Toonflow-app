@@ -1,19 +1,23 @@
 <template>
-  <assetBrowser v-if="visible && expanded" v-model:folder="folder" v-model:searchQuery="searchQuery" v-model:newFolderName="newFolderName" :entries="entries" :loading="loading" :uploading="uploading" :newFolderParent="newFolderParent" :folderSaving="folderSaving" :mediaKind="mediaKind" :assetUrl="assetUrl" :accept="accept" :selectionOrder="selectionOrder" :canSelect="canSelect" :selecting="selecting" :expandedFolders="expandedFolders" @select="emit('select', $event)" @upload="fileInput?.click()" @startFolder="startFolder" @saveFolder="saveFolder" @cancelFolder="cancelFolder" @preview="openPreview" @menu="openItemMenu" @drag="startAssetDrag" @expandFolder="expandFolder" @collapseFolder="collapseFolder" />
+  <assetBrowser v-if="visible && expanded" v-model:folder="folder" v-model:searchQuery="searchQuery" v-model:newFolderName="newFolderName" :entries="entries" :loading="loading" :uploading="uploading" :newFolderParent="newFolderParent" :folderSaving="folderSaving" :mediaKind="mediaKind" :assetUrl="assetUrl" :accept="accept" :selectionOrder="selectionOrder" :canSelect="canSelect" :selecting="selecting" :expandedFolders="expandedFolders" @select="emit('select', $event)" @upload="fileInput?.click()" @startFolder="startFolder" @addRemote="openRemote" @saveFolder="saveFolder" @cancelFolder="cancelFolder" @preview="openPreview" @menu="openItemMenu" @drag="dragAsset" @expandFolder="expandFolder" @collapseFolder="collapseFolder" />
   <el-card v-else-if="visible" class="assetLibrary" shadow="never" :bodyStyle="{ padding: '8px' }" role="region" aria-label="素材库" @dblclick.stop>
     <div class="libraryToolbar">
       <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索素材" aria-label="搜索素材" clearable @keydown.esc.stop="searchQuery = ''" />
       <el-button class="toolbarButton" text :icon="IconUpload" title="本地上传" aria-label="本地上传" :loading="uploading" :disabled="loading || newFolderParent !== undefined" @click="fileInput?.click()" />
       <el-button class="toolbarButton" text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="newFolderParent !== undefined" @click="startFolder" />
+      <el-button class="toolbarButton" text :icon="IconCloudPlus" title="添加远端文件夹" aria-label="添加远端文件夹" :disabled="newFolderParent !== undefined" @click="openRemote" />
       <el-button class="toolbarButton" text :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="visible = false" />
     </div>
     <el-scrollbar class="libraryScroll" maxHeight="min(440px, calc(100dvh - 198px))">
-      <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent :emptyText="loading ? '' : searchQuery.trim() ? '没有找到匹配的素材' : '暂无素材'" @nodeClick="selectFolder" @nodeExpand="(entry: AssetEntry) => expandFolder(entry.path)" @nodeCollapse="(entry: AssetEntry) => collapseFolder(entry.path)">
+      <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name', class: (data: TreeNodeData) => ({ picked: pickedPaths.has(data.path) }) }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent :emptyText="loading ? '' : searchQuery.trim() ? '没有找到匹配的素材' : '暂无素材'" @nodeClick="clickEntry" @nodeExpand="(entry: AssetEntry) => expandFolder(entry.path)" @nodeCollapse="(entry: AssetEntry) => collapseFolder(entry.path)">
         <template #default="{ data, node }">
-          <div class="assetEntry" :title="data.name" :draggable="data.type === 'file'" @dragstart.stop="startAssetDrag($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
-            <span v-if="data.type === 'directory'" class="fileIcon"><component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" /></span>
-            <mentionThumbnail v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: getMediaMimeType({ name: data.path, type: '' }) }" globalAsset @click.stop="openPreview(data)"><icon-photo :size="18" /></mentionThumbnail>
-            <mentionThumbnail v-else-if="mediaKind(data) === 'video'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: mentionAssetType(data.path).mimeType }" globalAsset @click.stop="openPreview(data)"><icon-video :size="18" /></mentionThumbnail>
+          <div class="assetEntry" :title="data.error ? data.name + '：' + data.error : data.name" :draggable="data.type === 'file'" @dragstart.stop="dragAsset($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
+            <span v-if="data.type === 'directory'" class="fileIcon">
+              <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" />
+              <component :is="data.error ? IconCloudOff : IconCloud" v-if="data.remote" class="remoteBadge" :class="{ unavailable: data.error }" :size="11" role="img" :aria-label="data.error ? '远端文件夹无法访问' : '远端文件夹'" />
+            </span>
+            <mentionThumbnail v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: getMediaMimeType({ name: data.path, type: '' }) }" globalAsset @click.exact.stop="openPreview(data)"><icon-photo :size="18" /></mentionThumbnail>
+            <mentionThumbnail v-else-if="mediaKind(data) === 'video'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: mentionAssetType(data.path).mimeType }" globalAsset @click.exact.stop="openPreview(data)"><icon-video :size="18" /></mentionThumbnail>
             <span v-else class="fileIcon">
               <icon-music v-if="mediaKind(data) === 'audio'" :size="18" />
               <icon-file v-else :size="18" />
@@ -43,11 +47,7 @@
   <el-image-viewer v-if="previewAsset?.kind === 'image'" :urlList="[mediaSrc]" teleported @error="handleError" @close="previewAsset = undefined" />
 
   <el-dialog :modelValue="previewAsset?.kind === 'video'" :title="previewAsset?.name" width="min(800px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
-    <div v-if="previewAsset?.kind === 'video'" class="assetPreview">
-      <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" showIcon />
-      <video v-else class="previewVideo" :src="mediaSrc" :aria-label="previewAsset.name" controls playsinline preload="auto" @loadeddata="handleLoaded" @error="handleError" />
-      <p v-if="preparing" role="status">正在生成兼容预览…</p>
-    </div>
+    <videoPlayer v-if="previewAsset?.kind === 'video'" :src="previewAsset.url" :label="previewAsset.name" />
   </el-dialog>
 
   <el-dialog v-if="expanded" :modelValue="previewAsset?.kind === 'audio'" :title="previewAsset?.name" width="min(560px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
@@ -77,7 +77,13 @@
         <el-scrollbar class="saveFolderScroll" maxHeight="220px">
           <el-tree class="saveFolderTree" :data="folders" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="saveDirectory" :expandOnClickNode="false" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="saveExpandedKeys" highlightCurrent @nodeClick="(entry: AssetEntry) => { if (!saving && saveFolderName === undefined) saveDirectory = entry.path; }">
             <template #default="{ data, node }">
-              <span class="saveFolderEntry"><component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" /><span>{{ data.name }}</span></span>
+              <span class="saveFolderEntry">
+                <span class="folderIcon">
+                  <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" />
+                  <component :is="data.error ? IconCloudOff : IconCloud" v-if="data.remote" class="remoteBadge" :class="{ unavailable: data.error }" :size="11" role="img" :aria-label="data.error ? '远端文件夹无法访问' : '远端文件夹'" />
+                </span>
+                <span class="folderName">{{ data.name }}</span>
+              </span>
             </template>
           </el-tree>
         </el-scrollbar>
@@ -93,17 +99,61 @@
       <el-button type="primary" :loading="saving" :disabled="(!batchOutputs.length && (!assetName.trim() || /[\\/]/.test(assetName))) || saveFolderName !== undefined" @click="saveAsset">保存</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="remoteVisible" title="添加远端文件夹" width="460px" alignCenter appendToBody destroyOnClose :closeOnClickModal="false">
+    <el-form labelPosition="top" @submit.prevent="addRemote">
+      <el-form-item label="名称">
+        <el-input v-model="remoteName" aria-label="远端文件夹名称" :disabled="remoteSaving" />
+      </el-form-item>
+      <el-form-item label="路径">
+        <el-input v-model="remotePath" aria-label="远端文件夹路径" placeholder="\\nas\share 或 /mnt/nas" :disabled="remoteSaving" @keydown.enter.prevent="addRemote" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button :disabled="remoteSaving" @click="remoteVisible = false">取消</el-button>
+      <el-button type="primary" :loading="remoteSaving" :disabled="!remoteName.trim() || !remotePath.trim()" @click="addRemote">添加</el-button>
+    </template>
+  </el-dialog>
 </template>
+
+<script lang="ts">
+import { onPageEvent, pageStream } from "@/lib/pageEvents";
+
+// ACT: 素材库是全局的，各项目、各画布打开的素材库共用页面公共事件流的 assets 频道，断线重连由事件流负责。
+const assetListeners = new Set<() => void>();
+let stopAssetEvents: (() => void) | undefined;
+
+function watchAssetChanges(listener: () => void) {
+  assetListeners.add(listener);
+  if (!stopAssetEvents) {
+    const notify = () => { for (const item of assetListeners) item(); };
+    // 断线期间的改动收不到通知，连上新的事件流后补读一次。
+    let connected = !!pageStream.value;
+    const stops = [onPageEvent("assets", notify), onPageEvent("ready", () => {
+      if (connected) notify();
+      connected = true;
+    })];
+    stopAssetEvents = () => { for (const stop of stops) stop(); };
+  }
+  return () => {
+    assetListeners.delete(listener);
+    if (assetListeners.size) return;
+    stopAssetEvents?.();
+    stopAssetEvents = undefined;
+  };
+}
+</script>
 
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
 import { t } from "@toonflow/i18n/vue";
-import { ElMessage, ElTree, type InputInstance, type TreeNodeData } from "element-plus";
-import { IconChevronRight, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
+import { ElMessage, ElTree, type InputInstance, type RenderContentContext, type TreeNodeData } from "element-plus";
+import { IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
-import { mentionAssetType } from "@toonflow/server/agent/mentionSources";
+import { mentionAssetType } from "@toonflow/contracts/agent/mentionSources";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
+import videoPlayer from "@/components/videoPlayer.vue";
 import { startAssetDrag } from "../canvasDrop";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { generalSettings } from "@/stores/settings";
@@ -112,7 +162,7 @@ import assetBrowser from "./assetBrowser.vue";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 
-type AssetEntry = { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean };
+type AssetEntry = { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean; remote?: boolean; error?: string };
 type AssetOutput = { label: string; output: NodeOutput };
 
 const props = defineProps<{ directory?: string; expanded?: boolean; accept?: string; selectionOrder?: Map<string, number>; canSelect?: (entry: AssetEntry) => boolean; selecting?: boolean }>();
@@ -135,6 +185,8 @@ const saveExpandedKeys = computed(() => [saveDirectory.value]);
 const expandedFolders = ref<string[]>([]);
 const searchQuery = ref("");
 const assetTree = ref<InstanceType<typeof ElTree>>();
+const pickedPaths = shallowRef(new Set<string>());
+let pickAnchor: string | undefined;
 const folderInput = ref<InputInstance>();
 const newFolderParent = ref<string>();
 const newFolderName = ref("");
@@ -145,7 +197,12 @@ const previewAsset = ref<{ name: string; url: string; kind: "image" | "audio" | 
 const { src: mediaSrc, preparing, error: previewError, handleError, handleLoaded } = useMediaPreview(() => previewAsset.value?.url, () => previewAsset.value?.kind ?? "image");
 watch(previewError, error => { if (error && previewAsset.value?.kind === "image") ElMessage.error(error); });
 let loadRequest = 0;
-onBeforeUnmount(() => { loadRequest++; });
+let stopAssetEvents: (() => void) | undefined;
+let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => {
+  loadRequest++;
+  closeAssetEvents();
+});
 
 function assetUrl(path: string) {
   return `/api/assets/read?path=${encodeURIComponent(path)}`;
@@ -272,9 +329,11 @@ function findEntry(items: AssetEntry[], path: string): AssetEntry | undefined {
   }
 }
 
-async function loadEntries() {
+async function loadEntries(silent = false) {
   const request = ++loadRequest;
-  loading.value = true;
+  // 此刻发出的请求已经包含之前通知过的改动，不必再为它们补读。
+  clearTimeout(reloadTimer);
+  if (!silent) loading.value = true;
   try {
     const { data } = await axios.get<{ data: { entries: AssetEntry[] } }>("/api/assets/list");
     if (request !== loadRequest) return;
@@ -286,6 +345,22 @@ async function loadEntries() {
   } finally {
     if (request === loadRequest) loading.value = false;
   }
+}
+
+// 其他设备或页面改动素材库后由服务端通知，这里不显示加载状态地重新读取列表；连续的通知合并成一次。
+function scheduleReload() {
+  clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => {
+    // 正在加载或命名新文件夹时先不打断，结束后再读。
+    if (loading.value || newFolderParent.value !== undefined) return scheduleReload();
+    loadEntries(true).catch(() => {});
+  }, 300);
+}
+
+function closeAssetEvents() {
+  clearTimeout(reloadTimer);
+  stopAssetEvents?.();
+  stopAssetEvents = undefined;
 }
 
 function showError(error: unknown, name?: string) {
@@ -322,11 +397,15 @@ async function uploadFiles(event: Event) {
 }
 
 watch(visible, opened => {
-  if (opened) loadEntries().catch(showError);
-  else {
+  closeAssetEvents();
+  if (opened) {
+    loadEntries().catch(showError);
+    stopAssetEvents = watchAssetChanges(scheduleReload);
+  } else {
     cancelFolder();
     previewAsset.value = undefined;
     expandedFolders.value = [];
+    pickedPaths.value = new Set();
   }
 }, { immediate: true });
 
@@ -334,6 +413,49 @@ function selectFolder(entry: AssetEntry) {
   if (entry.draft) return;
   const path = entry.type === "directory" ? entry.path : entry.path.split("/").slice(0, -1).join("/") || ".";
   folder.value = folder.value === path ? "." : path;
+}
+
+// 多选文件：Ctrl/⌘ 点击增减，Shift 点击按树中可见顺序连选；拖动已选文件时一起拖到画布。
+function clickEntry(entry: AssetEntry, _node: unknown, _instance: unknown, event: MouseEvent) {
+  const toggle = event.ctrlKey || event.metaKey;
+  if (entry.type !== "file") return selectFolder(entry);
+  if (!toggle && !event.shiftKey) {
+    pickedPaths.value = new Set([entry.path]);
+    pickAnchor = entry.path;
+    return selectFolder(entry);
+  }
+  if (event.shiftKey) {
+    const files = visibleFiles();
+    const from = files.indexOf(pickAnchor ?? entry.path);
+    const to = files.indexOf(entry.path);
+    const range = from < 0 ? [entry.path] : files.slice(Math.min(from, to), Math.max(from, to) + 1);
+    pickedPaths.value = new Set(toggle ? [...pickedPaths.value, ...range] : range);
+    return;
+  }
+  const picked = new Set(pickedPaths.value);
+  if (!picked.delete(entry.path)) picked.add(entry.path);
+  pickedPaths.value = picked;
+  pickAnchor = entry.path;
+}
+
+// 收起的文件夹与被搜索过滤掉的文件不算可见，连选和拖动都只取可见文件。
+function visibleFiles() {
+  const paths: string[] = [];
+  function collect(nodes: RenderContentContext["node"][]) {
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      if (node.data.type === "file") paths.push(node.data.path);
+      else if (node.expanded) collect(node.childNodes);
+    }
+  }
+  collect(assetTree.value?.root.childNodes ?? []);
+  return paths;
+}
+
+function dragAsset(event: DragEvent, entry: AssetEntry) {
+  if (entry.type !== "file") return;
+  const paths = pickedPaths.value.has(entry.path) ? visibleFiles().filter(path => pickedPaths.value.has(path)) : [];
+  startAssetDrag(event, paths.length ? paths : [entry.path]);
 }
 
 async function startSaveFolder() {
@@ -355,6 +477,33 @@ async function createFolder() {
     showError(error);
   } finally {
     folderSaving.value = false;
+  }
+}
+
+const remoteVisible = ref(false);
+const remoteSaving = ref(false);
+const remoteName = ref("");
+const remotePath = ref("");
+
+function openRemote() {
+  remoteName.value = "";
+  remotePath.value = "";
+  remoteVisible.value = true;
+}
+
+async function addRemote() {
+  const name = remoteName.value.trim();
+  const path = remotePath.value.trim();
+  if (!name || !path || remoteSaving.value) return;
+  remoteSaving.value = true;
+  try {
+    await axios.post("/api/assets/remotes/add", { name, path }, { headers: { "x-toonflow-workspace": "1" } });
+    remoteVisible.value = false;
+    await refreshAssets();
+  } catch (error) {
+    showError(error);
+  } finally {
+    remoteSaving.value = false;
   }
 }
 
@@ -519,6 +668,11 @@ defineExpose({ openSave, chooseFolder });
       border-radius: var(--el-border-radius-base);
     }
 
+    :deep(.el-tree-node.picked > .el-tree-node__content) {
+      color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+    }
+
     .assetEntry {
       display: flex;
       flex: 1;
@@ -545,6 +699,22 @@ defineExpose({ openSave, chooseFolder });
 
       .assetThumbnail { background: var(--el-fill-color-light); }
 
+      .fileIcon {
+        position: relative;
+
+        .remoteBadge {
+          position: absolute;
+          right: 4px;
+          bottom: 5px;
+          padding: 1px;
+          border-radius: 50%;
+          color: var(--el-color-primary);
+          background: var(--el-bg-color-overlay);
+
+          &.unavailable { color: var(--el-color-danger); }
+        }
+      }
+
       .moreButton {
         flex-shrink: 0;
         width: 24px;
@@ -565,6 +735,7 @@ defineExpose({ openSave, chooseFolder });
         text-overflow: ellipsis;
         white-space: nowrap;
         font-size: var(--el-font-size-base);
+        user-select: none;
       }
 
       .folderNameInput {
@@ -577,13 +748,6 @@ defineExpose({ openSave, chooseFolder });
 
 .assetPreview {
   .previewAudio { display: block; width: 100%; }
-  .previewVideo {
-    display: block;
-    width: 100%;
-    max-height: 65dvh;
-    background: #000;
-  }
-
 }
 
 .saveForm {
@@ -622,8 +786,26 @@ defineExpose({ openSave, chooseFolder });
         gap: 8px;
         min-width: 0;
 
-        svg { flex-shrink: 0; color: var(--el-text-color-secondary); }
-        span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .folderIcon {
+          position: relative;
+          display: flex;
+          flex-shrink: 0;
+          color: var(--el-text-color-secondary);
+
+          .remoteBadge {
+            position: absolute;
+            right: -4px;
+            bottom: -3px;
+            padding: 1px;
+            border-radius: 50%;
+            color: var(--el-color-primary);
+            background: var(--el-bg-color-overlay);
+
+            &.unavailable { color: var(--el-color-danger); }
+          }
+        }
+
+        .folderName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       }
     }
 

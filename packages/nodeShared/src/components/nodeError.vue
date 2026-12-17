@@ -6,10 +6,10 @@
       <template v-if="models.length">
         <div class="errorLabel">用于解释错误的文本模型</div>
         <el-select v-model="modelValue" filterable size="small" :disabled="explaining" placeholder="请选择能正常使用的文本模型" aria-label="用于解释错误的文本模型">
-          <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
+          <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
           <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
             <el-option v-for="item in provider.models" :key="item.modelId" :label="item.label" :value="getNodeModelKey(item)">
-              <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" />
+              <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" :tags="item.tags" :icon="item.icon" />
             </el-option>
           </el-option-group>
         </el-select>
@@ -31,7 +31,7 @@
 import { computed, ref, watch } from "vue";
 import { ElButton, ElNotification, ElSelect, ElOption, ElOptionGroup } from "element-plus";
 import { getNodeModelIdentity, getNodeModelKey, useNodeAi, useNodeModelSelection, type NodeAiModel } from "@toonflow/nodes-scaffold/nodeAi";
-import { groupNodeModels } from "../groupNodeModels";
+import { getNodeProviderLabel, getPlatformName, groupNodeModels } from "../groupNodeModels";
 import modelLabel from "./modelLabel.vue";
 
 const props = defineProps<{ message: string; context: string; signal: AbortSignal }>();
@@ -55,14 +55,14 @@ async function explainError() {
   const signal = AbortSignal.any([props.signal, AbortSignal.timeout(60000)]);
   try {
     models.value = await ai.getModels(signal);
-    if (!models.value.length) throw new Error("解释错误需要一个可用的文本模型。请先在设置 → 文本模型中添加，再重试 AI 解释。");
+    if (!models.value.length) throw new Error(getPlatformName() ? "解释错误需要一个可用的文本模型，请联系管理员开通" : "解释错误需要一个可用的文本模型。请先在设置 → 文本模型中添加，再重试 AI 解释。");
     // ACT: 首次点击只展示模型选择，不猜测哪个供应商可用，也不自动轮询产生额外请求。
     const model = selectedModel.value;
     if (!model) {
       modelValue.value = "";
       return;
     }
-    explanationModelLabel.value = `${model.providerLabel} / ${model.label}`;
+    explanationModelLabel.value = `${getNodeProviderLabel(model)} / ${model.label}`;
     const result = await ai.generate({
       ...getNodeModelIdentity(model),
       signal,

@@ -34,8 +34,7 @@
     <div v-else class="fileAttachmentCard" :title="attachment.name"><icon-file-text :size="18" /><span>{{ attachment.name }}</span></div>
     <el-button v-if="removable" class="removeAttachment" circle :disabled="disabled" :aria-label="`移除 ${attachment.name}`" title="移除附件" @click="emit('remove')"><icon-x :size="10" /></el-button>
     <el-dialog v-model="videoPreviewVisible" :title="attachment.name" width="min(800px, 90vw)" alignCenter appendToBody destroyOnClose>
-      <p v-if="preparingPreview || previewError" :role="previewError ? 'alert' : 'status'">{{ preparingPreview ? '正在生成兼容预览…' : previewError }}</p>
-      <video v-else-if="videoPreviewVisible && mediaSrc" class="videoPreview" :src="mediaSrc" controls playsinline preload="auto" @loadeddata="handleLoaded" @error="handleError" />
+      <videoPlayer v-if="videoPreviewVisible && thumbnailUrl" :src="thumbnailUrl" :label="attachment.name" />
     </el-dialog>
     <el-dialog v-model="textPreviewVisible" :title="attachment.name" width="min(720px, 90vw)" alignCenter appendToBody destroyOnClose>
       <p v-if="textLoading || textError" :role="textError ? 'alert' : 'status'">{{ textLoading ? '正在读取…' : textError }}</p>
@@ -49,6 +48,7 @@ import { computed, ref, watch } from "vue";
 import type { ImageInstance } from "element-plus";
 import { IconFileText, IconPhoto, IconVideo, IconX } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import videoPlayer from "@/components/videoPlayer.vue";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import type { AgentAttachment } from "./types";
 import { readTextAttachment } from "./textAttachments";
@@ -79,7 +79,7 @@ watch(() => [props.directory, props.attachment.file, props.attachment.path, prop
       release = () => URL.revokeObjectURL(url);
       thumbnailUrl.value = url;
     } else if (directory) {
-      const preview = useWorkspaceFiles(directory).acquireUrl(path, mimeType);
+      const preview = useWorkspaceFiles(directory).acquireUrl(path);
       release = preview.release;
       const url = await preview.url;
       if (!cancelled) thumbnailUrl.value = url;
@@ -201,12 +201,6 @@ watch([textPreviewVisible, () => props.attachment, () => props.directory], async
     pointer-events: auto;
   }
 
-}
-
-.videoPreview {
-  display: block;
-  width: 100%;
-  max-height: 70vh;
 }
 
 .textPreview {

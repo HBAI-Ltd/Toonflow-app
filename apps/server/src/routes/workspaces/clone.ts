@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { lstat, mkdir, mkdtemp, realpath, rm } from "@toonflow/file";
+import { lstat, mkdir, realpath, rm } from "@toonflow/file";
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import u from "@/utils";
@@ -8,7 +9,7 @@ import { success } from "@/lib/responseFormat";
 import { t, translateError, translateMessage } from "@/lib/i18n";
 
 const inputSchema = z.strictObject({
-  directory: z.string().min(1).max(4096),
+  directory: z.string().max(4096).optional(),
   url: z.string().min(1).max(16384),
   name: z.string().trim().min(1).max(200),
 });
@@ -16,7 +17,15 @@ const inputSchema = z.strictObject({
 export default Router().post("/", validateFields(inputSchema.shape), async (req, res) => {
   u.mcpControl.assertAppRequest(req);
   const input = inputSchema.parse(req.body);
-  const parent = await u.workspace.resolveWorkspace(req, input.directory);
+  // 多租户下克隆直接生成一个新项目，不需要选择上级目录；单机模式仍克隆到所选目录内。
+  const projectId = u.multiTenant.isEnabled() ? randomUUID() : undefined;
+  if (projectId) {
+    u.workspace.assertStorageReady(req);
+    u.workspace.projectRegistry().assertRequest(req);
+    await u.workspace.assertStorageAvailable(req);
+  }
+  else if (!input.directory) throw Object.assign(new Error("工作目录必须是绝对路径"), { status: 400 });
+  const parent = projectId ? u.multiTenant.projectsRoot() : await u.workspace.resolveWorkspace(req, input.directory!);
   const controller = new AbortController();
   const close = () => { if (!res.writableFinished) controller.abort(new Error("项目克隆已取消")); };
   res.once("close", close);
@@ -26,6 +35,8 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   let directory: string | undefined;
   let created: Awaited<ReturnType<typeof lstat>> | undefined;
   let release: (() => void) | undefined;
+  let finishWrite: Awaited<ReturnType<typeof u.workspace.beginWorkspaceWrite>>;
+  let registered = false;
   try {
     // ACT: 复用内存 ZIP 校验，压缩包和解压内容各限 512 MB、2 万条目；更大项目需改为流式暂存与解压。
     const maxBytes = 512 * 1024 * 1024;
@@ -54,7 +65,19 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     signal.throwIfAborted();
     let name = input.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "").slice(0, 80);
     if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "Toonflow";
-    directory = await mkdtemp(join(parent, `${name}-`));
+    if (projectId) {
+      // 按解压后的实际总字节数核对一次，写入期间不重复计算尚未登记的目录。
+      const total = paths.reduce((sum, path) => sum + files.get(path)!.byteLength, 0);
+      finishWrite = await u.workspace.beginWorkspaceWrite({ bytes: total });
+      // 多租户：在本人名下建「账号编号/项目名」文件夹，名称被占用时自动加编号。
+      const folder = await u.workspace.projectRegistry().prepareFolder(req, name);
+      directory = folder.directory;
+      name = folder.name;
+    } else {
+      // 不用 mkdtemp：它不经文件存储，云端存储下会建到本机磁盘上。不递归的 mkdir 在目录已存在时报错，不会占用别人的目录。
+      directory = join(parent, `${name}-${randomUUID().slice(0, 8)}`);
+      await mkdir(directory, { mode: 0o700 });
+    }
     created = await lstat(directory);
     if (!u.workspaceFile.isWithin(parent, await realpath(directory))) throw new Error("项目下载目录超出所选位置");
     release = u.workspaceFile.lockWorkspaceFiles([directory]);
@@ -66,9 +89,14 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
       await u.workspaceFile.writeWorkspaceFile(target.path, content, true);
     }
     signal.throwIfAborted();
-    res.json(success({ directory }));
+    if (projectId) {
+      // 文件全部写入后才登记，失败时不会留下指向半成品的项目。
+      const project = await u.workspace.projectRegistry().register(req, projectId, name, finishWrite?.verify);
+      registered = true;
+      res.json(success({ directory: project.id, name: project.name }));
+    } else res.json(success({ directory }));
   } catch (error) {
-    if (directory && created) {
+    if (directory && created && !registered) {
       try {
         const current = await lstat(directory);
         const actual = await realpath(directory);
@@ -86,5 +114,6 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     res.off("close", close);
     req.off("aborted", close);
     req.socket.off("close", close);
+    await finishWrite?.(registered);
   }
 });

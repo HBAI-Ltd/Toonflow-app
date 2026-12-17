@@ -1,0 +1,21 @@
+{
+  "登记回执": "Rekor kembali",
+  "登记交付": "Rekor Pengiriman",
+  "登记交付回执": "Rekaman Pengiriman Kembali",
+  "登记客户交付": "Daftar pelanggan yang diserahkan",
+  "登记失败": "Kegagalan pendaftaran",
+  "读取台账失败": "Membaca akun gagal",
+  "回执内容": "Mengembalikan konten",
+  "交付": "Pengiriman",
+  "交付内容": "Pengiriman konten",
+  "交付时间": "Waktu Pengiriman",
+  "接收人": "penerima",
+  "客户": "Pelanggan",
+  "客户交付台账": "Pelanggan yang mengajukan rekening",
+  "客户名称": "Nama Pelanggan",
+  "签收回执": "Menandatangani pengembalian",
+  "签收失败": "Menandatangani kegagalan",
+  "确认签收": "Mengkonfirmasi pendaftaran",
+  "暂无交付记录": "Tidak ada rekaman penghantaran",
+  "最近 100 条交付": "100 Pengiriman Terakhir"
+}

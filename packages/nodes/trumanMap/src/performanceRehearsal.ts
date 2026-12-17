@@ -194,7 +194,7 @@ export async function rehearsePerformance(document: SceneDocument, loadModel: (a
       scene.add(group);
       sources.set(object.id, group);
       let content: Group;
-      if (object.asset.kind === "primitive") content = createPrimitive(object.asset, object.color);
+      if (object.asset.kind === "primitive") content = createPrimitive(object.asset, object.color, object.scriptLook);
       else if (!object.asset.path && (object.asset.model || object.asset.recipe || object.asset.blueprint)) {
         const model = resolveAssetModel(object.asset);
         if (!model) throw new Error("预演素材缺少可用模型定义：" + object.name);

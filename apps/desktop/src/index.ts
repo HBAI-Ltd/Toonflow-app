@@ -1,8 +1,9 @@
 import { setLocaleFallback, t, translateMessage } from "@toonflow/server/i18n";
+import { readStartup } from "@toonflow/server/startup";
 import { setRuntimeHost } from "@toonflow/server/platform";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
-import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { homedir } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, writeAtomicSync } from "@toonflow/file";
@@ -20,6 +21,7 @@ import createMacPkgUpdater from "./update/macPkgUpdater";
 import createWindowsUpdater, { confirmWindowsUpdateStartup } from "./update/windowsUpdater";
 import showWindowsNotification from "./windowsNotification";
 import registerWindowAppearance from "./windowAppearance";
+import registerTitleBar from "@toonflow/title-bar/host";
 
 const execFileAsync = promisify(execFile);
 const pendingInstalls: PluginInstallRequest[] = [];
@@ -93,13 +95,7 @@ async function restoreInstallRegistration(installDirectory: string) {
 async function start() {
   let splash: Awaited<ReturnType<typeof showNativeSplash>> | undefined;
   let desktopConnection: Awaited<ReturnType<typeof import("./connection").default>> | undefined;
-  let creationWindow: BrowserWindow | undefined;
   let isClosing = false;
-  function closeCreationWindow() {
-    const current = creationWindow;
-    creationWindow = undefined;
-    current?.close();
-  }
 
   try {
     // Linux 安装目录由包管理器管理，数据使用 XDG 用户目录；Windows/macOS 保留原位置。
@@ -107,7 +103,9 @@ async function start() {
     const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? (process.platform === "linux"
       ? resolve(Utils.paths.appData, "toonflow/data") : resolve(installDirectory, "data"));
     // ACT: 先显示原生动画，再加载服务，避免初始化期间没有反馈。
-    const startupSettings = await file(resolve(dataDirectory, "settings.json")).json().catch((error) => {
+    // 与服务端共用本次启动快照，多租户启动只使用系统语言与默认动画。
+    const startup = await readStartup(dataDirectory);
+    const startupSettings = startup.mode === "multiTenant" ? null : await file(resolve(dataDirectory, "settings.json")).json().catch((error) => {
       if (error.code !== "ENOENT") console.error("读取启动设置失败，使用默认启动动画：", error);
       return null;
     });
@@ -139,7 +137,7 @@ async function start() {
     try {
       if ((process.platform === "darwin" || process.platform === "win32" && process.arch === "x64")
         && startupSettings?.settings?.ui?.startupAnimation !== false) {
-        splash = await showNativeSplash(resolve(PATHS.VIEWS_FOLDER, "../startup"), () => {
+        splash = await showNativeSplash(resolve(PATHS.VIEWS_FOLDER, "../startup"), resolve(PATHS.RESOURCES_FOLDER, "app.ico"), () => {
           isClosing = true;
           splash = undefined;
           Utils.quit();
@@ -161,6 +159,7 @@ async function start() {
       webRoot: resolve(PATHS.VIEWS_FOLDER, "mainview"),
       appVersion: typeof version === "string" ? version : "",
       dataDirectory,
+      startup,
       toolsRoot: resolve(PATHS.VIEWS_FOLDER, "../tools"),
       nodesRoot: resolve(PATHS.VIEWS_FOLDER, "../nodes"),
       extRoot: resolve(PATHS.VIEWS_FOLDER, "../ext"),
@@ -169,16 +168,12 @@ async function start() {
       // agentsRoot: resolve(PATHS.VIEWS_FOLDER, "../agents"),
       pluginRevision: hash,
     });
-    const hostSecret = randomBytes(32).toString("hex");
-    const { registerHostClient } = await import("@toonflow/server/multiTenant");
-    registerHostClient(app, hostSecret);
     const { default: createDesktopConnection } = await import("./connection");
-    const connection = desktopConnection = await createDesktopConnection(app, dataDirectory, resolve(PATHS.VIEWS_FOLDER, "../mcp/stdio.js"), (port, remote, hostMode) => {
+    const connection = desktopConnection = await createDesktopConnection(app, dataDirectory, resolve(PATHS.VIEWS_FOLDER, "../mcp/stdio.js"), (port, remote) => {
       deliverInstall = undefined;
-      closeCreationWindow();
       saveRuntime(port);
       mainWindow.webview.setNavigationRules(getNavigationRules(port));
-      mainWindow.webview.loadURL(getMainWindowUrl(port, remote, hostMode));
+      mainWindow.webview.loadURL(getMainWindowUrl(port, remote));
     }, error => {
       console.error("设备连接切换失败：", error);
       void Utils.showMessageBox({ type: "error", title: t`设备连接失败`, message: error instanceof Error ? error.message : String(error) });
@@ -192,23 +187,11 @@ async function start() {
     const height = Math.min(960, workArea.height - 64);
     const mainWindow = new BrowserWindow({
       title: "Toonflow",
-      url: getMainWindowUrl(connection.port, connection.remote, connection.hostMode),
+      url: getMainWindowUrl(connection.port, connection.remote),
       navigationRules: JSON.stringify(getNavigationRules(connection.port)),
       // ACT: Windows SDK 未接管普通新窗口请求，在创建 WebView 弹窗前交给宿主。
       preload: `
         (() => {
-          window.toonflowHostReady = window !== window.top || location.protocol !== "http:" || location.hostname !== "127.0.0.1"
-            || new URLSearchParams(location.search).get("remote") === "1" || new URLSearchParams(location.search).get("host") !== "1"
-            ? Promise.resolve()
-            : fetch("/api/multiTenant/hostSession", {
-              method: "POST",
-              headers: { "x-toonflow-host-token": ${JSON.stringify(hostSecret)}, "x-toonflow-workspace": "1" },
-            }).then(async response => {
-              if (!response.ok) {
-                const body = await response.json().catch(() => ({}));
-                throw new Error(body.message || ${JSON.stringify(t`登录失败`)});
-              }
-            });
           // 开发者工具仅通过设置调用宿主 API 打开，屏蔽 WebView 的默认入口。
           window.addEventListener("keydown", event => {
             if (event.key === "F12" || ["KeyI", "KeyJ", "KeyC"].includes(event.code)
@@ -237,6 +220,11 @@ async function start() {
         })();
       `,
       hidden: Boolean(splash),
+      // 页面绘制标题栏：mac 保留内嵌红绿灯，Windows 与 Linux 去掉系统标题栏但保留缩放边框。
+      // 多租户主机的页面不带桌面标记、不绘制标题栏，保留系统标题栏。
+      titleBarStyle: connection.multiTenant ? "default" : "hiddenInset",
+      // ACT: 偏移按 40px 标题栏让红绿灯垂直居中估算，未在真机校准；位置不对时调这里与标题栏左侧留白。
+      trafficLightOffset: { x: 6, y: 6 },
       frame: {
         width,
         height,
@@ -245,35 +233,14 @@ async function start() {
       },
     });
     registerWindowAppearance(mainWindow);
+    const handleTitleBarMessage = registerTitleBar(mainWindow);
     const quitApproval = new AsyncLocalStorage<boolean>();
-    let quitReady = false;
-    let quitAckTimer: ReturnType<typeof setTimeout> | undefined;
-    let pendingQuit: { requestId: string; resolve: (confirmed: boolean | undefined) => void } | undefined;
+    let isConfirmingQuit = false;
     async function confirmQuit() {
       if (isClosing) return true;
-      if (pendingQuit) return false;
-      const { promise, resolve } = Promise.withResolvers<boolean | undefined>();
-      const request = { requestId: crypto.randomUUID(), resolve };
-      pendingQuit = request;
+      if (isConfirmingQuit) return false;
+      isConfirmingQuit = true;
       try {
-        if (quitReady) {
-          try {
-            mainWindow.unminimize();
-            mainWindow.show();
-            mainWindow.activate();
-            // ACT: 只限制页面接收请求的时间，不限制用户阅读弹窗；页面失去响应时仍可退出。
-            quitAckTimer = setTimeout(() => request.resolve(undefined), 3000);
-            mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("toonflow:confirm-quit", { detail: ${JSON.stringify({ requestId: request.requestId })} }));`);
-            const confirmed = await promise;
-            if (confirmed !== undefined) return confirmed;
-            mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("toonflow:confirm-quit", { detail: ${JSON.stringify({ requestId: request.requestId, cancelled: true })} }));`);
-          } catch (error) {
-            console.error("应用内退出弹窗显示失败：", error);
-          } finally {
-            clearTimeout(quitAckTimer);
-          }
-        }
-        // ACT: 页面未就绪或加载失败时保留原生后备，正常界面使用应用内弹窗。
         const result = await Utils.showMessageBox({
           type: "warning",
           title: t`退出 Toonflow`,
@@ -284,13 +251,12 @@ async function start() {
         });
         return result.response === 1;
       } finally {
-        if (pendingQuit === request) pendingQuit = undefined;
+        isConfirmingQuit = false;
       }
     }
     function requestQuit(event: { response?: { allow: boolean } }) {
       if (isClosing || quitApproval.getStore()) return;
       event.response = { allow: false };
-      if (pendingQuit) return;
       void confirmQuit().then(confirmed => {
         if (confirmed) quitApproval.run(true, () => Utils.quit());
       }).catch(error => console.error("退出确认失败：", error));
@@ -306,61 +272,6 @@ async function start() {
       const target = new URL(url);
       if (target.protocol !== "http:" && target.protocol !== "https:") return;
       const current = new URL(mainWindow.webview.url!);
-      if (connection.hostMode && target.origin === current.origin && !target.username && !target.password
-        && target.pathname === "/" && !target.search && target.hash === "#/multiTenant") {
-        mainWindow.webview.loadURL(getMainWindowUrl(connection.port, connection.remote, true));
-        mainWindow.unminimize();
-        mainWindow.show();
-        mainWindow.activate();
-        return;
-      }
-      if (connection.hostMode && !connection.remote && !target.username && !target.password
-        && target.origin === "http://127.0.0.1:10888" && target.pathname === "/" && !target.search
-        && (!target.hash || target.hash === "#/home")) {
-        if (creationWindow) {
-          creationWindow.unminimize();
-          creationWindow.show();
-          creationWindow.activate();
-          return;
-        }
-        const creationWidth = Math.min(1100, workArea.width - 64);
-        const creationHeight = Math.min(800, workArea.height - 64);
-        const opened = creationWindow = new BrowserWindow({
-          title: "Toonflow",
-          url: "http://127.0.0.1:10888/#/home",
-          navigationRules: JSON.stringify(getNavigationRules(10888)),
-          sandbox: true,
-          preload: `
-            (() => {
-              if (window !== window.top || location.origin !== "http://127.0.0.1:10888") return;
-              const bootstrapKey = "toonflow.hostWebReady";
-              let bootstrapped = window.name === bootstrapKey;
-              try { bootstrapped ||= sessionStorage.getItem(bootstrapKey) === "1"; } catch {}
-              window.toonflowHostReady = bootstrapped ? Promise.resolve() : fetch("/api/multiTenant/user/host", {
-                method: "POST",
-                headers: { "x-toonflow-host-token": ${JSON.stringify(hostSecret)}, "x-toonflow-workspace": "1" },
-              }).then(async response => {
-                if (!response.ok) {
-                  const body = await response.json().catch(() => ({}));
-                  throw new Error(body.message || ${JSON.stringify(t`登录失败`)});
-                }
-                try { sessionStorage.setItem(bootstrapKey, "1"); } catch {}
-                // ACT: 存储受限时用窗口名称保留非敏感标记，避免显式退出后被重载自动登录。
-                try { window.name = bootstrapKey; } catch {}
-              });
-            })();
-          `,
-          frame: {
-            width: creationWidth,
-            height: creationHeight,
-            x: workArea.x + Math.round((workArea.width - creationWidth) / 2),
-            y: workArea.y + Math.round((workArea.height - creationHeight) / 2),
-          },
-        });
-        registerWindowAppearance(opened);
-        opened.on("close", () => { if (creationWindow === opened) creationWindow = undefined; });
-        return;
-      }
       if (process.platform === "win32" && target.origin === current.origin && target.pathname === current.pathname && target.search === current.search) {
         // ACT: SDK 把 Ctrl 刷新误判为新窗口；松开后恢复内部导航，避免再次触发误判。
         clearTimeout(navigationTimer);
@@ -368,14 +279,7 @@ async function start() {
           if (isClosing) return;
           if (isControlHeld()) { navigationTimer = setTimeout(navigate, 50); return; }
           navigationTimer = undefined;
-          let url = target.href;
-          if (connection.hostMode) {
-            const destination = new URL(getMainWindowUrl(connection.port, connection.remote, true));
-            // ACT: 只保留后台根与当前页面；新增后台页时同步白名单，其他目标仍回后台。
-            if (["#/multiTenant", "#/multiTenant/overview", "#/multiTenant/configuration", "#/multiTenant/users", "#/multiTenant/sourceMapping", "#/multiTenant/models", "#/multiTenant/providers", "#/multiTenant/prices"].includes(target.hash)) destination.hash = target.hash;
-            url = destination.href;
-          }
-          mainWindow.webview.loadURL(url);
+          mainWindow.webview.loadURL(target.href);
         };
         navigate();
         return;
@@ -389,14 +293,8 @@ async function start() {
     Electrobun.events.on(`host-message-${mainWindow.webview.id}`, (event: { data: { detail: unknown } }) => {
       const detail = event.data.detail;
       if (!detail || typeof detail !== "object" || !("type" in detail)) return;
+      if (handleTitleBarMessage(detail)) return;
       if (detail.type === "openExternal") openLink(detail);
-      if (detail.type === "quitReady" && "ready" in detail && typeof detail.ready === "boolean") {
-        quitReady = detail.ready;
-        if (!quitReady) pendingQuit?.resolve(false);
-      }
-      if (detail.type === "quitShown" && "requestId" in detail && detail.requestId === pendingQuit?.requestId) clearTimeout(quitAckTimer);
-      if (detail.type === "confirmQuit" && "requestId" in detail && detail.requestId === pendingQuit?.requestId
-        && "confirmed" in detail && typeof detail.confirmed === "boolean") pendingQuit?.resolve(detail.confirmed);
     });
     // 页面重载时监听器随旧页面销毁，安装请求等新页面 ready 后再投递。
     Electrobun.events.on(`will-navigate-${mainWindow.webview.id}`, (event: { data: { detail: unknown } }) => {
@@ -409,8 +307,6 @@ async function start() {
         openLink(detail);
         return;
       }
-      quitReady = false;
-      pendingQuit?.resolve(false);
       deliverInstall = undefined;
     });
     let isShowing = false;
@@ -440,6 +336,7 @@ async function start() {
         }
       },
       showItemInFolder: Utils.showItemInFolder,
+      openPath: Utils.openPath,
       readClipboardText: Utils.clipboardReadText,
       readClipboardImage: Utils.clipboardReadImage,
       writeClipboardImage: Utils.clipboardWriteImage,
@@ -474,8 +371,8 @@ async function start() {
           deliverInstall = undefined;
           return;
         }
-        if (connection.remote) {
-          // 远端离线不代表本机更新启动失败；安装协议等回到独立运行后再投递。
+        if (connection.remote || connection.multiTenant) {
+          // 远端离线不代表本机更新启动失败；安装协议等回到独立运行后再投递。多租户主机的窗口只是网址页面，同样不接收安装协议。
           deliverInstall = undefined;
           if (process.platform === "win32") confirmWindowsUpdateStartup(PATHS.RESOURCES_FOLDER);
           return;
@@ -493,6 +390,23 @@ async function start() {
         if (process.platform === "win32") confirmWindowsUpdateStartup(PATHS.RESOURCES_FOLDER);
       },
       openDevTools() { mainWindow.webview.openDevTools(); },
+      async relaunch() {
+        // Windows 由外层 startupLauncher 见到这个退出码后重新启动（两边的值须一致）；macOS、Linux 先留一个后台进程，等本次退出后再打开应用。
+        const relaunchExitCode = 99;
+        if (process.platform !== "win32") {
+          const child = process.platform === "darwin"
+            // 等 .app 的主进程（SDK launcher）退出后再 open，否则系统只会激活还没退出的旧窗口；两分钟还没退出就放弃。
+            ? spawn("/bin/sh", ["-c", 'i=0; while kill -0 "$1" 2>/dev/null; do [ $i -ge 600 ] && exit 1; i=$((i+1)); sleep 0.2; done; exec /usr/bin/open "$2"',
+              "toonflow", String(process.ppid), resolve(PATHS.RESOURCES_FOLDER, "../..")], { detached: true, stdio: "ignore" })
+            // 等单实例锁释放后经启动器重新打开，与 DEB 更新后的重启相同。
+            : spawn("/bin/sh", ["-c", 'flock -w 90 "$1" true && exec "$2" "$3"',
+              "toonflow", resolve(dataDirectory, "desktopInstance.lock"), process.execPath, resolve(PATHS.RESOURCES_FOLDER, "app/linuxLauncher.js")], { detached: true, stdio: "ignore" });
+          await once(child, "spawn");
+          child.unref();
+        }
+        // 页面已确认过，不再弹退出确认；稍后退出，先把响应发回页面。
+        setTimeout(() => quitApproval.run(true, () => Utils.quit(process.platform === "win32" ? relaunchExitCode : 0)), 100);
+      },
       updater: {
         ...updater,
         usesSystemInstaller,
@@ -504,6 +418,8 @@ async function start() {
         },
       },
     } satisfies DesktopRuntime;
+    // 多租户主机的页面不带桌面标记，不会回报就绪；服务已监听即结束启动动画并显示窗口。
+    if (connection.multiTenant) void app.locals.desktop.ready();
     if (process.platform === "win32") {
       // ACT: Electrobun 2.0.5 的主窗口未加载应用图标，复用构建产物中的应用 ICO。
       const user32 = dlopen("user32.dll", {
@@ -513,10 +429,14 @@ async function start() {
         GetSystemMetricsForDpi: { args: ["i32", "u32"], returns: "i32" },
         DestroyIcon: { args: ["ptr"], returns: "i32" },
         GetAsyncKeyState: { args: ["i32"], returns: "i16" },
+        GetWindowLongW: { args: ["ptr", "i32"], returns: "i32" },
+        SetWindowLongW: { args: ["ptr", "i32", "i32"], returns: "i32" },
       });
       const native = user32.symbols;
       isControlHeld = () => Boolean(native.GetAsyncKeyState(0x11) & 0x8000);
       const window = mainWindow.ptr;
+      // ACT: Electrobun 2.0.7 创建的无标题栏窗口缺少 WS_MAXIMIZEBOX，系统会按整块屏幕最大化并盖住任务栏；补上后按可用区域最大化。2.0.8 起 SDK 自带这一位，升级后删除。
+      native.SetWindowLongW(window, -16, native.GetWindowLongW(window, -16) | 0x10000);
       const dpi = native.GetDpiForWindow(window);
       const iconPath = Buffer.from(`${resolve(PATHS.RESOURCES_FOLDER, "app.ico")}\0`, "utf16le");
       // ICON_SMALL / ICON_BIG，各自使用当前窗口 DPI 对应的系统尺寸。
@@ -537,7 +457,6 @@ async function start() {
     }
     mainWindow.on("close", () => {
       isClosing = true;
-      closeCreationWindow();
       void connection.close().catch(error => console.error("设备连接关闭失败：", error));
       void closeBrowsers().catch(error => console.error("浏览器关闭失败：", error));
       deliverInstall = undefined;
@@ -552,15 +471,16 @@ async function start() {
       }
     }
     saveRuntime(connection.port);
-    function getMainWindowUrl(port: number, remote: boolean, hostMode: boolean) {
-      return `http://127.0.0.1:${port}/?desktop=1${remote ? "&remote=1" : ""}${hostMode ? "&host=1#/multiTenant" : ""}`;
+    function getMainWindowUrl(port: number, remote: boolean) {
+      // 主机直接打开后台登录地址，仍需管理员登录，不带桌面标记或原生特权。
+      if (connection.multiTenant) return `http://127.0.0.1:${port}${app.locals.multiTenant.adminPath}`;
+      return `http://127.0.0.1:${port}/?desktop=1${remote ? "&remote=1" : ""}`;
     }
     function getNavigationRules(port: number) {
       return ["^http://*", "^https://*", `http://127.0.0.1:${port}/*`];
     }
   } catch (error) {
     isClosing = true;
-    closeCreationWindow();
     await desktopConnection?.close().catch(error => console.error("设备连接关闭失败：", error));
     splash?.close();
     console.error("桌面启动失败：", error);

@@ -15,9 +15,10 @@ const at = (key: string, label: string, value: number) => numeric(key, label, va
 const reference = at("referenceTime", "干净参考帧", -1);
 const vtt = [{ mimeType: "text/vtt", label: "可编辑字幕" }];
 export const productionModelTools: MediaTool[] = markMessages([
-  tool("字幕", "restoreSubtitles", "擦除字幕", subtitleArea, { icon: IconEraser, modelId: "ppOcrV5Det", additionalModelIds: ["migan"], editor: videoRegionEditor }),
+  tool("字幕", "restoreSubtitles", "擦除字幕", subtitleArea, { icon: IconEraser, modelId: "ppOcrV5Det", additionalModelIds: ["bigLama", "sttn", "raft"], editor: videoRegionEditor }),
   tool("字幕", "readSubtitles", "提取字幕", subtitleArea, { icon: IconSubtitles, modelId: "ppOcrV5Rec", editor: videoRegionEditor, outputs: vtt }),
   tool("打码与修复", "trackTarget", "跟踪打码", targetArea, { icon: IconFocus2, modelId: "vitTrack", editor: videoRegionEditor }),
+  tool("打码与修复", "eraseObject", "擦除物体", targetArea, { icon: IconEraser, modelId: "vitTrack", additionalModelIds: ["ormbg", "bigLama"], editor: videoRegionEditor }),
   tool("打码与修复", "repairBadFrame", "修复一帧坏画面", [at("time", "损坏画面", -1)], { icon: IconMovie, modelId: "rife", editor: productionTimeEditor }),
 ]);
 

@@ -1,0 +1,7 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "include": [
+    "multiTenantConfig.ts",
+    "src/server/**/*.ts"
+  ]
+}

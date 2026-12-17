@@ -15,6 +15,7 @@ import { useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDialog } from "element-plus";
 import { getAssetOutputs } from "@toonflow/nodes-scaffold/connection";
 import { useNodeFiles, type WorkspaceFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import { showNodeError } from "../showNodeError";
 import type { MediaToolAttachment } from "../mediaTools";
 import mediaToolInputs from "./mediaToolInputs.vue";
@@ -45,9 +46,10 @@ async function confirm() {
     lease = workspace.acquireUrl?.(item.path, media.mimeType);
     let content: Blob | ArrayBuffer;
     if (lease) {
-      const response = await fetch(await lease.url);
+      const response = await nodeFetch(await lease.url);
       if (!response.ok) throw new Error("无法读取画布素材");
-      content = await response.blob();
+      // 部分 WebView2 环境下 blob() 读 10 MB 以上的视频会失败，改读 ArrayBuffer。
+      content = await response.arrayBuffer();
     } else {
       content = await workspace.read(item.path);
     }
@@ -65,7 +67,7 @@ async function confirm() {
 
 <style scoped lang="scss">
 :global(.mediaSourceDialog.el-dialog) {
-  display: flex; flex-direction: column; max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column; max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
 }
 :global(.mediaSourceDialog .el-dialog__body) {
   min-height: 0; overflow-y: auto; overscroll-behavior: contain;

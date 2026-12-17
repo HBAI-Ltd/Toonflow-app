@@ -1,6 +1,8 @@
 <template>
-  <div class="imageEditor" :class="{ editing: mode, previewUnavailable: preparingPreview || previewError }" :style="{ '--imageRatio': imageRatio }" :aria-busy="preparingPreview">
-    <img ref="sourceImage" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
+  <div class="imageEditor" :class="{ editing: mode, previewUnavailable: preparingPreview || previewError }" :style="{ '--imageRatio': displayRatio }" :aria-busy="preparingPreview" @pointerenter="hovering = true" @pointerleave="hovering = false">
+    <!-- 画布上的原图按低优先级读取（须写在 src 之前才生效），大量图片同时加载时不排在普通接口前面。 -->
+    <img v-if="originalWanted" ref="sourceImage" :class="{ thumbnailSource: thumbnailVisible }" fetchpriority="low" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
+    <div v-if="thumbnailVisible" class="thumbnail" role="img" :aria-label="alt" :style="thumbnailImage ? { backgroundImage: `url('${thumbnailImage.src}')` } : undefined" />
     <div v-if="preparingPreview || previewError" class="previewStatus" role="status">{{ preparingPreview ? "正在生成兼容预览…" : previewFailure }}</div>
     <canvas
       v-if="mode"
@@ -48,7 +50,7 @@
       <el-button :icon="IconArrowBackUp" :disabled="busy || !strokeCount" text title="撤销" aria-label="撤销" @click="undo" />
       <el-button :icon="IconArrowForwardUp" :disabled="busy || strokeCount === historyLength" text title="恢复" aria-label="恢复" @click="redo" />
       <el-button :icon="IconTrash" :disabled="busy || !hasDrawing" text title="清空标记" aria-label="清空标记" @click="clear" />
-      <el-button v-if="mode === 'mark'" class="saveButton" :icon="IconCheck" :disabled="!hasDrawing && !textDraft?.text.trim()" :loading="busy" type="primary" @click="saveMark">保存</el-button>
+      <el-button v-if="mode === 'mark'" class="saveButton" :icon="IconDeviceFloppy" :disabled="!hasDrawing && !textDraft?.text.trim()" :loading="busy" type="primary" @click="saveMark">保存</el-button>
     </div>
   </teleport>
 </template>
@@ -57,16 +59,20 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElMessage } from "element-plus";
-import { IconBrush, IconEraser, IconSquare, IconCircle, IconTypography, IconArrowBackUp, IconArrowForwardUp, IconTrash, IconCheck, IconX } from "@tabler/icons-vue";
+import { IconBrush, IconEraser, IconSquare, IconCircle, IconTypography, IconArrowBackUp, IconArrowForwardUp, IconTrash, IconDeviceFloppy, IconX } from "@tabler/icons-vue";
 import { uploadNodeFile, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
 import { translate } from "@toonflow/i18n/vue";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { originalDemand, savedMediaSize, useMediaThumbnail, useNodeInViewport, useNodeVisible, useOriginalSlot } from "@toonflow/node-shared/mediaThumbnail";
+import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import type { NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useImageVariationNode } from "../useImageVariationNode";
 import { buildInpaintPrompt, type InpaintDraftInput } from "../imageInpaint";
 
-const props = defineProps<{ src: string; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
-const emit = defineEmits<{ load: [event: Event]; error: [error: Error] }>();
+// file 是 src 对应的工作区文件，用于读取与缩放相称的缩略图；不传时始终显示原图。eager 表示节点还不知道这张图的尺寸，需要读取原图得到。
+const props = defineProps<{ src: string; file?: NodeMediaValue; eager?: boolean; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
+const emit = defineEmits<{ error: [error: Error] }>();
 const { src: previewSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "image");
 const previewFailure = computed(() => props.imageFormat && previewError.value ? `无法处理这张 ${props.imageFormat} 图片：${previewError.value}。可先转为 PNG 或 JPEG 再导入。` : previewError.value);
 watch(previewError, message => { if (message) emit("error", new Error(previewFailure.value)); });
@@ -77,7 +83,7 @@ const createVariation = useImageVariationNode();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
 const batchHistory = inject<(action: () => Promise<void>) => Promise<void>>("batchCanvasHistory", action => action());
 const sourceImage = ref<HTMLImageElement>();
-const imageRatio = ref(1);
+const imageRatio = ref(0);
 const paintCanvas = ref<HTMLCanvasElement>();
 const mode = ref<"inpaint" | "mark">();
 const busy = ref(false);
@@ -108,13 +114,65 @@ let strokes: Stroke[] = [];
 let draftStroke: Stroke | undefined;
 let pointerId: number | undefined;
 let operation: AbortController | undefined;
+// 画布上显示与缩放相称的缩略图，缩略图就绪前只占位。原图只在需要时读取：编辑、挂到文档时；缩略图不够用（不够清晰或没有缩略图）
+// 而用户正在看这张图、选中了节点时；节点在视口附近而没有缩略图可用、还不知道图片尺寸时。不再需要就放掉，下次需要时重新读取。
+// 除了编辑和挂到文档，其余都按页面共用的原文件额度读取（见 useOriginalSlot），选中、扫过再多节点，同时读进来的原图也有上限。
+// 原图读完之前继续用缩略图占位，放大时不会先变成空白。
+const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
+const { image: thumbnailImage, active: thumbnailActive, coarse } = useMediaThumbnail(() => props.file);
+const visible = useNodeVisible();
+const inView = useNodeInViewport();
+const inDocument = computed(() => !!documentContext?.targets.has(node.id));
+const originalLoaded = ref(false);
+const thumbnailVisible = computed(() => !(originalLoaded.value && (!!mode.value || inDocument.value || !thumbnailActive.value || coarse.value || !thumbnailImage.value)));
+// 原图加载前先按缩略图的比例占位。
+const displayRatio = computed(() => imageRatio.value || (thumbnailImage.value ? thumbnailImage.value.naturalWidth / thumbnailImage.value.naturalHeight : 0) || 1);
+watch(previewSrc, () => {
+  imageRatio.value = 0;
+  originalLoaded.value = false;
+}, { flush: "sync" });
+// 缩略图不够用时，指针移到图上就算用户在看它，一直算到缩略图够用或节点离开视口附近。
+const blurry = computed(() => coarse.value || !thumbnailActive.value);
+const hovering = ref(false);
+const attended = ref(false);
+watch([blurry, visible, hovering], ([needed, shown, over]) => { attended.value = needed && shown && (over || attended.value); });
+// 开始编辑前先读原图（见 loadOriginal），之后由编辑模式保持。
+const preparingEdit = ref(false);
+const pinned = computed(() => preparingEdit.value || !!mode.value || inDocument.value);
+// 不用同步监听：“是否在视口附近”和“缩略图是否可用”先后更新时，要等两者都更新完再判断。
+// 选中的节点离开视口附近就不算：全选后视口外的节点不占额度，留给眼前的节点。
+const originalSlot = useOriginalSlot(
+  () => pinned.value ? originalDemand.pinned : attended.value ? originalDemand.attended : node.selected && blurry.value && inView.value ? originalDemand.selected
+    : props.eager || (visible.value && !thumbnailActive.value) ? originalDemand.background : 0,
+  // 解码后的大小；还不知道尺寸时按 4096×4096 估。
+  () => {
+    const size = savedMediaSize(node.data, props.file?.url);
+    return (size ? size.width * size.height : 4096 * 4096) * 4;
+  },
+);
+const originalWanted = computed(() => pinned.value || originalSlot.value);
+// 原图元素移除后，下次读完之前先回到缩略图。
+watch(originalWanted, wanted => { if (!wanted) originalLoaded.value = false; });
+
+// 编辑要在原图上进行：还没读取时先读取，并等它就绪。
+async function loadOriginal() {
+  preparingEdit.value = true;
+  await nextTick();
+  const image = sourceImage.value;
+  if (!image) return;
+  if (!image.complete) await new Promise(resolve => {
+    image.addEventListener("load", resolve, { once: true });
+    image.addEventListener("error", resolve, { once: true });
+  });
+  return image.naturalWidth ? image : undefined;
+}
 
 function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement;
   if (image.currentSrc !== previewSrc.value) return;
   handleLoaded(event);
+  originalLoaded.value = true;
   if (image.naturalWidth && image.naturalHeight) imageRatio.value = image.naturalWidth / image.naturalHeight;
-  emit("load", event);
 }
 
 function cancel() {
@@ -131,8 +189,12 @@ watch(() => getCanvas?.()?.id, cancel, { flush: "sync" });
 onBeforeUnmount(cancel);
 
 async function start(value: "inpaint" | "mark") {
-  const image = sourceImage.value;
-  if (props.disabled || busy.value || !image?.complete || !image.naturalWidth) return;
+  if (props.disabled || busy.value) return;
+  let image: HTMLImageElement | undefined;
+  // 读完后由下面同步进入的编辑模式接着保持原图；没能进入时不再保持。
+  try { image = await loadOriginal(); }
+  finally { preparingEdit.value = false; }
+  if (!image || props.disabled || busy.value || sourceImage.value !== image) return;
   cancel();
   tool.value = "brush";
   mode.value = value;
@@ -443,6 +505,7 @@ defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPr
     container-type: size;
 
     img,
+    .thumbnail,
     .paintCanvas {
       width: min(100cqw, calc(100cqh * var(--imageRatio)));
       height: min(100cqh, calc(100cqw / var(--imageRatio)));
@@ -452,6 +515,8 @@ defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPr
   }
 
   img { display: block; width: 100%; max-height: 240px; object-fit: contain; border-radius: var(--el-border-radius-base); }
+  img.thumbnailSource { display: none; }
+  .thumbnail { width: 100%; max-height: 240px; aspect-ratio: var(--imageRatio); border-radius: var(--el-border-radius-base); background: center / contain no-repeat; }
   .paintCanvas { position: absolute; max-width: 100%; max-height: 100%; height: 100%; touch-action: none; cursor: crosshair; }
   .paintCanvas.inpaint { opacity: 0.55; }
   .textInput { position: absolute; z-index: 1; box-sizing: border-box; padding: 0; border: 1px dashed currentColor; outline: none; resize: none; overflow: hidden; background: rgb(255 255 255 / 85%); font-family: sans-serif; line-height: 1.25; }

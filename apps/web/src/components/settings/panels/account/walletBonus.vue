@@ -68,7 +68,7 @@
 import { onBeforeUnmount, ref, watch } from "vue";
 import { translate } from "@toonflow/i18n/vue";
 import { IconReceipt } from "@tabler/icons-vue";
-import type { WalletBonusBatch, WalletBonusBatchesPage, WalletBonusBatchesParams } from "@toonflow/server/channel";
+import type { WalletBonusBatch, WalletBonusBatchesPage, WalletBonusBatchesParams } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
 
 const props = defineProps<{ visible: boolean; token: string; serverTime: number }>();

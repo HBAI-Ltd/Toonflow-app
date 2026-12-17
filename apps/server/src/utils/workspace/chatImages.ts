@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "@toonflow/file";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { downloadPublicFile, remoteAddress } from "@/utils/workspace/download";
+import { projectScope, withWorkspaceWrite } from "./projects";
+import { currentIdentity } from "@/utils/multiTenant/context";
+import { isEnabled } from "@/utils/multiTenant/mode";
 
 const maxImageSize = 20 * 1024 * 1024;
 const imageFormats = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif", "image/bmp": "bmp" };
@@ -29,12 +32,13 @@ function imageMimeType(bytes: Buffer): keyof typeof imageFormats {
 export async function importImage(cwd: string, value: string) {
   const directory = await realpath(cwd);
   const url = remoteAddress(value);
-  const key = JSON.stringify([directory, url.href]);
+  const project = projectScope(directory);
+  const key = JSON.stringify([currentIdentity()?.id, project, directory, url.href]);
   const existing = inflight.get(key);
   if (existing) return existing;
   const pending = (async () => {
     const hash = createHash("sha256").update(url.href).digest("hex");
-    const outputDirectory = "assets/chatImages";
+    const outputDirectory = isEnabled() ? ".agent/chatImages" : "assets/chatImages";
     for (const [mimeType, extension] of Object.entries(imageFormats)) {
       const path = `${outputDirectory}/${hash}.${extension}`;
       const cached = await resolveWorkspacePath(directory, path, true);
@@ -55,9 +59,11 @@ export async function importImage(cwd: string, value: string) {
     const candidate = await resolveWorkspacePath(directory, path, true);
     const release = lockWorkspaceFiles([candidate.path]);
     try {
-      await mkdir(output.path, { recursive: true });
-      const target = await resolveWorkspacePath(directory, path);
-      await writeWorkspaceFile(target.path, bytes, true);
+      await withWorkspaceWrite({ bytes: bytes.byteLength, project, target: candidate.path }, async () => {
+        await mkdir(output.path, { recursive: true });
+        const target = await resolveWorkspacePath(directory, path);
+        await writeWorkspaceFile(target.path, bytes, true);
+      });
     } finally { release(); }
     return { path, mimeType };
   })();

@@ -1,0 +1,31 @@
+{
+  "name": "@toonflow/multi-tenant-database",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./admin": "./admin/index.ts",
+    "./server": "./server/index.ts"
+  },
+  "scripts": {
+    "dev": "bun ../../multiTenantScaffold/build/cli.ts dev database:database",
+    "build": "bun ../../multiTenantScaffold/build/cli.ts build database:database",
+    "typecheck": "tsc && vue-tsc --noEmit -p tsconfig.web.json",
+    "package": "bun ../../multiTenantScaffold/build/cli.ts package database:database"
+  },
+  "dependencies": {
+    "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/forms": "workspace:*",
+    "@toonflow/i18n": "workspace:*",
+    "@toonflow/multi-tenant-scaffold": "workspace:*"
+  },
+  "peerDependencies": {
+    "element-plus": "^2.14.5",
+    "vue": "^3.5.42"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.2.2",
+    "vue-tsc": "^3.3.11"
+  }
+}

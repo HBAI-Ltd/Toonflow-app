@@ -4,6 +4,7 @@ import type { AgentSession, CreateAgentSessionOptions, ToolDefinition } from "@e
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
 import { createAgentResources } from "@/agent/runtime/resources";
 import { configureAgentRequests } from "@/agent/runtime/requests";
+import { toolErrorMessage } from "@/lib/responseFormat";
 
 export type SubAgentModel = Pick<CreateAgentSessionOptions, "modelRuntime" | "model" | "thinkingLevel">;
 export type SubAgentResult = {
@@ -53,7 +54,12 @@ export async function runSubAgent(options: SubAgentModel & {
         toolSignal.throwIfAborted();
         // ACT: SDK 在整批工具结束后才停轮；提出问题后不再执行本批后续操作。
         if (inputRequired?.()) throw new Error("任务正在等待调用方补充输入，不能继续执行工具");
-        if (tool.name !== "askUser" || !onTool) return tool.execute(args[0], args[1], toolSignal, args[3], args[4]);
+        // 与主会话同一口径：工具报错经 toolErrorMessage 换掉服务端路径，中断原样抛出。
+        const failed = (error: unknown) => toolSignal.aborted ? error : new Error(toolErrorMessage(error, cwd), { cause: error });
+        if (tool.name !== "askUser" || !onTool) {
+          try { return await tool.execute(args[0], args[1], toolSignal, args[3], args[4]); }
+          catch (error) { throw failed(error); }
+        }
         // 子会话的模型调用 ID 可能重复，提问卡片与回答通道使用独立 ID。
         const id = crypto.randomUUID();
         onTool({ id, name: tool.name, args: args[1] as Record<string, unknown>, status: "running" });
@@ -62,8 +68,8 @@ export async function runSubAgent(options: SubAgentModel & {
           onTool({ id, name: tool.name, status: "success", result: output.content.filter(part => part.type === "text").map(part => part.text).join("\n") });
           return output;
         } catch (error) {
-          onTool({ id, name: tool.name, status: signal.aborted ? "interrupted" : "error", result: error instanceof Error ? error.message : String(error) });
-          throw error;
+          onTool({ id, name: tool.name, status: signal.aborted ? "interrupted" : "error", result: toolErrorMessage(error, cwd) });
+          throw failed(error);
         }
       },
     }));
@@ -100,7 +106,7 @@ export async function runSubAgent(options: SubAgentModel & {
   } catch (error) {
     result.status = signal.aborted ? "cancelled" : "error";
     const reason = signal.aborted ? signal.reason : error;
-    result.result = reason instanceof Error ? reason.message : "子任务执行失败";
+    result.result = reason instanceof Error ? toolErrorMessage(reason, cwd) : "子任务执行失败";
   } finally {
     signal.removeEventListener("abort", abort);
     if (session) {

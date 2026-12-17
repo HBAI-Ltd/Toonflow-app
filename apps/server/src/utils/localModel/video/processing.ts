@@ -8,16 +8,17 @@ import { constants, copyFile, lstat, mkdtemp, rm, writeFile } from "@toonflow/fi
 import type { FfprobeData } from "@toonflow/ffmpeg";
 import { interpolateFramePair } from "@toonflow/node-video/rifeFrames";
 import type { PercentRect } from "@toonflow/node-video/videoTextDetection";
-import { restoreSubtitleFrame } from "@toonflow/node-video/subtitleRepair";
+import { createSubtitleRestorer, restoreSubtitleWindow, subtitleReach } from "@toonflow/node-video/subtitleRepair";
 import { recognizeSubtitles } from "@toonflow/node-video/videoRecognition";
 import { createTargetTracker } from "@toonflow/node-video/videoTracking";
+import { createObjectEraser } from "@toonflow/node-video/objectErase";
 import { createSubjectProcessor, getSubjectFrameSize } from "@toonflow/node-video/videoSubject";
 import { createPortraitMatting } from "@toonflow/node-video/portraitMatting";
 import { fitsUpscaleSize, predictUpscaleTile, upscaleTiles } from "@toonflow/node-image/upscaleTiles";
 import type { VideoModelOptions } from "@/routes/localModels/processVideo";
 import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { runLocalModel } from "@/utils/localModel/inference";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
 
 // 只允许自包含的视频容器。协议和解封装器白名单同时应用到探测、解码和音轨复用。
@@ -100,13 +101,18 @@ async function upscaleFrame(frame: Uint8Array, width: number, height: number, sc
   return result;
 }
 
-async function readVideoFrame(ffmpeg: string, source: string, media: Awaited<ReturnType<typeof probeSource>>, time: number, signal: AbortSignal) {
-  const size = media.width * media.height * 3;
-  const { stdout } = await promisify(execFile)(ffmpeg, ["-v", "error", "-nostdin", ...mediaOptions, "-ss", Math.max(0, time - 0.000001).toFixed(6), "-i", source,
-    "-map", `0:${media.index}`, "-frames:v", "1", "-an", "-sn", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
-    { encoding: "buffer", maxBuffer: size + 65536, signal, windowsHide: true, killSignal: "SIGKILL" });
-  if (stdout.length !== size) throw new Error("无法读取视频帧");
-  return stdout;
+// 从 time 起逐帧读取最多 count 帧，片尾不足时返回实际读到的帧。
+async function readVideoFrames(ffmpeg: string, source: string, media: Awaited<ReturnType<typeof probeSource>>, time: number, count: number, signal: AbortSignal) {
+  const stop = new AbortController(), lifetime = AbortSignal.any([signal, stop.signal]);
+  const decoder = startFfmpeg(ffmpeg, [...mediaOptions, "-ss", Math.max(0, time - 0.000001).toFixed(6), "-i", source,
+    "-map", `0:${media.index}`, "-frames:v", String(count), "-an", "-sn", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], lifetime);
+  decoder.child.stdin.end();
+  const frames: Buffer[] = [];
+  const work = (async () => { for await (const frame of readFrames(decoder.child.stdout, media.width * media.height * 3)) frames.push(frame); })();
+  try { await Promise.all([decoder.finished, work]); }
+  finally { stop.abort(); await Promise.allSettled([decoder.finished, work]); }
+  if (!frames.length) throw new Error("无法读取视频帧");
+  return frames;
 }
 
 export async function previewSubtitleFrame(root: string, source: string, time: number, area: PercentRect, signal: AbortSignal) {
@@ -117,8 +123,11 @@ export async function previewSubtitleFrame(root: string, source: string, time: n
     if (!(await lstat(input.path)).isFile()) throw new Error("来源必须是当前工作区内的普通文件");
     const tools = await prepareWorkspaceFfmpeg(signal);
     const media = await probeSource(tools.ffprobe, input.path, signal);
-    const frame = await readVideoFrame(tools.ffmpeg, input.path, media, time, signal);
-    const rgb = await restoreSubtitleFrame(frame, media.width, media.height, area, runLocalModel, signal);
+    // 判断文字是否静止需要前后各 reach 帧，所以从目标帧之前开始读。
+    const step = media.rate[1]! / media.rate[0]!, reach = subtitleReach(1 / step), start = Math.max(0, time - reach * step);
+    const frames = await readVideoFrames(tools.ffmpeg, input.path, media, start, 2 * reach + 1, signal);
+    const index = Math.min(frames.length - 1, Math.round((time - start) / step)), frame = frames[index]!;
+    const rgb = await restoreSubtitleWindow(frames, index, media.width, media.height, area, 1 / step, runLocalModel, signal);
     signal.throwIfAborted();
     requireDirectModelAccess();
     if (rgb === frame) return;
@@ -178,7 +187,10 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
   const lifetime = AbortSignal.any([signal, stop.signal]);
   const tasks: Promise<void>[] = [];
   const { width, height, rate } = media;
-  const tracker = options.operation === "trackTarget" ? createTargetTracker(width, height, options, runLocalModel, lifetime) : undefined;
+  const tracker = options.operation === "trackTarget" ? createTargetTracker(width, height, options, runLocalModel, lifetime)
+    : options.operation === "eraseObject" ? createObjectEraser(width, height, options, runLocalModel, lifetime) : undefined;
+  const restorer = options.operation === "restoreSubtitles"
+    ? createSubtitleRestorer(width, height, options, rate[0]! / rate[1]!, runLocalModel, lifetime) : undefined;
   const badFrame = options.operation === "repairBadFrame" ? Math.floor(options.time * rate[0]! / rate[1]! + 1e-5) : -1;
   if (badFrame === 0) throw new Error("请选取前后都有好帧的中间画面");
   const factor = options.operation === "interpolate" ? options.factor : 1;
@@ -210,10 +222,8 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
       for await (const current of readFrames(decoder.child.stdout, width * height * 3)) {
         lifetime.throwIfAborted();
         const total = media.estimatedFrames ? Math.max(media.estimatedFrames, completed + 1) : 0;
-        if (options.operation === "restoreSubtitles") {
-          const restored = await restoreSubtitleFrame(current, width, height, options, runLocalModel, lifetime);
-          repaired ||= restored !== current;
-          yield restored;
+        if (restorer) {
+          yield* await restorer.push(current);
         } else if (tracker) {
           yield await tracker(current);
         } else if (options.operation === "repairBadFrame") {
@@ -243,7 +253,8 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
         onProgress(completed, total);
       }
       if (!completed) throw new Error("没有可处理的视频帧");
-      if (options.operation === "restoreSubtitles" && !repaired) throw new Error("选区内没有找到可擦除的字幕，请调整选区后重试");
+      if (restorer) yield* await restorer.flush();
+      if (restorer && !restorer.repaired) throw new Error("选区内没有找到可擦除的字幕，请调整选区后重试");
       if (options.operation === "repairBadFrame" && !repaired) throw new Error("所选画面缺少相邻好帧，请选取片段中间的一帧");
       if (previous && options.operation === "interpolate") {
         if (completed < 2) throw new Error("视频至少需要两帧才能补帧");

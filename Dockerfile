@@ -1,3 +1,9 @@
+FROM oven/bun:1.4.5 AS builder
+WORKDIR /app
+COPY . .
+RUN bun install --frozen-lockfile && bun run build:server \
+    && cp -R "$(bun apps/server/scripts/stageModules.ts)" /app/delivery
+
 FROM oven/bun:1.4.5
 
 WORKDIR /app
@@ -6,13 +12,16 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-COPY . .
+COPY --from=builder /app/build/server ./build/server
+COPY --from=builder /app/build/web ./build/web
+COPY --from=builder /app/build/mcp ./build/mcp
+COPY --from=builder /app/build/nodes ./build/nodes
+COPY --from=builder /app/build/tools ./build/tools
+COPY --from=builder /app/build/ext ./build/ext
+COPY --from=builder /app/build/skills ./build/skills
+COPY --from=builder /app/delivery ./build/multiTenant
 
-# ACT: 保留工作区与依赖以兼容运行时动态加载；需要缩减镜像时再拆分构建阶段。
-RUN bun install --frozen-lockfile
-
-RUN bun run build:server \
-    && mkdir -p data/workspaces/myProject \
+RUN mkdir -p data/workspaces/myProject \
     && chown -R bun:bun data
 
 ENV NODE_ENV=production

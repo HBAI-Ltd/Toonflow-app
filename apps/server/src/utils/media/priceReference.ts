@@ -1,4 +1,4 @@
-import { open, stat, withFileAccess } from "@toonflow/file";
+import { localCopy, open, stat, withFileAccess } from "@toonflow/file";
 import type { ProviderPriceReference } from "@toonflow/providers";
 import type { MediaReference } from "@toonflow/tools-scaffold/runtime";
 import conf from "@/utils/conf";
@@ -62,25 +62,29 @@ async function probeMedia(path: string, mediaType: string, config: string, signa
   if (!executable) return {};
   signal.throwIfAborted();
   return withFileAccess([path], "read", async () => {
-    const child = Bun.spawn([executable, "-v", "error", "-protocol_whitelist", "file",
-      "-format_whitelist", "mov,matroska,webm,ogg,wav,mp3,flac,aac",
-      "-select_streams", mediaType === "video" ? "V:0" : "a:0", "-show_entries",
-      "stream=width,height,duration,avg_frame_rate:format=duration", "-of", "json", "-i", path], {
-      stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 5000, signal,
-      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT")),
-    });
-    const [output, code] = await Promise.all([child.stdout.text(), child.exited]);
-    signal.throwIfAborted();
-    if (code !== 0) return {};
-    const data = JSON.parse(output);
-    const stream = data.streams?.[0];
-    if (!stream) return {};
-    const duration = positive(stream.duration) ?? positive(data.format?.duration);
-    const width = positive(stream.width);
-    const height = positive(stream.height);
-    const [numerator, denominator = "1"] = String(stream.avg_frame_rate ?? "").split("/");
-    const frameRate = positive(Number(numerator) / Number(denominator));
-    return { ...(duration ? { duration } : {}), ...(width ? { width } : {}), ...(height ? { height } : {}), ...(frameRate ? { frameRate } : {}) };
+    // ffprobe 是外部程序，读不到文件存储：存储里的文件先取一份本机临时副本。
+    const local = await localCopy(path);
+    try {
+      const child = Bun.spawn([executable, "-v", "error", "-protocol_whitelist", "file",
+        "-format_whitelist", "mov,matroska,webm,ogg,wav,mp3,flac,aac",
+        "-select_streams", mediaType === "video" ? "V:0" : "a:0", "-show_entries",
+        "stream=width,height,duration,avg_frame_rate:format=duration", "-of", "json", "-i", local.path], {
+        stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 5000, signal,
+        env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT")),
+      });
+      const [output, code] = await Promise.all([child.stdout.text(), child.exited]);
+      signal.throwIfAborted();
+      if (code !== 0) return {};
+      const data = JSON.parse(output);
+      const stream = data.streams?.[0];
+      if (!stream) return {};
+      const duration = positive(stream.duration) ?? positive(data.format?.duration);
+      const width = positive(stream.width);
+      const height = positive(stream.height);
+      const [numerator, denominator = "1"] = String(stream.avg_frame_rate ?? "").split("/");
+      const frameRate = positive(Number(numerator) / Number(denominator));
+      return { ...(duration ? { duration } : {}), ...(width ? { width } : {}), ...(height ? { height } : {}), ...(frameRate ? { frameRate } : {}) };
+    } finally { await local.release(); }
   }, signal);
 }
 

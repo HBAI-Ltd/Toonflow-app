@@ -1,8 +1,16 @@
+import { getCapability } from "@/utils/multiTenant/registry";
 import { lookup } from "node:dns/promises";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { request as requestSecure } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { t, translateMessage } from "@/lib/i18n";
+
+// 接入点：不经网络、直接从本站读出内容的文件链接（例如本站插件市场的插件、社区作品的项目包）。
+// 链接归它管时返回一个按大小上限读取内容的函数，不归它管时返回 undefined。由提供这类链接的模块接上。
+export type LocalLinkSource = (url: string) => ((maxBytes: number) => Promise<Buffer>) | undefined;
+export function localLink(url: string) {
+  return getCapability<{ localLinkSource: LocalLinkSource }>("community.channel")?.localLinkSource(url);
+}
 
 const privateAddresses = new BlockList();
 for (const [address, prefix] of [
@@ -115,6 +123,9 @@ export async function* streamPublicFile(value: string, options: DownloadOptions)
 }
 
 export async function downloadPublicFile(value: string, options: DownloadOptions) {
+  // 本站直接提供的链接（例如本站社区作品的项目包）不经网络下载。
+  const local = localLink(value);
+  if (local) return local(options.maxBytes);
   const chunks: Buffer[] = [];
   for await (const chunk of streamPublicFile(value, options)) chunks.push(chunk);
   return Buffer.concat(chunks);

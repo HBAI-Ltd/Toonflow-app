@@ -1,9 +1,10 @@
-import { cameraTrackSchema, filmAspect, focalLimits, getTopShotFront, type CameraFraming, type SceneCamera } from "./cameraDocument";
+import { cameraTrackSchema, filmAspect, focalLimits, getCameraBasis, getCamerasDuration, getTopShotFront, reframeCameraTake, setCameraTakePath, type CameraFraming, type CameraShot, type SceneCamera } from "./cameraDocument";
 import { getPerformanceEventDuration, getPerformanceSegmentDuration, getPerformanceTracks } from "./performanceDocument";
 import { createOccupancy, faceRotation, measureAssetFootprint, rectFor, rectsOverlap } from "./setDressing";
 import { createSceneObject, type SceneAsset, type SceneDocument, type SceneObject } from "./sceneDocument";
 import { getSceneLife } from "./lifeDocument";
 import { getCharacterAnimation } from "./characterAnimations";
+import { findMotionPreset, speechStyle, type MotionPreset } from "./motionPresets";
 import type { PerformanceTrack } from "./performanceDocument";
 import type { PerformanceClip } from "./performanceClips";
 
@@ -35,6 +36,61 @@ const cutPattern: { camera: 0 | 1 | 2; seconds: number }[] = [
 
 const round = (value: number) => Math.round(value * 100) / 100;
 const point = (value: Vector): Vector => ({ x: round(value.x), y: round(value.y), z: round(value.z) });
+
+/** 自动镜头沿已看得见主体的视线推进，收尾从稍近处退回原机位，不向墙后延伸。 */
+export function coverageDolly(frame: CameraFraming, seconds: number, purpose: "opening" | "accent" | "closing") {
+  const { position, target } = frame;
+  const { distance } = getCameraBasis(frame);
+  const amount = Math.min(1.6 / distance, purpose === "accent" ? Math.min(0.09, seconds * 0.019) : Math.min(0.14, seconds * 0.034));
+  const near = { x: position.x + (target.x - position.x) * amount, y: position.y + (target.y - position.y) * amount, z: position.z + (target.z - position.z) * amount };
+  return setCameraTakePath({ frame }, purpose === "closing" ? [near, position] : [position, near]);
+}
+
+function directCoverage(cameras: SceneCamera[]): SceneCamera[] {
+  const end = getCamerasDuration(cameras);
+  // 连续的空镜（如只有风雨、画外提示的一场）共用一次推进和拉回，备注交界处保持同一构图。
+  const wide = cameras[0], takes = wide?.shots;
+  if (wide && cameras.length === 1 && !wide.track && takes && takes.length >= 3 && takes.every(shot => !shot.path && !shot.keys)) {
+    const first = takes[0]!, last = takes.at(-1)!;
+    const seconds = Math.min(first.end - first.start, last.end - last.start);
+    const push = coverageDolly(wide.frame, seconds, "opening");
+    const pull = coverageDolly(wide.frame, seconds, "closing");
+    return [{ ...wide, shots: takes.map(shot => ({ ...shot, ...(shot === first ? push : shot === last ? pull : { frame: pull.frame }) })) }];
+  }
+  return cameras.map(camera => ({
+    ...camera,
+    shots: camera.shots?.map((shot, index, shots) => {
+      const seconds = shot.end - shot.start;
+      // 短反应镜头和紧接同机位的上一句保持不动，下一句不会突然弹回原位。
+      if (seconds < 1.5 || shots[index + 1]?.start === shot.end) return shot;
+      const opening = shot.start === 0;
+      const closing = shot.end === end && shots[index - 1]?.end !== shot.start;
+      const accent = shot.note ? seconds >= 4 || /[？！!?…]/.test(shot.note) : !camera.track && seconds >= 4;
+      if (!opening && !closing && !accent) return shot;
+      return { ...shot, ...coverageDolly(shot.frame, seconds, opening ? "opening" : closing ? "closing" : "accent") };
+    }),
+  }));
+}
+
+/** 遮挡校正只调整共用原取景的段，不能用第一镜覆盖同台机位上另摆的角度、景别和轨迹。 */
+export function moveCoverageCamera(camera: SceneCamera, frame: CameraFraming): SceneCamera {
+  const original = JSON.stringify(camera.frame);
+  if (original === JSON.stringify(frame)) return camera;
+  return { ...camera, frame, shots: camera.shots?.map(shot => {
+    // 自动推拉和校正后的视线保持共线；自定义运镜只随原机位平移。
+    if (shot.path?.length === 2) {
+      const seconds = shot.end - shot.start;
+      const purpose = shot.start === 0 ? "opening" : original === JSON.stringify(shot.frame) ? "accent" : "closing";
+      const expected = coverageDolly(camera.frame, seconds, purpose);
+      if (JSON.stringify(expected.frame) === JSON.stringify(shot.frame) && JSON.stringify(expected.path) === JSON.stringify(shot.path)) {
+        const next = coverageDolly(frame, seconds, purpose);
+        return { ...shot, frame: next.frame, path: next.path };
+      }
+    }
+    if (original !== JSON.stringify(shot.frame)) return shot;
+    return { ...shot, ...reframeCameraTake(shot, camera.frame, frame) };
+  }) };
+}
 
 /** 主体看向机位的水平方向（从主体指向全景机位），用来把中景、近景放在全景同一侧，不越轴。 */
 function sideDirection(from: Vector, toward: Vector, degrees: number) {
@@ -74,8 +130,6 @@ export function createShotCoverage(input: CoverageInput): SceneCamera[] {
   const medium: CameraFraming = { position: point({ x: focus.x + mediumSide.x * mediumDistance, y: high, z: focus.z + mediumSide.z * mediumDistance }), target: point(focus), focalLength: 35 };
   const close: CameraFraming = { position: point({ x: focus.x + closeSide.x * closeDistance, y: subject ? eye + 0.25 : eye, z: focus.z + closeSide.z * closeDistance }), target: point(focus), focalLength: 60 };
   const track = (mode: "follow") => subject ? { objectId: subject.objectId, mode, smooth: 0.6 } : undefined;
-  // 全景一段缓慢推近（机位沿视线前移约12%），交代环境又有运动感。
-  const push = (frame: CameraFraming) => [point(frame.position), point({ x: frame.position.x + (frame.target.x - frame.position.x) * 0.12, y: frame.position.y + (frame.target.y - frame.position.y) * 0.12, z: frame.position.z + (frame.target.z - frame.position.z) * 0.12 })];
   const frames = [wide, medium, close];
   const shots: { camera: number; start: number; end: number }[] = [];
   // 15秒以内的短片按比例切一轮：全景→中景→近景→全景，三台机位都用上。
@@ -102,7 +156,6 @@ export function createShotCoverage(input: CoverageInput): SceneCamera[] {
     ...(index > 0 && track("follow") ? { track: track("follow") } : index === 0 && subject?.heading ? { track: { objectId: subject.objectId, mode: "aim" as const, smooth: 1.2 } } : {}),
     shots: shots.filter(shot => shot.camera === index).map(shot => ({
       id: input.createId(), start: round(shot.start), end: round(shot.end), frame, front: input.front,
-      ...(index === 0 ? { path: push(frame) } : {}),
     })),
   }));
 }
@@ -110,85 +163,280 @@ export function createShotCoverage(input: CoverageInput): SceneCamera[] {
 // ACT: 对话戏正反打：两个人时排双人全景 + 两台过肩机位，全部放在两人连线（轴线）的同一侧，遵守180°规则不越轴；
 // 过肩机位在一人肩后、对着另一人的脸，跟踪对方（人走动时云台跟着转）。镜头按双人→过肩A→过肩B交替，结尾回双人。
 /** speaker为-1是动作说明（括号里的行），切回双人全景。 */
-export type DialogueLine = { speaker: number; text: string; label?: string };
+export type DialogueLine = { speaker: number; text: string; label?: string; sceneHeading?: string; seconds?: number };
 
-/** 台词时长估算：约每秒4个字，加0.8秒起落，单句1.5到12秒。 */
-export function estimateLineSeconds(text: string) { return Math.max(1.5, Math.min(12, round(0.8 + [...text.replace(/\s/g, "")].length * 0.25))); }
-
-/**
- * 解析对白：每行“角色：台词”（中英文冒号都行）。角色名和两个主体的名字对得上就归他；对不上时按出场先后，第一个角色归第一个主体。
- * 场次标题（第N场、内景/外景、INT./EXT.、带日夜内外的短行）跳过。有任何一行写了角色时，没写角色的行当动作描述（切全景，写进备注）；
- * 整段都没写角色时，按行轮流分给各人。返回空数组表示没有有效台词。
- */
-/** 剧本里说话的角色名（“角色：台词”的角色），按出场先后去重，最多6个；跳过场次标题和括号动作行。 */
-export function extractSpeakers(script: string): string[] {
-  const names: string[] = [];
-  for (const line of parseDialogue(script, ["甲", "乙", "丙", "丁", "戊", "己"])) {
-    const label = line.label && speakerName(line.label);
-    if (label && !names.includes(label)) names.push(label);
-    if (names.length >= 6) break;
-  }
-  return names;
+/** 汉字按自然语速计，标点只占实际停顿，长句不用十二秒上限截断。 */
+export function estimateLineSeconds(text: string) {
+  const line = text.trim();
+  const count = [...line.matchAll(/[a-zA-Z]+|[\p{L}\p{N}]/gu)].length;
+  const pause = [...line.matchAll(/[，、,；;。！？.!?…—]+/gu)].reduce((sum, hit) =>
+    sum + (/[…—]/.test(hit[0]) ? 0.32 : hit.index + hit[0].length === line.length ? 0 : /[。！？.!?]/.test(hit[0]) ? 0.2 : 0.1), 0);
+  return Math.max(0.72, round(0.22 + count / 5 + pause));
 }
 
-/**
- * ACT: 按场次标题把剧本切成一场一场（“第3场…”“场景：…”“INT./EXT.”“12. 码头 黄昏 外”这类标题行开新的一场）；
- * 没有标题或只有一场时返回整段。上游剧本一次连了好几场时，按剧本预演只做第一场。
- */
+// 反应切镜前先给两段话各自留出停顿。镜头表、口型和台词超时检查共用相同的字数预算。
+export function dialogueTiming(text: string) {
+  const seconds = estimateLineSeconds(text);
+  if (seconds < 7.2) return { seconds };
+  const points = [...text.matchAll(/[，。；！？、…—,;!?]+[”’」』"]?/gu)]
+    .map(hit => hit.index + hit[0].length).filter(i => i >= text.length * 0.32 && i <= text.length * 0.75);
+  const split = points.sort((a, b) => Math.abs(a / text.length - 0.58) - Math.abs(b / text.length - 0.58))[0];
+  if (!split) return { seconds };
+  const first = estimateLineSeconds(text.slice(0, split));
+  return { split, first, seconds: round(first + estimateLineSeconds(text.slice(split))) };
+}
+
+export const maxScriptLength = 20000;
+
+/** 只为正文里说话的人选角，按首次开口的顺序去重。 */
+export function extractSpeakers(script: string): string[] {
+  const names = new Set<string>();
+  for (const line of parseDialogue(script, [])) if (line.label) names.add(speakerName(line.label));
+  return [...names];
+}
+
+const rosterPrefix = /^(?:出场人物|人物表|人物|角色)[：:]\s*/;
+function rosterLine(raw: string) {
+  const line = scriptLine(raw);
+  if (!rosterPrefix.test(line)) return [];
+  const body = line.replace(rosterPrefix, "");
+  if (/[：:。！？／/]/.test(body)) return [];
+  return body.split(/[、,，;；]/).flatMap(item => {
+    const match = item.trim().match(/^([^\s（）()]{1,16})(?:[（(]([^）)]+)[）)])?$/);
+    return match ? [{ name: match[1]!, hint: match[2] }] : [];
+  });
+}
+
+export function sceneRoster(text: string) {
+  return text.split(/\r?\n/).flatMap(line => rosterLine(line).map(item => item.name));
+}
+
+// 人物表只用于选角，不把人物小传当成台词。群演数量包含已经有台词的同名成员。
+export function scriptCast(script: string) {
+  const cast = new Map<string, { team?: string; lead?: boolean; child?: boolean; description?: string; aliases?: string[]; look?: SceneObject["scriptLook"] }>();
+  const speakers = extractSpeakers(script);
+  const lines = script.split(/\r?\n/);
+  const roster = lines.flatMap(rosterLine);
+  const declared = new Set([...speakers, ...roster.map(r => r.name)]);
+  for (const { name, hint } of roster) {
+    const alias = hint && declared.has(hint) ? hint : name;
+    if (cast.has(alias)) continue;
+    const short = name.length === 3 && !declared.has(name.slice(1)) && script.includes("△" + name.slice(1)) ? name.slice(1) : "";
+    const aliases = [...new Set([alias, name, short].filter(Boolean))];
+    const family = /娘子|母亲|妈妈|阿娘/.test(name) ? "mother" : /秀才|父亲|爸爸|爹爹/.test(name) ? "scholar" : undefined;
+    cast.set(alias, { aliases, look: family, description: hint });
+  }
+  for (const scene of splitScenes(script)) {
+    const names = sceneRoster(scene);
+    const children = names.length >= 2 && /(?:三个|三[人个名]|两个|两名|几个|一群)(?:小萝卜头|娃|孩子|小孩|孩童|小朋友)/.test(scene);
+    const onlyChild = names.filter(name => !cast.get(name)?.look);
+    for (const name of names) {
+      const role = cast.get(name);
+      if (!role || role.look) continue;
+      const girl = scene.includes("女娃（" + name + "）") || scene.includes("女孩（" + name + "）") || scene.includes(name + "小姑娘")
+        || names.length >= 2 && onlyChild.length === 1 && /女儿|闺女/.test(scene);
+      if (children || girl) { role.child = true; role.look = girl ? "girl" : "boy"; }
+    }
+  }
+  const first = lines.findIndex(scriptHeading);
+  const counts = "零一二三四五六七八九十";
+  for (const [index, raw] of lines.entries()) {
+    if (rosterLine(raw).length || index >= first && !profilePrefix.test(raw.trim())) continue;
+    const row = castRow(raw);
+    if (!row || narrator.test(row[1]!) || /^(?:格式|剧名|时间|地点|场次|说明|题材|人物|角色|背景|场景|类型)$/.test(row[1]!)) continue;
+    const [, label, description] = row;
+    const group = label!.match(/^(.*(?:队员|队友|随从|同伴|群众|学生|路人|村民|群演))([一二三四五六七八九十两]|\d+)人$/);
+    const name = group?.[1] ?? label!;
+    const count = group ? Number(group[2]) || counts.indexOf(group[2]!.replace("两", "二")) : 1;
+    const team = (group ? name : description!).match(/^([^，。、；：\s]{1,8}?(?:小队|队伍|阵营|组|队))(?=队员|队长|成员|组长|的|[，。])/)?.[1];
+    for (let i = 0; i < Math.min(23, count); i++) {
+      cast.set(i ? name + (i + 1) : name, { team, lead: /队长|组长|领队/.test(description!), child: /孩童|小孩|儿童|男童|女童/.test(name), description });
+    }
+  }
+  for (const name of speakers) if (!cast.has(name) && ![...cast.values()].some(item => item.aliases?.includes(name))) cast.set(name, {});
+  // ACT: 无人物表的默剧只补动作前有明确称呼的角色，不把景物或代词自动生成成人物。
+  for (const raw of lines) {
+    if (/^[△▲]/.test(raw.trim()) && /(?:一名|一个|那名|这个|那位|角落里).{0,8}?(?:孩童|孩子|小孩|男童|女童)/.test(raw) && ![...cast.values()].some(role => role.child)) {
+      const child = raw.match(/孩童|孩子|小孩|男童|女童/)![0];
+      cast.set(child, { child: true });
+    }
+    const name = raw.trim().match(/^[△▲]\s*(?:一(?:名|位|个))?([\u4e00-\u9fa5]{1,5}?)(?=猛地睁眼|握手|转身|醒来|点头|摇头|挥手|走向|走到|跑向|推门|敲门|走进|鼓掌|向.{1,8}伸出)/)?.[1];
+    if (!name || /^(?:他|她|它|两|二|众|几|全|一|另|对方|突然|随后|大家|这|身后|镜头|画面|风|门)/.test(name) || /[的地得]|猛然|一起|同时|缓缓|立刻|突然/.test(name)) continue;
+    if (![...cast.keys()].some(actor => name.includes(actor) || actor.includes(name))) cast.set(name, { child: /孩童|小孩|儿童/.test(name) });
+  }
+  return cast;
+}
+
+function scriptLine(line: string) {
+  return line.trim().replace(/^#{1,6}\s*/, "").replace(/^\*\*([^*]+)\*\*$/, "$1").trim();
+}
+
+const profilePrefix = /^(?:人物小传|人物介绍|人物表|人物|角色)[：:\s]+/;
+function castRow(line: string) {
+  const text = line.trim().replace(/\*\*/g, "");
+  if (profilePrefix.test(text)) return text.replace(profilePrefix, "").match(/^([^：:，。！？／/\s]{1,16})[：:／/\s]+(.+)$/);
+  return text.match(/^(?:[-*•]\s*|\d+[、.]\s*)([^：:，。！？\s]{1,16})[：:]\s*(.+)$/);
+}
+
+const sceneOpener = /^(?:(?:日|夜|晨|昏|白天|夜晚|清晨|深夜|黎明|黄昏|傍晚)[\s·.．\-—\/／]*(?:内|外)景?[\s·.．\-—\/／]+[^△▲：:\n]+$|\d{1,4}[-－—]\d{1,4}(?=\s|[.、])|第[一二三四五六七八九十百零〇两\d]{1,6}[场幕集]|(?:场景|场次)(?:第?[一二三四五六七八九十百零〇两\d]|[：:\s]|$)|INT\.|EXT\.|内景|外景|\d{1,3}[.、][^：:]*$)|^[^：:，。！？,.!?△▲]{1,24}[\s·-]+(?:日|夜|晨|昏|黄昏|清晨|傍晚)(?:[／/]\S+)?[\s·-]*(?:内|外)?$/i;
+export function scriptHeading(line: string): boolean {
+  return sceneOpener.test(scriptLine(line));
+}
+
+export function isSceneTransition(text: string) {
+  return /^[△▲]\s*(?:[^。！？]{0,10}未落[，,]\s*)?(?:画面一转|镜头一转|(?:画面|镜头)?切回(?:正常|客观|第三人称)视角|切至下场)[。！.]?$/.test(text);
+}
+
+export function isFadeOut(text: string) {
+  return /^[△▲]\s*(?:画面渐暗|渐隐至黑|淡出至黑)[。.]?$/.test(text);
+}
+
+export function endsInBlack(note?: string) {
+  return /^[△▲].*(?:没入黑暗|消失在黑暗|隐入黑暗|淡出至黑|画面渐暗|渐隐至黑)/.test(note ?? "");
+}
+
+export function lightningPeak(shot: { start: number; end: number; note?: string }) {
+  if (/^[△▲].*(?:电闪|雷光|闪电|轰咔)/.test(shot.note ?? "")) return shot.start + Math.min(0.38, (shot.end - shot.start) / 2);
+}
+
+// 保留粘贴原文的角色表和场标。对话框中的导演要求只给模型，不进入台词和动作。
+export function pastedScript(text: string) {
+  const lines = text.trim().split(/\r?\n/);
+  const heading = lines.findIndex(scriptHeading);
+  if (heading < 0) return;
+  const cast = lines.slice(0, heading).findIndex(line => castRow(line) || rosterLine(line).length);
+  const end = lines.findLastIndex(line => /^[△▲]|^[^：:\s]{1,20}[：:]\s*\S|^【[^】]+】\S/.test(scriptLine(line)));
+  if (end <= heading) return;
+  return lines.slice(cast < 0 ? heading : cast, end + 1).join("\n").trim();
+}
+
+/** 有场标时从第一场开始，场标前的说明、人物表不进入表演。无场标的对白仍按一场处理。 */
 export function splitScenes(script: string): string[] {
-  const opener = /^(第[一二三四五六七八九十百零\d]{1,4}[场幕集]|场景[：:\s]|场次|INT\.|EXT\.|内景|外景)|^\d{1,3}[.、][^：:]*$/i;
+  const intro: string[] = [];
   const scenes: string[][] = [];
   for (const raw of script.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (opener.test(line) || !scenes.length) scenes.push([]);
-    scenes.at(-1)!.push(raw);
+    const line = scriptLine(raw);
+    if (!line || /^(?:-{3,}|\*{3,}|_{3,}|[（(]?全剧终(?:[·\s].*)?[）)]?)$/.test(line)) continue;
+    if (profilePrefix.test(line) && !rosterLine(line).length && castRow(line)) continue;
+    if (sceneOpener.test(line)) scenes.push([]);
+    (scenes.at(-1) ?? intro).push(line);
   }
-  const blocks = scenes.map(lines => lines.join("\n").trim()).filter(Boolean);
-  return blocks.length > 1 ? blocks : [script];
+  return (scenes.length ? scenes : [intro]).filter(lines => scenes.length < 2 || !/^第[一二三四五六七八九十百零〇两\d]+集$/.test(lines[0]!) || lines.slice(1).some(line => !rosterLine(line).length)).map(lines => lines.join("\n"));
 }
 
 /** 角色名去掉括号里的表演提示和画外音标记：“林冲（冷笑）”“林冲 OS”“陆谦（V.O.）”都是林冲、陆谦。 */
 export function speakerName(label: string) {
-  return label.replace(/[（(].*$/, "").replace(/\s*(O\.?S\.?|V\.?O\.?|画外音|内心独白|独白)$/i, "").trim() || label.trim();
+  return label.replace(/[（(].*$/, "").replace(/\s*(O\.?S\.?|V\.?O\.?|画外音?|内心独白|独白)$/i, "").trim() || label.trim();
 }
 // 不在画面里说话的：旁白、字幕、画外音单独成行时当说明（切全景、写进备注），不分给人物。
-const narrator = /^(旁白|画外音|字幕|解说|OS|VO|V\.O\.|O\.S\.)$/i;
-const voiceOver = /(O\.?S\.?|V\.?O\.?|画外音|内心独白|独白)[）)]?\s*$/i;
+const narrator = /^(旁白|画外音?|字幕|解说|系统提示音?|系统音|提示音|音效|OS|VO|V\.O\.|O\.S\.)$/i;
+const voiceOver = /(O\.?S\.?|V\.?O\.?|画外音?|内心独白|独白)[）)]?\s*$/i;
+/** 保留说话人的原始标注。没有指定演员时只解析文本，选角后再按角色名分配机位。 */
 export function parseDialogue(script: string, names: string[]): DialogueLine[] {
-  if (!names.length) return [];
   // 对不上名字的角色按出场先后，依次分给还没被点名的主体。
   const assigned = new Map<string, number>();
+  const taken = new Set<number>();
   const lines: DialogueLine[] = [];
+  let previous = -1;
   // 支持“角色：台词”（中英文冒号）和“【角色】台词”两种写法。
-  const labeled = /^[^：:\n]{1,20}[：:]\s*\S/m.test(script) || /^【[^】\n]{1,20}】\s*\S/m.test(script);
-  const heading = /^(第[一二三四五六七八九十百零\d]{1,4}[场幕集]|场景|场次|INT\.|EXT\.|内景|外景)|^\d{1,3}[.、][^：:]*$|^[^：:，。！？,.!?]{1,24}[\s·-]*(日|夜|晨|昏|黄昏|清晨|傍晚)[\s·-]*(内|外)?$/i;
-  for (const raw of script.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || heading.test(line)) continue;
-    if (/^[（(【[].*[）)】\]]$/.test(line)) { lines.push({ speaker: -1, text: line.slice(0, 400) }); continue; }
-    const match = line.match(/^([^：:]{1,20})[：:]\s*(.+)$/) ?? line.match(/^【([^】]{1,20})】\s*(.+)$/);
+  const body = splitScenes(script).flatMap(scene => scene.split("\n")).filter(line => line && !sceneOpener.test(line) && !rosterLine(line).length);
+  const labeled = body.some(line => /^(?:[△▲]|[^：:]{1,20}[：:]\s*\S|【[^】]{1,20}】\s*\S)/.test(line));
+  for (const line of body) {
+    // 动作说明中的冒号用于引出细节，不能把前半句当成人名。
+    if (/^[△▲]|^[（(【[].*[）)】\]]$/.test(line)) { lines.push({ speaker: -1, text: line.slice(0, 400) }); continue; }
+    const match = line.match(/^【([^】]{1,20})】\s*[：:]?\s*(.+)$/) ?? line.match(/^([^：:]{1,20})[：:]\s*(.+)$/);
+    const label = match?.[1]?.trim().replace(/^\*\*(.+)\*\*$/, "$1");
     const text = (match ? match[2]! : line).trim();
     if (!text) continue;
-    if (match && narrator.test(match[1]!.trim())) { lines.push({ speaker: -1, text: `${match[1]!.trim()}：${text}`.slice(0, 400) }); continue; }
+    const name = label && speakerName(label);
+    if (name && narrator.test(name)) { lines.push({ speaker: -1, text: `${label}：${text}`.slice(0, 400) }); continue; }
     let speaker: number;
-    if (match) {
-      const label = speakerName(match[1]!);
-      const named = names.findIndex(name => name === label || name.includes(label) || label.includes(name));
+    if (!names.length) speaker = -1;
+    else if (name && label) {
+      const exact = names.indexOf(name);
+      const named = exact >= 0 ? exact : names.findIndex(item => item.includes(name) || name.includes(item));
       if (named >= 0) speaker = named;
-      else if (assigned.has(label)) speaker = assigned.get(label)!;
+      else if (assigned.has(name)) speaker = assigned.get(name)!;
       else {
-        const taken = new Set([...assigned.values(), ...lines.filter(item => item.label && names.some(name => name === item.label)).map(item => item.speaker)]);
         const free = names.findIndex((_, index) => !taken.has(index));
         speaker = free >= 0 ? free : assigned.size % names.length;
-        assigned.set(label, speaker);
+        assigned.set(name, speaker);
       }
+      taken.add(speaker);
       // 画外音、内心独白（OS/VO）：说话的人不在画面里或嘴不动，镜头留在听的人（双人戏切对方，群戏切全景）。
-      if (voiceOver.test(match[1]!)) speaker = names.length === 2 ? 1 - speaker : -1;
+      if (voiceOver.test(label)) speaker = names.length === 2 ? 1 - speaker : -1;
     } else if (labeled) { lines.push({ speaker: -1, text: text.slice(0, 400) }); continue; }
-    else { const last = [...lines].reverse().find(item => item.speaker >= 0); speaker = last ? (last.speaker + 1) % names.length : 0; }
-    lines.push({ speaker, text: text.slice(0, 400), ...(match ? { label: match[1]!.trim() } : {}) });
+    else speaker = (previous + 1) % names.length;
+    if (speaker >= 0) previous = speaker;
+    lines.push({ speaker, text: text.slice(0, 400), ...(label ? { label } : {}) });
   }
-  return lines.slice(0, 60);
+  return lines;
+}
+
+type ScriptShot = Pick<CameraShot, "start" | "end" | "sceneHeading" | "voiceOver" | "note"> & { camera: number };
+
+// 模型逐拍定时，未指定时按动作库和句子里的先后关系排期。文字修饰和场标不占时间。
+function actionSeconds(note: string, pace: number, planned?: number) {
+  const explicit = note.match(/(?:持续|停留|停顿|定格|保持|用时|时长|约|镜头|[（(【，,])\s*(\d+(?:\.\d+)?)\s*秒/);
+  if (explicit) return Math.max(0.4, Math.min(120, Number(explicit[1])));
+  if (planned !== undefined) return planned;
+  const actions = note.split(/[，。；！？,;!?]+|随后|然后|紧接着|接着又/).filter(Boolean);
+  let seconds = 0;
+  for (const clause of actions) {
+    const preset = findMotionPreset(clause);
+    const move = /走|跑|奔|攀|爬|追|穿过|冲向|离开|起身|转身|围拢/.test(clause);
+    const reaction = /一愣|一惊|一抖|骤然|瞬间|突然|猛地|飞快|啪|咚/.test(clause);
+    const amount = preset ? Math.min(2.8, preset.seconds * 0.78) : move ? 2.2 : reaction ? 0.84 : 0;
+    if (!amount) continue;
+    seconds = !seconds || /同时|一边|一起|纷纷|齐声/.test(clause) ? Math.max(seconds, amount) : seconds + amount * 0.55;
+  }
+  const base = seconds || (/缓|慢|久久|静静|凝视|渐暗/.test(note) ? 2.55 : 1.7);
+  return Math.max(0.55, round(Math.min(4.8, base) * pace));
+}
+
+function scriptShots(lines: DialogueLine[], names: string[], pace = 1) {
+  const shots: ScriptShot[] = [];
+  const beats = lines.map(line => {
+    const action = !line.label && /^[△▲]/.test(line.text);
+    const gesture = action && scriptGesture(line.text, names);
+    const actor = gesture ? names.indexOf(gesture.name) : action ? names.findIndex(name => line.text.slice(1).trimStart().startsWith(name)) : -1;
+    const label = line.label ?? names[line.speaker];
+    const note = label ? label + "：" + line.text : line.text;
+    const voice = !action && /^(?:旁白|解说|[^：:]{0,28}(?:V\.?O\.?|O\.?S\.?|画外音?|独白)[）)]?)[：:]/i.test(note);
+    const seconds = action ? actionSeconds(note, pace, line.seconds) : dialogueTiming(voice ? note.slice(note.indexOf("：") + 1) : line.text).seconds;
+    return { action, voice, seconds, note, camera: (line.speaker < 0 ? actor : line.speaker) + 1, sceneHeading: line.sceneHeading, voiceOver: undefined as CameraShot["voiceOver"] };
+  });
+  // 以画外音所在的动作交界为中心向两侧借画面。不能越过场标、实对白或已分配的旁白。
+  for (const [i, beat] of beats.entries()) {
+    if (!beat.voice) continue;
+    let left = i, right = i, span = 0;
+    while (span < beat.seconds) {
+      const prev = !beats[left]!.sceneHeading && beats[left - 1];
+      const next = beats[right + 1];
+      if (prev && prev.action && !prev.voiceOver) span += beats[--left]!.seconds;
+      else if (next && next.action && !next.sceneHeading && !next.voiceOver) span += beats[++right]!.seconds;
+      else break;
+    }
+    if (span < beat.seconds * 0.55) continue;
+    const start = beats[left === i ? i + 1 : left]!;
+    if (span < beat.seconds) {
+      const room = beats.slice(left, right + 1).filter(part => part.action && !/\d+(?:\.\d+)?\s*秒/.test(part.note));
+      const adjustable = room.reduce((total, part) => total + part.seconds, 0);
+      if (!adjustable) continue;
+      for (const part of room) part.seconds += (beat.seconds - span) * part.seconds / adjustable;
+    }
+    start.voiceOver = { note: beat.note, seconds: beat.seconds };
+    if (beat.sceneHeading) start.sceneHeading = beat.sceneHeading;
+    beat.seconds = 0;
+  }
+  let start = 0;
+  for (const { camera, seconds, note, sceneHeading, voiceOver } of beats) {
+    if (!seconds) continue;
+    const end = round(start + seconds);
+    shots.push({ camera, start, end, note, sceneHeading, voiceOver });
+    start = end;
+  }
+  return shots;
 }
 
 export function createDialogueCoverage(input: Omit<CoverageInput, "subject"> & { subjects: [CoverageSubject & { name: string }, CoverageSubject & { name: string }]; lines?: DialogueLine[] }): SceneCamera[] {
@@ -236,30 +484,11 @@ export function createDialogueCoverage(input: Omit<CoverageInput, "subject"> & {
     frames = [two, overA, overB];
   }
   const pattern: { camera: number; seconds: number }[] = [{ camera: 0, seconds: 4 }, { camera: 1, seconds: 3 }, { camera: 2, seconds: 3 }, { camera: 1, seconds: 3 }, { camera: 2, seconds: 3 }];
-  const shots: { camera: number; start: number; end: number; note?: string }[] = [];
-  if (input.lines?.length) {
-    // 按对白剪：双人全景开场，每句切到说话人的过肩镜头（在对方肩后拍说话的人），时长按字数估，结尾回双人。
-    let time = round(2.5 * (input.pace ?? 1));
-    shots.push({ camera: 0, start: 0, end: time });
-    // 反应镜头：一句问话、喊话、欲言又止（？！…结尾）说完、对方接话前，先给对方1.2秒的脸（听的人的反应），
-    // 不是一句一切的乒乓球；最多三句一次，节奏倍数跟着缩放。反应段没有台词（不出字幕、不做口型）。
-    let beats = 0;
-    for (const [index, line] of input.lines.entries()) {
-      const end = round(time + estimateLineSeconds(line.text));
-      shots.push(line.speaker < 0 ? { camera: 0, start: time, end, note: line.text } : { camera: line.speaker === 0 ? 1 : 2, start: time, end, note: `${line.label ?? input.subjects[line.speaker === 0 ? 0 : 1]!.name}：${line.text}` });
-      time = end;
-      const next = input.lines[index + 1];
-      if (next && line.speaker >= 0 && next.speaker >= 0 && next.speaker !== line.speaker && /[？?！!…]["”’」』]?$/.test(line.text.trim()) && beats < Math.ceil(input.lines.length / 3)) {
-        const beat = round(time + 1.2 * (input.pace ?? 1));
-        shots.push({ camera: next.speaker === 0 ? 1 : 2, start: time, end: beat });
-        time = beat; beats++;
-      }
-    }
-    shots.push({ camera: 0, start: time, end: round(time + 2 * (input.pace ?? 1)) });
-  } else if (duration < 15) {
+  const shots: ScriptShot[] = input.lines?.length ? scriptShots(input.lines, input.subjects.map(subject => subject.name), input.pace) : [];
+  if (!shots.length && duration < 15) {
     let time = 0;
     for (const [camera, share] of [[0, 0.3], [1, 0.25], [2, 0.25], [0, 0.2]] as const) { const end = camera === 0 && time > 0 ? duration : round(time + duration * share); shots.push({ camera, start: time, end }); time = end; }
-  } else {
+  } else if (!shots.length) {
     for (let time = 0, index = 0; time < duration - 0.001; index++) {
       const step = pattern[index % pattern.length]!;
       const end = Math.min(duration, time + step.seconds * (input.pace ?? 1));
@@ -278,7 +507,7 @@ export function createDialogueCoverage(input: Omit<CoverageInput, "subject"> & {
   return frames.map((frame, index) => cameraTrackSchema.parse({
     id: input.createId(), name: coveragePrefix + names[index]!.slice(0, 40), frame,
     ...(tracks[index] ? { track: tracks[index] } : {}),
-    shots: shots.filter(shot => shot.camera === index).map(shot => ({ id: input.createId(), start: round(shot.start), end: round(shot.end), frame, front: input.front, ...(shot.note ? { note: shot.note.slice(0, 500) } : {}) })),
+    shots: shots.filter(shot => shot.camera === index).map(shot => ({ id: input.createId(), start: round(shot.start), end: round(shot.end), frame, front: input.front, note: shot.note?.slice(0, 500), sceneHeading: shot.sceneHeading, voiceOver: shot.voiceOver })),
   })).filter((camera, index) => index === 0 || camera.shots?.length); // 一句都没轮到的机位（画外音全切到听的人）不留空机位
 }
 
@@ -324,28 +553,48 @@ function autoSubject(document: SceneDocument, focus?: { x: number; z: number }) 
  * 给整个场景排分镜（界面“分镜”按钮和Agent共用）：subjectIds两个时排对话戏正反打，一个时围绕他排全景/中景跟拍/近景，
  * 没给时自动挑主体。之前生成的“分镜·”机位整组替换，其他机位保留；返回新的机位列表。
  */
-export function applySceneCoverage(document: SceneDocument, options: { view: CameraFraming; subjectIds?: string[]; duration?: number; script?: string; pace?: number; createId: () => string }) {
+export function applySceneCoverage(document: SceneDocument, options: { view: CameraFraming; subjectIds?: string[]; duration?: number; script?: string; pace?: number; directions?: readonly { cue: string; seconds?: number }[]; createId: () => string }) {
   const kept = (document.cameras ?? []).filter(camera => !camera.name.startsWith(coveragePrefix));
-  if (kept.length + Math.max(3, Math.min(6, options.subjectIds?.length ?? 0) + 1) > 24) throw new Error("最多放置24个机位，请先删掉几个机位再生成分镜");
   const objects = (options.subjectIds ?? []).map(id => { const object = document.objects.find(item => item.id === id); if (!object) throw new Error("分镜主体不存在：" + id); return object; });
   const duration = Math.max(options.duration ?? 0, estimatePerformanceSeconds(document));
   const base = { view: options.view, duration, front: getTopShotFront(kept) + 1, createId: options.createId, ...(options.pace ? { pace: options.pace } : {}) };
   const automatic = !objects.length ? autoSubject(document, options.view.target) : undefined;
   const script = options.script?.trim();
-  if (objects.length > 6) throw new Error("群戏分镜最多6个人，请少选几个");
-  if (objects.length >= 3) {
-    const group = objects.map(object => subjectOf(document, object));
-    const groupLines = script ? parseDialogue(script, group.map(subject => subject.name)) : undefined;
-    if (script && !groupLines?.length) throw new Error("没有读到台词：每行写“角色：台词”");
-    const cameras = fitPortrait(createGroupCoverage({ ...base, subjects: group, lines: groupLines }));
-    return { cameras: [...kept, ...cameras], created: cameras };
+  if (!script && objects.length > 6) throw new Error("群戏分镜最多6个人，请少选几个");
+  const subjects = objects.map(object => subjectOf(document, object));
+  const scenes = script ? splitScenes(script) : [];
+  const names = subjects.map(subject => subject.name);
+  const lines = script ? scenes.flatMap(scene => {
+    const heading = scene.split("\n", 1)[0]!;
+    const body = parseDialogue(scene, names).filter(line => line.label || !isSceneTransition(line.text));
+    const tail = body.at(-1), previous = body.at(-2);
+    if (previous?.text.match(/^[△▲]/) && tail && isFadeOut(tail.text)) {
+      previous.text += tail.text.slice(1);
+      body.pop();
+    }
+    if (scriptHeading(heading)) {
+      if (body.length) body[0]!.sceneHeading = heading.slice(0, 500);
+      else body.push({ speaker: -1, text: heading, sceneHeading: heading.slice(0, 500) });
+    }
+    return body;
+  }) : undefined;
+  for (const direction of options.directions ?? []) {
+    if (direction.seconds === undefined) continue;
+    const matches = lines?.filter(line => !line.label && /^[△▲]/.test(line.text) && line.text.includes(direction.cue));
+    if (matches?.length !== 1) throw new Error("请用能唯一定位动作行的原文短句：" + direction.cue);
+    matches[0]!.seconds = direction.seconds;
   }
-  if (script && objects.length !== 2) throw new Error("按对白分镜需要两个或更多说话的人：界面里先选中他们（Shift或Ctrl点选、框选），Agent给subjectIds");
-  const pair = objects.length === 2 ? [subjectOf(document, objects[0]!), subjectOf(document, objects[1]!)] as [CoverageSubject & { name: string }, CoverageSubject & { name: string }] : undefined;
-  const lines = pair && script ? parseDialogue(script, [pair[0].name, pair[1].name]) : undefined;
-  if (script && !lines?.length) throw new Error("没有读到台词：每行写“角色：台词”");
-  const cameras = fitPortrait(pair ? createDialogueCoverage({ ...base, subjects: pair, lines })
-    : createShotCoverage({ ...base, subject: objects[0] ? subjectOf(document, objects[0]) : automatic ? subjectOf(document, automatic) : undefined }));
+  if (script && !lines?.length) throw new Error("没有读到可预演的对白或动作");
+  if (script && !objects.length && extractSpeakers(script).length) throw new Error("未能为剧本角色找到可用站位，请在场景中留出空地");
+  // 双人短戏沿用过肩反打，长剧本逐场保留换景点。
+  let planned: SceneCamera[];
+  if (subjects.length === 2 && scenes.length <= 1 && (lines?.length ?? 0) <= 60) {
+    planned = createDialogueCoverage({ ...base, subjects: [subjects[0]!, subjects[1]!], lines });
+  } else if (script || subjects.length >= 3) {
+    planned = createGroupCoverage({ ...base, subjects, lines });
+  } else planned = createShotCoverage({ ...base, subject: subjects[0] ?? (automatic ? subjectOf(document, automatic) : undefined) });
+  if (kept.length + planned.length > 24) throw new Error("本次分镜超过24个机位，请按场次分段预演或减少已占用的机位");
+  const cameras = script ? fitPortrait(planned) : directCoverage(fitPortrait(planned));
   return { cameras: [...kept, ...cameras], created: cameras };
 }
 
@@ -360,41 +609,35 @@ function fitPortrait(cameras: SceneCamera[]): SceneCamera[] {
   });
 }
 
-// ACT: 群戏（3到6人：饭桌、会议、围观里的对话）：一台全景 + 每人一台单人近景。单人机位放在人群内侧、朝向这个人
+// ACT: 一台全景 + 每人一台单人近景，纯动作空场只拍全景。单人机位放在人群内侧、朝向这个人
 // （从他看向人群中心和全景机位的方向之间），像隔着别人的肩膀拍他；镜头按全景→每人轮流切，有对白时按台词切到说话的人。
 export function createGroupCoverage(input: Omit<CoverageInput, "subject"> & { subjects: (CoverageSubject & { name: string })[]; lines?: DialogueLine[] }): SceneCamera[] {
-  const subjects = input.subjects.slice(0, 6);
+  const subjects = input.subjects;
   const duration = Math.max(10, Math.min(400, input.duration));
   const faces = subjects.map(subject => ({ x: subject.position.x, y: subject.position.y + subject.height * 0.85, z: subject.position.z }));
-  const center = { x: faces.reduce((sum, face) => sum + face.x, 0) / faces.length, y: faces.reduce((sum, face) => sum + face.y, 0) / faces.length, z: faces.reduce((sum, face) => sum + face.z, 0) / faces.length };
+  const center = faces.length ? { x: faces.reduce((sum, face) => sum + face.x, 0) / faces.length, y: faces.reduce((sum, face) => sum + face.y, 0) / faces.length, z: faces.reduce((sum, face) => sum + face.z, 0) / faces.length } : input.view.target;
   const singles: CameraFraming[] = faces.map((face, index) => {
     const toCenter = { x: center.x - face.x, z: center.z - face.z }, toView = { x: input.view.position.x - face.x, z: input.view.position.z - face.z };
     const unit = (v: { x: number; z: number }) => { const l = Math.hypot(v.x, v.z) || 1; return { x: v.x / l, z: v.z / l }; };
     const a = unit(toCenter), b = unit(toView), facing = subjects[index]!.facing;
     // 知道脸朝哪就放在脸前方（偏向人群中心一点）；不知道时取人群中心和全景机位方向之间。
-    const dir = facing ? unit({ x: facing.x * 1.6 + a.x * 0.5, z: facing.z * 1.6 + a.z * 0.5 }) : unit({ x: a.x + b.x, z: a.z + b.z });
-    return { position: point({ x: face.x + dir.x * 2.2, y: face.y + 0.1, z: face.z + dir.z * 2.2 }), target: point(face), focalLength: 50 };
+    const front = facing ? unit({ x: facing.x * 1.6 + a.x * 0.5, z: facing.z * 1.6 + a.z * 0.5 }) : unit({ x: a.x + b.x, z: a.z + b.z });
+    // 新建演员还没载入视口时射线看不到他们。先按头肩宽度避开前排，优先向全景一侧偏转。
+    const toward = { x: face.x + front.x, y: face.y, z: face.z + front.z };
+    const sign = front.z * b.x >= front.x * b.z ? 1 : -1;
+    const dir = [0, 18, 32, -18, -32].map(angle => sideDirection(face, toward, angle * sign)).find(axis => faces.every(other => {
+      const x = other.x - face.x, z = other.z - face.z;
+      const depth = x * axis.x + z * axis.z;
+      return depth <= 0 || depth > 2.5 || Math.abs(x * axis.z - z * axis.x) > 0.42;
+    })) ?? front;
+    // 视线一侧留出说话空间。正对镜头时居中，侧脸最多偏离中心约一成画宽。
+    const gaze = facing ?? a;
+    const lead = Math.max(-0.15, Math.min(0.15, (gaze.x * dir.z - gaze.z * dir.x) * 0.38));
+    const target = point({ x: face.x + lead * dir.z, y: face.y, z: face.z - lead * dir.x });
+    return { position: point({ x: face.x + dir.x * 2.2, y: face.y + 0.1, z: face.z + dir.z * 2.2 }), target, focalLength: 52 };
   });
-  const shots: { camera: number; start: number; end: number; note?: string }[] = [];
-  if (input.lines?.length) {
-    let time = round(2.5 * (input.pace ?? 1));
-    shots.push({ camera: 0, start: 0, end: time });
-    // 反应镜头同双人：问话、喊话说完，下一个接话的人先给1.2秒脸，再接他的台词。
-    let beats = 0;
-    for (const [index, line] of input.lines.entries()) {
-      const end = round(time + estimateLineSeconds(line.text));
-      const speaker = line.speaker >= 0 && line.speaker < subjects.length ? line.speaker : -1;
-      shots.push({ camera: speaker < 0 ? 0 : speaker + 1, start: time, end, note: speaker < 0 ? line.text : `${line.label ?? subjects[speaker]!.name}：${line.text}` });
-      time = end;
-      const next = input.lines[index + 1];
-      if (next && speaker >= 0 && next.speaker >= 0 && next.speaker < subjects.length && next.speaker !== speaker && /[？?！!…]["”’」』]?$/.test(line.text.trim()) && beats < Math.ceil(input.lines.length / 3)) {
-        const beat = round(time + 1.2 * (input.pace ?? 1));
-        shots.push({ camera: next.speaker + 1, start: time, end: beat });
-        time = beat; beats++;
-      }
-    }
-    shots.push({ camera: 0, start: time, end: round(time + 2 * (input.pace ?? 1)) });
-  } else {
+  const shots: ScriptShot[] = input.lines?.length ? scriptShots(input.lines, input.subjects.map(subject => subject.name), input.pace) : [];
+  if (!shots.length) {
     // 全景4秒交代，再每人3秒轮一圈，一圈后回全景3秒；最后回全景收。
     let time = 0, index = 0;
     const order = [0, ...subjects.map((_, i) => i + 1)];
@@ -411,12 +654,23 @@ export function createGroupCoverage(input: Omit<CoverageInput, "subject"> & { su
     else last.camera = 0;
   }
   const frames = [input.view, ...singles];
-  return frames.map((frame, index) => cameraTrackSchema.parse({
-    id: input.createId(), name: coveragePrefix + (index === 0 ? "群戏全景" : `近景${subjects[index - 1]!.name}`).slice(0, 40), frame,
-    ...(index > 0 ? { track: { objectId: subjects[index - 1]!.objectId, mode: "aim", smooth: 0.6 } } : {}),
-    shots: shots.filter(shot => shot.camera === index).map(shot => ({ id: input.createId(), start: round(shot.start), end: round(shot.end), frame, front: input.front, ...(shot.note ? { note: shot.note.slice(0, 500) } : {}) })),
-  }));
-  // 群戏不删没轮到台词的近景机位：留着它，越轴检查才知道是群戏（跟拍三人以上不按一条轴线判），也方便手动给沉默的人插反应镜头。
+  // 每台机位最多64段。续机位沿用相同的跟踪对象和绝对时间，不能把后半本截掉或从零重播。
+  return frames.flatMap((frame, index) => {
+    const subject = subjects[index - 1];
+    const face = faces[index - 1];
+    const headOffset = face && point({ x: frame.target.x - face.x, y: -0.11, z: frame.target.z - face.z });
+    const name = coveragePrefix + (subject ? `近景${subject.name}` : subjects.length > 1 ? "群戏全景" : "全景");
+    const takes = shots.filter(shot => shot.camera === index);
+    return Array.from({ length: Math.max(1, Math.ceil(takes.length / 64)) }, (_, part) => cameraTrackSchema.parse({
+      id: input.createId(), name: name.slice(0, 44) + (part ? `·${part + 1}` : ""), frame,
+      ...(subject ? { track: { objectId: subject.objectId, mode: "aim", smooth: 0.6, headOffset } } : {}),
+      shots: takes.slice(part * 64, (part + 1) * 64).map(shot => ({
+        id: input.createId(), start: round(shot.start), end: round(shot.end), front: input.front,
+        frame: subject && /^[△▲]/.test(shot.note ?? "") ? { ...frame, focalLength: 31 } : frame,
+        note: shot.note?.slice(0, 500), sceneHeading: shot.sceneHeading, voiceOver: shot.voiceOver,
+      })),
+    }));
+  });
 }
 
 /**
@@ -499,41 +753,64 @@ export function getRouteAxes(document: Pick<SceneDocument, "life" | "objects" | 
   return routes;
 }
 
-export function withTalkClips(document: SceneDocument, cameras: SceneCamera[]): Pick<SceneDocument, "life" | "timeline"> | undefined {
+export function withTalkClips(document: SceneDocument, cameras: SceneCamera[], planned?: ReadonlyMap<string, PerformanceClip[]>): Pick<SceneDocument, "life" | "timeline"> | undefined {
   const talk = getCharacterAnimation("cc0Talk");
   if (!talk) return;
   const life = getSceneLife(document.life);
   const kept = (life.tracks ?? []).filter(track => !track.name?.startsWith("台词·"));
   const busy = new Set(kept.map(track => track.objectId));
-  const lines = new Map<string, { start: number; end: number }[]>();
-  for (const camera of cameras) for (const shot of camera.shots ?? []) {
+  const lines = new Map<string, { start: number; end: number; cue: string; style: ReturnType<typeof speechStyle> }[]>();
+  const takes = cameras.flatMap(camera => (camera.shots ?? []).map(shot => ({ shot, camera })));
+  for (const { camera, shot } of takes.sort((a, b) => a.shot.start - b.shot.start)) {
     const speakerId = (shot.track ?? camera.track)?.objectId;
     const speaker = speakerId && document.objects.find(object => object.id === speakerId);
-    if (!shot.note || !speaker || !/^(riggedPerson|person|seatedPerson|kneelingPerson)$/.test(speaker.asset.shape ?? "") || busy.has(speaker.id) || !/^[^：:]{1,20}[：:]/.test(shot.note) || voiceOver.test(shot.note.split(/[：:]/)[0]!)) continue;
+    if (!shot.note || !speaker || !/^(riggedPerson|person|seatedPerson|kneelingPerson)$/.test(speaker.asset.shape ?? "") || busy.has(speaker.id)) continue;
+    const label = shot.note.match(/^([^△▲：:][^：:]{0,19})[：:]/)?.[1];
+    if (!label || narrator.test(label) || voiceOver.test(label) || scriptHeading(shot.note)) continue;
     const list = lines.get(speaker.id) ?? [];
     const last = list.at(-1);
-    if (last && shot.start - last.end < 0.05) last.end = Math.max(last.end, shot.end); else list.push({ start: shot.start, end: shot.end });
+    const cue = label.match(/[（(]([^）)]*)[）)]/)?.[1] ?? "";
+    if (last && last.cue === cue && shot.start - last.end < 0.05) last.end = Math.max(last.end, shot.end);
+    else list.push({ start: shot.start, end: shot.end, cue, style: speechStyle(cue) });
     lines.set(speaker.id, list);
   }
   const tracks: PerformanceTrack[] = [];
   for (const [objectId, spans] of lines) {
     const person = document.objects.find(object => object.id === objectId)!;
     const clips: PerformanceClip[] = [];
-    // 胶囊人没有骨骼：说台词时整个人轻轻左右晃（转±6°、侧倾±2°，头部摆约5厘米，0.4秒换一次向），用直接控制轨道的物件动画，一段最多约25秒，长的切成几段。
+    // 胶囊人不支持交谈动画，按语气放轻或加快身体摆动，每段结尾回正。
     if (person.asset.shape !== "riggedPerson") {
-      for (const span of spans) for (let start = span.start; start < span.end - 0.3 && clips.length < 60; start += 25) {
+      for (const span of spans) for (let start = span.start; start < span.end - 0.3; start += 25) {
         const length = Math.round(Math.min(25, span.end - start) * 1000) / 1000;
         const keyframes: { time: number; rotation: [number, number, number] }[] = [];
-        for (let time = 0, index = 0; time < length - 0.001 && keyframes.length < 63; time += 0.4, index++) keyframes.push({ time: Math.round(time * 1000) / 1000, rotation: [0, index === 0 ? 0 : index % 2 ? 6 : -6, index === 0 ? 0 : index % 2 ? 2 : -2] });
+        const beats = Math.max(2, Math.round(length * span.style.rate / 0.58));
+        for (let index = 0; index < beats; index++) {
+          const turn = !index ? 0 : (index % 2 ? 1 : -1) * (index % 3 ? 4 : 2) * span.style.rate;
+          keyframes.push({ time: Math.round(index * length * 1000 / beats) / 1000, rotation: [0, turn, turn / 3] });
+        }
         keyframes.push({ time: length, rotation: [0, 0, 0] });
         clips.push({ id: crypto.randomUUID(), name: "说话", kind: "transform", start: Math.round(start * 1000) / 1000, sourceDuration: length, sourceIn: 0, sourceOut: length, rate: 1, keyframes });
       }
+      if (clips.length > 128) throw new Error(`${person.name}的对白超过单条轨道容量，请按场次分段预演`);
       if (clips.length) tracks.push({ id: crypto.randomUUID(), objectId, name: `台词·${person.name}`.slice(0, 160), points: [[person.position.x, person.position.y, person.position.z]], controller: "object", clips });
       continue;
     }
-    for (const span of spans) for (let start = span.start; start < span.end - 0.3 && clips.length < 120; start += talk.duration) {
-      const length = Math.min(talk.duration, span.end - start);
-      clips.push({ id: crypto.randomUUID(), name: talk.name, kind: "pose", start: Math.round(start * 1000) / 1000, sourceDuration: talk.duration, sourceIn: 0, sourceOut: Math.round(length * 1000) / 1000, rate: 1, animation: talk.id });
+    // 按实际走位、道具与反应片段预留容量，长对白降低交谈循环频率，保持原起止时间。
+    const capacity = 128 - (planned?.get(objectId)?.length ?? 16);
+    let scale = 1;
+    const period = (rate: number) => talk.duration / Math.max(0.1, rate * scale);
+    const cycles = () => spans.reduce((total, span) => total + Math.ceil((span.end - span.start) / period(span.style.rate)), 0);
+    while (cycles() > Math.max(capacity, spans.length) && scale > 0.15) scale *= 0.9;
+    if (cycles() > 128) throw new Error(`${person.name}的对白超过单条轨道容量，请按场次分段预演`);
+    for (const span of spans) {
+      const cycle = period(span.style.rate);
+      const rate = talk.duration / cycle;
+      for (let start = span.start; start < span.end - 0.0005; start += cycle) {
+        const sourceOut = Math.min(talk.duration, (span.end - start) * rate);
+        const motion = span.cue && (start === span.start || span.style.soft) ? span.style.accent(sourceOut) : undefined;
+        const animation = motion && span.style.soft ? {} : { animation: talk.id };
+        clips.push({ id: crypto.randomUUID(), name: talk.name, kind: "pose", start: Math.round(start * 1000) / 1000, sourceDuration: talk.duration, sourceIn: 0, sourceOut, rate, ...animation, ...(motion ? { motion } : {}) });
+      }
     }
     if (clips.length) tracks.push({ id: crypto.randomUUID(), objectId, name: `台词·${person.name}`.slice(0, 160), points: [[person.position.x, person.position.y, person.position.z]], clips });
   }
@@ -544,14 +821,28 @@ export function withTalkClips(document: SceneDocument, cameras: SceneCamera[]): 
   return { life: { ...life, enabled: true, tracks: [...kept, ...tracks] }, timeline: { ...document.timeline, folders: folders.slice(-32) } };
 }
 
+/** 沿视角横向站位。独白居中，双人相对，多人半圆随人数扩大，避免相邻演员重叠。 */
+export function castOffsets(count: number, view: Pick<CameraFraming, "position" | "target">) {
+  if (count === 1) return [{ x: 0, z: 0 }];
+  const front = sideDirection(view.target, view.position, 0);
+  const radius = Math.max(1.44, (count - 1) * 0.43);
+  return Array.from({ length: count }, (_, index) => {
+    const angle = Math.PI * (0.15 + 0.7 * index / (count - 1));
+    const across = count === 2 ? (index ? 0.8 : -0.8) : -Math.cos(angle) * radius;
+    const back = count === 2 ? 0 : (Math.sin(angle) - 0.65) * radius + (index % 2 ? 0.14 : -0.14);
+    return { x: front.z * across - front.x * back, z: -front.x * across - front.z * back };
+  });
+}
+
 /**
  * ACT: 剧本选角（纯数据版，Agent 用；界面版另外用射线确认脚下和视线）：台词里的角色按名字找场景里的人，
  * 找不到的新建骨骼人物：已有对手时站在他身边1.6米、面向他；都没有时在 focus 附近左右相隔1.6米面对面（三人以上围半圆）。
  * 只按陈设占地避让（整块内景、对手所在的大物体算环境），离别人至少0.6米。返回新文档和按台词顺序的人物id。
  */
-export function castSpeakers(document: SceneDocument, script: string, focus: { x: number; z: number }, asset: SceneAsset, colors: readonly string[] = ["#b8433b", "#3f6fb5", "#d29a2e", "#4f8a4a", "#7d54a6", "#2f9aa0"]): { document: SceneDocument; ids: string[]; created: string[] } | undefined {
-  const speakers = extractSpeakers(script);
-  if (speakers.length < 2) return;
+export function castSpeakers(document: SceneDocument, script: string, focus: { x: number; z: number }, asset: SceneAsset): { document: SceneDocument; ids: string[]; created: string[] } | undefined {
+  const speakers = [...scriptCast(script).keys()];
+  if (!speakers.length) return;
+  if (speakers.length > 23) throw new Error("出场角色过多，请按场次分段预演");
   const footprint = measureAssetFootprint(asset);
   if (!footprint) return;
   const people = document.objects.filter(object => object.visible && /person/i.test(object.asset.shape ?? ""));
@@ -580,7 +871,7 @@ export function castSpeakers(document: SceneDocument, script: string, focus: { x
     }
   } else {
     const count = missing.length;
-    const offsets = count === 2 ? [{ x: -0.8, z: 0 }, { x: 0.8, z: 0 }] : Array.from({ length: count }, (_, index) => { const angle = Math.PI * (0.15 + 0.7 * index / (count - 1)); return { x: -Math.cos(angle) * 1.3, z: -Math.sin(angle) * 1.3 }; });
+    const offsets = castOffsets(count, document.view);
     let center: { x: number; z: number } | undefined;
     for (let ring = 0; ring <= 8 && !center; ring++) for (let step = 0; step < Math.max(1, ring * 6) && !center; step++) {
       const angle = step / Math.max(1, ring * 6) * Math.PI * 2;
@@ -590,7 +881,7 @@ export function castSpeakers(document: SceneDocument, script: string, focus: { x
     if (!center) return;
     for (const offset of offsets) spots.push({ x: center.x + offset.x, z: center.z + offset.z });
   }
-  const target = known.length ? anchor : { x: spots.reduce((sum, spot) => sum + spot.x, 0) / spots.length, z: spots.reduce((sum, spot) => sum + spot.z, 0) / spots.length };
+  const target = speakers.length === 1 ? document.view.position : known.length ? anchor : { x: spots.reduce((sum, spot) => sum + spot.x, 0) / spots.length, z: spots.reduce((sum, spot) => sum + spot.z, 0) / spots.length };
   const objects = [...document.objects];
   const ids: string[] = [], created: string[] = [];
   let slot = 0;
@@ -603,8 +894,6 @@ export function castSpeakers(document: SceneDocument, script: string, focus: { x
     object.name = name;
     object.height = floor;
     object.rotation = { x: 0, y: faceRotation(footprint, { x: target.x - x, z: target.z - z }), z: 0 };
-    const used = new Set(objects.filter(item => item.asset.shape === "riggedPerson").map(item => item.color.toLowerCase()));
-    object.color = colors.find(color => !used.has(color)) ?? colors[index % colors.length]!;
     objects.push(object);
     ids.push(object.id); created.push(name);
   }
@@ -612,7 +901,63 @@ export function castSpeakers(document: SceneDocument, script: string, focus: { x
 }
 
 export type StageMove = { mover: string; kind: "approach" | "exit"; target?: string; run: boolean };
-const approachVerbs = /(走到|走向|走近|走上前|上前|凑近|凑到|靠近|逼近|冲到|冲向|扑向|扑到|来到|跑到|跑向|迎上)/;
+type ScriptGesture = { name: string; preset: MotionPreset; target?: string };
+const gestureCues: [string, RegExp][] = [
+  ["环顾", /环顾|环视|左右张望|(?:观察|打量|扫视|看向|望向)(?:了?一下|了?一圈)?(?:周围|四周|四下)/],
+  ["一愣", /一愣|愣(?:了愣|住|了一下)|一惊|错愕|诧异|惊讶|大骇/],
+  ["打拍子", /打(?:着|起|了)?(?:拍子|节拍)|数拍子/],
+  ["松气", /松(?:了)?(?:一)?口气|如释重负|叹(?:了)?口气/],
+  ["伏案查看", /伏案(?:查看|工作)|低头检查|摆弄物件/],
+  ["低头", /低(?:下|着)?头|垂头|垂首|(?:看向|看着|看了(?:一眼|看)?)(?:自己(?:的)?)?(?:腕表|手表|脚下|地面)/],
+  ["抬头", /抬(?:起|着)?头|仰头|仰望/],
+  ["摊手", /摊(?:了摊|开)?(?:双|两)?手|耸(?:了耸)?肩/],
+  ["拍手", /(?:拍(?:了拍)?[手掌]|鼓掌)(?!声)/],
+  ["转头", /(?:回|转|扭|偏)(?:过|了)?头|侧目|对视|相视|看向|望向|看了(?:一眼|看)?|看着/],
+];
+
+// ACT: 只认明确点名的主语，逗号后可以延续，句号和代词会打断。每个演员在一个镜头里做一次反应。
+export function scriptGestures(text: string, names: readonly string[]) {
+  const gestures = new Map<string, ScriptGesture>();
+  if (/^[△▲]?\s*[（(][^）)]*(?:视角|心声|画外|独白)/.test(text)) return [];
+  const sorted = names.filter(Boolean).sort((a, b) => b.length - a.length);
+  const named = (part: string) => sorted.find(name => part.trimStart().startsWith(name));
+  for (const sentence of text.replace(/^[△▲]\s*/, "").split(/[。！？；;!?]/)) {
+    let name: string | undefined;
+    for (const part of sentence.split(/[，,]/)) {
+      const clause = part.trim();
+      const subject = named(clause);
+      if (subject) name = subject;
+      else if (/^(?:他|她|它|众人|对方|两人|几人|大家)/.test(clause)) name = undefined;
+      if (!name || gestures.has(name)) continue;
+      const body = clause.slice(subject?.length ?? 0).trimStart();
+      const hand = /点(?:了点)?头|摇(?:了摇)?头|挥(?:了挥)?手|招(?:了招)?手|鞠躬|抱拳/.exec(body);
+      const cue = hand ? undefined : gestureCues.find(([, pattern]) => pattern.test(body));
+      const match = hand ?? cue?.[1].exec(body);
+      if (!match) continue;
+      const before = body.slice(0, match.index);
+      if (/(?:没有|没|不曾|并未|并不|不再|未|别|拒绝|示意|提醒|等待|等着|听见|看见|看到|对方|众人|身后|身旁)/.test(before)) continue;
+      const preset = findMotionPreset(cue?.[0] ?? match[0].replace(/了[点摇挥招]/, ""));
+      if (!preset) continue;
+      if (preset.id !== "glance") {
+        gestures.set(name, { name, preset });
+        continue;
+      }
+      const mutual = /对视|相视/.test(body);
+      const other = mutual ? body.match(/(?:与|和|跟|同|、)(.+?)(?:互相|相互)?(?:对视|相视)/)?.[1] : body.slice(match.index + match[0].length).replace(/^(?:看向|望向|看了|看着)/, "");
+      const target = other && named(other);
+      if ((!target && (mutual || /^[看望]/.test(match[0]))) || target === name) continue;
+      gestures.set(name, { name, preset, target });
+      if (mutual && target && !gestures.has(target)) gestures.set(target, { name: target, preset, target: name });
+    }
+  }
+  return [...gestures.values()];
+}
+
+function scriptGesture(text: string, names: readonly string[]) {
+  const gestures = scriptGestures(text, names);
+  return gestures.find(gesture => gesture.preset.id !== "glance") ?? gestures[0];
+}
+const approachVerbs = /(走到|走向|走近|走上前|上前|凑近|凑到|靠近|逼近|冲到|冲向|扑向|扑到|来到|跑到|跑向|奔向|迎上)/;
 const exitVerbs = /(转身离开|转身离去|转身就走|离开|离去|走了|走出|出门|退下|退出|拂袖而去|摔门而去|夺门而出|扬长而去|跑出|跑开|跑了)/;
 /**
  * ACT: 舞台提示走位：动作行里“某人走到/走向/上前/逼近某人”“某人离开/转身离去/夺门而出”认成走位；
@@ -644,23 +989,46 @@ export function withStageMoves(document: SceneDocument, cameras: readonly SceneC
   const people = document.objects.filter(object => object.visible && /^(riggedPerson|person)$/.test(object.asset.shape ?? ""));
   if (!people.length) return;
   const byName = (name: string) => people.find(object => object.name === name) ?? people.find(object => object.name.startsWith(name));
-  const names = [...new Set([...extractSpeakers(script), ...people.map(object => object.name)])].filter(name => byName(name));
-  const notes = cameras.flatMap(camera => (camera.shots ?? []).filter(shot => shot.note).map(shot => ({ note: shot.note!, start: shot.start })));
+  const actors = extractSpeakers(script);
+  const names = [...new Set([...actors, ...people.map(object => object.name)])].filter(name => byName(name));
+  const directions = new Set(parseDialogue(script, actors).filter(line => line.speaker < 0 && !line.label && !narrator.test(line.text.split(/[：:]/, 1)[0]!)).map(line => line.text));
+  const notes = cameras.flatMap(camera => camera.shots ?? []).filter(shot => shot.note && directions.has(shot.note)).sort((a, b) => a.start - b.start);
   const where = new Map(people.map(object => [object.id, { x: object.position.x, y: object.position.y, z: object.position.z }]));
   const moves: { objectId: string; clip: PerformanceClip }[] = [];
-  for (const line of parseDialogue(script, extractSpeakers(script).length ? extractSpeakers(script) : ["甲"])) {
-    if (line.speaker >= 0) continue;
-    const move = parseStageMove(line.text, names);
+  const round = (value: number) => Math.round(value * 1000) / 1000;
+  for (const shot of notes) {
+    const text = shot.note!, at = shot.start;
+    const tracked = people.find(object => object.id === shot.track?.objectId);
+    const suffix = tracked?.name.match(/·.+$/)?.[0];
+    const actorFor = (name: string) => {
+      if (suffix) {
+        const local = people.find(object => object.name === name + suffix);
+        if (local) return local;
+      }
+      return tracked?.name.startsWith(name) ? tracked : byName(name);
+    };
+    const move = parseStageMove(text, names);
+    const mover = move && actorFor(move.mover);
+    for (const [index, { name, preset, target }] of scriptGestures(text, names).entries()) {
+      const actor = actorFor(name);
+      if (actor?.asset.shape !== "riggedPerson" || actor === mover) continue;
+      const start = round(at + Math.min(0.45, index * 0.16));
+      const seconds = Math.min(preset.seconds, shot.end - start);
+      if (seconds < 0.5) continue;
+      const partner = target && actorFor(target);
+      const from = where.get(actor.id)!;
+      const to = partner && where.get(partner.id);
+      // 只转头和胸，保留原站位和朝向，避免近景里整个人突然背向摄影机。
+      const yaw = to ? (Math.atan2(to.x - from.x, to.z - from.z) * 180 / Math.PI - actor.rotation.y + 540) % 360 - 180 : undefined;
+      moves.push({ objectId: actor.id, clip: { id: crypto.randomUUID(), name: preset.name, kind: "pose", motion: preset.build(preset.seconds, yaw), start, sourceDuration: preset.seconds, sourceIn: 0, sourceOut: preset.seconds, rate: preset.seconds / seconds } });
+    }
     // 只给骨骼人物（主演，按剧本新建的角色）走位：胶囊人群演按片段走位在整块布景里常接不上导航，还会丢掉说话时的晃动。
-    const mover = move && byName(move.mover);
-    if (mover && mover.asset.shape !== "riggedPerson") continue;
-    const at = notes.find(item => item.note === line.text.slice(0, 500))?.start;
-    if (!move || !mover || at === undefined) continue;
+    if (!move || !mover || mover.asset.shape !== "riggedPerson") continue;
     const from = where.get(mover.id)!;
     let to: { x: number; y: number; z: number } | undefined;
     if (move.kind === "approach") {
       const others = people.filter(object => object.id !== mover.id);
-      const target = move.target ? byName(move.target) : others.map(object => ({ object, at: where.get(object.id)! })).sort((a, b) => Math.hypot(a.at.x - from.x, a.at.z - from.z) - Math.hypot(b.at.x - from.x, b.at.z - from.z))[0]?.object;
+      const target = move.target ? actorFor(move.target) : others.map(object => ({ object, at: where.get(object.id)! })).sort((a, b) => Math.hypot(a.at.x - from.x, a.at.z - from.z) - Math.hypot(b.at.x - from.x, b.at.z - from.z))[0]?.object;
       const point = target && where.get(target.id);
       if (!point) continue;
       const gap = Math.hypot(from.x - point.x, from.z - point.z);
@@ -669,13 +1037,12 @@ export function withStageMoves(document: SceneDocument, cameras: readonly SceneC
       to = { x: point.x + (from.x - point.x) / gap * 1.6, y: from.y, z: point.z + (from.z - point.z) / gap * 1.6 };
     } else {
       // 背离的是对戏的人（说台词的角色），不是满屋的群演。
-      const speakers = new Set(extractSpeakers(script).map(name => byName(name)?.id));
+      const speakers = new Set(actors.map(name => actorFor(name)?.id));
       const others = people.filter(object => object.id !== mover.id && (speakers.size < 2 || speakers.has(object.id))).map(object => where.get(object.id)!);
       const center = others.length ? { x: others.reduce((sum, point) => sum + point.x, 0) / others.length, z: others.reduce((sum, point) => sum + point.z, 0) / others.length } : { x: from.x, z: from.z - 1 };
       const away = { x: from.x - center.x, z: from.z - center.z }, length = Math.hypot(away.x, away.z) || 1;
       to = { x: from.x + away.x / length * 4, y: from.y, z: from.z + away.z / length * 4 };
     }
-    const round = (value: number) => Math.round(value * 1000) / 1000;
     const seconds = round(Math.max(0.5, Math.hypot(to.x - from.x, to.z - from.z) / (move.run ? 3.5 : 1.35)));
     moves.push({ objectId: mover.id, clip: { id: crypto.randomUUID(), name: move.kind === "exit" ? "离开" : "走近", kind: "move", start: round(at), sourceDuration: seconds, sourceIn: 0, sourceOut: seconds, rate: 1, points: [[round(from.x), round(from.y), round(from.z)], [round(to.x), round(to.y), round(to.z)]] } });
     where.set(mover.id, to);
@@ -687,14 +1054,14 @@ export function withStageMoves(document: SceneDocument, cameras: readonly SceneC
     const index = tracks.findIndex(track => track.objectId === objectId);
     const person = people.find(object => object.id === objectId)!;
     const moveClips = moves.filter(item => item.objectId === objectId).map(item => item.clip);
-    if (index < 0) {
+    const existing = tracks[index];
+    if (existing && !existing.name?.startsWith("台词·")) continue;
+    if (moveClips.length + (existing?.clips?.length ?? 0) > 128) throw new Error(`${person.name}的动作超过单条轨道容量，请按场次分段预演`);
+    if (!existing) {
       const track: PerformanceTrack = { id: crypto.randomUUID(), objectId, name: `台词·${person.name}`.slice(0, 160), points: [[person.position.x, person.position.y, person.position.z]], clips: moveClips };
       tracks.push(track); added.push(track.id);
       continue;
     }
-    const existing = tracks[index]!;
-    // 只并进按对白生成的“台词·”轨道；胶囊人的晃动是直接控制轨道，和走位不能同轨，走的人就不晃了。
-    if (!existing.name?.startsWith("台词·")) continue;
     tracks[index] = existing.controller === "object" ? { id: existing.id, objectId, name: existing.name, points: existing.points, clips: moveClips } : { ...existing, clips: [...(existing.clips ?? []), ...moveClips].sort((a, b) => a.start - b.start) };
   }
   const folders = [...(document.timeline?.folders ?? [])];

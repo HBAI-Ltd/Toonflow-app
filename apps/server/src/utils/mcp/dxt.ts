@@ -7,7 +7,7 @@ import { mcpServerSchema } from "@toonflow/mcp/client";
 import type { McpServerConfig } from "@toonflow/mcp/client";
 import conf from "@/utils/conf";
 import { decodeText, skillPath, skillZip } from "@/utils/plugins/install";
-import { saveImportedMcpServers } from "@/utils/mcp/servers";
+import { saveImportedMcpServers } from "./serverConfig";
 import { isWithin } from "@/utils/workspace/files";
 import { getRuntimePlatform } from "@/lib/platform";
 import { t, translateMessage } from "@/lib/i18n";

@@ -84,7 +84,25 @@ export function runFfmpeg(command: BrowserFfmpegCommand, signal: AbortSignal) {
   }).finally(() => signal.removeEventListener("abort", cancel));
 }
 
-async function detectScenes(options: AnalysisOptions, videoIndex: number, estimatedDuration: number, fallbackFrameDuration: number, streamDuration: number) {
+async function probeVideo(ffmpeg: BrowserFfmpegFactory, source: string, signal: AbortSignal) {
+  const media = await probe(ffmpeg, source, signal);
+  const video = media.streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
+  if (!video || !video.width || !video.height) throw new Error("素材没有可读取的视频画面");
+  const formatStart = Number(media.format.start_time) || 0;
+  const videoStart = Number(video.start_time);
+  const offset = Number.isFinite(videoStart) ? Math.max(0, videoStart - formatStart) : 0;
+  const videoDuration = Number(video.duration);
+  const estimatedDuration = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : Number(media.format.duration) - offset;
+  if (!Number.isFinite(estimatedDuration) || estimatedDuration <= 0) throw new Error("无法读取有效的视频时长");
+  const rate = String(video.avg_frame_rate || video.r_frame_rate || "25/1").split("/").map(Number);
+  const fps = rate[0] / (rate[1] || 1);
+  const fallbackFrameDuration = Number.isFinite(fps) && fps > 0 ? 1 / fps : 1 / 25;
+  return { media, video, width: video.width, height: video.height, offset, videoDuration, estimatedDuration, fallbackFrameDuration };
+}
+
+type DetectOptions = Pick<AnalysisOptions, "ffmpeg" | "workspace" | "source" | "directory" | "method" | "threshold" | "minSceneSeconds" | "signal" | "onProgress">;
+
+async function detectScenes(options: DetectOptions, videoIndex: number, estimatedDuration: number, fallbackFrameDuration: number, streamDuration: number) {
   const { ffmpeg, workspace, source, directory, signal, onProgress } = options;
   const temporary = `${directory}/decodedFrames`;
   await workspace.mkdir(temporary);
@@ -213,18 +231,7 @@ export async function analyzeVideo(options: AnalysisOptions): Promise<AnalysisRe
   createSceneDetector(options);
   signal.throwIfAborted();
   onProgress(1, "读取视频信息");
-  const media = await probe(ffmpeg, source, signal);
-  const video = media.streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
-  if (!video || !video.width || !video.height) throw new Error("素材没有可读取的视频画面");
-  const formatStart = Number(media.format.start_time) || 0;
-  const videoStart = Number(video.start_time);
-  const offset = Number.isFinite(videoStart) ? Math.max(0, videoStart - formatStart) : 0;
-  const videoDuration = Number(video.duration);
-  const estimatedDuration = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : Number(media.format.duration) - offset;
-  if (!Number.isFinite(estimatedDuration) || estimatedDuration <= 0) throw new Error("无法读取有效的视频时长");
-  const rate = String(video.avg_frame_rate || video.r_frame_rate || "25/1").split("/").map(Number);
-  const fps = rate[0] / (rate[1] || 1);
-  const fallbackFrameDuration = Number.isFinite(fps) && fps > 0 ? 1 / fps : 1 / 25;
+  const { media, video, width, height, offset, videoDuration, estimatedDuration, fallbackFrameDuration } = await probeVideo(ffmpeg, source, signal);
   const audioPresent = media.streams.some(stream => stream.codec_type === "audio");
   let duration = estimatedDuration;
   let boundaries = [0, duration];
@@ -241,8 +248,8 @@ export async function analyzeVideo(options: AnalysisOptions): Promise<AnalysisRe
   const result: AnalysisResult = {
     scenes: boundaries.slice(0, -1).map((start, index) => ({ index: index + 1, start, end: boundaries[index + 1] })),
     duration,
-    width: swapped ? video.height : video.width,
-    height: swapped ? video.width : video.height,
+    width: swapped ? height : width,
+    height: swapped ? width : height,
     manifest: `${directory}/sceneManifest.json`,
     sourceVideoOffset: offset,
     sourceVideoStreamIndex: video.index,
@@ -311,4 +318,29 @@ export async function analyzeVideo(options: AnalysisOptions): Promise<AnalysisRe
   }, true);
   onProgress(98, "生成画布素材");
   return result;
+}
+
+/**
+ * 只检测分镜切点、不提取素材，参数同新建逐帧拉片节点的默认值。directory 须是父目录已存在的新目录，存放临时解码分块，结束后删除。
+ * 切点按原片时间轴返回，取切点帧与前一帧的中点：按此截取时切点帧归入后一段，不受时间戳显示精度影响。
+ */
+export async function detectSceneCuts(options: Pick<AnalysisOptions, "ffmpeg" | "workspace" | "source" | "directory" | "signal">) {
+  const { ffmpeg, workspace, signal } = options;
+  const source = analysisPath(options.source);
+  const directory = analysisPath(options.directory);
+  const { video, offset, videoDuration, estimatedDuration, fallbackFrameDuration } = await probeVideo(ffmpeg, source, signal);
+  await workspace.mkdir(directory);
+  let cuts: number[];
+  try {
+    const { cuts: detected, duration, timestamps } = await detectScenes({ ...options, source, directory, method: "adaptive", threshold: 3, minSceneSeconds: 0.6, onProgress: () => undefined },
+      video.index, estimatedDuration, fallbackFrameDuration, videoDuration);
+    cuts = [...new Set(detected)].filter(time => time > 0 && time < duration).sort((left, right) => left - right)
+      .map(time => offset + ((timestamps[timestamps.indexOf(time) - 1] ?? time) + time) / 2);
+  } catch (error) {
+    // 清理失败时仍抛出检测本身的错误。
+    await workspace.remove(directory, true).catch(() => undefined);
+    throw error;
+  }
+  await workspace.remove(directory, true);
+  return cuts;
 }

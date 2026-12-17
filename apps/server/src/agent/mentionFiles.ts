@@ -1,6 +1,7 @@
-import { open, opendir, readFile, stat } from "@toonflow/file";
-import { basename } from "node:path";
-import u from "@/utils";
+import { open, readdir, readFile, stat } from "@toonflow/file";
+import { basename, relative } from "node:path";
+import { resolveAssetPath } from "@/utils/assets";
+import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { createCanvasMention, mentionAssetType, mentionNodeOutputs, mentionRecord, queryMentionNodes,
   type MentionCanvasNode, type MentionQuery } from "./mentionSources";
 import type { AgentMention } from "./runtime/types";
@@ -11,7 +12,7 @@ type StoredCanvas = { revision: string; nodes: MentionCanvasNode[]; byId: Map<st
 const canvasCache = new Map<string, { revision: string; bytes: number; value: Promise<StoredCanvas> }>();
 
 async function readMentionText(directory: string, relativePath: string) {
-  const { path } = await u.workspaceFile.resolveWorkspacePath(directory, relativePath);
+  const { path } = await resolveWorkspacePath(directory, relativePath);
   const info = await stat(path);
   if (!info.isFile() || info.size > 400000) throw Object.assign(new Error("文本引用最多支持 100000 个字符，请缩小内容后重试"), { status: 400 });
   const bytes = await readFile(path);
@@ -22,7 +23,7 @@ async function readMentionText(directory: string, relativePath: string) {
 }
 
 async function readCanvas(directory: string, canvasId: string) {
-  const { path } = await u.workspaceFile.resolveWorkspacePath(directory, canvasId);
+  const { path } = await resolveWorkspacePath(directory, canvasId);
   const info = await stat(path);
   if (!info.isFile() || info.size > 256 * 1024 * 1024) throw Object.assign(new Error("画布文件无效或超过 256 MB 的读取上限"), { status: 400 });
   const revision = `${info.mtimeMs}:${info.size}`;
@@ -55,17 +56,17 @@ export async function listMentionCanvases(directory: string, signal: AbortSignal
   const folders = [""];
   for (const folder of folders) {
     signal.throwIfAborted();
-    const resolved = await u.workspaceFile.resolveWorkspacePath(directory, folder);
-    const entries = await opendir(resolved.path);
-    for await (const entry of entries) {
+    const resolved = await resolveWorkspacePath(directory, folder);
+    // 用 readdir 而不是 opendir：文件存储里没有目录句柄。
+    for (const entry of await readdir(resolved.path, { withFileTypes: true })) {
       signal.throwIfAborted();
       const relativePath = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (entry.name.toLowerCase() !== "assets") folders.push(relativePath);
+        if (!["assets", ".agent"].includes(entry.name.toLowerCase())) folders.push(relativePath);
         continue;
       }
       if (!entry.isFile() || !/\.json$/i.test(entry.name)) continue;
-      const { path } = await u.workspaceFile.resolveWorkspacePath(directory, relativePath);
+      const { path } = await resolveWorkspacePath(directory, relativePath);
       const file = await open(path, "r");
       try {
         const header = Buffer.alloc(4096);
@@ -94,11 +95,10 @@ export async function storedMentionOutput(directory: string, canvasId: string, n
 }
 
 export async function selectMentionAsset(relativePath: string): Promise<AgentMention> {
-  const directory = await u.assets.getAssetsDirectory();
-  const { path } = await u.workspaceFile.resolveWorkspacePath(directory, relativePath);
+  const { directory, path } = await resolveAssetPath(relativePath);
   const info = await stat(path);
   const type = mentionAssetType(relativePath);
   if (!info.isFile() || !info.size || info.size > 100 * 1024 * 1024) throw Object.assign(new Error("请选择非空且不超过 100 MB 的素材文件"), { status: 400 });
-  const value = type.dataType === "STRING" ? await readMentionText(directory, relativePath) : { url: relativePath, mimeType: type.mimeType };
+  const value = type.dataType === "STRING" ? await readMentionText(directory, relative(directory, path)) : { url: relativePath, mimeType: type.mimeType };
   return { id: crypto.randomUUID(), label: basename(path), source: { kind: "asset", path: relativePath }, dataType: type.dataType, value };
 }

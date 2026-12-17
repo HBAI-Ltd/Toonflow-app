@@ -12,6 +12,6 @@ export function translate(message: string | core.MessageDescriptor, values?: Rec
 export function t(strings: TemplateStringsArray, ...values: unknown[]) {
   return translate(core.msg(strings, ...values));
 }
-export function createTranslator(dictionaries: core.Catalogs) {
-  return { locale, ...core.createTranslator(dictionaries, () => locale.value) };
+export function createTranslator(dictionaries: core.Catalogs, hostFallback = false) {
+  return { locale, ...core.createTranslator(dictionaries, () => locale.value, hostFallback) };
 }

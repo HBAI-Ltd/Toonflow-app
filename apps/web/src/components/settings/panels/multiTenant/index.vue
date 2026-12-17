@@ -1,216 +1,114 @@
 <template>
   <div class="multiTenant">
-    <el-skeleton v-if="loading" :rows="3" animated />
-    <div v-else-if="status?.configured" class="configuredSettings">
-      <div class="enabledRow">
-        <div class="settingInfo">
-          <label for="configuredMultiTenantEnabled">开启多租户</label>
-          <el-tag :type="status.enabled ? 'primary' : 'info'" size="small" effect="light">{{ status.enabled ? translate("已开启") : translate("未开启") }}</el-tag>
+    <el-skeleton v-if="loading" :rows="4" animated />
+    <el-alert v-else-if="loadError" :title="loadError" type="error" :closable="false" showIcon />
+    <template v-else-if="host">
+      <section class="settingSection" aria-labelledby="multiTenantModeTitle">
+        <div class="settingHeader" :class="{ ready: !host.pending }">
+          <span v-if="!host.pending" class="teamIcon"><icon-users-group :size="26" stroke="1.6" aria-hidden="true" /></span>
+          <div class="settingInfo">
+            <h3 id="multiTenantModeTitle">
+              {{ host.pending ? "多租户设置已保存" : "和小伙伴一起用 Toonflow" }}
+              <el-tag v-if="host.pending" class="pendingTag" type="warning" size="small" effect="plain">{{ translate("重启后生效") }}</el-tag>
+            </h3>
+            <p v-if="host.pending" class="description">重启 Toonflow 后，打开登录信息文件里的后台地址。撤销开启会保留管理员账号和存储设置。</p>
+            <template v-else>
+              <p class="description">用这台电脑、其他电脑或远程服务器搭建站点。你和小伙伴都通过浏览器登录。</p>
+              <p class="description">单机项目和设置会原样保留，不会带到团队站点。</p>
+            </template>
+          </div>
+          <template v-if="!host.locked">
+            <div v-if="host.pending" class="headerActions">
+              <el-button class="cancelButton" size="small" :loading="saving" :disabled="saving || relaunching" @click="cancel">撤销开启</el-button>
+              <el-button v-if="actualPlatform.isDesktop" class="relaunchButton" size="small" type="primary" :loading="relaunching" :disabled="saving" @click="relaunch">{{ translate("立即重启") }}</el-button>
+            </div>
+            <el-button v-else class="enableButton" type="primary" @click="dialogVisible = true">开启多租户<icon-arrow-right :size="16" /></el-button>
+          </template>
         </div>
-        <el-switch id="configuredMultiTenantEnabled" :modelValue="status.enabled" :loading="saving" :disabled="saving || credentialsVisible" aria-label="开启多租户" @change="changeEnabled" />
-      </div>
-      <div class="formActions">
-        <el-button type="primary" :disabled="saving || credentialsVisible" @click="openAdmin">进入超管后台</el-button>
-      </div>
-    </div>
-    <el-form v-else-if="status?.canSetup" class="setupForm" labelPosition="top" :disabled="saving" @submit.prevent="save">
-      <fieldset class="credentialsGroup">
-        <legend>超级管理员</legend>
-        <el-form-item class="accountField" label="超级管理员账号" for="setupAdminUserName" :error="userNameError" required>
-          <el-input id="setupAdminUserName" ref="userNameInput" v-model="userName" autocomplete="username" :maxlength="64" />
-        </el-form-item>
-        <el-form-item label="超级管理员密码" for="setupAdminPassword" :error="passwordError" required>
-          <el-input id="setupAdminPassword" ref="passwordInput" v-model="password" type="password" showPassword autocomplete="new-password" :minlength="8" :maxlength="128" />
-        </el-form-item>
-        <el-form-item label="确认密码" for="setupAdminPasswordConfirm" :error="confirmationError" required>
-          <el-input id="setupAdminPasswordConfirm" ref="confirmationInput" v-model="passwordConfirm" type="password" showPassword autocomplete="new-password" :minlength="8" :maxlength="128" />
-        </el-form-item>
-      </fieldset>
-      <div class="enabledRow">
-        <label for="setupMultiTenantEnabled">开启多租户</label>
-        <el-switch id="setupMultiTenantEnabled" v-model="enabled" aria-label="开启多租户" />
-      </div>
-      <div class="formActions">
-        <el-button type="primary" nativeType="submit" :loading="saving" :disabled="saving">保存</el-button>
-      </div>
-    </el-form>
-    <el-alert v-else-if="status" title="请在服务端本机设置超级管理员账号和密码" type="error" :closable="false" showIcon />
-    <el-alert v-if="requestError" :title="requestError" type="error" :closable="false" showIcon />
-    <el-button v-if="!loading && !status" class="retryButton" @click="loadStatus">重新读取</el-button>
-    <el-dialog v-model="credentialsVisible" class="credentialsDialog" title="验证超级管理员" width="min(420px, calc(100vw - 32px))" alignCenter appendToBody :closeOnClickModal="false" :closeOnPressEscape="!saving" :showClose="!saving" @closed="clearCredentials">
-      <el-form id="multiTenantCredentialsForm" class="credentialsForm" labelPosition="top" :disabled="saving" @submit.prevent="confirmEnabled">
-        <el-form-item label="超级管理员账号" for="verifyAdminUserName" :error="userNameError" required>
-          <el-input id="verifyAdminUserName" ref="userNameInput" v-model="userName" autocomplete="username" :maxlength="64" />
-        </el-form-item>
-        <el-form-item label="超级管理员密码" for="verifyAdminPassword" :error="passwordError" required>
-          <el-input id="verifyAdminPassword" ref="passwordInput" v-model="password" type="password" showPassword autocomplete="current-password" :minlength="8" :maxlength="128" />
-        </el-form-item>
-        <el-alert v-if="credentialsError" :title="credentialsError" type="error" :closable="false" showIcon />
-      </el-form>
-      <template #footer>
-        <el-button :disabled="saving" @click="credentialsVisible = false">取消</el-button>
-        <el-button type="primary" nativeType="submit" form="multiTenantCredentialsForm" :loading="saving" :disabled="saving">确认</el-button>
+      </section>
+      <el-alert v-if="host.locked" :title="translate('运行模式由启动参数指定，不能在这里修改')" type="info" :closable="false" showIcon />
+      <template v-else-if="host.pending">
+        <section v-if="host.adminPath" class="settingSection pendingPanel" aria-labelledby="multiTenantAdminTitle">
+          <h3 id="multiTenantAdminTitle">本机后台入口</h3>
+          <p class="description">仅供管理员使用，请勿分享给小伙伴。</p>
+          <el-input class="addressInput" :modelValue="`http://127.0.0.1:${host.port}${host.adminPath}`" dir="ltr" readonly :aria-label="translate('本机后台入口')" />
+        </section>
+        <section class="settingSection pendingPanel" aria-labelledby="multiTenantAddressTitle" aria-live="polite">
+          <h3 id="multiTenantAddressTitle">{{ translate("创作入口") }}</h3>
+          <p v-if="host.localOnly || !host.addresses.length" class="description">重启后请在主机上打开下方地址。</p>
+          <p v-else class="description">重启后，请同一网络的小伙伴用浏览器打开下方地址，确认可以访问。</p>
+          <el-input v-for="address in addresses" :key="address" class="addressInput" :modelValue="address" dir="ltr" readonly :aria-label="translate('创作入口')" />
+        </section>
       </template>
-    </el-dialog>
+    </template>
+    <businessContact v-if="!dialogVisible" :support="host?.pending" />
+    <setupWizard v-if="host && dialogVisible" v-model="dialogVisible" :host="host" @enabled="load" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
-import type { InputInstance } from "element-plus";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { IconArrowRight, IconUsersGroup } from "@tabler/icons-vue";
 import http from "@/lib/http";
 import { actualPlatform } from "@/lib/platform";
-import { applyMultiTenantEnabled } from "@/stores/settings";
+import businessContact from "./businessContact.vue";
+import setupWizard, { type SetupHost } from "./setupWizard.vue";
 
-const router = useRouter();
-const hostWindow = window as Window & { __electrobunSendToHost?: (message: { type: "openExternal"; url: string }) => void };
-const status = ref<{ configured: boolean; enabled: boolean; canSetup: boolean } | null>(null);
+// 运行模式在启动时确定：这里只写入本机启动配置，重新打开应用后才生效。
+type HostState = SetupHost & { locked: boolean; localOnly: boolean; addresses: string[]; adminPath?: string; pending: boolean };
+const host = shallowRef<HostState | null>(null);
 const loading = ref(true);
+const loadError = ref("");
 const saving = ref(false);
-const userName = ref("");
-const password = ref("");
-const passwordConfirm = ref("");
-const enabled = ref(false);
-const userNameError = ref("");
-const passwordError = ref("");
-const confirmationError = ref("");
-const requestError = ref("");
-const credentialsVisible = ref(false);
-const credentialsError = ref("");
-const pendingEnabled = ref<boolean | null>(null);
-const userNameInput = ref<InputInstance>();
-const passwordInput = ref<InputInstance>();
-const confirmationInput = ref<InputInstance>();
+const relaunching = ref(false);
+const dialogVisible = ref(false);
 const controller = new AbortController();
-let readingStatus = false;
+const addresses = computed(() => host.value?.addresses.length ? host.value.addresses : host.value ? [`http://127.0.0.1:${host.value.port}`] : []);
 
-watch([userName, password, passwordConfirm], () => {
-  userNameError.value = "";
-  passwordError.value = "";
-  confirmationError.value = "";
-  requestError.value = "";
-  credentialsError.value = "";
-});
-
-function openAdmin() {
-  const url = new URL(router.resolve("/multiTenant").href, window.location.origin);
-  if (actualPlatform.isDesktop && hostWindow.__electrobunSendToHost) {
-    hostWindow.__electrobunSendToHost({ type: "openExternal", url: url.href });
-    return;
-  }
-  window.open(url.href, "_blank", "noopener,noreferrer,popup,width=1100,height=800");
-}
-
-async function loadStatus() {
-  if (readingStatus || saving.value || credentialsVisible.value) return;
-  readingStatus = true;
-  const previous = status.value;
-  if (!previous) loading.value = true;
-  requestError.value = "";
+async function load() {
+  loading.value = true;
+  loadError.value = "";
   try {
-    const loaded = await http<NonNullable<typeof status.value>>({ method: "GET", url: "/api/multiTenant/status", signal: controller.signal });
-    if (status.value !== previous || saving.value || credentialsVisible.value || controller.signal.aborted) return;
-    status.value = loaded;
-    enabled.value = status.value.enabled;
-    applyMultiTenantEnabled(status.value.enabled);
+    const state = await http<HostState>({ method: "GET", url: "/api/multiTenant/host/get", signal: controller.signal });
+    host.value = state;
   } catch (cause) {
-    if (!controller.signal.aborted) requestError.value = cause instanceof Error ? cause.message : translate("读取多租户状态失败");
-  } finally { readingStatus = false; loading.value = false; }
+    if (!controller.signal.aborted) loadError.value = cause instanceof Error ? cause.message : translate("读取失败，请重试");
+  } finally { loading.value = false; }
 }
 
-function validateCredentials() {
-  const name = userName.value.trim();
-  if (!name || name.length > 64) {
-    userNameError.value = translate("账号长度应为 1 到 64 个字符");
-    userNameInput.value?.focus();
-    return false;
-  }
-  if (/[\s\u0000-\u001f\u007f]/.test(name)) {
-    userNameError.value = translate("账号不能包含空白或控制字符");
-    userNameInput.value?.focus();
-    return false;
-  }
-  if (password.value.length < 8 || password.value.length > 128) {
-    passwordError.value = translate("密码长度应为 8 到 128 个字符");
-    passwordInput.value?.focus();
-    return false;
-  }
-  return true;
-}
-
-async function save() {
-  if (saving.value || !status.value?.canSetup || status.value.configured || !validateCredentials()) return;
-  if (password.value !== passwordConfirm.value) {
-    confirmationError.value = translate("两次输入的密码不一致");
-    confirmationInput.value?.focus();
-    return;
-  }
+async function cancel() {
+  if (saving.value) return;
   saving.value = true;
-  requestError.value = "";
   try {
-    const saved = await http<{ configured: boolean; enabled: boolean }>({
-      method: "POST", url: "/api/multiTenant/setup", data: { userName: userName.value.trim(), password: password.value, enabled: enabled.value }, signal: controller.signal,
-    });
-    status.value = { ...saved, canSetup: false };
-    applyMultiTenantEnabled(saved.enabled);
-    password.value = "";
-    passwordConfirm.value = "";
+    await http({ method: "POST", url: "/api/multiTenant/host/disable", signal: controller.signal });
+    ElMessage.success(translate("已取消"));
+    await load();
   } catch (cause) {
-    if (!controller.signal.aborted) requestError.value = cause instanceof Error ? cause.message : translate("保存多租户设置失败");
+    if (!controller.signal.aborted) ElMessage.error(cause instanceof Error ? cause.message : translate("操作失败，请重试"));
   } finally { saving.value = false; }
 }
 
-function changeEnabled(value: boolean | string | number) {
-  if (saving.value || credentialsVisible.value || !status.value?.configured || typeof value !== "boolean" || value === status.value.enabled) return;
-  pendingEnabled.value = value;
-  credentialsError.value = "";
-  requestError.value = "";
-  credentialsVisible.value = true;
-}
-
-async function confirmEnabled() {
-  if (saving.value || !status.value?.configured || pendingEnabled.value === null || !validateCredentials()) return;
-  const value = pendingEnabled.value;
-  saving.value = true;
-  credentialsError.value = "";
+// 桌面应用随后退出并重新打开；成功时按钮保持加载状态直到窗口关闭。
+async function relaunch() {
+  if (relaunching.value) return;
   try {
-    const { token } = await http<{ token: string }>({
-      method: "POST", url: "/api/multiTenant/login", data: { userName: userName.value.trim(), password: password.value }, signal: controller.signal,
+    await ElMessageBox.confirm(translate("重启后，正在运行的任务将被中断。确定立即重启？"), translate("立即重启"), {
+      type: "warning", confirmButtonText: translate("重启"), cancelButtonText: translate("取消"), closeOnClickModal: false,
     });
-    const saved = await http<{ enabled: boolean }>({
-      method: "PUT", url: "/api/multiTenant/enabled", data: { enabled: value },
-      headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
-    });
-    status.value = { ...status.value, enabled: saved.enabled };
-    applyMultiTenantEnabled(saved.enabled);
-    credentialsVisible.value = false;
-    password.value = "";
+  } catch { return; }
+  relaunching.value = true;
+  try {
+    await http({ method: "POST", url: "/api/desktop/relaunch", headers: { "x-toonflow-desktop": "1" }, signal: controller.signal });
   } catch (cause) {
-    if (!controller.signal.aborted) credentialsError.value = cause instanceof Error ? cause.message : translate("保存多租户设置失败");
-  } finally { saving.value = false; }
+    if (!controller.signal.aborted) ElMessage.error(cause instanceof Error ? cause.message : translate("操作失败，请重试"));
+    relaunching.value = false;
+  }
 }
 
-function clearCredentials() {
-  userName.value = "";
-  password.value = "";
-  userNameError.value = "";
-  passwordError.value = "";
-  credentialsError.value = "";
-  pendingEnabled.value = null;
-}
-
-onMounted(() => {
-  window.addEventListener("focus", loadStatus);
-  void loadStatus();
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("focus", loadStatus);
-  controller.abort();
-  clearCredentials();
-  passwordConfirm.value = "";
-});
+onMounted(load);
+onBeforeUnmount(() => controller.abort());
 </script>
 
 <style lang="scss" scoped>
@@ -218,125 +116,62 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  width: 100%;
-  min-width: 0;
-  color: var(--el-text-color-primary);
+  padding: 0 4px 8px;
 
-  .configuredSettings,
-  .setupForm {
-    width: 100%;
+  .settingSection {
     min-width: 0;
 
-    .enabledRow {
+    h3 {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 0;
+      color: var(--el-text-color-primary);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .description {
+      margin: 6px 0 0;
+      color: var(--el-text-color-secondary);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .settingHeader {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 24px;
-      min-height: 76px;
-      padding: 20px 0;
-      box-sizing: border-box;
-      border-bottom: 1px solid var(--el-border-color-lighter);
+      flex-wrap: wrap;
+      gap: 14px;
 
-      .settingInfo {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 10px;
-        min-width: 0;
+      &.ready {
+        padding: 22px 20px;
+        border-radius: 14px;
+        background: linear-gradient(110deg, color-mix(in srgb, var(--el-color-primary) 9%, var(--el-bg-color)), var(--el-fill-color-lighter));
+        h3 { font-size: 16px; }
+        .description { color: var(--el-text-color-regular); font-size: 13px; margin-top: 4px; }
+      }
+      .teamIcon {
+        display: grid;
+        place-items: center;
+        color: var(--el-color-primary);
+        background: var(--el-color-primary-light-9);
+        width: 48px;
+        height: 48px;
+        border-radius: 16px;
+      }
+      .enableButton { height: 36px; svg { margin-left: 8px; } }
+      @media (max-width: 720px) {
+        .teamIcon { display: none; }
       }
 
-      label {
-        min-width: 0;
-        font-size: 14px;
-        font-weight: 500;
-        line-height: 1.6;
-        overflow-wrap: anywhere;
-      }
-
-      .el-switch { flex-shrink: 0; }
+      // 窄屏下放不下一行时，按钮换到说明下面，说明不被挤成很窄的一列。
+      .settingInfo { flex: 1 1 260px; min-width: 0; }
+      > .el-button, > .headerActions { flex-shrink: 0; }
     }
-
-    .formActions {
-      display: flex;
-      padding-top: 24px;
-
-      .el-button {
-        min-width: 140px;
-        min-height: 44px;
-        margin: 0;
-        font-weight: 500;
-      }
+    &.pendingPanel {
+      .addressInput { margin-top: 8px; }
     }
-  }
-
-  .setupForm {
-    --el-component-size: 44px;
-
-    .credentialsGroup {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 20px;
-      min-width: 0;
-      padding: 0;
-      margin: 0;
-      border: 0;
-
-      legend {
-        padding: 0;
-        margin-bottom: 20px;
-        color: var(--el-text-color-primary);
-        font-size: 15px;
-        font-weight: 600;
-        line-height: 1.6;
-      }
-
-      .accountField { grid-column: 1 / -1; }
-
-      :deep(.el-form-item) {
-        min-width: 0;
-        margin-bottom: 24px;
-      }
-
-      :deep(.el-form-item__label) {
-        height: auto;
-        margin-bottom: 8px;
-        color: var(--el-text-color-regular);
-        line-height: 1.6;
-      }
-
-      :deep(.el-form-item__error) {
-        position: static;
-        width: 100%;
-        padding-top: 6px;
-        line-height: 1.5;
-      }
-    }
-
-    .enabledRow { border-top: 1px solid var(--el-border-color-lighter); }
-  }
-
-  .retryButton { margin-left: 0; }
-
-  @media (max-width: 680px) {
-    .setupForm .credentialsGroup { grid-template-columns: minmax(0, 1fr); }
-
-    .configuredSettings,
-    .setupForm {
-      .enabledRow { gap: 16px; }
-      .formActions .el-button { width: 100%; }
-    }
-  }
-}
-
-.credentialsDialog {
-  --el-component-size: 44px;
-
-  .credentialsForm {
-    padding-top: 8px;
-
-    :deep(.el-form-item) { margin-bottom: 24px; }
-    :deep(.el-form-item__label) { height: auto; line-height: 1.6; }
-    :deep(.el-form-item__error) { position: static; width: 100%; padding-top: 6px; line-height: 1.5; }
   }
 }
 </style>

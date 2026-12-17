@@ -1,5 +1,5 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
-import { assetThemes, assetStates, assetItemTypes, assetBlueprintPacks, primitiveShapes, type SceneDocument } from "./sceneDocument";
+import { assetThemes, assetStates, assetItemTypes, assetBlueprintPacks, primitiveShapes, scriptLooks, type SceneDocument } from "./sceneDocument";
 import { modelSchema } from "./modelGeometry";
 import { cameraTrackSchema } from "./cameraDocument";
 import { navigationSchema, sceneLifeSchema } from "./lifeDocument";
@@ -27,7 +27,7 @@ function reuseValidated<T extends z.ZodType>(schema: T) {
 
 const coordinate = z.number().finite().min(-10000).max(10000);
 const vector = z.strictObject({ x: coordinate, y: coordinate, z: coordinate });
-export const sceneViewSchema = z.strictObject({ position: vector, target: vector, fov: z.number().finite().min(10).max(120).optional() });
+export const sceneViewSchema = z.strictObject({ position: vector, target: vector, fov: z.number().finite().min(10).max(120).optional(), shiftY: z.number().finite().min(-0.35).max(0.35).optional() });
 const scale = z.number().finite().min(0.001).max(1000);
 const identifier = z.string().min(1).max(160);
 const color = z.string().regex(/^#[\da-f]{6}$/i, "颜色必须是 #rrggbb 格式");
@@ -142,6 +142,7 @@ const documentSchema = z.strictObject({
     id: identifier,
     name: z.string().min(1).max(160),
     asset,
+    scriptLook: z.enum(scriptLooks).optional(),
     position: vector,
     rotation: vector,
     scale: z.strictObject({ x: scale, y: scale, z: scale }),

@@ -425,8 +425,8 @@ internal static class updateHelper
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Normal
         };
-        options.EnvironmentVariables.Remove("TOONFLOW_UPDATE_TRANSACTION");
-        if (transaction != null) options.EnvironmentVariables["TOONFLOW_UPDATE_TRANSACTION"] = transaction;
+        // 不读取 options.EnvironmentVariables：环境里有仅大小写不同的同名变量时它会抛 ArgumentException。传 null 即删除变量。
+        Environment.SetEnvironmentVariable("TOONFLOW_UPDATE_TRANSACTION", transaction);
         process = Process.Start(options);
         if (process == null) throw new InvalidOperationException("更新后无法启动 Toonflow。");
         // 在应用确认就绪或清理完成前保持句柄，不能用进程名称定位本次启动。

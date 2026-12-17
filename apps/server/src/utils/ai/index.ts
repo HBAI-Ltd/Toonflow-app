@@ -10,17 +10,34 @@ import { readFile, stat } from "@toonflow/file";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { readDocument } from "@/utils/documents";
-import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, providerSchema } from "@/utils/ai/provider";
-import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { compareModelIndex, getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, isProviderDisabled, localProviderSchema, providerSchema } from "@/utils/ai/provider";
+import { streamCli } from "@/utils/ai/cli";
+import { platformModels, requireDirectModelAccess } from "@/utils/ai/platformModels";
+import type { PlatformAttempt, PlatformExecution, TextUpstream } from "@/utils/ai/platformModels";
+import { isEnabled } from "@/utils/multiTenant/mode";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
+export { platformModels, requireDirectModelAccess } from "@/utils/ai/platformModels";
 export { fetchProviderModels } from "@/utils/ai/models";
-export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, providerSchema, reasoningEffortsSchema } from "@/utils/ai/provider";
+export { cliAdapters } from "@/utils/ai/cli/adapters";
+export { listCliModels } from "@/utils/ai/cli";
+export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, localProviderSchema, providerSchema, reasoningEffortsSchema, withOfficialBalanceHint } from "@/utils/ai/provider";
 
 export async function getConfiguredModel(providerId: string, modelId: string) {
-  const execution = modelGateway.enabled() ? await modelGateway.resolve("text", providerId, modelId) : undefined;
-  const resolved = execution?.upstream;
-  const parsed = providerSchema.safeParse(resolved?.provider ?? getConfiguredProviders().find(item => item?.id === providerId));
+  const execution = isEnabled() ? await platformModels().resolve("text", providerId, modelId) : undefined;
+  // 多租户下先按权重最高的目标组装，创作端看到的能力与它一致；真正发请求时用 configureAttempt 按每次尝试的目标重新组装。
+  const primary = execution && [...execution.targets].sort((left, right) => left.target.weight - right.target.weight)[0]!;
+  return buildConfiguredModel(providerId, modelId, execution, primary && { route: execution.route, revision: execution.revision, ...primary });
+}
+
+type TextExecution = PlatformExecution<TextUpstream>;
+type TextAttempt = PlatformAttempt<TextUpstream>;
+
+function buildConfiguredModel(providerId: string, modelId: string, execution?: TextExecution, attempt?: TextAttempt) {
+  const resolved = attempt?.upstream;
+  if (!execution && isProviderDisabled("text", providerId)) throw Object.assign(new Error("该供应商已停用，请在「文本模型」设置中启用"), { status: 400 });
+  // 多租户路由只接受 HTTP 供应商；cli 协议仅来自本机自定义供应商。
+  const parsed = resolved ? providerSchema.safeParse(resolved.provider) : localProviderSchema.safeParse(getConfiguredProviders().find(item => item?.id === providerId));
   if (!parsed.success) {
     const official = providerId.toLowerCase() === "toonflow";
     throw Object.assign(new Error(official ? "请先登录 Toonflow 账号并刷新供应商" : "请先在设置中配置模型供应商"), { status: official ? 401 : 400 });
@@ -28,30 +45,42 @@ export async function getConfiguredModel(providerId: string, modelId: string) {
   const provider = parsed.data;
   const model = resolved?.model ?? provider.models.find(item => item.id === modelId);
   if (!model) throw Object.assign(new Error("所选模型不存在，请重新选择"), { status: 400 });
-  const baseUrl = getProviderBaseUrl(provider.apiUrl, provider.protocol);
-  const upstreamProviderId = execution?.route.providerId ?? providerId;
+  // cli 协议不经 HTTP；SDK 注册模型时要求非空地址，这里写入适配器 ID，供 streamCli 选择命令行工具。
+  const baseUrl = provider.protocol === "cli" ? `cli://${provider.cli}` : getProviderBaseUrl(provider.apiUrl, provider.protocol);
+  const upstreamProviderId = attempt?.target.providerId ?? providerId;
   const limits = getModelLimits(upstreamProviderId, model);
   return {
     provider,
-    model: { ...model, label: execution?.route.label ?? model.label, ...getModelReasoning(upstreamProviderId, model, provider.protocol), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens },
+    model: { ...model, label: execution?.route.label ?? model.label, ...getModelReasoning(upstreamProviderId, model, provider), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens },
     baseUrl, execution, route: execution?.route, revision: execution?.revision, publicProviderId: providerId, publicModelId: modelId,
   };
 }
 
+// 失败转移时按这次尝试的转发目标重新组装上游地址、协议、密钥与模型能力。
+export function configureAttempt(configured: ConfiguredModel, attempt: TextAttempt) {
+  return buildConfiguredModel(configured.publicProviderId, configured.publicModelId, configured.execution, attempt);
+}
+
 export type ConfiguredModel = Awaited<ReturnType<typeof getConfiguredModel>>;
 
+export function getLocalModelAuth({ provider, execution, baseUrl }: ConfiguredModel) {
+  if (execution || provider.apiKey || provider.protocol === "cli" || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname)) return;
+  // SDK 要求非空密钥。仅在本机无密钥请求里满足 SDK 校验，用 null 取消它自动生成的鉴权头，保留用户指定的头。
+  return { apiKey: "unused", headers: { authorization: null, "x-api-key": null, ...provider.headers } };
+}
+
 export async function listAiModels() {
-  if (modelGateway.enabled()) return modelGateway.catalog(["text"]);
+  if (isEnabled()) return platformModels().textCatalog();
   return getConfiguredProviders().flatMap(item => {
-    const parsed = providerSchema.extend({ id: z.string().min(1), label: z.string() }).safeParse(item);
-    if (!parsed.success) return [];
+    const parsed = localProviderSchema.and(z.object({ id: z.string().min(1), label: z.string() })).safeParse(item);
+    if (!parsed.success || isProviderDisabled("text", parsed.data.id)) return [];
     const provider = parsed.data;
-    return provider.models.filter(model => model.id.trim()).map(model => {
+    return provider.models.filter(model => model.id.trim()).sort(compareModelIndex).map(model => {
       const limits = getModelLimits(provider.id, model);
       return {
-        providerId: provider.id, providerLabel: provider.label, protocol: provider.protocol, modelId: model.id, label: model.label,
+        providerId: provider.id, providerLabel: provider.label, protocol: provider.protocol, modelId: model.id, label: model.label, tags: model.tags, icon: model.icon,
         contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens,
-        reasoningLevels: getModelReasoning(provider.id, model, provider.protocol).reasoningLevels,
+        reasoningLevels: getModelReasoning(provider.id, model, provider).reasoningLevels,
       };
     });
   });
@@ -59,7 +88,7 @@ export async function listAiModels() {
 
 export function publicAiMessage(configured: ConfiguredModel, message: AssistantMessage, usageKnown = true) {
   if (!configured.route) return message;
-  const priceQuote = usageKnown && configured.execution ? modelGateway.quote(configured.execution, message.usage) : undefined;
+  const priceQuote = usageKnown && configured.execution ? platformModels().quote(configured.execution, message.usage) : undefined;
   return {
     role: message.role, content: message.content, api: message.api,
     provider: configured.publicProviderId, model: configured.publicModelId,
@@ -82,6 +111,7 @@ const aiApis = {
   "openai-completions": openAICompletionsApi(),
   "openai-responses": openAIResponsesApi(),
   "anthropic-messages": anthropicMessagesApi(),
+  cli: { streamSimple: streamCli },
 };
 
 export const aiReferenceSchema = z.discriminatedUnion("dataType", [
@@ -213,6 +243,7 @@ export function streamAi(
   const stream = aiApis[provider.protocol].streamSimple(model, { ...requestContext, tools: portableTools(context.tools) }, {
     apiKey: provider.apiKey,
     headers: provider.headers,
+    ...getLocalModelAuth(configured),
     signal,
     ...(configured.route ? { maxTokens: configuredModel.maxOutputTokens } : {}),
     // 此入口没有 AgentSession，仅重试尚未交付响应的请求，已输出的流不能直接拼接重放。

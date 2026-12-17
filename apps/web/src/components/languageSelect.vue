@@ -13,7 +13,7 @@
     @after-enter="popoverPanel?.focusSelected()">
     <template #reference>
       <button ref="triggerButton" class="languageTrigger" type="button" :aria-label="translate('语言')" @keydown.esc.stop.prevent="closePopover">
-        <icon-world v-if="uiSettings.language === 'system'" :size="20" aria-hidden="true" />
+        <icon-language v-if="uiSettings.language === 'system'" :size="20" aria-hidden="true" />
         <svg v-else class="languageFlag" viewBox="0 0 32 24" aria-hidden="true"><use :href="`${languageFlags}#${flagIds[locale]}`" /></svg>
         <span class="triggerName" :lang="locale" dir="auto">{{ selectedName }}</span>
         <icon-chevron-down class="triggerChevron" :class="{ opened: visible }" :size="15" aria-hidden="true" />
@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import { IconCheck, IconChevronDown, IconDeviceDesktop, IconLanguage, IconWorld, IconX } from "@tabler/icons-vue";
+import { IconCheck, IconChevronDown, IconDeviceDesktop, IconLanguage, IconX } from "@tabler/icons-vue";
 import { detectLocale, isRtlLocale, supportedLocales, type Locale } from "@toonflow/i18n";
 import { locale, translate } from "@toonflow/i18n/vue";
 import { uiSettings, updateUiSettings } from "@/stores/settings";

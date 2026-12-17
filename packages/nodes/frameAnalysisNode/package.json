@@ -3,6 +3,9 @@
   "version": "1.3.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./videoAnalysis": "./src/videoAnalysis.ts"
+  },
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",

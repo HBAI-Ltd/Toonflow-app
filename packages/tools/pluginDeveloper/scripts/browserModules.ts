@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "vite";
+import { toolGlobals } from "@toonflow/tools-scaffold";
 import { createNodeConfig } from "@toonflow/nodes-scaffold";
 
 type PackageInfo = {
@@ -58,14 +59,6 @@ export async function browserModules(optionalInputPaths: string[] = []): Promise
     pathToFileURL(join(projectDirectory, "build.ts")).href, { syncToData: false });
   const nodeOutput = nodeConfig.build!.rolldownOptions!.output as { globals: Record<string, string> };
   const nodeGlobals = nodeOutput.globals;
-  const toolGlobals = {
-    vue: "toonflowToolHost.vue",
-    "@vue/runtime-core": "toonflowToolHost.vue",
-    "@vue/runtime-dom": "toonflowToolHost.vue",
-    "element-plus": "toonflowToolHost.elementPlus",
-    axios: "toonflowToolHost.axios",
-    "@form-create/element-ui": "toonflowToolHost.formCreate",
-  };
 
   function entry(entries: Record<string, string>, pkg: BrowserPackage, subpath: string, source: string) {
     const name = subpath === "." ? "index" : subpath.slice(2);

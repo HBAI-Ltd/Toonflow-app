@@ -3,6 +3,7 @@ type InlineFile = { data: string; mimeType: string; source?: RequestPart; field?
 
 export type RequestFile = {
   id?: string;
+  label?: string;
   data: string;
   mimeType: string;
   readonly inlineBytes: number;
@@ -34,6 +35,7 @@ function visitRequestParts(payload: unknown, visit: (part: RequestPart, content:
       if (!part || typeof part !== "object" || Array.isArray(part)) continue;
       visit(part, content);
       delete part.toonflowImageId;
+      delete part.toonflowFileLabel;
       if (part.type === "tool_result") visitContent(part.content);
     }
   }
@@ -67,12 +69,14 @@ export function getRequestFiles(payload: unknown): RequestFile[] {
   const files: RequestFile[] = [];
   visitRequestParts(payload, (part, content) => {
     const id = typeof part.toonflowImageId === "string" ? part.toonflowImageId : undefined;
+    const label = typeof part.toonflowFileLabel === "string" ? part.toonflowFileLabel : undefined;
     const inline = inlineFile(part);
     if (!inline) return;
     let { data, mimeType } = inline;
     const textType = ["input_image", "input_file"].includes(String(part.type)) ? "input_text" : "text";
     files.push({
       id,
+      label,
       get data() { return data; },
       get mimeType() { return mimeType; },
       get inlineBytes() {

@@ -9,8 +9,7 @@ import { validateFields } from "@/lib/middleware";
 const router = Router();
 
 export default router.get("/", validateFields({ path: z.string().min(1).max(4096), download: z.literal("true").optional() }, "query"), async (req, res, next) => {
-  const root = await u.assets.getAssetsDirectory();
-  const { directory, path } = await u.workspaceFile.resolveWorkspacePath(root, req.query.path as string);
+  const { directory, path } = await u.assets.resolveAssetPath(req.query.path as string);
   u.workspaceFile.protectWorkspaceRoot(directory, path);
   if (!(await lstat(path)).isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   if (req.query.download === "true") res.attachment(basename(path));

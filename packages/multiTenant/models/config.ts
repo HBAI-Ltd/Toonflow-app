@@ -1,21 +1,28 @@
+import type { ProviderModelFields } from "@toonflow/providers/model";
 import { z } from "zod";
 
-export const modelAmountSchema = z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,6})?$/).pipe(z.string()
-  .refine(value => BigInt(value.split(".")[0]!) < 1000000000n
-    || BigInt(value.split(".")[0]!) === 1000000000n && /^0*$/.test(value.split(".")[1] ?? ""), "模型价格不能超过 1000000000"));
-const currencySchema = z.enum(["CNY", "USD"]);
+// 模型服务只配置路由、转发目标、用量和供应商。
 const publicModelIdMessage = "对外模型 ID 须为 1 到 128 个字符，以字母或数字开头，仅支持字母、数字、点、下划线、冒号和短横线";
 export const publicModelIdSchema = z.string().trim().min(1, publicModelIdMessage).max(128, publicModelIdMessage)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/, publicModelIdMessage);
 
-export const modelPriceSchema = z.discriminatedUnion("mode", [
-  z.strictObject({
-    mode: z.literal("perMillionTokens"), currency: currencySchema,
-    input: modelAmountSchema, output: modelAmountSchema, cacheRead: modelAmountSchema, cacheWrite: modelAmountSchema,
-  }),
-  z.strictObject({ mode: z.literal("perRequest"), currency: currencySchema, amount: modelAmountSchema }),
-  z.strictObject({ mode: z.literal("perSecond"), currency: currencySchema, amount: modelAmountSchema }),
-]);
+// 转发目标：权重从 0 开始，数字越小越先用；同一权重的目标随机分流，失败或熔断后按权重依次往下转。
+export const modelRouteTargetSchema = z.strictObject({
+  target: z.enum(["backend", "toonflowCloud"]),
+  providerId: z.string().trim().min(1).max(96),
+  upstreamModelId: z.string().trim().min(1).max(256),
+  weight: z.number().int().min(0).max(100),
+});
+// 熔断：某个目标连续失败 failures 次后暂停 cooldownSeconds 秒，到时放行一次试探，成功即恢复。
+export const modelCircuitSchema = z.strictObject({
+  failures: z.number().int().min(1).max(100),
+  cooldownSeconds: z.number().int().min(5).max(86400),
+});
+export const defaultModelCircuit = { failures: 5, cooldownSeconds: 60 } as const;
+
+export function getTargetKey(target: Pick<ModelRouteTarget, "target" | "providerId" | "upstreamModelId">) {
+  return JSON.stringify([target.target, target.providerId, target.upstreamModelId]);
+}
 
 export const modelRouteSchema = z.strictObject({
   id: z.uuid(),
@@ -23,15 +30,10 @@ export const modelRouteSchema = z.strictObject({
   label: z.string().trim().min(1).max(128),
   type: z.enum(["text", "image", "video", "audio"]),
   enabled: z.boolean(),
-  target: z.enum(["backend", "toonflowCloud"]),
-  providerId: z.string().trim().min(1).max(96),
-  upstreamModelId: z.string().trim().min(1).max(256),
-  salePrice: modelPriceSchema,
-  costPrice: modelPriceSchema.nullable(),
-}).refine(route => [route.salePrice, route.costPrice].filter(price => price !== null).every(price =>
-  route.type === "text" ? price.mode === "perMillionTokens"
-    : route.type === "video" ? price.mode !== "perMillionTokens" : price.mode === "perRequest"),
-"文本模型须按百万 Token 计价，图片与音频须按次计价，视频可按次或按秒计价");
+  targets: z.array(modelRouteTargetSchema).min(1).max(10)
+    .refine(targets => new Set(targets.map(getTargetKey)).size === targets.length, "转发目标不能重复"),
+  circuit: modelCircuitSchema,
+});
 
 export const modelRoutesSchema = z.array(modelRouteSchema).max(500)
   .refine(routes => new Set(routes.map(route => route.id)).size === routes.length, "模型路由 ID 不能重复")
@@ -45,8 +47,20 @@ export const modelRoutesSchema = z.array(modelRouteSchema).max(500)
     }));
   }, "对外模型 ID 不能重复，也不能与其他路由的内部 ID 相同");
 export const modelRoutingRevisionSchema = z.number().int().min(0).max(2147483646);
-export type ModelPrice = z.infer<typeof modelPriceSchema>;
+// 一次请求的用量：文本按 Token（输入、输出、缓存读取、缓存写入），图片与音频按次，视频另可按秒。
+const usageCount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const modelUsageSchema = z.strictObject({
+  input: usageCount.optional(),
+  output: usageCount.optional(),
+  cacheRead: usageCount.optional(),
+  cacheWrite: usageCount.optional(),
+  requests: usageCount.optional(),
+  seconds: z.number().finite().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+});
+export type ModelUsage = z.infer<typeof modelUsageSchema>;
 export type ModelRoute = z.infer<typeof modelRouteSchema>;
+export type ModelRouteTarget = z.infer<typeof modelRouteTargetSchema>;
+export type ModelCircuit = z.infer<typeof modelCircuitSchema>;
 export type ModelRoutingSnapshot = { routes: ModelRoute[]; revision: number; cloudConfigured: boolean };
 
 export function getPublicModelId(route: Pick<ModelRoute, "id" | "publicId">) {
@@ -65,7 +79,7 @@ export const modelProvidersSchema = z.array(modelProviderSchema).max(100)
     "供应商 ID 不能重复");
 export type ModelProvider = z.infer<typeof modelProviderSchema>;
 export type ManagedModelProvider = ModelProvider & {
-  models: { id: string; label: string; type: ModelRoute["type"]; [key: string]: unknown }[];
+  models: (ProviderModelFields & Record<string, unknown>)[];
   rules?: Record<string, unknown>[];
   version?: string;
   icon?: string;

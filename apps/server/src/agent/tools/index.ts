@@ -1,4 +1,5 @@
-import { t, translateError } from "@/lib/i18n";
+import { t, translateMessage } from "@/lib/i18n";
+import { recordToolIssue } from "@/utils/plugins/diagnostics";
 import { listMediaModels, generateMedia } from "@/utils/media/generation";
 import { createWorkspaceFfmpeg, executeWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { createBrowserContext } from "@/utils/browser";
@@ -7,7 +8,8 @@ import { canvasSchemas, isNodeToolAllowed, nodeToolPermissionsSchema } from "@to
 import { getRuntimePlatform } from "@/lib/platform";
 import { importImage } from "@/utils/workspace/chatImages";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { access, constants, copyFile, createReadStream, mkdir, readFile, readdir, stat, withFileAccess } from "@toonflow/file";
+import { tmpdir } from "node:os";
+import { access, constants, copyFile, createReadStream, isStoragePath, mkdir, mkdtemp, open, readFile, readdir, rm, stat, withFileAccess, writeFile } from "@toonflow/file";
 import {
   defineTool, createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition,
   detectSupportedImageMimeTypeFromFile, type ToolDefinition,
@@ -15,7 +17,8 @@ import {
 import type { CanvasContext, QuestionContext, ToolContext, ToolFiles, MediaGenerationRequest } from "@toonflow/tools-scaffold/runtime";
 import { asrRequestSchema } from "@toonflow/tools-scaffold/runtime";
 import conf from "@/utils/conf";
-import { isWithin, resolveWorkspacePath, writeWorkspaceFile, renameWorkspaceFile, removeWorkspaceFile, lockWorkspaceFiles, protectWorkspaceRoot } from "@/utils/workspace/files";
+import { isWithin, resolveWorkspacePath, writeProjectFile, renameWorkspaceFile, removeWorkspaceFile, lockWorkspaceFiles, protectWorkspaceRoot, workspaceRelativePath } from "@/utils/workspace/files";
+import { projectScope, withProjectMutation, withWorkspaceWrite, invalidateWorkspaceUsage } from "@/utils/workspace/projects";
 import { listTools, loadTool, validateToolConfig } from "@/utils/plugins/tools";
 import { listNodeServerTools, loadNodeServerTool } from "@/utils/plugins/nodes";
 import { createPluginModelContext } from "@/utils/plugins/modelContext";
@@ -25,7 +28,8 @@ import { readDocument } from "@/utils/documents";
 import { createMcpAgentTools } from "@/utils/mcp/servers";
 import { createPluginMarketTools } from "./pluginMarket";
 import { currentIdentity } from "@/utils/multiTenant/context";
-import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { isEnabled as isMultiTenantEnabled } from "@/utils/multiTenant/mode";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 import * as mediaTasks from "@/utils/media/tasks";
 
 export function createAgentToolContext(cwd: string, config: Record<string, unknown> = {}, canvas?: CanvasContext, question?: QuestionContext, workspaceAvailable = true): ToolContext {
@@ -39,7 +43,8 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
       call(request, signal) {
         if (request.name === "nodeTools") {
           const { name } = canvasSchemas.nodeTools.parse(request.args);
-          const permissions = nodeToolPermissionsSchema.parse(conf.get("settings", {}).agentNodeTools ?? {});
+          // 节点函数的开关保存在单机设置里；多租户下开关在各账号的个人偏好里，由执行画布工具的前端（useCanvasTools）按它拦截，这里不读单机设置、按默认规则处理。
+          const permissions = nodeToolPermissionsSchema.parse(isMultiTenantEnabled() ? {} : conf.get("settings", {}).agentNodeTools ?? {});
           if (!isNodeToolAllowed(name, permissions)) {
             throw new Error(t`Agent 已禁用节点函数 ${name}，请在顶部节点工具控制中开启后再调用`);
           }
@@ -53,7 +58,7 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
   async function generate(mediaType: "image" | "video" | "audio", request: MediaGenerationRequest, signal?: AbortSignal) {
     requireWorkspace();
     signal?.throwIfAborted();
-    if (!modelGateway.enabled()) return generateMedia(cwd, mediaType, request, signal);
+    if (!isMultiTenantEnabled()) return generateMedia(cwd, mediaType, request, signal);
     if (!actor) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
     const taskId = crypto.randomUUID();
     await mediaTasks.start(cwd, taskId, mediaType, request, {}, actor);
@@ -94,10 +99,23 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
     readdir: async (path, readOnly = false, signal) => readdir(await resolvePath(path, readOnly), { signal }),
     detectImageMimeType: async (path, readOnly = false) => {
       const target = await resolvePath(path, readOnly);
-      return withFileAccess([target], "read", () => detectSupportedImageMimeTypeFromFile(target));
+      return withFileAccess([target], "read", async () => {
+        if (!isStoragePath(target)) return detectSupportedImageMimeTypeFromFile(target);
+        // SDK 只看文件头 4100 字节、只认本机文件：存储里的文件取出文件头写成本机临时文件再判断。
+        const handle = await open(target, "r");
+        const header = Buffer.alloc(4100);
+        let bytesRead: number;
+        try { ({ bytesRead } = await handle.read(header, 0, header.length, 0)); }
+        finally { await handle.close(); }
+        const directory = await mkdtemp(join(tmpdir(), "toonflowImage"));
+        try {
+          await writeFile(join(directory, "header"), header.subarray(0, bytesRead));
+          return await detectSupportedImageMimeTypeFromFile(join(directory, "header"));
+        } finally { await rm(directory, { recursive: true, force: true }); }
+      });
     },
     writeFile: (path, content, exclusive = false) => withWritePaths([path], async ([target]) => {
-      await writeWorkspaceFile(target, content, exclusive);
+      await writeProjectFile(target, content, exclusive, actor?.id);
     }),
     mkdir: async (path, recursive = false) => {
       const target = await resolvePath(path);
@@ -107,27 +125,31 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
         throw error;
       }))?.isDirectory()) return;
       const release = lockWorkspaceFiles([target]);
-      try { await mkdir(target, { recursive }); }
+      try { await withProjectMutation(projectScope(cwd), async () => { await mkdir(target, { recursive }); }, actor?.id); }
       finally { release(); }
     },
     rename: (path, target) => withWritePaths([path, target], async ([source, destination]) => {
       protectWorkspaceRoot(cwd, source);
       protectWorkspaceRoot(cwd, destination);
-      await renameWorkspaceFile(source, resolve(dirname(destination), basename(resolve(cwd, target))));
+      await withProjectMutation(projectScope(cwd), () => renameWorkspaceFile(source, resolve(dirname(destination), basename(resolve(cwd, target)))), actor?.id);
     }),
     remove: (path, recursive = false) => withWritePaths([path], async ([target]) => {
       protectWorkspaceRoot(cwd, target);
-      await removeWorkspaceFile(cwd, target, recursive);
+      await withProjectMutation(projectScope(cwd), () => removeWorkspaceFile(cwd, target, recursive), actor?.id);
+      invalidateWorkspaceUsage();
     }),
     copyFile: (path, target, exclusive = false) => withWritePaths([path, target], async ([source, destination]) => {
-      await copyFile(source, destination, exclusive ? constants.COPYFILE_EXCL : 0);
+      await withWorkspaceWrite({ source, replace: destination },
+        () => copyFile(source, destination, exclusive ? constants.COPYFILE_EXCL : 0), actor?.id);
     }),
   };
   return {
     cwd, config, files, resolvePath, writeFile: files.writeFile, canvas, question, requireDirectModelAccess,
     model: createPluginModelContext(),
-    skills: workspaceAvailable ? createSkillContext(cwd) : undefined, assets: workspaceAvailable ? createAssetContext(cwd) : undefined,
-    browser: createBrowserContext(cwd),
+    // 多租户下对话只能动自己项目里的文件：全局素材库是所有账号共用的目录，服务器上的浏览器能访问主机所在的内网，两者都不提供。
+    skills: workspaceAvailable ? createSkillContext(cwd) : undefined,
+    assets: workspaceAvailable && !isMultiTenantEnabled() ? createAssetContext(cwd) : undefined,
+    browser: isMultiTenantEnabled() ? undefined : createBrowserContext(cwd),
     // ACT: OHOS 使用禁用 WASM 的嵌入式 Node，无法启动当前沙盒子进程。
     sandbox: workspaceAvailable && getRuntimePlatform().os !== "ohos" ? createSandboxContext({ files, resolvePath }) : undefined,
     asr: {
@@ -136,7 +158,7 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
         options.signal?.throwIfAborted();
         if (!canvas) throw new Error("当前对话未连接画布，无法使用浏览器语音识别");
         const source = await resolvePath(path);
-        const args = asrRequestSchema.parse({ path: relative(cwd, source).replaceAll("\\", "/"), lang: options.lang });
+        const args = asrRequestSchema.parse({ path: workspaceRelativePath(cwd, source), lang: options.lang });
         options.signal?.throwIfAborted();
         const result = await canvas.call({ name: "transcribeAudio", args }, options.signal);
         if (typeof result !== "string") throw new Error("语音识别返回了无效的文本");
@@ -151,8 +173,23 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
       generateVideo: (request, signal) => generate("video", request, signal),
       generateAudio: (request, signal) => generate("audio", request, signal),
     } : undefined,
+    // SDK 文件工具默认直接读写本机磁盘：插件没传 operations 时改用上面的 files，统一经过工作区路径校验、文件锁与文件存储。
     sdk: {
-      defineTool, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition,
+      defineTool,
+      createWriteToolDefinition: (directory, options) => createWriteToolDefinition(directory, { ...options, operations: options?.operations ?? {
+        writeFile: (path, content) => files.writeFile(path, content),
+        mkdir: path => files.mkdir(path, true),
+      } }),
+      createEditToolDefinition: (directory, options) => createEditToolDefinition(directory, { ...options, operations: options?.operations ?? {
+        readFile: path => files.readFile(path),
+        writeFile: (path, content) => files.writeFile(path, content),
+        access: path => files.access(path),
+      } }),
+      createLsToolDefinition: (directory, options) => createLsToolDefinition(directory, { ...options, operations: options?.operations ?? {
+        exists: path => files.access(path, true).then(() => true, () => false),
+        stat: path => files.stat(path, true),
+        readdir: path => files.readdir(path, true),
+      } }),
       createReadToolDefinition: (directory, options) => {
         const operations = options?.operations ?? {
           readFile: (path: string) => files.readFile(path, true),
@@ -170,45 +207,83 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
   };
 }
 
+// ACT: 多租户下对话不带这些内置工具，因为它们会让成员借服务器做越界的事：
+// pluginDeveloper 会往平台里安装插件并在服务器上执行构建；browser、webFetch 会从服务器发起任意网址的请求，能探到主机所在的内网；
+// assetOperator 操作的是所有账号共用的全局素材库；ffmpeg 按模型给的参数在服务器上执行。
+// 管理员自己安装的第三方工具不在此列。以后给抓取加上内网地址拦截、给素材库按账号隔离后，再逐个放开；新增内置工具时要先判断是否该加进来。
+const multiTenantBlockedTools = new Set(["pluginDeveloper", "browser", "webFetch", "assetOperator", "ffmpeg"]);
+
 export async function createAgentTools(cwd: string, canvas?: CanvasContext, question?: QuestionContext, includeMcp = true): Promise<ToolDefinition[]> {
-  const tools = createPluginMarketTools(question);
-  // 记录工具来源：重名时报出两个插件，例如旧版 word3dMap 节点与内置白模预演都提供 kilnPrepare。
-  const names = new Map(tools.map(tool => [tool.name, "Toonflow"]));
+  // 多租户下插件由管理员在插件市场统一安装，对话里不提供“自己装插件”的工具，也不接外部 MCP 服务。
+  const tools = isMultiTenantEnabled() ? [] : createPluginMarketTools(question);
   const context = createAgentToolContext(cwd, {}, canvas, question);
-  function appendTools(definitions: ToolDefinition[], prompt: string, label: string) {
-    for (const tool of definitions) {
-      if (!tool.name || typeof tool.execute !== "function") throw new Error(t`${label} 返回了无效的工具`);
-      const owner = names.get(tool.name);
-      const duplicate = `${tool.name} ("${owner}", "${label}")`;
-      if (owner) throw new Error(t`工具名称重复：${duplicate}`);
-      names.set(tool.name, label);
-      tools.push({ ...tool, promptGuidelines: [...(prompt ? [prompt] : []), ...(tool.promptGuidelines ?? [])] });
+  type Source = { kind: "node" | "tool" | "mcp"; name: string; revision: string; loadError?: string };
+  const batches: { source: Source; definitions: ToolDefinition[] }[] = [];
+  const owners = new Map<string, string[]>(tools.map(tool => [tool.name, ["Toonflow"]]));
+  function report(source: Source, message = "") {
+    if (source.kind === "mcp") {
+      if (message) console.warn("MCP", message);
+      return;
+    }
+    recordToolIssue(source.kind, source.name, source.revision, message);
+  }
+
+  // 同一个包只要有一条声明无效，就不发布这个包中的任何工具。
+  async function stage(source: Source, load: () => Promise<{ definitions: ToolDefinition[]; prompt?: string }>) {
+    const label = source.kind + ":" + source.name;
+    if (source.loadError) return report(source, source.loadError);
+    try {
+      const { definitions, prompt } = await load();
+      if (!Array.isArray(definitions)) throw new Error("工具声明无效");
+      const checked = Array.from(definitions, tool => {
+        if (!tool || typeof tool.name !== "string" || !tool.name.trim() || typeof tool.execute !== "function") {
+          throw new Error(t`${label} 返回了无效的工具`);
+        }
+        return { ...tool, promptGuidelines: [...(prompt ? [prompt] : []), ...(tool.promptGuidelines ?? [])] };
+      });
+      for (const tool of checked) {
+        const names = owners.get(tool.name) ?? [];
+        names.push(label);
+        owners.set(tool.name, names);
+      }
+      batches.push({ source, definitions: checked });
+    } catch {
+      report(source, label + " · " + translateMessage("工具加载或校验失败，请检查配置和工具声明"));
     }
   }
-  // 第三方插件的原始异常（如 Invalid URL）不带来源，补上插件名称再抛出，便于用户定位后禁用或修复。
-  async function appendPluginTools(label: string, load: () => Promise<{ definitions: ToolDefinition[]; prompt?: string }>) {
-    let result: { definitions: ToolDefinition[]; prompt?: string };
-    try { result = await load(); }
-    catch (error) { throw new Error(`${label}：${translateError(error)}`, { cause: error }); }
-    appendTools(result.definitions, result.prompt ?? "", label);
-  }
+
   const nodeServices = await listNodeServerTools();
   for (const item of nodeServices) {
-    await appendPluginTools(item.displayName, async () => {
-      const { plugin, metadata, config } = await loadNodeServerTool(item.name);
+    await stage({ ...item, kind: "node" }, async () => {
+      const { plugin, metadata, config } = await loadNodeServerTool(item.name, item.revision);
       return { definitions: await plugin.createTools({ ...context, config }), prompt: metadata.prompt };
     });
   }
   for (const item of await listTools()) {
-    if (nodeServices.some(node => node.name === item.name)) continue;
-    if (!item.enabled) continue;
-    if (item.loadError) throw new Error(`${item.displayName}：${item.loadError}`);
-    await appendPluginTools(item.displayName, async () => {
-      const { plugin, metadata } = await loadTool(item.name);
+    if (!item.enabled || (isMultiTenantEnabled() && multiTenantBlockedTools.has(item.name))) continue;
+    if (nodeServices.some(node => node.name === item.name)) {
+      recordToolIssue("tool", item.name, item.revision, translateMessage("同名节点已声明配套工具，独立工具未装配"));
+      continue;
+    }
+    await stage({ ...item, kind: "tool" }, async () => {
+      const { plugin, metadata } = await loadTool(item.name, undefined, item.revision);
       const config = validateToolConfig(plugin, item.config);
       return { definitions: await plugin.createTools({ ...context, config }), prompt: metadata.prompt };
     });
   }
-  if (includeMcp) appendTools(await createMcpAgentTools(), "", "MCP");
+  if (includeMcp && !isMultiTenantEnabled()) {
+    await stage({ kind: "mcp", name: "MCP", revision: "" }, async () => ({ definitions: await createMcpAgentTools() }));
+  }
+  // 不按枚举顺序选择同名实现。冲突双方都拒绝，保留平台已注册的工具。
+  for (const { source, definitions } of batches) {
+    const conflict = definitions.find(tool => (owners.get(tool.name)?.length ?? 0) > 1);
+    if (conflict) {
+      const duplicate = conflict.name + " (" + owners.get(conflict.name)?.join(", ") + ")";
+      report(source, t`工具名称重复：${duplicate}`);
+      continue;
+    }
+    report(source);
+    for (const tool of definitions) tools.push(tool);
+  }
   return tools;
 }

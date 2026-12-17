@@ -1,12 +1,14 @@
 import { Euler, Group, MathUtils, Matrix4, Mesh, Quaternion, Vector3 } from "three";
 import type { Object3D, Scene } from "three";
-import { getPerformanceClipDuration, getPerformanceClipSourceTime, getPerformanceClips, type PerformanceClip } from "./performanceClips";
+import { applyClipTransform, getPerformanceClipDuration, getPerformanceClipSourceTime, getPerformanceClips, type PerformanceClip } from "./performanceClips";
 import type { PerformanceTrack } from "./performanceDocument";
 import type { SceneDocument } from "./sceneDocument";
 import { createPerformanceEffects, type PerformanceEffectSample } from "./performanceEffects";
 import { getTerrainHeight } from "./terrainModel";
 import { createCollisionShape, transformCollisionShape } from "./sceneCollision";
 import { createLifeObject, type LifeAction, type LifeVisual, type LifeVisualSnapshot } from "./lifeObjectVisual";
+import { motionAtRest } from "./skeletalMotion";
+import { getCharacterAnimation } from "./characterAnimations";
 
 type ObjectTransform = { position: number[]; quaternion: number[]; scale: number[] };
 type ContactAttempt = { time: number; distance: number; bonePosition: number[]; nearestPoint: number[] };
@@ -20,9 +22,20 @@ function writeTransform(source: Object3D, value: ObjectTransform) {
 }
 function clipKey(trackId: string, clipId: string) { return trackId + "\u0000" + clipId; }
 
+type Pose = Extract<PerformanceClip, { kind: "pose" }>;
+const talkName = getCharacterAnimation("cc0Talk")?.name;
+const speaks = (clip: Pose) => clip.animation === "cc0Talk" || clip.name === talkName;
+
 export function createWorldObjectAnimation(scene: Scene) {
   const effects = createPerformanceEffects(scene);
   const records = new Map<string, ObjectRecord>();
+  const performers = new Map<ObjectRecord, number>();
+  const lines: { actor: ObjectRecord; start: number; end: number }[] = [];
+  const strides = new Map<Pose, { start: number; end: number }>();
+  const gaze = new Vector3();
+  const voice = new Vector3();
+  let speaker: ObjectRecord | undefined;
+  let voiceStart = 0, voiceEnd = 0;
   let orderedRecords: ObjectRecord[] = [];
   const starts = new Map<string, number>();
   const contacts = new Map<string, ContactAttempt>();
@@ -38,7 +51,6 @@ export function createWorldObjectAnimation(scene: Scene) {
   const euler = new Euler();
   const matrix = new Matrix4();
   const base = new Matrix4();
-  const pivot = new Vector3();
 
   function restorePose(record: ObjectRecord, value = record.visualBase) {
     if (!record.visual || !value) return;
@@ -112,6 +124,30 @@ export function createWorldObjectAnimation(scene: Scene) {
       }
     }
     orderedRecords = [];
+    performers.clear();
+    lines.length = 0;
+    strides.clear();
+    for (const record of records.values()) {
+      if (!record.visual || !value.objects.find(object => object.id === record.id)?.scriptLook) continue;
+      // 剧本角色改由舞台工具续排后轨道会改名。带触发器或挂接点的手排仍保持精确原始姿势。
+      if (record.track.clips?.some(clip => clip.trigger || clip.kind === "attach")) continue;
+      performers.set(record, (performers.size + 1) * 2.4);
+      // 一句对白、一趟走位都可能跨多个循环，只在整段首尾过渡到待机。
+      let walk: { start: number; end: number } | undefined;
+      for (const clip of record.track.clips ?? []) {
+        if (clip.kind !== "pose" || clip.enabled === false || clip.trigger) continue;
+        const end = clip.start + getPerformanceClipDuration(clip);
+        if (clip.animation && /^(cc0Walk|cc0WalkBack|cc0Run|cc0Sprint)$/.test(clip.animation)) {
+          if (walk && Math.abs(clip.start - walk.end) < 0.01) walk.end = end;
+          else walk = { start: clip.start, end };
+          strides.set(clip, walk);
+        }
+        if (!speaks(clip)) continue;
+        const last = lines.at(-1);
+        if (last?.actor === record && Math.abs(clip.start - last.end) < 0.01) last.end = end;
+        else lines.push({ actor: record, start: clip.start, end });
+      }
+    }
     const visited = new Set<string>();
     function visit(record: ObjectRecord) {
       if (visited.has(record.id)) return;
@@ -161,27 +197,13 @@ export function createWorldObjectAnimation(scene: Scene) {
     world.decompose(source.position, source.quaternion, source.scale);
     source.updateWorldMatrix(true, true); source.updateMatrixWorld(true);
   }
+  function transformMatrix(record: ObjectRecord, clip: Extract<PerformanceClip, { kind: "transform" }>, time: number) {
+    matrix.compose(new Vector3().fromArray(record.base.position), new Quaternion().fromArray(record.base.quaternion), new Vector3().fromArray(record.base.scale));
+    applyClipTransform(matrix, clip, time);
+    return matrix;
+  }
   function transform(record: ObjectRecord, clip: Extract<PerformanceClip, { kind: "transform" }>, time: number) {
-    const frames = clip.keyframes;
-    let next = 1;
-    while (next < frames.length - 1 && frames[next]!.time < time) next++;
-    const before = frames[next - 1]!, after = frames[next]!;
-    const alpha = MathUtils.clamp((time - before.time) / (after.time - before.time), 0, 1);
-    function at(index: number, field: "position" | "rotation" | "scale", fallback: [number, number, number]): [number, number, number] {
-      for (let cursor = index; cursor >= 0; cursor--) if (frames[cursor]![field]) return frames[cursor]![field]!;
-      return fallback;
-    }
-    position.fromArray(at(next - 1, "position", [0, 0, 0])).lerp(new Vector3(...at(next, "position", [0, 0, 0])), alpha);
-    scale.fromArray(at(next - 1, "scale", [1, 1, 1])).lerp(new Vector3(...at(next, "scale", [1, 1, 1])), alpha);
-    const from = at(next - 1, "rotation", [0, 0, 0]);
-    const to = at(next, "rotation", [0, 0, 0]);
-    quaternion.setFromEuler(euler.set(...from.map(MathUtils.degToRad) as [number, number, number], "XYZ"));
-    quaternion.slerp(new Quaternion().setFromEuler(euler.set(...to.map(MathUtils.degToRad) as [number, number, number], "XYZ")), alpha);
-    base.compose(new Vector3().fromArray(record.base.position), new Quaternion().fromArray(record.base.quaternion), new Vector3().fromArray(record.base.scale));
-    pivot.fromArray(clip.pivot ?? [0, 0, 0]);
-    matrix.copy(base).multiply(new Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z));
-    matrix.multiply(new Matrix4().compose(position, quaternion, scale)).multiply(new Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
-    matrix.decompose(record.source.position, record.source.quaternion, record.source.scale);
+    transformMatrix(record, clip, time).decompose(record.source.position, record.source.quaternion, record.source.scale);
     record.source.updateWorldMatrix(true, true); record.source.updateMatrixWorld(true);
   }
   function attach(record: ObjectRecord, clip: Extract<PerformanceClip, { kind: "attach" }>, time = 1, worldTime?: number) {
@@ -250,40 +272,124 @@ export function createWorldObjectAnimation(scene: Scene) {
       return record.source.matrixWorld.clone();
     } finally { writeTransform(record.source, current); record.error = error; }
   }
-  /** 直接控制的走位此刻走多快（米/秒）：按当前变换片段的关键帧位置差估算。 */
-  function transformSpeed(record: ObjectRecord, time: number) {
-    const object = document?.objects.find(item => item.id === record.id);
-    if (!object) return 0;
-    const active = getPerformanceClips(record.track, object).filter(clip => clip.enabled !== false && clip.kind === "transform").map(clip => ({ clip, start: startTime(record, clip) })).filter((item): item is { clip: Extract<PerformanceClip, { kind: "transform" }>; start: number } => item.start !== undefined && item.start <= time).sort((left, right) => left.start - right.start).at(-1);
-    if (!active) return 0;
-    const frames = active.clip.keyframes;
-    const at = (moment: number) => {
-      const local = getPerformanceClipSourceTime(active.clip, Math.max(0, moment - active.start));
-      let next = 1;
-      while (next < frames.length - 1 && frames[next]!.time < local) next++;
-      const before = frames[next - 1]!, after = frames[next]!;
-      const alpha = MathUtils.clamp((local - before.time) / Math.max(0.0001, after.time - before.time), 0, 1);
-      const a = before.position ?? [0, 0, 0], b = after.position ?? a;
-      return [a[0]! + (b[0]! - a[0]!) * alpha, a[2]! + (b[2]! - a[2]!) * alpha] as const;
-    };
-    const now = at(time), earlier = at(time - 0.1);
-    return Math.hypot(now[0] - earlier[0], now[1] - earlier[1]) / 0.1 * Math.max(object.scale.x, object.scale.z);
+  // 按走位关键帧累计水平距离，裁剪、变速和拖动时间轴时都在同一位置迈出同一步。
+  function transformGait(clip: Extract<PerformanceClip, { kind: "transform" }>, elapsed: number, scale: number[]) {
+    const local = getPerformanceClipSourceTime(clip, elapsed);
+    const frames = clip.keyframes;
+    let previous = frames[0]!.position ?? [0, 0, 0];
+    let distance = 0;
+    for (let index = 1; index < frames.length; index++) {
+      const frame = frames[index]!;
+      const next = frame.position ?? previous;
+      const length = Math.hypot((next[0] - previous[0]) * scale[0]!, (next[2] - previous[2]) * scale[2]!);
+      if (local < frame.time) {
+        const start = frames[index - 1]!.time;
+        const speed = length / (frame.time - start);
+        return { distance: distance + (local - start) * speed, speed: local < clip.sourceOut ? speed * clip.rate : 0 };
+      }
+      distance += length;
+      previous = next;
+    }
+    return { distance, speed: 0 };
   }
-  function samplePose(record: ObjectRecord, time: number) {
+  function locateSpeaker(time: number) {
+    const line = lines.find(({ actor, start, end }) => {
+      const t = time - (actor.scheduledAt ?? 0);
+      return actor.ready && t >= start && t < end;
+    });
+    speaker = line?.actor;
+    if (!line) return;
+    const { actor } = line;
+    voiceStart = (actor.scheduledAt ?? 0) + line.start;
+    voiceEnd = (actor.scheduledAt ?? 0) + line.end;
+    voice.fromArray(actor.base.position);
+    // 发言者也可能在移动。直接按同一时刻求位置，不依赖轨道顺序或上次播放位置。
+    for (const clip of actor.track.clips ?? []) {
+      if (clip.kind !== "transform" || clip.enabled === false) continue;
+      const start = startTime(actor, clip);
+      if (start !== undefined && time >= start) voice.setFromMatrixPosition(transformMatrix(actor, clip, getPerformanceClipSourceTime(clip, time - start)));
+    }
+  }
+  function scriptPose(record: ObjectRecord, time: number, phase: number, selected?: { clip: Pose; start: number }) {
+    const clip = selected?.clip;
+    const elapsed = time - (selected?.start ?? 0);
+    const left = clip ? getPerformanceClipDuration(clip) - elapsed : 0;
+    const local = clip ? getPerformanceClipSourceTime(clip, elapsed) : 0;
+    const speaking = record === speaker;
+    const talking = speaking && !!clip && speaks(clip);
+    const ease = MathUtils.smoothstep;
+    const beat = time + phase;
+    const speech = speaking ? ease(Math.min(time - voiceStart, voiceEnd - time), 0, 0.19) : 0;
+    const stride = clip && strides.get(clip);
+    const at = time - (record.scheduledAt ?? 0);
+    // 起身首帧承接蹲、跪的末帧，只有从站姿起势的手势才从待机淡入。
+    const returning = clip?.motion && motionAtRest(clip.motion, -1);
+    const enter = clip?.motion && motionAtRest(clip.motion, 0) ? elapsed : Infinity;
+    const seated = clip?.animation === "cc0SitIdle" || clip?.animation === "cc0SitDown" && left <= 0;
+    const blend = seated ? 1 : talking ? speech * (0.57 + 0.25 * Math.sin(beat * 1.6) + 0.16 * Math.sin(beat * 3.6))
+      : clip?.animation === "cc0StandUp" ? ease(left, 0, 0.18)
+      : clip?.animation === "cc0SitDown" ? ease(elapsed, 0, 0.18)
+      : stride ? ease(Math.min(at - stride.start, stride.end - at), 0, 0.14)
+      : returning ? ease(Math.min(enter, left), 0, 0.15) : clip && (clip.motion || clip.animation) && !speaks(clip) ? 1 : 0;
+    const free = talking || seated && !clip?.motion ? 1 : 1 - blend;
+    let look = 0;
+    if (speaker && speaker !== record && free > 0) {
+      gaze.copy(voice).sub(record.source.position).applyQuaternion(quaternion.copy(record.source.quaternion).invert());
+      const distance = Math.hypot(gaze.x, gaze.z);
+      const angle = Math.atan2(gaze.x, gaze.z);
+      const lag = 0.05 + 0.15 * Math.abs(Math.sin(phase));
+      const attention = ease(time - voiceStart, lag, lag + 0.4) * ease(voiceEnd - time, 0, 0.38);
+      if (distance > 0.15 && distance < 14 && Math.abs(angle) < 1.95) look = MathUtils.clamp(angle, -0.86, 0.86) * attention;
+    }
+    const expression = {
+      pitch: free * (0.027 * Math.sin(beat * 1.72) + speech * (0.048 * Math.sin(beat * 5.8) - blend * 0.17)),
+      yaw: free * (look + 0.064 * Math.sin(beat * 1.13) + 0.024 * Math.sin(beat * 3.3)),
+      roll: free * 0.047 * Math.sin(beat * 1.25),
+      breath: free * 0.024 * Math.sin(beat * 1.72 - 0.65),
+    };
+    // 坐姿底层必须保持满权重，只把从中性姿态开始或结束的上身动作淡入、淡出。
+    const weight = seated ? ease(Math.min(enter, returning ? left : Infinity), 0, 0.14) : talking ? speech : blend;
+    const motion = clip?.motion && weight > 0 ? { motion: clip.motion, time: local, duration: clip.motion.keyframes.at(-1)!.time, weight } : undefined;
+    record.visual!.animate(time, 0, "idle", motion, { name: clip?.animation ?? "Idle", time: local, script: { weight: blend, idleTime: beat * 0.82, expression } });
+  }
+  function samplePose(record: ObjectRecord, time: number, movement?: { clip: Extract<PerformanceClip, { kind: "transform" | "attach" }>; start: number }) {
     // 胶囊人只认带骨骼动作的姿态片段；说话、站着这些只记时间的片段不打断上一个姿势（坐着说话还坐着）。
-    const selected = (record.track.clips ?? []).filter(clip => clip.enabled !== false && clip.kind === "pose" && (!record.capsule || !!clip.motion))
+    const poses = (record.track.clips ?? []).filter(clip => clip.enabled !== false && clip.kind === "pose" && (!record.capsule || !!clip.motion))
       .map(clip => ({ clip, start: startTime(record, clip) }))
       .filter((item): item is { clip: Extract<PerformanceClip, { kind: "pose" }>; start: number } => item.start !== undefined && item.start <= time)
-      .sort((left, right) => left.start - right.start).at(-1);
-    if (!selected) {
-      if (record.poseKey) { restorePose(record); animating = true; }
+      .sort((left, right) => left.start - right.start);
+    // 坐着或抱着人说话时，头部仍跟对白，躯干保持当前表演，不被新一轮交谈动画顶回站姿。
+    const latest = poses.at(-1);
+    const body = latest && performers.has(record) && speaks(latest.clip) ? poses.findLast(({ clip }) => !speaks(clip)) : undefined;
+    const selected = body && (body.clip.animation === "cc0SitIdle" || body.clip.animation === "cc0SitDown" || time < body.start + getPerformanceClipDuration(body.clip)) ? body : latest;
+    // 只接管已完整收回站姿的末帧；自编保持姿势、坐姿、裁剪中的动作仍由姿态片段控制。
+    const settled = record.capsule && selected?.clip.motion && time >= selected.start + getPerformanceClipDuration(selected.clip)
+      && selected.clip.sourceOut >= selected.clip.motion.keyframes.at(-1)!.time && motionAtRest(selected.clip.motion, -1);
+    if (record.capsule && record.visual && (!selected || settled)) {
+      const gait = movement?.clip.kind === "transform" ? transformGait(movement.clip, time - movement.start, record.base.scale) : { distance: 0, speed: 0 };
+      if (selected) notify(record.track.id, selected.clip.id, selected.start);
+      animating ||= gait.speed > 0.02 || !!record.poseKey;
+      record.visual.restore({ lastTime: time, distance: gait.distance, pose: { speed: gait.speed, action: gait.speed > 0.02 ? "walk" : "idle" } });
       record.poseKey = undefined; record.poseTime = undefined; record.poseError = undefined;
-      // 胶囊人沿走位移动时摆腿走路（速度按走位关键帧算）。
-      if (record.capsule && record.visual) { const speed = transformSpeed(record, time); record.visual.animate(time, speed, speed > 0.02 ? "walk" : "idle"); if (speed > 0.02) animating = true; }
       return;
     }
-    // 胶囊人身上只记时间的说话、站着片段：没有可播的动作，跳过、不算错误。
-    if ((!record.visual || !record.visualBase) && !selected.clip.animation && !selected.clip.motion) {
+    const phase = performers.get(record);
+    if (phase !== undefined) {
+      if (record.poseTime === time && record.poseKey === "script") return;
+      try {
+        scriptPose(record, time, phase, selected);
+        if (selected) notify(record.track.id, selected.clip.id, selected.start);
+        record.poseKey = "script"; record.poseTime = time; record.poseError = undefined;
+        record.source.updateWorldMatrix(true, true);
+        animating = true;
+      } catch (error) {
+        restorePose(record);
+        record.poseKey = undefined; record.poseTime = undefined;
+        record.poseError = error instanceof Error ? error.message : String(error);
+      }
+      return;
+    }
+    if (!selected || (!record.visual || !record.visualBase) && !selected.clip.animation && !selected.clip.motion) {
       if (record.poseKey) { restorePose(record); animating = true; }
       record.poseKey = undefined; record.poseTime = undefined; record.poseError = undefined;
       return;
@@ -299,9 +405,14 @@ export function createWorldObjectAnimation(scene: Scene) {
       restorePose(record);
       const action: LifeAction = clip.action === "wait" ? "idle" : clip.action === "observe" ? "alert" : clip.action ?? "idle";
       const motion = clip.motion ? { motion: clip.motion, time: sourceTime, duration: clip.motion.keyframes.at(-1)!.time } : undefined;
-      const animation = clip.animation ? { name: clip.animation, time: sourceTime } : undefined;
-      if (!motion && !animation) record.visual.animate(0, 0, action);
-      record.visual.animate(sourceTime, 0, action, motion, animation);
+      // 自动剪辑的走路、交谈不应停在迈腿或举手的尾帧。手排与保持型姿势仍按原片段采样。
+      const idle = record.track.name?.startsWith("台词·") && clip.animation && /^(cc0Walk|cc0WalkBack|cc0Run|cc0Sprint|cc0Talk)$/.test(clip.animation) && time >= start + getPerformanceClipDuration(clip);
+      const animation = clip.animation && !idle ? { name: clip.animation, time: sourceTime } : undefined;
+      if (idle) record.visual.animate(0, 0, "idle");
+      else {
+        if (!motion && !animation) record.visual.animate(0, 0, action);
+        record.visual.animate(sourceTime, 0, action, motion, animation);
+      }
       writeTransform(record.source, root);
       record.poseKey = key; record.poseTime = sourceTime; record.poseError = undefined;
       notify(record.track.id, clip.id, start);
@@ -318,15 +429,16 @@ export function createWorldObjectAnimation(scene: Scene) {
     if (allowStart) for (const record of records.values()) record.ready = true;
     const navigationChanged = new Set<string>();
     if (!playing || !document) { effects.render([]); return navigationChanged; }
+    locateSpeaker(time);
     // ACT: 对象片段可相互触发，最多按对象数传播；不执行脚本、不修改父子层级。
     for (let round = 0; round <= records.size; round++) {
       const count = starts.size;
       for (const record of orderedRecords) {
         if (!record.ready) continue;
-        samplePose(record, time);
         const object = document.objects.find(object => object.id === record.id)!;
         const candidates = getPerformanceClips(record.track, object).filter(clip => clip.enabled !== false && (clip.kind === "transform" || clip.kind === "attach")).map(clip => ({ clip, start: startTime(record, clip) })).filter((item): item is { clip: Extract<PerformanceClip, { kind: "transform" | "attach" }>; start: number } => item.start !== undefined && item.start <= time).sort((left, right) => left.start - right.start);
         const selected = candidates.at(-1);
+        if (!performers.has(record)) samplePose(record, time, selected);
         if (!selected) {
           if (record.applied) { writeTransform(record.source, record.base); record.applied = false; record.attached = false; record.terminal = ""; navigationChanged.add(record.id); animating = true; }
         } else {
@@ -348,6 +460,7 @@ export function createWorldObjectAnimation(scene: Scene) {
           if (terminal && record.terminal !== terminal || record.attached !== attached) navigationChanged.add(record.id);
           record.terminal = terminal; record.attached = attached;
         }
+        if (performers.has(record)) samplePose(record, time, selected);
         for (const clip of getPerformanceClips(record.track, object)) if (clip.kind === "effect" && clip.enabled !== false) {
           const start = startTime(record, clip);
           if (start !== undefined && start <= time) notify(record.track.id, clip.id, start);

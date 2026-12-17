@@ -1,7 +1,7 @@
 import { readdir } from "@toonflow/file";
 import { Router } from "express";
 import u from "@/utils";
-import { success } from "@/lib/responseFormat";
+import { errorFromCause, success } from "@/lib/responseFormat";
 import { translateMessage } from "@/lib/i18n";
 
 export default Router().get("/", async (req, res) => {
@@ -15,7 +15,7 @@ export default Router().get("/", async (req, res) => {
       const metadata = await u.extPlugins.readExt(name).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return null;
         return { name, id: name, displayName: name, extensions: [], resourceKind: "file", version: "", readme: "", author: "", github: "", configRules: [], installedAt: u.conf.get("pluginInstalledAt", {})[`ext:${name}`] ?? 0,
-          loadError: translateMessage(error instanceof Error ? error.message : "文件扩展无法读取") };
+          loadError: error instanceof Error ? errorFromCause(error).message : translateMessage("文件扩展无法读取") };
       });
       return metadata && { loadError: "", ...metadata, canManage, canConfigure: canManage, config: canManage ? u.extPlugins.getExtConfig(metadata) : {},
         marketIdentifiers: u.pluginInstall.getMarketIdentifiers("ext", name),

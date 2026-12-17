@@ -6,10 +6,15 @@ export interface WorkspaceFiles {
   list(path?: string): Promise<{ directory: string; entries: { name: string; path: string; type: "file" | "directory" }[] }>;
   read(path: string): Promise<ArrayBuffer>;
   acquireUrl?(path: string, mimeType: string): { url: Promise<string>; release(): void };
+  /** 画布缩略图的地址：最长边不超过 size 的图片（视频为封面帧），由宿主保存在原文件所在目录；宿主不支持时不提供。 */
+  thumbnailUrl?(path: string, size: number): string;
+  /** 图片的像素尺寸，不需要把原图读到页面里；读不出来（不是位图、无法解码）时拒绝。宿主不支持时不提供。 */
+  imageSize?(path: string): Promise<{ width: number; height: number }>;
   readText(path: string, maxBytes?: number, signal?: AbortSignal): Promise<string>;
   readTextSnapshot(path: string): Promise<{ text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }>;
   writeTextSnapshot(path: string, text: string, snapshot: { revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }): Promise<string>;
   readJson<T = unknown>(path: string): Promise<T>;
+  /** exclusive 为 true 时只允许新建，缺少的上级目录一并创建；覆盖写入要求上级目录已存在。 */
   write(path: string, content: string | Blob | ArrayBuffer, exclusive?: boolean): Promise<void>;
   writeJson(path: string, data: unknown, exclusive?: boolean): Promise<void>;
   rename(path: string, target: string): Promise<void>;
@@ -24,11 +29,7 @@ function getNodeDirectory(nodeId: string) {
 
 export async function uploadNodeFile(files: WorkspaceFiles, nodeId: string, file: File) {
   const directory = getNodeDirectory(nodeId);
-  for (const path of ["assets", directory]) {
-    await files.mkdir(path).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
-      if (error.response?.data?.data?.code !== "EEXIST") throw error;
-    });
-  }
+  // 不先建目录：仅新建写入由宿主连同缺少的 assets/<节点ID> 一起创建，写入失败或被拒时不会留下空目录。
   const extension = file.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
   const path = `${directory}/${crypto.randomUUID()}${extension}`;
   await files.write(path, file, true);

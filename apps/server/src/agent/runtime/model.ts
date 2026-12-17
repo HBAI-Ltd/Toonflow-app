@@ -1,7 +1,8 @@
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ThinkingLevel } from "@/lib/modelReasoning";
-import { getConfiguredModel } from "@/utils/ai";
+import { configureAttempt, getConfiguredModel, getLocalModelAuth, type ConfiguredModel } from "@/utils/ai";
+import { streamCli } from "@/utils/ai/cli";
 import { currentIdentity } from "@/utils/multiTenant/context";
 import { t } from "@/lib/i18n";
 
@@ -23,39 +24,57 @@ export function getRuntimeModelConfiguration(runtime: ModelRuntime) {
   return runtimeConfigurations.get(runtime);
 }
 
-export async function createAgentModel(providerId: string, modelId: string, thinkingLevel?: ThinkingLevel) {
-  const configured = await getAgentModelConfiguration(providerId, modelId, thinkingLevel);
-  const { provider, model, baseUrl } = configured;
-  const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+// 多租户转发目标在运行时里的供应商 ID：与对外的供应商 ID 区分，按目标在路由里的序号编号。
+export function attemptProviderId(providerId: string, index: number) {
+  return `${providerId}#${index}`;
+}
+
+async function registerRuntimeModel(runtime: ModelRuntime, providerId: string, source: ConfiguredModel, configuredThinkingLevel?: ThinkingLevel) {
+  const { provider, model, baseUrl } = source;
   runtime.registerProvider(providerId, {
     api: provider.protocol,
     baseUrl,
+    ...(provider.protocol === "cli" ? { streamSimple: streamCli } : {}),
     // SDK 将配置头解析为命令或环境变量；转义后仅按用户填写的字面值发送。
     headers: provider.headers && Object.fromEntries(Object.entries(provider.headers).map(([name, value]) => [
       name, value.replace(/\$/g, () => "$$").replace(/^!/, "$!"),
     ])),
     models: [{
       // ACT: 默认不传推理参数，避免 SDK 把内部 off 升到模型支持的首档。
-      id: model.id, name: model.label, reasoning: configured.thinkingLevel === undefined ? false : model.reasoning, thinkingLevelMap: model.thinkingLevelMap,
-      compat: configured.thinkingLevel === undefined ? { ...model.compat, supportsMidConvoEffort: false } : model.compat,
+      id: model.id, name: model.label, reasoning: configuredThinkingLevel === undefined ? false : model.reasoning, thinkingLevelMap: model.thinkingLevelMap,
+      compat: configuredThinkingLevel === undefined ? { ...model.compat, supportsMidConvoEffort: false } : model.compat,
       // ACT: 保留图片输入，由实际供应方判断该模型是否支持。
       input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: model.contextWindow, maxTokens: model.maxOutputTokens,
     }],
   });
-  if (!provider.apiKey && Object.keys(provider.headers ?? {}).length) {
-    // ACT: SDK 配置接口不解析无密钥的附加头鉴权；复用模型定义，仅提供本次配置的原始请求头。
+  const localAuth = getLocalModelAuth(source);
+  if (localAuth || (!provider.apiKey && Object.keys(provider.headers ?? {}).length)) {
+    // 无密钥时显式指定鉴权方式，避免 SDK 从环境变量读取同名供应商的凭据。
     const registered = runtime.getProvider(providerId)!;
     runtime.registerNativeProvider({
       ...registered,
       auth: { apiKey: { name: "API key", resolve: async ({ signal }) => {
         signal.throwIfAborted();
-        return { auth: { headers: provider.headers }, source: "configured provider" };
+        return { auth: localAuth ?? { headers: provider.headers }, source: "configured provider" };
       } } },
     });
-  } else await runtime.setRuntimeApiKey(providerId, provider.apiKey);
-  const runtimeModel = runtime.getModel(providerId, model.id);
+  // SDK 发起请求前要求密钥非空；cli 协议不使用密钥，给出占位值。
+  } else await runtime.setRuntimeApiKey(providerId, provider.protocol === "cli" ? "cli" : provider.apiKey);
+}
+
+export async function createAgentModel(providerId: string, modelId: string, thinkingLevel?: ThinkingLevel) {
+  const configured = await getAgentModelConfiguration(providerId, modelId, thinkingLevel);
+  const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+  await registerRuntimeModel(runtime, providerId, configured, configured.thinkingLevel);
+  // 多租户路由的每个转发目标各注册一个运行时供应商，失败转移时按目标取模型与凭据，鉴权方式与主目标相同。
+  const { execution } = configured;
+  for (const [index, item] of (execution?.targets ?? []).entries()) {
+    const attempt = configureAttempt(configured, { route: execution!.route, revision: execution!.revision, ...item });
+    await registerRuntimeModel(runtime, attemptProviderId(providerId, index), attempt, configured.thinkingLevel);
+  }
+  const runtimeModel = runtime.getModel(providerId, configured.model.id);
   if (!runtimeModel) throw Object.assign(new Error("模型运行时初始化失败"), { status: 503 });
   // ACT: 只关联本次运行的凭据快照；持久配置与版本仍由 SQL 管理，子 Agent 共用 runtime 时沿用同一快照。
   runtimeConfigurations.set(runtime, configured);

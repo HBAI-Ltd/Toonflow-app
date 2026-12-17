@@ -40,7 +40,7 @@ const plugin: ToolPlugin = {
         signal?.throwIfAborted();
         let result;
         if (action === "list") {
-          result = { skills: skills.list(scope) };
+          result = { skills: await skills.list(scope) };
         } else {
           if (!name) throw new Error("请提供技能名称 name");
           const location = { name, scope, path };

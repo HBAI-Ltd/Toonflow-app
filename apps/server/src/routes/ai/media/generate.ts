@@ -18,22 +18,25 @@ export default Router().post("/", validateFields({
   }
   const cwd = await u.workspace.resolveWorkspace(req, directory);
   const owner = u.multiTenant.requestIdentity(req);
+  if (owner) await u.workspace.assertStorageAvailable(req);
+  // 多租户：任务登记为执行中之后、请求上游之前再按项目登记核对一次（directory 就是项目编号），期间项目进了回收站就按未提交结束并退还预占。
+  const assertProject = owner ? () => u.workspace.projectRegistry().find(req, directory) : undefined;
   if (taskId) {
     if (req.aborted || res.destroyed) return;
-    await u.mediaTasks.start(cwd, taskId, mediaType, parsed.data, { nodeId, canvasPath }, owner);
+    await u.mediaTasks.start(cwd, taskId, mediaType, parsed.data, { nodeId, canvasPath }, owner, assertProject);
     res.set("Cache-Control", "no-store").json(success({ taskId }));
     return;
   }
   if (req.aborted || res.destroyed) return;
   const controller = new AbortController();
   let heartbeat: ReturnType<typeof setInterval> | undefined;
-  const executionTaskId = u.multiTenant.modelGateway.enabled() ? randomUUID() : undefined;
+  const executionTaskId = u.multiTenant.isEnabled() ? randomUUID() : undefined;
   const close = () => { clearInterval(heartbeat); controller.abort(); };
   res.once("close", close);
   req.once("aborted", close);
   req.socket.once("close", close);
   try {
-    if (executionTaskId) await u.mediaTasks.start(cwd, executionTaskId, mediaType, parsed.data, { nodeId, canvasPath }, owner);
+    if (executionTaskId) await u.mediaTasks.start(cwd, executionTaskId, mediaType, parsed.data, { nodeId, canvasPath }, owner, assertProject);
     if (executionTaskId && controller.signal.aborted) { await u.mediaTasks.cancel(cwd, [executionTaskId], owner); return; }
     res.set({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
     res.flushHeaders();

@@ -1,4 +1,4 @@
-import type { AgentMention } from "@toonflow/server/agent/types";
+import type { AgentMention } from "@toonflow/contracts/agent/types";
 import { translate } from "@toonflow/i18n/vue";
 
 export function mentionName(mention: AgentMention) {

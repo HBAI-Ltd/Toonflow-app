@@ -1,4 +1,4 @@
-import type { AssetItemType, SceneAsset } from "./sceneDocument";
+import type { AssetItemType, SceneAsset, SceneObject } from "./sceneDocument";
 
 export function isVegetationAsset(asset: Pick<SceneAsset, "category" | "name" | "itemType">) {
   // 优先使用目录类型；旧资产回退名称识别，避免把已标注的动物、岩石当成植物。
@@ -17,6 +17,9 @@ export function getAssetItemType(asset: Pick<SceneAsset, "category" | "name" | "
   if (/门|窗|墙|柱|栏|梁|棚布|帐布|支架|瓦|踏步|地板|铺装/.test(asset.name)) return "构件";
   return "器物";
 }
+
+export const isPersonShape = (object: SceneObject) => /^(person|riggedPerson|seatedPerson|kneelingPerson)$/.test(object.asset.shape ?? "");
+export const isStageActor = (object: SceneObject) => isPersonShape(object) || getAssetItemType(object.asset) === "人物" || getAssetItemType(object.asset) === "动物";
 
 export function getAssetPlacementScale(asset: SceneAsset, size: { x: number; y: number; z: number }) {
   const extent = Math.max(size.x, size.y, size.z);

@@ -376,6 +376,13 @@ jobs:
       - name: 构建 Linux 安装包及更新文件
         if: matrix.platform == 'linux'
         run: bun run release:desktop "$appVersion" "$releaseMode"
+      - name: 构建独立站点及校验文件
+        if: matrix.target != 'androidArm64'
+        env:
+          releaseFolder: ${{ matrix.releaseFolder }}/${{ needs.prepare.outputs.version }}
+        run: |
+          bun run --cwd apps/server build
+          bun apps/server/scripts/packageSite.ts "$releaseFolder"
       - name: 命名 Android 安装包
         if: matrix.target == 'androidArm64'
         shell: pwsh

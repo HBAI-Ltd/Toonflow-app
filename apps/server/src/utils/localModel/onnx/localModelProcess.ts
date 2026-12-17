@@ -1,5 +1,6 @@
 import { CFunction, CString, dlopen, ptr, read, toBuffer, type FFIFunction } from "bun:ffi";
 import { createHash } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { readFile } from "@toonflow/file";
 import { localModelElementBytes, localModelTensorBytes, type LocalModelRunRequest, type LocalModelRunResult, type LocalModelTensorType } from "@toonflow/plugin-server/localModelInference";
@@ -51,6 +52,10 @@ function openRuntime(path: string) {
 
 function cString(text: string) { return Buffer.from(text + "\0"); }
 
+// 只在 CPU 上推理时多开线程，显卡会话的 CPU 部分仍用 2 个。宿主最多同时跑 2 个模型，合计不超过逻辑核数的一半。
+// ACT: 按实测选定：16 核 32 线程上 big-lama 单块 2 线程 2.6 秒、8 线程 1.3 秒、16 线程 1.4 秒，再多反而变慢。
+const cpuThreads = Math.max(2, Math.min(8, Math.floor(availableParallelism() / 4)));
+
 async function createSession({ request, runtimePath, modelPath, sha256 }: ProcessInput) {
   const model = await readFile(modelPath);
   if (createHash("sha256").update(model).digest("hex") !== sha256) throw new Error("模型文件已变更，请重新检查本地模型");
@@ -84,7 +89,7 @@ async function createSession({ request, runtimePath, modelPath, sha256 }: Proces
       const options = result(ort.options);
       let provider = "CPU";
       try {
-        check(ort.threads(options, 2));
+        check(ort.threads(options, device === "cpu" ? cpuThreads : 2));
         if (device === "gpu") {
           if (request.device === "gpu") check(ort.option(options, cString("session.disable_cpu_ep_fallback"), cString("1")));
           if (process.platform === "win32") {

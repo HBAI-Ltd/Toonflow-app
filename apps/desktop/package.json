@@ -12,6 +12,7 @@
     "@toonflow/file": "workspace:*",
     "@toonflow/server": "workspace:*",
     "@toonflow/startup": "workspace:*",
+    "@toonflow/title-bar": "workspace:*",
     "@toonflow/i18n": "workspace:*",
     "express": "^5.2.1"
   },

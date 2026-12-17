@@ -1,67 +1,100 @@
 <template>
-  <section class="projectList" aria-labelledby="projectListTitle">
-    <h2 id="projectListTitle" class="projectListTitle">项目</h2>
+  <section ref="listRoot" class="projectList" aria-labelledby="projectListTitle">
+    <div class="projectListHeader">
+      <h2 id="projectListTitle" class="projectListTitle">{{ publicWeb ? "最近项目" : "项目" }}</h2>
+      <div v-if="publicWeb" class="headerActions">
+        <span v-if="readStorage && storage?.text" class="storageUsage" :class="{ storageFull: storage.warning }" :title="storage.title">{{ storage.text }}</span>
+        <tenantOutlet point="project.actions" />
+        <el-button :icon="IconFolderOpen" :disabled="disabled" @click="openExisting">打开已有项目</el-button>
+      </div>
+    </div>
     <div class="projectItems">
       <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
-      <projectCard v-for="project in sortedProjects" :key="project.directory" :project="project" :disabled="disabled" :actionsLoading="exportingDirectory === project.directory" @select="emit('open', project)">
-        <template #actions>
-          <el-dropdown-item :icon="IconEdit" :disabled="disabled || exportingDirectory === project.directory" @click="renameProject(project)">重命名</el-dropdown-item>
-          <el-dropdown-item :icon="IconFileZip" :disabled="disabled || !!exportingDirectory" @click="exportProject(project)">打包导出 ZIP</el-dropdown-item>
-          <el-dropdown-item class="removeAction" :icon="IconTrash" divided :disabled="disabled || exportingDirectory === project.directory" title="从列表移除，不删除文件" @click="workspaceStore.removeProject(project.directory)">移除项目</el-dropdown-item>
-        </template>
-      </projectCard>
+      <projectCard v-for="project in workspaceStore.recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
     </div>
+    <template v-if="publicWeb && showScenes && workspaceStore.recentScenes.length">
+      <h2 class="sceneTitle">最近的白模场景</h2>
+      <div class="projectItems">
+        <projectCard v-for="scene in workspaceStore.recentScenes" :key="scene.directory" :project="scene" actionLabel="打开白模场景" :disabled="disabled" @select="emit('openScene', scene.directory)" />
+      </div>
+    </template>
+    <projectPicker v-if="publicWeb" ref="projectPickerRef" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
-import axios from "axios";
-import { computed, onUnmounted, ref } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { IconEdit, IconFileZip, IconTrash } from "@tabler/icons-vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { IconFolderOpen } from "@tabler/icons-vue";
+import { locale } from "@toonflow/i18n/vue";
+import type { MemberIndicator } from "@toonflow/multi-tenant-scaffold/member/types";
+import { publicWeb } from "@/stores/multiTenant";
+import { useTenantIndicator } from "@/pages/multiTenant/tenantUi";
+import tenantOutlet from "@/pages/multiTenant/tenantOutlet.vue";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
-import saveFile from "@/lib/saveFile";
+import projectPicker from "@/pages/home/projectPicker.vue";
 import projectCard from "./projectCard.vue";
 import projectLaunchCard from "./projectLaunchCard.vue";
 
-const props = defineProps<{ disabled: boolean; loading: boolean }>();
-const emit = defineEmits<{ create: []; open: [project: Project] }>();
+const props = defineProps<{ disabled: boolean; loading: boolean; showScenes: boolean }>();
+const emit = defineEmits<{ create: []; open: [project: Project]; openScene: [directory: string] }>();
 const workspaceStore = useWorkspaceStore();
-const pageLifetime = new AbortController();
-const exportingDirectory = ref("");
-const sortedProjects = computed(() => [...workspaceStore.projectList].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt));
+const listRoot = ref<HTMLElement>();
+const projectPickerRef = ref<InstanceType<typeof projectPicker>>();
+const readStorage = useTenantIndicator("workspace.storage");
+let pending: AbortController | undefined;
+const storage = ref<MemberIndicator>();
+// 项目页和首页常驻，切回项目页、项目列表变化或创建结束后才刷新当前模块的信息。
+const visible = ref(false);
+const visibility = new IntersectionObserver(([entry]) => { visible.value = !!entry?.isIntersecting; });
+let loadedAt = 0;
+// 获得焦点引起的重读 10 秒内只做一次，来回切窗口时不反复让服务端统计。
+function refreshOnFocus() { if (visible.value && !document.hidden && Date.now() - loadedAt >= 10000) void loadStorage(); }
+function refreshOnChange() { if (visible.value) void loadStorage(); }
+onMounted(() => {
+  if (!publicWeb.value || !listRoot.value) return;
+  visibility.observe(listRoot.value);
+  window.addEventListener("focus", refreshOnFocus);
+  window.addEventListener("toonflow:projects-changed", refreshOnChange);
+  document.addEventListener("visibilitychange", refreshOnFocus);
+});
+onUnmounted(() => {
+  pending?.abort();
+  visibility.disconnect();
+  window.removeEventListener("focus", refreshOnFocus);
+  window.removeEventListener("toonflow:projects-changed", refreshOnChange);
+  document.removeEventListener("visibilitychange", refreshOnFocus);
+});
+watch([readStorage, visible, () => workspaceStore.recentProjects.length, () => workspaceStore.recentScenes.length, () => props.loading, locale], ([read, shown, , , busy], [previous]) => {
+  if (read !== previous) {
+    pending?.abort();
+    storage.value = undefined;
+    loadedAt = 0;
+  }
+  if (read && shown && !busy) void loadStorage();
+});
 
-onUnmounted(() => pageLifetime.abort());
-
-async function exportProject(project: Project) {
-  if (props.disabled || exportingDirectory.value) return;
-  const directory = project.directory;
-  exportingDirectory.value = directory;
+async function loadStorage() {
+  const read = readStorage.value;
+  if (!read) return;
+  pending?.abort();
+  const controller = new AbortController();
+  pending = controller;
+  loadedAt = Date.now();
   try {
-    let name = project.name.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]/g, "_").slice(0, 120).replace(/[. ]+$/, "");
-    if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "Toonflow";
-    const files = useWorkspaceFiles(directory);
-    await saveFile(() => files.exportZip(pageLifetime.signal), `${name}.zip`);
+    const result = await read(controller.signal);
+    if (!controller.signal.aborted && read === readStorage.value) storage.value = result;
   } catch (error) {
-    if (pageLifetime.signal.aborted) return;
-    let message = error instanceof Error ? error.message : translate("导出项目失败，请重试");
-    if (axios.isAxiosError(error)) {
-      const data = error.response?.data instanceof Blob
-        ? await error.response.data.text().then(JSON.parse).catch(() => null) : error.response?.data;
-      if (typeof data?.message === "string") message = data.message;
-    }
-    ElMessage.error(message);
-  } finally { exportingDirectory.value = ""; }
+    if (!controller.signal.aborted) console.warn("读取项目空间用量失败", error);
+  } finally {
+    if (pending === controller) pending = undefined;
+  }
 }
 
-async function renameProject(project: Project) {
-  const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {
-    inputValue: project.name, confirmButtonText: "保存", cancelButtonText: "取消",
-    inputValidator: value => !!value?.trim() || "项目名称不能为空",
-  }).catch(() => null);
-  if (result) workspaceStore.renameProject(project.directory, result.value);
+// 多租户下“移除项目”只是从列表里拿掉：从这里列出本人名下的全部项目，选中的打开后回到列表。对话框里也能删除项目，关掉后重新读用量。
+async function openExisting() {
+  const project = await projectPickerRef.value?.choose();
+  if (visible.value) void loadStorage();
+  if (project) emit("open", { directory: project.id, name: project.name, lastOpenedAt: Date.now() });
 }
 </script>
 
@@ -70,11 +103,44 @@ async function renameProject(project: Project) {
   max-width: 1280px;
   margin: 0 auto;
 
-  .projectListTitle {
-    margin: 0 0 20px;
-    font-size: 22px;
+  .projectListHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+
+    .projectListTitle {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      line-height: 1.5;
+    }
+
+    .headerActions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      min-width: 0;
+
+      .storageUsage {
+        color: var(--el-text-color-secondary);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+
+        &.storageFull { color: var(--el-color-danger); }
+      }
+
+      .el-button { margin: 0; }
+    }
+  }
+
+  .sceneTitle {
+    margin: 28px 0 16px;
+    font-size: 18px;
     font-weight: 600;
-    line-height: 1.5;
   }
 
   .projectItems {

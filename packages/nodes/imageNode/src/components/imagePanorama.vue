@@ -1,5 +1,5 @@
 <template>
-  <el-dropdown ref="dropdown" trigger="click" virtualTriggering :virtualRef="trigger" :disabled="disabled || busy || !src" @command="selectAction">
+  <el-dropdown v-if="trigger" ref="dropdown" trigger="click" virtualTriggering :virtualRef="trigger" :persistent="false" :disabled="disabled || busy || !src" @command="selectAction">
     <template #dropdown>
       <el-dropdown-menu>
         <el-dropdown-item command="generateSphere">生成720°全景图</el-dropdown-item>
@@ -10,6 +10,7 @@
     </template>
   </el-dropdown>
   <el-dialog
+    v-if="dialogMounted"
     v-model="visible"
     class="panoramaDialog"
     :title="`预览${mode === 'sphere' ? '720°全景图' : '360°环绕图'}`"
@@ -53,6 +54,9 @@ const { node } = useNode();
 const dropdown = ref<InstanceType<typeof ElDropdown>>();
 const trigger = ref<HTMLElement>();
 const visible = ref(false);
+// 菜单和预览弹窗到第一次打开时才创建（菜单以 trigger 为准）：每个图片节点都带着它们，几百个节点同屏时不必先各建一套。
+const dialogMounted = ref(false);
+watch(visible, value => { if (value) dialogMounted.value = true; }, { flush: "sync" });
 const mode = ref<PanoramaMode>("sphere");
 const creating = ref(false);
 const createVariation = useImageVariationNode();

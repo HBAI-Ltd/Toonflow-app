@@ -196,13 +196,31 @@ async function* streamAsset(source: ModelAsset["sources"][number], size: number,
   throw new Error("文件下载失败，请更换下载源后重试");
 }
 
-async function* downloadFile(asset: ModelAsset, sourceId: string) {
+// report 用于合成的模型：合成前没有内容可交给 installModel，下载进度由它报告。
+async function* downloadFile(asset: ModelAsset, sourceId: string, report: (received: number) => void) {
   const source = asset.sources.find(item => item.id === sourceId);
   if (!source) throw Object.assign(new Error("此下载源暂不可用，请选择其他下载源"), { status: 400 });
   try {
     const signal = AbortSignal.timeout(30 * 60_000);
     if (asset.owner) yield* streamPublicFile(source.url, { signal, maxBytes: asset.size, label: "本地模型", httpsOnly: true });
-    else yield* streamAsset(source, asset.size, signal);
+    else if (asset.parts && asset.build) {
+      const files: Uint8Array[] = [];
+      let received = 0;
+      for (const part of asset.parts) {
+        const chunks: Uint8Array[] = [], hash = createHash("sha256");
+        let size = 0;
+        for await (const chunk of streamAsset({ ...source, url: new URL(part.fileName, source.url).href }, part.size, signal)) {
+          size += chunk.byteLength;
+          if (size > part.size) break;
+          hash.update(chunk);
+          chunks.push(chunk);
+          report(received += chunk.byteLength);
+        }
+        if (size !== part.size || hash.digest("hex") !== part.sha256) throw Object.assign(new Error("模型校验失败，请使用对应版本的文件"), { status: 422 });
+        files.push(Buffer.concat(chunks));
+      }
+      yield asset.build(files);
+    } else yield* streamAsset(source, asset.size, signal);
   } catch (cause) {
     if (cause instanceof Error && "status" in cause) throw cause;
     throw Object.assign(new Error("文件下载失败，请更换下载源后重试", { cause }), { status: 502 });
@@ -230,19 +248,23 @@ export async function installModel(id: string | undefined, input: string | Async
     temporary = true;
     try {
       const hash = createHash("sha256");
-      for await (const chunk of typeof input === "string" ? downloadFile(asset, input) : input) {
-        if (progress.received + chunk.byteLength > asset.size) throw mismatch();
+      // 进度取已下载和已写入中较大的一个：合成的模型先下载各部分，合成后才一次写入。
+      let written = 0;
+      const advance = (received: number) => {
+        progress.received = Math.min(asset.size, Math.max(progress.received, received));
+        if (Date.now() - lastUpdate < 500) return;
+        lastUpdate = Date.now();
+        notify();
+      };
+      for await (const chunk of typeof input === "string" ? downloadFile(asset, input, advance) : input) {
+        if (written + chunk.byteLength > asset.size) throw mismatch();
         hash.update(chunk);
         await handle.writeFile(chunk);
-        progress.received += chunk.byteLength;
-        if (Date.now() - lastUpdate >= 500) {
-          lastUpdate = Date.now();
-          notify();
-        }
+        advance(written += chunk.byteLength);
       }
       progress.phase = "verifying";
       notify();
-      if (progress.received !== asset.size || hash.digest("hex") !== asset.sha256) throw mismatch();
+      if (written !== asset.size || hash.digest("hex") !== asset.sha256) throw mismatch();
     } finally {
       await handle.close();
     }

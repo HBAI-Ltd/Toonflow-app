@@ -11,6 +11,7 @@
     :closeOnPressEscape="!saving && !builtinSaving"
     :showClose="!saving && !builtinSaving"
     @closed="resetForm">
+    <el-alert v-if="!provider" class="thirdPartyNotice" title="各平台独立计费：添加后使用该平台的 API Key，在该平台充值的余额用于该平台的模型；Toonflow 官方模型使用 Toonflow 账号余额。" type="info" :closable="false" showIcon />
     <el-tabs v-if="!provider" v-model="addMode" class="providerTabs">
       <el-tab-pane label="内置供应商" name="builtin" :disabled="busy" />
       <el-tab-pane label="自定义供应商" name="custom" :disabled="busy" />
@@ -54,17 +55,22 @@
             <div class="formGrid">
               <el-form-item label="Provider ID" prop="id"><el-input v-model="form.id" placeholder="例如 myProvider" /></el-form-item>
               <el-form-item label="显示名称" prop="label"><el-input v-model="form.label" placeholder="供应商的显示名称" /></el-form-item>
-              <el-form-item label="API 地址" prop="apiUrl" required><el-input v-model="form.apiUrl" dir="ltr" placeholder="https://api.example.com/v1" /></el-form-item>
+              <el-form-item v-if="form.protocol !== 'cli'" label="API 地址" prop="apiUrl" required><el-input v-model="form.apiUrl" dir="ltr" placeholder="https://api.example.com/v1" /></el-form-item>
               <el-form-item label="API 协议" prop="protocol" required>
                 <el-select v-model="form.protocol" aria-label="API 协议">
                   <el-option v-for="protocol in protocols" :key="protocol" :label="protocol" :value="protocol" />
                 </el-select>
               </el-form-item>
+              <el-form-item v-if="form.protocol === 'cli'" label="命令行工具" prop="cli" required>
+                <el-select v-model="form.cli" aria-label="命令行工具">
+                  <el-option v-for="item in cliAdapters" :key="item.id" :label="item.label" :value="item.id" />
+                </el-select>
+              </el-form-item>
             </div>
-            <el-form-item label="API 密钥" prop="apiKey">
+            <el-form-item v-if="form.protocol !== 'cli'" label="API 密钥" prop="apiKey">
               <el-input v-model="form.apiKey" type="password" dir="ltr" showPassword autocomplete="off" placeholder="本地无鉴权服务可留空" />
             </el-form-item>
-            <el-form-item label="自定义请求头" prop="headers" class="requestHeaders">
+            <el-form-item v-if="form.protocol !== 'cli'" label="自定义请求头" prop="headers" class="requestHeaders">
               <div class="headersEditor">
                 <div v-for="item in form.headers" :key="item.key" class="headerRow">
                   <el-input v-model="item.name" class="headerName" dir="ltr" autocomplete="off" placeholder="请求头名称" aria-label="请求头名称" />
@@ -157,7 +163,8 @@
               </div>
             </div>
             <el-button class="manualAdd" :icon="IconPlus" @click="addManualModel">手动添加模型</el-button>
-            <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+            <el-text v-if="form.protocol === 'cli' && cliHint" tag="p" type="info" size="small" class="cliHint">{{ cliHint }}</el-text>
+            <el-alert v-if="formError" ref="errorAlert" :title="formError" type="error" :closable="false" showIcon />
           </el-form>
         </section>
       </el-scrollbar>
@@ -195,7 +202,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
+import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import axios from "axios";
 import { t } from "@toonflow/i18n/vue";
 import { ElCheckbox, type FormInstance, type FormRules, type Column } from "element-plus";
@@ -210,7 +217,7 @@ import {
 import { saveSettings, type CustomProvider, type CustomProviderModel } from "@/stores/settings";
 import { useBuiltinProviders, type BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import { modelIcon } from "@toonflow/model-icons";
-import { thinkingLevels, type ThinkingLevel, type ReasoningEfforts } from "@toonflow/server/modelReasoning";
+import { thinkingLevels, type ThinkingLevel, type ReasoningEfforts } from "@toonflow/contracts/modelReasoning";
 import addProviderDialog from "./addProviderDialog.vue";
 
 const props = defineProps<{ provider?: CustomProvider }>();
@@ -224,7 +231,7 @@ const builtinSaving = ref(false);
 const builtinFetching = ref(false);
 const busy = computed(() => saving.value || fetching.value || builtinSaving.value || builtinFetching.value);
 const providerForm = ref<FormInstance>();
-const form = reactive({ id: "", label: "", apiUrl: "", protocol: "openai-completions", apiKey: "", headers: [] as { key: string; name: string; value: string }[] });
+const form = reactive({ id: "", label: "", apiUrl: "", protocol: "openai-completions", cli: "", apiKey: "", headers: [] as { key: string; name: string; value: string }[] });
 const models = ref<(CustomProviderModel & { key: string })[]>([]);
 const expandedModels = ref(new Set<string>());
 const fetchedModels = shallowRef<CustomProviderModel[]>([]);
@@ -232,7 +239,10 @@ const selectedIds = ref(new Set<string>());
 const modelSearch = ref("");
 const saving = ref(false);
 const thinkingLevelLabels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
-const protocols = ["openai-completions", "openai-responses", "anthropic-messages"];
+const protocols = ["openai-completions", "openai-responses", "anthropic-messages", "cli"];
+// 命令行工具由服务端已注册的适配器决定，名称与模型 ID 写法提示按当前语言返回。
+const cliAdapters = ref<{ id: string; label: string; modelHint: string }[]>([]);
+const cliHint = computed(() => cliAdapters.value.find(item => item.id === form.cli)?.modelHint ?? "");
 const addedIds = computed(() => new Set(models.value.map((item) => item.id.trim())));
 const filteredModels = computed(() => {
   const query = modelSearch.value.trim().toLowerCase();
@@ -259,6 +269,9 @@ const resultColumns = computed<Column[]>(() => [
 const resultsVisible = ref(false);
 const fetching = ref(false);
 const formError = ref("");
+const errorAlert = ref<ComponentPublicInstance>();
+// 错误提示在滚动区底部，首屏常常看不到：出错时滚进可见区，免得以为点了没反应。
+watch(formError, message => { if (message) errorAlert.value?.$el.scrollIntoView({ block: "nearest" }); }, { flush: "post" });
 let request: AbortController | undefined;
 const rules: FormRules = {
   id: [
@@ -294,8 +307,8 @@ watch(visible, (value) => {
     addMode.value = props.provider ? "custom" : "builtin";
     resetForm();
     if (props.provider) {
-      const { models: providerModels, id, label, apiUrl, protocol, apiKey, headers } = props.provider;
-      Object.assign(form, { id, label, apiUrl, protocol, apiKey });
+      const { models: providerModels, id, label, apiUrl, protocol, cli, apiKey, headers } = props.provider;
+      Object.assign(form, { id, label, apiUrl, protocol, cli: cli ?? "", apiKey });
       form.headers = Object.entries(headers ?? {}).map(([name, value]) => ({ key: crypto.randomUUID(), name, value }));
       models.value = providerModels.map((item) => ({ ...item, key: crypto.randomUUID() }));
     }
@@ -310,12 +323,23 @@ watch([visible, addMode], ([isVisible, mode]) => {
   formError.value = "";
   providerForm.value?.clearValidate();
 }, { flush: "sync" });
+watch(() => visible.value && form.protocol === "cli", async (needed) => {
+  if (!needed) return;
+  try {
+    const { data } = await axios.get("/api/ai/cliAdapters");
+    if (data.code !== 200 || !Array.isArray(data.data)) throw new Error(data.message || "获取命令行工具列表失败");
+    cliAdapters.value = data.data;
+    if (!form.cli) form.cli = cliAdapters.value[0]?.id ?? "";
+  } catch (error) {
+    formError.value = axios.isAxiosError(error) ? error.response?.data?.message || "获取命令行工具列表失败" : error instanceof Error ? error.message : "获取命令行工具列表失败";
+  }
+}, { immediate: true });
 onBeforeUnmount(() => request?.abort());
-watch([() => form.id, () => form.apiUrl, () => form.protocol, () => form.apiKey], () => request?.abort());
+watch([() => form.id, () => form.apiUrl, () => form.protocol, () => form.cli, () => form.apiKey], () => request?.abort());
 watch(() => form.headers, () => request?.abort(), { deep: true });
 
 function resetForm() {
-  Object.assign(form, { id: "", label: "", apiUrl: "", protocol: "openai-completions", apiKey: "" });
+  Object.assign(form, { id: "", label: "", apiUrl: "", protocol: "openai-completions", cli: "", apiKey: "" });
   form.headers = [];
   models.value = [];
   expandedModels.value = new Set();
@@ -356,12 +380,16 @@ async function fetchModels() {
   const controller = new AbortController();
   request = controller;
   try {
-    if (!(await providerForm.value?.validateField(["apiUrl", "headers"]).catch(() => false)) || controller.signal.aborted) return;
-    const { data } = await axios.post(
-      "/api/providers/models",
-      { apiUrl: form.apiUrl.trim(), protocol: form.protocol, apiKey: form.apiKey.trim(), headers: getProviderHeaders() },
-      { signal: controller.signal, timeout: 35000 }
-    );
+    const cli = form.protocol === "cli";
+    if (!(await providerForm.value?.validateField(cli ? ["cli"] : ["apiUrl", "headers"]).catch(() => false)) || controller.signal.aborted) return;
+    // cli 需要启动命令行并逐个读取模型的推理档位，冷启动可能要十几秒。
+    const { data } = cli
+      ? await axios.post("/api/providers/cliModels", { cli: form.cli }, { signal: controller.signal, timeout: 120000 })
+      : await axios.post(
+        "/api/providers/models",
+        { apiUrl: form.apiUrl.trim(), protocol: form.protocol, apiKey: form.apiKey.trim(), headers: getProviderHeaders() },
+        { signal: controller.signal, timeout: 35000 }
+      );
     if (controller.signal.aborted) return;
     if (data.code !== 200 || !Array.isArray(data.data)) throw new Error(data.message || "获取模型列表失败");
     fetchedModels.value = data.data;
@@ -464,12 +492,24 @@ async function addProvider() {
   }
   saving.value = true;
   try {
+    // cli 协议在本机启动命令行，不保存接口地址、密钥与请求头。
+    const cli = form.protocol === "cli";
+    // 手动添加的 cli 模型没有声明档位时，向命令行工具读取它支持的档位；读取失败不阻止保存，运行时按不支持推理强度处理。
+    const pending = cli ? models.value.filter(item => item.reasoningEfforts === undefined) : [];
+    if (pending.length) {
+      try {
+        const { data } = await axios.post("/api/providers/cliModels", { cli: form.cli, ids: pending.map(item => item.id.trim()) }, { timeout: 120000 });
+        const efforts = new Map<string, ReasoningEfforts>(data.code === 200 && Array.isArray(data.data) ? data.data.map((item: CustomProviderModel) => [item.id, item.reasoningEfforts]) : []);
+        for (const item of pending) if (efforts.has(item.id.trim())) item.reasoningEfforts = efforts.get(item.id.trim());
+      } catch { /* 见上方说明 */ }
+    }
     const updatedProvider = {
       ...form,
       label: form.label.trim(),
-      apiUrl: form.apiUrl.trim(),
-      apiKey: form.apiKey.trim(),
-      headers: getProviderHeaders(),
+      cli: cli ? form.cli : undefined,
+      apiUrl: cli ? "" : form.apiUrl.trim(),
+      apiKey: cli ? "" : form.apiKey.trim(),
+      headers: cli ? undefined : getProviderHeaders(),
       models: models.value.map(({ key, ...item }) => ({
         ...item,
         id: item.id.trim(),
@@ -501,7 +541,7 @@ async function addProvider() {
 }
 </script>
 
-<style lang="scss" src="../../providerDialog.scss"></style>
+<style lang="scss" src="@toonflow/provider-web/providerDialog.scss"></style>
 
 <style lang="scss" scoped>
 .customProviderForm {
@@ -541,6 +581,10 @@ async function addProvider() {
     align-items: center;
     justify-content: space-between;
     margin: 8px 0 16px;
+  }
+
+  .cliHint {
+    margin: -8px 0 12px;
   }
 
   .modelList {

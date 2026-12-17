@@ -38,7 +38,7 @@ watch([inView, () => props.thumbnail?.url, () => props.thumbnail?.mimeType, () =
   if (!directory) return;
   let cancelled = false;
   // ACT: 仅加载可见项并复用文件缓存；视频仍读取完整 Blob，大文件可改为服务端缩略图。
-  const preview = useWorkspaceFiles(directory).acquireUrl(path, mimeType);
+  const preview = useWorkspaceFiles(directory).acquireUrl(path);
   onCleanup(() => { cancelled = true; preview.release(); });
   try {
     const url = await preview.url;

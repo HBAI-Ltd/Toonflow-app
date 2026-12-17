@@ -9,6 +9,16 @@ import { pluginI18n, readPluginCatalogs } from "@toonflow/i18n/plugin";
 import postcssConfig from "../../postcss.config.ts";
 import { toolMetadataSchema, type ToolMetadata } from "./src/runtime";
 
+export const toolGlobals = {
+  vue: "toonflowToolHost.vue",
+  "@vue/runtime-core": "toonflowToolHost.vue",
+  "@vue/runtime-dom": "toonflowToolHost.vue",
+  "element-plus": "toonflowToolHost.elementPlus",
+  axios: "toonflowToolHost.axios",
+  "@form-create/element-ui": "toonflowToolHost.formCreate",
+  "toonflow:i18n": "toonflowToolHost.i18n",
+};
+
 export type { ToolMetadata } from "./src/runtime";
 
 export async function createToolConfig(
@@ -77,18 +87,10 @@ export async function createToolConfig(
         },
         rolldownOptions: {
           input: "virtual:toonflowToolClient",
-          external: ["vue", "@vue/runtime-core", "@vue/runtime-dom", "element-plus", "axios", "@form-create/element-ui"],
+          external: Object.keys(toolGlobals),
           output: {
             exports: "default",
-            globals: {
-              vue: "toonflowToolHost.vue",
-              "@vue/runtime-core": "toonflowToolHost.vue",
-              "@vue/runtime-dom": "toonflowToolHost.vue",
-              "element-plus": "toonflowToolHost.elementPlus",
-              axios: "toonflowToolHost.axios",
-              "@form-create/element-ui": "toonflowToolHost.formCreate",
-              "toonflow:i18n": "toonflowToolHost.i18n",
-            },
+            globals: toolGlobals,
           },
         },
       },

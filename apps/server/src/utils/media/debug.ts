@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { loadMediaProviderSource, replaceMediaProviderModels } from "@/utils/media/provider";
 import { t, translateError } from "@/lib/i18n";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 
 export const providerDebugSchema = {
   source: z.string().min(1).max(2 * 1024 * 1024),
@@ -138,6 +138,7 @@ export async function runProviderSource(
     });
     send({ type: "result", assets: result, response: redact(result), duration: Math.round(performance.now() - startedAt) });
   } catch (error) {
+    // 调试只在单机运行（多租户在开流前就被 requireDirectModelAccess 拒绝），面板给供应商开发者定位问题，照常显示原文（缺的命令名、本机路径）。
     send({ type: "error", message: redact(translateError(error)), duration: Math.round(performance.now() - startedAt) });
   }
 }

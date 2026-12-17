@@ -115,7 +115,7 @@
               @click="saveMemory">
               保存
             </el-button>
-            <el-button v-else type="primary" :icon="IconEdit" :disabled="memoryDocument.loading" aria-label="编辑本地记忆" @click="memoryEditing = true">
+            <el-button v-else type="primary" :icon="IconPencil" :disabled="memoryDocument.loading" aria-label="编辑本地记忆" @click="memoryEditing = true">
               编辑
             </el-button>
           </div>
@@ -130,7 +130,7 @@ import { msg, translate } from "@toonflow/i18n/vue";
 import { computed, onActivated, reactive, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconDeviceFloppy, IconEdit, IconEye, IconRefresh, IconTrash } from "@tabler/icons-vue";
+import { IconDeviceFloppy, IconPencil, IconEye, IconRefresh, IconTrash } from "@tabler/icons-vue";
 import { saveSettings, settings } from "@/stores/settings";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 

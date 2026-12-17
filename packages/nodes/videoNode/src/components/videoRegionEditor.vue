@@ -59,6 +59,7 @@
       <el-button size="small" :disabled="!playable || seeking" @click="mark('end')">设为修补终点 · {{ Number(values.end).toFixed(2) }} 秒</el-button>
     </div>
     <span v-if="tool.id === 'trackTarget'" class="selectionInfo">在首帧圈选要持续遮挡的目标。它离开画面时会终止处理。</span>
+    <span v-else-if="tool.id === 'eraseObject'" class="selectionInfo">在首帧圈选要擦除的物体。镜头切换后的画面保持原样；物体离开画面时会终止处理。</span>
     <div v-if="masking" class="strengthControl">
       <label :for="strengthId">{{ blurring ? '模糊强度' : '马赛克大小' }}</label>
       <input :id="strengthId" type="range" min="2" max="96" step="1" :value="strength" :disabled="!ready"
@@ -346,7 +347,7 @@ function updateRegion(mode: Mode, initial: Bounds, start: Point, target: Point) 
 let drag: { pointerId: number; mode: Mode; initial: Bounds; start: Point } | undefined;
 function beginDrag(event: PointerEvent) {
   if (event.button !== 0 || drag || !playable.value || !frame.value) return;
-  if (props.tool.id === "trackTarget" && video.value && (video.value.currentTime > .001 || !video.value.paused)) {
+  if (["trackTarget", "eraseObject"].includes(props.tool.id) && video.value && (video.value.currentTime > .001 || !video.value.paused)) {
     video.value.pause();
     video.value.currentTime = 0;
     return;

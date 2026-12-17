@@ -1,5 +1,7 @@
 import { lstat, readFile } from "@toonflow/file";
 import { createHash } from "node:crypto";
+import { extname } from "node:path";
+import { mediaMimeTypes, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
 import { sendFile } from "@/utils/fileHttp";
 import { Router } from "express";
 import { z } from "zod";
@@ -9,11 +11,35 @@ import { success } from "@/lib/responseFormat";
 
 const router = Router();
 
-export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional() }, "query"), async (req, res, next) => {
-  const { path } = await u.workspaceFile.resolveWorkspaceFile(req, req.query.directory as string, req.query.path as string);
+export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional(), thumbnail: z.coerce.number().refine(value => thumbnailSizes.includes(value), "缩略图档位无效").optional(), imageSize: z.enum(["true"]).optional() }, "query"), async (req, res, next) => {
+  let { path } = await u.workspaceFile.resolveWorkspaceFile(req, req.query.directory as string, req.query.path as string);
   const file = await lstat(path);
   if (!file.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
-  res.set("Cache-Control", "no-store");
+  // 只要图片的像素尺寸：画布节点据此排版和显示分辨率，不必把原图读到页面里。
+  if (req.query.imageSize === "true") {
+    const size = await u.mediaThumbnail.readImageSize(path);
+    if (!size) throw Object.assign(new Error("无法读取这张图片的尺寸"), { status: 415 });
+    res.set("Cache-Control", "no-store").json(success(size));
+    return;
+  }
+  // 画布缩小显示时读取缩略图：与原文件放在同一目录，没有或已过期时先生成；原文件够小时仍返回原文件。
+  if (req.query.thumbnail !== undefined) {
+    const thumbnail = await u.mediaThumbnail.resolveThumbnail(path, Number(req.query.thumbnail), () => u.workspace.assertStorageAvailable(req));
+    if (!thumbnail) throw Object.assign(new Error("这个文件没有缩略图"), { status: 404 });
+    // 没能保存的缩略图直接返回这次缩好的内容，不让浏览器缓存，空间腾出来后改读保存的文件。
+    if (typeof thumbnail !== "string") {
+      res.set({ "Cache-Control": "no-store", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" })
+        .type("image/webp").send(Buffer.from(thumbnail.buffer, thumbnail.byteOffset, thumbnail.byteLength));
+      return;
+    }
+    path = thumbnail;
+  }
+  // 图片、音视频允许浏览器缓存，但每次使用前向服务端确认（内容没变只回 304）：同一文件被显示和生成缩略图各读一次时只传输一次，再次打开项目也不重新下载。
+  // 其余文件不缓存，避免画布等数据读到旧内容；.ts 在类型表里是视频分片，实际多为源码，按普通文件处理。
+  const extension = extname(path).slice(1).toLowerCase();
+  const cacheable = req.query.snapshot !== "true" && extension !== "ts" && extension in mediaMimeTypes;
+  // 媒体元素直接读取本接口：项目里的 HTML、SVG 被当作页面打开时不得以站点身份运行脚本。
+  res.set({ "Cache-Control": cacheable ? "private, no-cache" : "no-store", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" });
   if (req.query.snapshot === "true") {
     const maxBytes = req.query.maxBytes === undefined ? undefined : Number(req.query.maxBytes);
     if (maxBytes !== undefined && file.size > maxBytes) throw Object.assign(new Error("文件超过本次文本读取的大小限制"), { status: 413 });

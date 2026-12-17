@@ -3,7 +3,7 @@ import type { LocalModelDefinition } from "@toonflow/plugin-server/localModels";
 import { getStatus } from "@/utils/localModel";
 import { runLocalModel } from "@/utils/localModel/inference";
 import { mutatePluginModel } from "@/utils/localModel/pluginChanges";
-import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
+import { requireDirectModelAccess } from "@/utils/ai/platformModels";
 
 export type ModelPlugin = { kind: "node" | "tool"; name: string; revision: string };
 
