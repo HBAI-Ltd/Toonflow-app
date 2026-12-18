@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { lstat, mkdir, rename, rm } from "@toonflow/file";
+import { lstat, mkdir, readdir, rename, rm } from "@toonflow/file";
 import { isDuplicate, useAccounts } from "@toonflow/multi-tenant-scaffold";
 import { openProjectStore } from "./tables";
 import type { ListProjectOptions, ProjectRecord } from "./tables";
@@ -82,27 +82,34 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
   }
   // 在这个账号的目录下建项目文件夹：名称已被占用（登记里有，或磁盘上已有同名文件夹）时依次试“名称 2”“名称 3”……
   // 只建文件夹不登记：新建项目紧接着登记，克隆写完文件才登记。
-  async function prepareFolder(userId: string, preferred = "未命名项目") {
+  async function prepareFolder(userId: string, preferred = "未命名项目", signal?: AbortSignal) {
     const db = await database() ?? fail("请先设置超级管理员账号", 409);
     if (!await accounts.find(userId)) fail("账号不存在", 404);
     const base = projectNameSchema.parse(preferred);
-    const taken = await db.nameKeys(userId);
-    await mkdir(resolve(options.root(), userId), { recursive: true, mode: 0o700 });
-    // ACT: 最多试 1000 个编号；同一账号下同名的项目比这还多时报错，需要换个名称。
-    for (let index = 1; index <= 1000; index++) {
-      const suffix = index === 1 ? "" : ` ${index}`;
-      const name = projectNameSchema.safeParse(`${base.slice(0, 80 - suffix.length)}${suffix}`);
-      if (!name.success || taken.has(nameKey(name.data))) continue;
-      const directory = resolve(options.root(), userId, name.data);
-      // 不递归的 mkdir 在文件夹已存在时报错，不会占用已有的文件夹。
-      try { await mkdir(directory, { mode: 0o700 }); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-        throw error;
+    const parent = resolve(options.root(), userId);
+    signal?.throwIfAborted();
+    await mkdir(parent, { recursive: true, mode: 0o700 });
+    return db.withFolderLease(userId, async verify => {
+      // 导入和克隆写完才登记。已建目录也按同一规则占名，不必持有租约等待整个项目写完。
+      const taken = await db.nameKeys(userId);
+      for (const entry of await readdir(parent)) taken.add(nameKey(entry));
+      // ACT: 最多试 1000 个编号；同一账号下同名的项目比这还多时报错，需要换个名称。
+      for (let index = 1; index <= 1000; index++) {
+        const suffix = index === 1 ? "" : ` ${index}`;
+        const name = projectNameSchema.safeParse(`${base.slice(0, 80 - suffix.length)}${suffix}`);
+        if (!name.success || taken.has(nameKey(name.data))) continue;
+        const directory = resolve(parent, name.data);
+        await verify();
+        signal?.throwIfAborted();
+        try { await mkdir(directory, { mode: 0o700 }); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+          throw error;
+        }
+        return { name: name.data, directory };
       }
-      return { name: name.data, directory };
-    }
-    return nameTaken();
+      return nameTaken();
+    }, { signal });
   }
   // 把已经建好文件夹的项目登记到这个账号名下。
   async function register(userId: string, id: string, name: string, verify?: (transaction: unknown) => Promise<void>) {
@@ -110,7 +117,6 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
     const value = projectNameSchema.parse(name);
     const project = { id: projectIdSchema.parse(id), ownerUserId: userId, name: value, nameKey: nameKey(value), createdAt: now, updatedAt: now };
     const db = await database() ?? fail("请先设置超级管理员账号", 409);
-    // ACT: 不分大小写的比较由唯一索引兜底：区分大小写的磁盘上两个请求同时建“abc”“ABC”时，后登记的报同名，它建的空文件夹留着。
     try { await db.createProject(project, verify); }
     catch (error) {
       if (isDuplicate(error)) nameTaken();
@@ -160,7 +166,7 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
       const folder = await prepareFolder(userId, name);
       return register(userId, randomUUID(), folder.name);
     },
-    // 改名连文件夹一起改：先确认新名称没被占用、项目里没有正在写文件的工作，再搬文件夹，最后改登记；登记没改成时把文件夹搬回去。
+    // 改名从检查目标到更新登记或回搬，都与建目录共用账号租约。
     async rename(userId: string, id: string, name: string) {
       const projectId = projectIdSchema.parse(id);
       const value = projectNameSchema.parse(name);
@@ -170,23 +176,34 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
       if (value === project.name) return { id: projectId, name: value };
       const from = location(project);
       const key = nameKey(value);
-      const to = resolve(options.root(), userId, value);
-      // 只改大小写时还是同一个名称：不分大小写的磁盘上目标文件夹就是它自己，不算被占用。
-      if (key !== project.nameKey && ((await db.nameKeys(userId)).has(key) || await exists(to))) nameTaken();
+      const parent = resolve(options.root(), userId);
+      const to = resolve(parent, value);
       const token = randomUUID();
       if (!await db.freeze(project, token)) fail("项目正在变更，请稍后重试", 409);
-      let moved = false;
       let completed = false;
       try {
-        await options.assertIdle?.({ id: projectId, directory: from }, "rename");
-        await rename(from, to).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? notFound() : Promise.reject(error));
-        moved = true;
-        if (!await db.renameProject(projectId, userId, value, key, Date.now(), token)) notFound();
-        completed = true;
+        await db.withFolderLease(userId, async verify => {
+          // 只改大小写时允许命中自己的原目录，不能覆盖另一个同名目录。
+          if (key !== project.nameKey && ((await db.nameKeys(userId)).has(key) || await exists(to))) nameTaken();
+          if ((await readdir(parent)).some(entry => entry !== project.name && nameKey(entry) === key)) nameTaken();
+          await options.assertIdle?.({ id: projectId, directory: from }, "rename");
+          await verify();
+          await rename(from, to).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? notFound() : Promise.reject(error));
+          try {
+            await verify();
+            if (!await db.renameProject(projectId, userId, value, key, Date.now(), token)) notFound();
+            completed = true;
+          } catch (error) {
+            // 提交结果不确定或租约易主时不能凭路径回搬其他请求的文件。
+            await verify();
+            await rename(to, from);
+            if (isDuplicate(error)) nameTaken();
+            throw error;
+          }
+        }, { moving: { id: projectId, token } });
       } catch (error) {
-        if (moved) await rename(to, from);
-        if (isDuplicate(error)) nameTaken();
-        throw error;
+        if (!completed) throw error;
+        console.error("项目改名已完成，释放目录租约失败", error);
       } finally { if (!completed) await db.unfreeze(projectId, token); }
       return { id: projectId, name: value };
     },

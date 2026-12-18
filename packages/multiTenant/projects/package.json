@@ -17,11 +17,13 @@
   },
   "dependencies": {
     "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/contracts": "workspace:*",
     "@toonflow/file": "workspace:*",
     "@toonflow/i18n": "workspace:*",
     "@toonflow/multi-tenant-scaffold": "workspace:*",
     "zod": "^4.6.2",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "fflate": "^0.8.3"
   },
   "peerDependencies": {
     "element-plus": "^2.14.5",

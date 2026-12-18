@@ -585,10 +585,12 @@
       "version": "1.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
+        "@toonflow/contracts": "workspace:*",
         "@toonflow/file": "workspace:*",
         "@toonflow/i18n": "workspace:*",
         "@toonflow/multi-tenant-scaffold": "workspace:*",
         "express": "^5.2.1",
+        "fflate": "^0.8.3",
         "zod": "^4.6.2",
       },
       "devDependencies": {

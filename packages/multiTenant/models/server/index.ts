@@ -9,6 +9,7 @@ import type { PlatformModels } from "@toonflow/multi-tenant-scaffold/host/utils/
 import { requireAdmin } from "@toonflow/multi-tenant-scaffold/host/control";
 import type { HostModule } from "@toonflow/multi-tenant-scaffold/host/control";
 import { modelGateway } from "./gateway";
+import { withMediaMetadata } from "./providerAdapters";
 
 // 只向宿主公开可定价的目录，不含供应商或密钥。旧数据只用于迁移。
 export async function listProducts() {
@@ -20,12 +21,12 @@ export const legacyPrices = modelGateway.legacyPrices;
 
 export async function getModelRouting(req: Request) {
   requireAdmin(req);
-  return modelGateway.read();
+  return withMediaMetadata(async () => modelGateway.adminRouting(await modelGateway.read()));
 }
 
 export async function getAvailableModels(req: Request) {
   requireAdmin(req);
-  return modelGateway.available();
+  return withMediaMetadata(modelGateway.available);
 }
 
 // 各转发目标的熔断状态（所有实例共用），后台在路由卡片和图谱上显示。
@@ -36,7 +37,7 @@ export async function getModelCircuits(req: Request) {
 
 export async function saveModelRouting(req: Request, input: ModelRoute[], expectedRevision: number) {
   requireAdmin(req);
-  return modelGateway.save(input, expectedRevision);
+  return withMediaMetadata(async () => modelGateway.adminRouting(await modelGateway.save(input, expectedRevision)));
 }
 
 async function loginCloud(credentials: LoginParams, signal: AbortSignal) {
@@ -79,7 +80,8 @@ export async function inspectModelProvider(req: Request, kind: ModelProvider["ki
 export const platformModelService = {
   targetKey: getTargetKey,
   resolve: modelGateway.resolve, currentTerms: modelGateway.currentTerms,
-  textCatalog: () => modelGateway.catalog(["text"]), mediaCatalog: () => modelGateway.catalog(["image", "video", "audio"]),
+  textCatalog: onEmpty => modelGateway.catalog(["text"], onEmpty),
+  mediaCatalog: onEmpty => withMediaMetadata(() => modelGateway.catalog(["image", "video", "audio"], onEmpty)),
   quote: modelGateway.quote, quoteRequest: modelGateway.quoteRequest,
   capture: modelGateway.capture, reserveSnapshot: modelGateway.reserveSnapshot, finalize: modelGateway.finalize, getCharge: modelGateway.getCharge,
   claimSubmission: modelGateway.claimSubmission,

@@ -48,6 +48,7 @@ export async function moduleImports(): Promise<Readonly<Record<string, unknown>>
     "utils/drivers": drivers,
     "utils/mcp/control": { assertAppRequest },
     "utils/workspace/projects": workspace,
+    "utils/workspace/archive": await import("@/utils/workspace/archive"),
     "utils/fileHttp": await import("@/utils/fileHttp"),
     "utils/channel": await import("@/utils/channel"),
     "utils/ai/platformModels": await import("@/utils/ai/platformModels"),

@@ -18,7 +18,7 @@ export default async function initializePlugins(targetDirectory: string, sourceD
   const files = entries.filter(file => fileFilter
     ? file.isFile() && (fileFilter instanceof RegExp ? fileFilter.test(file.name) : fileFilter.includes(file.name))
     : file.isDirectory());
-  if (!files.length && revision === undefined) return;
+  if (!files.length) return;
   for (const file of files) {
     const source = resolve(sourceDirectory, file.name);
     const target = resolve(targetDirectory, file.name);

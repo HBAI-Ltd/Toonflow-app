@@ -198,7 +198,8 @@ export function remote(path: unknown) {
         const parent = storageKey(dirname(resolve(text)));
         if (parent === undefined || !(await entry(backend, parent))?.directory) fail("ENOENT", "mkdir", path);
       } else if ((await backend.head(key))) fail("EEXIST", "mkdir", path);
-      await backend.write(`${key}/${marker}`, new Uint8Array());
+      // 多个实例可能同时通过目录检查，非递归创建由后端独占写入标记，冲突时抛出 EEXIST。
+      await backend.write(`${key}/${marker}`, new Uint8Array(), { exclusive: !recursive });
       return undefined;
     },
     async rmdir() {

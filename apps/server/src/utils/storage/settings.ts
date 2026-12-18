@@ -148,7 +148,7 @@ export function storageWriteBlock() {
   if (migration?.status === "done") return translateMessage("文件已经迁移，请重新启动服务后再操作");
 }
 
-// 分区对应云端同名前缀。插件在本机是多个目录和配置，只有云端之间迁移时直接复制 plugins。
+// 分区对应云端同名前缀。本机插件跨多个目录和配置，单独按同步清单读取。
 function localSection(name: string, projectsDirectory?: string) {
   if (name === "workspaces") return resolve(dataDirectory, "workspaces");
   if (name === "market" || name === "mediaTasks" || name === "modulePackages") return resolve(dataDirectory, "multiTenant", name);
@@ -173,7 +173,7 @@ async function walk(root: string) {
     }
   }
   await visit(root, "");
-  return { files, emptyDirectories };
+  return { files, emptyDirectories, read: (path: string) => readFile(resolve(root, ...path.split("/"))) };
 }
 
 // 只允许新建。无论本次写入还是断点续传，都以读回的完整内容为准。
@@ -264,7 +264,15 @@ async function startMigration(req: Request, input: z.infer<typeof storageInputSc
   void (async () => {
     try {
       await change.drain();
-      const plans = await Promise.all(pairs.map(async pair => ({ ...pair, ...await walk(pair.source) })));
+      const plans = await Promise.all(pairs.map(async ({ name, source, target }) => ({ name, target, ...await walk(source) })));
+      if (multiTenant && !storageRoot && backend) {
+        const { localPluginSnapshot } = await import("@/utils/plugins/sync");
+        const { files, read } = await localPluginSnapshot();
+        plans.push({
+          name: "plugins", target: { kind: "backend", backend, prefix: "plugins/" },
+          files: [...files.keys()], emptyDirectories: [], read,
+        });
+      }
       current.total = plans.reduce((sum, plan) => sum + plan.files.length, 0);
       for (const plan of plans) {
         for (const path of plan.emptyDirectories) {
@@ -272,7 +280,7 @@ async function startMigration(req: Request, input: z.infer<typeof storageInputSc
           await createDirectory(plan.target, path);
         }
         for (const path of plan.files) {
-          const content = await readFile(resolve(plan.source, ...path.split("/")));
+          const content = await plan.read(path);
           change.check();
           const result = await copyInto(plan.target, path, content);
           if (result === "conflict") current.conflicts.push(`${plan.name}/${path}`);

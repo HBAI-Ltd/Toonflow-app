@@ -2,35 +2,64 @@
   <article class="adminPage modelsPage">
     <div class="pageActions">
       <el-button size="small" text :icon="IconRefresh" :disabled="busy" :loading="loading" @click="reload">{{ translate("重新加载") }}</el-button>
-      <el-button size="small" type="primary" :icon="IconPlus" :disabled="busy || !loaded" @click="openRoute()">{{ translate("新增模型路由") }}</el-button>
+      <el-button v-if="!batchMode" size="small" :disabled="busy || !loaded || !rows.some(row => !row.configured)" @click="startBatch">{{ translate("批量配置") }}</el-button>
+      <el-button v-if="!batchMode" size="small" type="primary" :icon="IconPlus" :disabled="busy || !loaded" @click="openRoute()">{{ translate("新增模型路由") }}</el-button>
     </div>
-    <p class="pageDescription">{{ translate("选择模型卡片配置转发目标。需要自定义名称或合并多个上游模型时，可新增路由。") }}</p>
+    <p class="pageDescription">{{ batchMode ? translate("仅列出未配置的模型。每个模型将启用一条独立路由，转发到原供应商的原模型，不添加备用目标。") : translate("选择模型卡片配置转发目标。需要自定义名称或合并多个上游模型时，可新增路由。") }}</p>
     <el-alert v-if="requestError" :title="requestError" type="error" :closable="false" showIcon />
     <el-alert v-if="availableError" :title="availableError" type="warning" :closable="false" showIcon />
+    <el-alert v-if="loaded && !availability" type="warning" :closable="false" showIcon :title="translate('无法读取模型开放状态，请重新加载。')" />
+    <el-alert v-else-if="unpricedCount" type="warning" :closable="false" showIcon>
+      <template #title>
+        {{ t`有 ${unpricedCount} 个已启用的模型尚未设置售价，创作端暂不可用。` }}
+        <routeLink v-if="canOpenPricing" class="priceLink" :to="pricingTarget">{{ translate("前往定价") }}</routeLink>
+      </template>
+    </el-alert>
     <div v-if="rows.length" class="catalogToolbar">
-      <el-segmented v-model="selectedType" class="typeSwitch" :options="typeOptions" :ariaLabel="translate('模型分类')" />
-      <el-select v-model="selectedState" class="stateSelect" :aria-label="translate('状态')">
+      <el-segmented v-model="selectedType" class="typeSwitch" :options="typeOptions" :disabled="busy" :ariaLabel="translate('模型分类')" />
+      <el-select v-if="batchMode" v-model="provider" class="providerSelect" :disabled="busy" :aria-label="translate('供应商')" :placeholder="translate('全部供应商')" clearable filterable>
+        <el-option v-for="[key, label] in providers" :key="key" :value="key" :label="label" />
+      </el-select>
+      <el-select v-else v-model="selectedState" class="stateSelect" :aria-label="translate('状态')">
         <el-option value="all" :label="translate('全部状态')" />
         <el-option value="enabled" :label="translate('已启用')" />
+        <el-option value="available" :label="translate('已开放')" />
+        <el-option value="unpriced" :label="translate('未定价')" />
+        <el-option value="unavailable" :label="translate('上游不可用')" />
         <el-option value="unconfigured" :label="translate('未配置路由')" />
         <el-option value="disabled" :label="translate('已禁用')" />
       </el-select>
-      <el-input v-model="search" class="modelSearch" :prefixIcon="IconSearch" :placeholder="translate('搜索模型或供应商')" :aria-label="translate('搜索模型或供应商')" clearable />
-      <el-button v-if="search || selectedType !== 'all' || selectedState !== 'all'" @click="search = ''; selectedType = 'all'; selectedState = 'all'">{{ translate("重置") }}</el-button>
+      <el-input v-model="search" class="modelSearch" :disabled="busy" :prefixIcon="IconSearch" :placeholder="translate('搜索模型或供应商')" :aria-label="translate('搜索模型或供应商')" clearable />
+      <el-button v-if="search || provider || selectedType !== 'all' || selectedState !== 'all'" :disabled="busy" @click="search = ''; provider = ''; selectedType = 'all'; selectedState = 'all'">{{ translate("重置") }}</el-button>
+    </div>
+    <div v-if="batchMode" class="batchToolbar">
+      <el-checkbox :modelValue="!!visibleRows.length && selectedRows.length === visibleRows.length" :indeterminate="!!selectedRows.length && selectedRows.length < visibleRows.length"
+        :disabled="busy || !visibleRows.length" @change="checked => selectedKeys = new Set(checked ? visibleRows.map(row => row.key) : [])">{{ translate("全选当前筛选结果") }}</el-checkbox>
+      <span role="status">{{ t`已选择 ${selectedRows.length} 个模型` }}</span>
+      <el-button :disabled="busy" @click="endBatch">{{ translate("取消") }}</el-button>
+      <el-button type="primary" :disabled="busy || !selectedRows.length || !!batchError" :loading="formSaving" @click="saveBatch">{{ translate("确认默认路由") }}</el-button>
+      <el-alert v-if="batchError" type="warning" :closable="false" :title="batchError" showIcon />
     </div>
     <div v-if="loading || visibleRows.length" v-loading="loading" class="catalogGrid" :aria-busy="loading">
-      <article v-for="row in visibleRows" :key="row.key" class="modelCard" :class="{ unconfigured: !row.configured, disabled: row.configured && !row.route.enabled }" :aria-label="getPublicModelId(row.route)" @click="openRoute(row.route, row.configured)">
+      <article v-for="row in visibleRows" :key="row.key" class="modelCard" :class="{ unconfigured: !row.configured, selected: selectedKeys.has(row.key), disabled: row.configured && !row.route.enabled }" :aria-label="getPublicModelId(row.route)" @click="batchMode ? toggleRow(row) : openRoute(row.route, row.configured)">
         <div class="modelGlow" aria-hidden="true"><modelIcon :model="getPublicModelId(row.route)" :size="112" /></div>
         <header class="modelHeader">
           <div class="modelIconBox" aria-hidden="true"><modelIcon :model="getPublicModelId(row.route)" :size="24" /></div>
           <div class="modelHeading">
-            <h3><button class="cardOpen" type="button" :disabled="busy" :aria-label="`${row.configured ? translate('编辑') : configureLabel} ${getPublicModelId(row.route)}`">{{ getPublicModelId(row.route) }}</button></h3>
+            <h3><span v-if="batchMode">{{ getPublicModelId(row.route) || row.route.label }}</span><button v-else class="cardOpen" type="button" :disabled="busy" :aria-label="`${row.configured ? translate('编辑') : configureLabel} ${getPublicModelId(row.route)}`">{{ getPublicModelId(row.route) || row.route.label }}</button></h3>
             <span class="modelType">{{ row.route.label !== getPublicModelId(row.route) ? `${row.route.label} · ` : "" }}{{ typeLabel(row.route.type) }}</span>
           </div>
-          <el-tag v-if="!row.configured" class="statusTag" type="warning" size="small" effect="plain">{{ translate("未配置路由") }}</el-tag>
+          <span v-if="batchMode" @click.stop>
+            <el-checkbox :modelValue="selectedKeys.has(row.key)" :disabled="busy" :aria-label="`${typeLabel(row.route.type)} ${providerLabel(row.route, row.route.targets[0]!)} ${row.route.label}`" @change="toggleRow(row)" />
+          </span>
+          <el-tag v-else-if="!row.configured" class="statusTag" type="info" size="small" effect="plain">{{ translate("未配置路由") }}</el-tag>
           <span v-else class="stateSwitch" @click.stop>
+            <el-tag v-if="!row.route.enabled" type="info" size="small">{{ translate("已禁用") }}</el-tag>
+            <el-tag v-else-if="availability?.[row.route.id] === 'unpriced'" type="warning" size="small">{{ translate("未定价") }}</el-tag>
+            <el-tag v-else-if="availability?.[row.route.id] === 'unavailable'" type="danger" size="small">{{ translate("上游不可用") }}</el-tag>
+            <el-tag v-else-if="availability?.[row.route.id] === 'available'" type="success" size="small">{{ translate("已开放") }}</el-tag>
             <el-switch :modelValue="row.route.enabled" size="small" :disabled="busy && stateTargetId !== row.route.id" :loading="stateTargetId === row.route.id"
-              :title="row.route.enabled ? translate('已上架，点击下架') : translate('已下架，点击上架')" :aria-label="`${translate('上架')} ${getPublicModelId(row.route)}`" @change="changeState(row.route)" />
+              :title="row.route.enabled ? translate('点击停用路由') : translate('点击启用路由')" :aria-label="`${translate('启用路由')} ${getPublicModelId(row.route)}`" @change="changeState(row.route)" />
           </span>
         </header>
         <ul class="routeTargets" :aria-label="translate('转发到')">
@@ -50,6 +79,14 @@
       <span>{{ translate("先在供应商管理中添加模型或同步云端模型。") }}</span>
       <routeLink :to="{ name: 'multiTenantProviders' }">{{ translate("前往供应商管理") }}</routeLink>
     </div>
+
+    <el-dialog v-model="pricingPrompt" :title="translate('默认路由已保存')" width="min(440px, calc(100vw - 32px))" alignCenter appendToBody>
+      {{ t`已配置 ${batchCount} 条模型路由，设置售价后才能向成员开放。` }}
+      <template #footer>
+        <el-button @click="pricingPrompt = false">{{ translate("稍后设置") }}</el-button>
+        <routeLink v-if="canOpenPricing" class="priceLink" :to="pricingTarget">{{ translate("立即定价") }}</routeLink>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="formVisible" :title="dialogTitle" width="min(1120px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose :closeOnClickModal="false" :closeOnPressEscape="!formSaving && !confirmingReload" :showClose="!formSaving && !confirmingReload" @closed="clearForm">
       <el-alert v-if="formError" class="routeFormError" :title="formError" type="error" :closable="false" showIcon />
@@ -113,14 +150,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
-import { defaultModelCircuit, getPublicModelId, getTargetKey, modelRouteSchema, modelRoutesSchema, type ModelCircuit, type ModelRoute, type ModelRouteTarget, type ModelRoutingSnapshot } from "../config";
+import { defaultModelCircuit, getPublicModelId, getTargetKey, modelRouteSchema, modelRoutesSchema, type AdminModelRouting, type ModelCircuit, type ModelRoute, type ModelRouteTarget, type RouteAvailability } from "../config";
 import { modelIcon } from "@toonflow/model-icons";
 import { IconPlus, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElMessageBox, ElOption, ElSegmented, ElSelect, ElSwitch, ElTag, vLoading } from "element-plus";
 import routeGraph, { type GraphTarget } from "./routeGraph.vue";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
+import { useAdminMenuAvailable } from "@toonflow/multi-tenant-scaffold/admin/routes";
 import routeLink from "@toonflow/multi-tenant-scaffold/admin/routeLink";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
@@ -141,7 +179,7 @@ import "element-plus/es/components/tag/style/css";
 
 type AvailableModel = Pick<ModelRouteTarget, "target" | "providerId"> & { type: ModelRoute["type"]; providerLabel: string; modelId: string; label: string };
 type RouteRow = { key: string; route: ModelRoute; configured: boolean };
-type RouteState = "all" | "enabled" | "disabled" | "unconfigured";
+type RouteState = "all" | "enabled" | "disabled" | "unconfigured" | RouteAvailability;
 // 转发目标的熔断状态（所有实例共用）（/api/multiTenant/models/circuits）；openUntil 大于当前时间表示熔断中。
 type ModelCircuitState = { routeId: string; target: ModelRouteTarget; failures: number; openUntil: number };
 type RouteForm = { publicId: string; label: string; type: ModelRoute["type"]; enabled: boolean; targets: ModelRouteTarget[]; circuit: ModelCircuit };
@@ -149,6 +187,15 @@ const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boo
 const emit = defineEmits<{ sessionExpired: [] }>();
 const modelTypes = ["text", "image", "video", "audio"] as const;
 const routes = ref<ModelRoute[]>([]);
+const availability = ref<AdminModelRouting["availability"]>(null);
+const unpricedCount = computed(() => routes.value.filter(route => route.enabled && availability.value?.[route.id] === "unpriced").length);
+const pricingTarget = { name: "multiTenantPrices", query: { unpriced: "1" } };
+const canOpenPricing = useAdminMenuAvailable(pricingTarget.name);
+const pricingPrompt = ref(false);
+const batchCount = ref(0);
+const batchMode = ref(false);
+const selectedKeys = ref(new Set<string>());
+const provider = ref("");
 const configureLabel = computed(() => translate("配置路由"));
 const availableModels = ref<AvailableModel[]>([]);
 const circuits = ref<ModelCircuitState[]>([]);
@@ -178,26 +225,90 @@ const selectedState = ref<RouteState>("all");
 const search = ref("");
 const typeOptions = computed(() => [{ label: translate("全部"), value: "all" }, ...modelTypes.map(type => ({ label: typeLabel(type), value: type }))]);
 const routeTypeOptions = computed(() => modelTypes.map(type => ({ label: typeLabel(type), value: type })));
-const availableByKey = computed(() => new Map(availableModels.value.map(item => [targetKey({ ...item, upstreamModelId: item.modelId }), item])));
+// 同一路由内的目标共用分类，跨路由查目录时还要区分模型分类。
+function catalogKey(type: ModelRoute["type"], target: ModelRouteTarget | AvailableModel) {
+  return `${type}:${targetKey(target)}`;
+}
+const availableByKey = computed(() => new Map(availableModels.value.map(item => [catalogKey(item.type, item), item])));
 // ACT: 已添加供应商的模型还没被任何路由用到时，按原名转发到原模型列出，保存后才成为真正的路由。
 // 对外名称已被其他路由占用时不再列出，避免同名两行；同一个上游模型要换个名称再卖时手动新增路由。
 const rows = computed<RouteRow[]>(() => {
-  const routed = new Set(routes.value.flatMap(route => route.targets.map(targetKey)));
+  const routed = new Set(routes.value.flatMap(route => route.targets.map(target => catalogKey(route.type, target))));
   const taken = new Set(routes.value.map(getPublicModelId));
-  const defaults = availableModels.value.map(item => ({
-    id: "", publicId: defaultPublicId(item.modelId), label: item.label, type: item.type, enabled: true,
-    targets: [{ target: item.target, providerId: item.providerId, upstreamModelId: item.modelId, weight: 0 }],
-    circuit: { ...defaultModelCircuit },
-  } satisfies ModelRoute)).filter(route => !routed.has(targetKey(route.targets[0]!)) && !taken.has(route.publicId));
-  return [...routes.value.map(route => ({ key: route.id, route, configured: true })), ...defaults.map(route => ({ key: targetKey(route.targets[0]!), route, configured: false }))];
+  const result: RouteRow[] = routes.value.map(route => ({ key: route.id, route, configured: true }));
+  for (const item of availableModels.value) {
+    const key = catalogKey(item.type, item);
+    const publicId = defaultPublicId(item.modelId);
+    if (routed.has(key) || taken.has(publicId)) continue;
+    result.push({ key, configured: false, route: {
+      id: "", publicId, label: item.label, type: item.type, enabled: true,
+      targets: [{ target: item.target, providerId: item.providerId, upstreamModelId: item.modelId, weight: 0 }],
+      circuit: { ...defaultModelCircuit },
+    } });
+  }
+  return result;
 });
+function providerKey(route: ModelRoute) {
+  const target = route.targets[0]!;
+  return JSON.stringify([target.target, route.type === "text" ? "text" : "media", target.providerId]);
+}
+const providers = computed(() => new Map(rows.value.filter(row => !row.configured).map(({ route }) => [
+  providerKey(route), `${providerLabel(route, route.targets[0]!)} · ${route.type === "text" ? translate("文本供应商") : translate("媒体供应商")}`,
+])));
+function matchesState({ configured, route }: RouteRow) {
+  if (batchMode.value) return !configured && (!provider.value || providerKey(route) === provider.value);
+  if (selectedState.value === "all") return true;
+  if (!configured) return selectedState.value === "unconfigured";
+  if (!route.enabled) return selectedState.value === "disabled";
+  return selectedState.value === "enabled" || selectedState.value === availability.value?.[route.id];
+}
 const visibleRows = computed(() => {
   const keyword = search.value.trim().toLocaleLowerCase();
-  return rows.value.filter(({ route, configured }) => (selectedType.value === "all" || route.type === selectedType.value)
-    && (selectedState.value === "all" || (selectedState.value === "unconfigured" ? !configured : configured && route.enabled === (selectedState.value === "enabled")))
+  return rows.value.filter(matchesState).filter(({ route }) => (selectedType.value === "all" || route.type === selectedType.value)
     && [getPublicModelId(route), route.label, ...route.targets.flatMap(target => [target.upstreamModelId, providerLabel(route, target)])]
       .some(text => text.toLocaleLowerCase().includes(keyword)));
 });
+const selectedRows = computed(() => visibleRows.value.filter(row => selectedKeys.value.has(row.key)));
+const batchError = computed(() => {
+  const ids = new Set(routes.value.flatMap(route => [route.id, getPublicModelId(route)]));
+  for (const { route } of selectedRows.value) {
+    const id = route.publicId;
+    if (!id || route.label.trim().length > 128) return t`“${route.label}”需要单独设置对外模型 ID 或显示名称。`;
+    if (ids.has(id)) return t`对外模型 ID“${id}”重复，请只保留一个来源，或单独配置不同的 ID。`;
+    ids.add(id);
+  }
+  return "";
+});
+watch([selectedType, search, provider], () => selectedKeys.value.clear());
+
+function startBatch() {
+  selectedState.value = "all";
+  batchMode.value = true;
+}
+function endBatch() {
+  selectedKeys.value.clear();
+  provider.value = "";
+  batchMode.value = false;
+}
+function toggleRow(row: RouteRow) {
+  if (busy.value || row.configured) return;
+  if (!selectedKeys.value.delete(row.key)) selectedKeys.value.add(row.key);
+}
+async function saveBatch() {
+  if (busy.value || !batchMode.value || !selectedRows.value.length || batchError.value) return;
+  const added = selectedRows.value.map(({ route }) => ({ ...route, id: crypto.randomUUID() }));
+  formSaving.value = true;
+  requestError.value = "";
+  try {
+    await saveRoutes([...routes.value, ...added]);
+    if (controller.signal.aborted) return;
+    endBatch();
+    batchCount.value = added.length;
+    if (added.some(route => availability.value?.[route.id] === "unpriced")) pricingPrompt.value = true;
+    else ElMessage.success(t`已配置 ${added.length} 条模型路由`);
+  } catch (cause) { showError(cause, translate("保存模型路由失败")); }
+  finally { formSaving.value = false; }
+}
 // 弹窗左侧的模型列表：只列与路由同一分类的模型，按供应商分组。
 const pickerGroups = computed(() => {
   const keyword = pickerSearch.value.trim().toLocaleLowerCase();
@@ -206,23 +317,25 @@ const pickerGroups = computed(() => {
     if (item.type !== form.value.type || keyword && ![item.label, item.modelId, item.providerLabel].some(text => text.toLocaleLowerCase().includes(keyword))) continue;
     const groupKey = JSON.stringify([item.target, item.providerId]);
     const group = groups.get(groupKey) ?? { key: groupKey, label: `${item.providerLabel} · ${targetLabel(item.target)}`, items: [] };
-    group.items.push({ ...item, key: targetKey({ ...item, upstreamModelId: item.modelId }) });
+    group.items.push({ ...item, key: targetKey(item) });
     groups.set(groupKey, group);
   }
   return [...groups.values()];
 });
 // 可用模型没读到时无从判断，不把目标标成失效，保存时交给服务端检查。
-const missingTargets = computed(() => availableError.value ? [] : form.value.targets.filter(target => !availableByKey.value.has(targetKey(target))));
+const missingTargets = computed(() => availableError.value ? [] : form.value.targets.filter(target => !availableByKey.value.has(catalogKey(form.value.type, target))));
 const graphTargets = computed<GraphTarget[]>(() => form.value.targets.map(target => {
   const state = editingId.value ? circuitOf({ id: editingId.value }, target) : { open: false, failures: 0 };
-  return { key: targetKey(target), modelId: target.upstreamModelId, providerLabel: availableByKey.value.get(targetKey(target))?.providerLabel ?? target.providerId,
+  return { key: targetKey(target), modelId: target.upstreamModelId, providerLabel: providerLabel(form.value, target),
     weight: target.weight, open: state.open, failures: state.failures };
 }));
 
 function blankForm(type: ModelRoute["type"] = "text"): RouteForm {
   return { publicId: "", label: "", type, enabled: true, targets: [], circuit: { ...defaultModelCircuit } };
 }
-function targetKey(target: Pick<ModelRouteTarget, "target" | "providerId" | "upstreamModelId">) { return getTargetKey(target); }
+function targetKey(target: ModelRouteTarget | AvailableModel) {
+  return getTargetKey("modelId" in target ? { ...target, upstreamModelId: target.modelId } : target);
+}
 // 对外模型 ID 只允许字母、数字和 ._:-，上游 ID 里的其他字符（如 openai/gpt-4o 的斜线）换成短横线。
 function defaultPublicId(modelId: string) { return modelId.replace(/[^a-zA-Z0-9._:-]+/g, "-").replace(/^[^a-zA-Z0-9]+/, "").slice(0, 128); }
 function sortedTargets(route: ModelRoute) { return [...route.targets].sort((left, right) => left.weight - right.weight); }
@@ -232,10 +345,12 @@ function circuitOf(route: Pick<ModelRoute, "id">, target: ModelRouteTarget) {
 }
 function typeLabel(type: ModelRoute["type"]) { return translate({ text: "文本", image: "图片", video: "视频", audio: "音频" }[type]); }
 function targetLabel(target: ModelRouteTarget["target"]) { return translate(target === "backend" ? "第三方模型" : "Toonflow 云端"); }
-function providerLabel(_route: ModelRoute, target: ModelRouteTarget) { return availableByKey.value.get(targetKey(target))?.providerLabel ?? target.providerId; }
+function providerLabel(route: Pick<ModelRoute, "type">, target: ModelRouteTarget) {
+  return availableByKey.value.get(catalogKey(route.type, target))?.providerLabel ?? target.providerId;
+}
 function selectedTarget(key: string) { return form.value.targets.find(target => targetKey(target) === key); }
 function toggleTarget(item: AvailableModel, checked: boolean) {
-  const key = targetKey({ ...item, upstreamModelId: item.modelId });
+  const key = targetKey(item);
   if (!checked) { form.value.targets = form.value.targets.filter(target => targetKey(target) !== key); return; }
   if (selectedTarget(key)) return;
   // 第一个勾选的权重为 0（最先用），之后勾选的默认排到下一档作备用，需要同档分流时把权重改成一样。
@@ -243,10 +358,17 @@ function toggleTarget(item: AvailableModel, checked: boolean) {
   form.value.targets.push({ target: item.target, providerId: item.providerId, upstreamModelId: item.modelId, weight });
   if (!namesTouched.value && form.value.targets.length === 1) { form.value.publicId = defaultPublicId(item.modelId); form.value.label = item.label; }
 }
-function applySnapshot(snapshot: ModelRoutingSnapshot) {
+function applySnapshot(snapshot: AdminModelRouting) {
   routes.value = modelRoutesSchema.parse(snapshot.routes);
+  availability.value = snapshot.availability;
   revision.value = snapshot.revision;
   loaded.value = true;
+}
+async function saveRoutes(next: ModelRoute[]) {
+  const checked = modelRoutesSchema.safeParse(next);
+  if (!checked.success) throw new Error(checked.error.issues.map(issue => translate(issue.message)).join("；"));
+  const result = await props.request<AdminModelRouting>({ method: "PUT", url: "/api/multiTenant/models/save", data: { routes: checked.data, expectedRevision: revision.value }, signal: controller.signal });
+  if (!controller.signal.aborted) applySnapshot(result);
 }
 function showError(cause: unknown, fallback: string, inForm = false) {
   if (controller.signal.aborted) return;
@@ -255,10 +377,12 @@ function showError(cause: unknown, fallback: string, inForm = false) {
   else requestError.value = cause instanceof Error ? cause.message : fallback;
 }
 async function load() {
+  endBatch();
   loading.value = true;
+  loaded.value = false;
   requestError.value = availableError.value = "";
   const [snapshot, available, states] = await Promise.allSettled([
-    props.request<ModelRoutingSnapshot>({ method: "GET", url: "/api/multiTenant/models/get", signal: controller.signal }),
+    props.request<AdminModelRouting>({ method: "GET", url: "/api/multiTenant/models/get", signal: controller.signal }),
     props.request<AvailableModel[]>({ method: "GET", url: "/api/multiTenant/models/available", signal: controller.signal }),
     props.request<ModelCircuitState[]>({ method: "GET", url: "/api/multiTenant/models/circuits", signal: controller.signal }),
   ]);
@@ -313,14 +437,11 @@ async function saveRoute() {
   const parsed = modelRouteSchema.safeParse({ id: formId.value, ...form.value, publicId: form.value.publicId.trim(), label: form.value.label.trim() });
   if (!parsed.success) { formError.value = parsed.error.issues.map(issue => translate(issue.message)).join("；") || translate("请检查创作端模型 ID、显示名称和转发目标。"); return; }
   const next = editingId.value ? routes.value.map(route => route.id === editingId.value ? parsed.data : route) : [...routes.value, parsed.data];
-  const checked = modelRoutesSchema.safeParse(next);
-  if (!checked.success) { formError.value = checked.error.issues.map(issue => translate(issue.message)).join("；"); return; }
   formSaving.value = true;
   formError.value = "";
   try {
-    const result = await props.request<ModelRoutingSnapshot>({ method: "PUT", url: "/api/multiTenant/models/save", data: { routes: checked.data, expectedRevision: revision.value }, signal: controller.signal });
+    await saveRoutes(next);
     if (controller.signal.aborted) return;
-    applySnapshot(result);
     formVisible.value = false;
     ElMessage.success(translate("模型路由已保存"));
   } catch (cause) { showError(cause, translate("保存模型路由失败"), true); }
@@ -343,9 +464,8 @@ async function changeState(route: ModelRoute) {
       finally { closeReloadPrompt = undefined; }
       if (controller.signal.aborted) return;
     }
-    const result = await props.request<ModelRoutingSnapshot>({ method: "PUT", url: "/api/multiTenant/models/save", data: { routes: routes.value.map(item => item.id === route.id ? { ...item, enabled: !item.enabled } : item), expectedRevision: revision.value }, signal: controller.signal });
+    await saveRoutes(routes.value.map(item => item.id === route.id ? { ...item, enabled: !item.enabled } : item));
     if (controller.signal.aborted) return;
-    applySnapshot(result);
     ElMessage.success(route.enabled ? translate("路由已停用") : translate("路由已启用"));
   } catch (cause) { showError(cause, translate("保存模型路由失败")); }
   finally { stateTargetId.value = ""; }
@@ -357,16 +477,23 @@ onBeforeUnmount(() => { controller.abort(); closeReloadPrompt?.(); });
 
 <style lang="scss" scoped>
 // 卡片照单机“模型列表”（modelCatalog）的样式。
+.priceLink { color: var(--el-color-primary); margin-inline-start: 10px; &:hover { text-decoration: underline; } }
 .modelsPage {
-  .catalogToolbar {
+  .catalogToolbar, .batchToolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 12px;
 
     .typeSwitch { max-width: 100%; overflow-x: auto; }
-    .stateSelect { width: 110px; }
+    .stateSelect { width: 135px; }
+    .providerSelect { width: 180px; }
     .modelSearch { width: 220px; max-width: 100%; margin-inline-start: auto; }
+  }
+  .batchToolbar {
+    .el-checkbox { margin-inline-end: 0; }
+    span { margin-inline-end: auto; color: var(--el-text-color-secondary); }
+    .el-button { margin: 0; }
   }
   .catalogGrid {
     display: grid;
@@ -395,6 +522,7 @@ onBeforeUnmount(() => { controller.abort(); closeReloadPrompt?.(); });
 
       &:hover, &:focus-within { border-color: var(--el-border-color-dark); }
       &.unconfigured { border-style: dashed; }
+      &.selected { border: 1px solid var(--el-color-primary); background: var(--el-color-primary-light-9); }
       &.disabled { .modelHeader, .routeTargets { opacity: 0.6; } }
 
       .modelGlow { position: absolute; z-index: -1; top: -32px; inset-inline-start: -24px; width: 112px; height: 112px; opacity: 0.18; filter: blur(24px); pointer-events: none; }
@@ -419,7 +547,7 @@ onBeforeUnmount(() => { controller.abort(); closeReloadPrompt?.(); });
           .modelType { color: var(--el-text-color-secondary); font-size: 12px; overflow-wrap: anywhere; }
         }
         .statusTag, .stateSwitch { flex-shrink: 0; }
-        .stateSwitch { display: flex; align-items: center; height: 24px; cursor: default; }
+        .stateSwitch { display: flex; align-items: center; gap: 6px; height: 24px; cursor: default; }
       }
       .routeTargets {
         display: grid;

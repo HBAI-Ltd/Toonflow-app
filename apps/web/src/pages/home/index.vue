@@ -363,7 +363,7 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
     // 模型可能在输入期间被下架。先复核原选择，避免发送失败仍留下空项目。
     if (publicWeb.value && request) {
       const memberId = currentUser.value?.id;
-      await refreshModelChoices(true, pageLifetime.signal);
+      await refreshModelChoices(pageLifetime.signal);
       if (!pageActive.value || !memberId || memberId !== currentUser.value?.id) return;
       if (!findNodeModel(modelChoices.value, request.model)) return ElMessage.warning(missingModelHint.value);
     }

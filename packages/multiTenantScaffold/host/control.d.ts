@@ -11,6 +11,8 @@ export function assertUserRequest(req: Request): void;
 export function requireAdmin(req: Request): Identity;
 export function accessControl<T>(operation: () => Promise<T>): Promise<T>;
 export function trackBackground<T>(job: Promise<T>): Promise<T>;
+/** 仅用于不再调用 next 的末端路由，连接断开后仍等处理器完成再允许迁移。 */
+export function trackRouteWrite(handler: (req: Request, res: Response) => Promise<void>): (req: Request, res: Response) => Promise<void>;
 
 export type HostModule = ModuleService & {
   setup?(values: SetupValues): Promise<void>;

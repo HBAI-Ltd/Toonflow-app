@@ -368,7 +368,7 @@ async function compactContext(tokenToClear?: string, instructions = "") {
   compacting.value = true;
   try {
     if (publicWeb.value) await beforeMemberAction("agent.send", "compact", directory, request.signal);
-    await refreshModelChoices(true, request.signal);
+    await refreshModelChoices(request.signal);
     request.signal.throwIfAborted();
     const model = selectedModelChoice.value;
     if (!model) throw new Error(missingModelHint.value);
@@ -476,7 +476,7 @@ async function sendQueuedMessage(streamingBehavior: "steer" | "followUp") {
   let accepted = false;
   try {
     if (publicWeb.value) await beforeMemberAction("agent.send", streamingBehavior, directory, requestController.signal);
-    await refreshModelChoices(true, requestController.signal);
+    await refreshModelChoices(requestController.signal);
     const currentModel = selectedModelChoice.value;
     if (!currentModel) throw new Error(missingModelHint.value);
     const response = await fetch("/api/agent", {
@@ -765,7 +765,7 @@ async function sendMessage(source?: AgentMessage, command?: { prompt: string; go
     commandController = requestController;
     submitting.value = true;
     try {
-      await refreshModelChoices(true, requestController.signal);
+      await refreshModelChoices(requestController.signal);
       if (!props.active || props.sessionFile !== session || instance !== input.value) return;
       if (!selectedModelChoice.value) return ElMessage.warning(missingModelHint.value);
       await beforeMemberAction("agent.send", source ? "resend" : "send", directory, requestController.signal);
@@ -821,7 +821,7 @@ async function sendMessage(source?: AgentMessage, command?: { prompt: string; go
     requestController.signal.throwIfAborted();
     if (!publicWeb.value) {
       await uploadAttachments(attachments, directory, requestController.signal);
-      await refreshModelChoices(true, requestController.signal);
+      await refreshModelChoices(requestController.signal);
     }
     const currentModel = selectedModelChoice.value;
     if (!currentModel) throw new Error(missingModelHint.value);

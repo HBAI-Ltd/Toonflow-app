@@ -95,6 +95,7 @@
         <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
           <div class="promptFooter">
             <modelSelect
+              modelType="video"
               :empty="!models.length"
               :modelValue="selectedModel ? data.model : ''"
               :missing="!!data.model && !selectedModel && modelsLoaded"
@@ -506,6 +507,7 @@ function moveClip(start: number) {
 let generationController: AbortController | undefined;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
+let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const ratioOptions = computed(() => getVideoRatios(selectedModel.value?.durationResolutionMap, data.value.duration, data.value.resolution));
 useModelForm(data, selectedModel);
@@ -623,7 +625,7 @@ const retakeInputs = computed(() => trackClips.value.map((clip, index) => {
 const priceInput = computed(() => !data.value.retake ? generationInput.value
   : retakeInputs.value.length && retakeInputs.value.every(Boolean)
     ? retakeInputs.value.map(input => ({ ...input!, videoDurations: input!.videos?.map(() => input!.duration!) })) : undefined);
-const mediaQuote = useMediaPrice(ai, "video", () => priceInput.value, () => selectedModel.value?.supportsPrice === true);
+const mediaQuote = useMediaPrice(ai, "video", () => priceInput.value, selectedModel);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), {
   ai, models, quote: mediaQuote,
   recover(results, tasks, signal) {
@@ -650,7 +652,9 @@ const nodeProcessing = computed(() => !data.value.retake || !generating.value ? 
   cancelling: cancelling.value,
   cancel: () => void generationState.cancel().catch(error => showNodeError(error, "停止生成失败")),
 });
-watch(generating, value => { if (!value && !disposed && !deleting.value && !models.value.length) void loadModels().catch(error => showNodeError(error, "模型读取失败")); });
+watch(generating, value => {
+  if (!value && (modelsRefreshPending || !models.value.length)) void refreshProviderModels();
+});
 
 function getGenerationInput(prompt: string, duration = data.value.duration): Omit<NodeVideoRequest, "directory"> | undefined {
   const choice = selectedModel.value;
@@ -769,7 +773,7 @@ async function togglePreview(mode: PreviewMode) {
 onMounted(() => {
   window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
-  void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
+  void refreshProviderModels();
 });
 onScopeDispose(() => {
   disposed = true;
@@ -781,9 +785,12 @@ onScopeDispose(() => {
 
 async function refreshProviderModels(event?: Event) {
   if (event?.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (disposed || deleting.value) return;
+  // 协作成员发起的任务没有本地 generation，等节点空闲后再刷新。
+  modelsRefreshPending = generating.value;
+  if (modelsRefreshPending) return;
   try {
-    await generation;
-    if (!disposed && !deleting.value) await loadModels();
+    await loadModels();
   } catch (error) {
     if (!disposed) showNodeError(error, "模型读取失败");
   }
@@ -818,7 +825,11 @@ function loadModels() {
   if (modelsRequest) return modelsRequest;
   modelsLoading.value = true;
   modelsRequest = ai.getMediaModels().then((items) => {
-    if (disposed || generating.value || deleting.value) return;
+    if (disposed || deleting.value) return;
+    if (generating.value) {
+      modelsRefreshPending = true;
+      return;
+    }
     models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "toonflow" && item.modelId === "Seedance 2.5")));
     modelsLoaded.value = true;
     // ACT: 只给空配置选默认模型（优先上次手动选择的模型和参数），保留暂时不可用的旧选择及其参数。

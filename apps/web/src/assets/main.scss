@@ -124,7 +124,7 @@ html:root {
   }
 }
 
-.stream-markdown [data-stream-markdown="tooltip"] {
+#stream-markdown-overlay [data-stream-markdown="tooltip"] {
   z-index: var(--markdown-tooltip-z-index);
 }
 

@@ -77,10 +77,10 @@ import modelPopover from "@/components/modelPopover.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import toolMessage from "./agent/toolMessage.vue";
 import { createReplyStream, readAgentEvents } from "./agent/replyStream";
-import { modelChoices, refreshModelChoices } from "@/stores/settings";
+import { missingModelHint, modelChoices, refreshModelChoices } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
 import { showNotification } from "@/lib/notification";
-import { brandName } from "@/stores/multiTenant";
+import { brandName, publicWeb } from "@/stores/multiTenant";
 
 const props = withDefaults(defineProps<{
   tools?: SingleAgentTool[];
@@ -204,7 +204,7 @@ async function send(content = draft.value) {
   const prompt = content.trim();
   if (busy.value || !visible.value || !prompt) return;
   const model = selectedModelChoice.value;
-  if (!model) { reportError(new Error("请选择已配置的文本模型")); return; }
+  if (!model) { reportError(new Error(publicWeb.value ? missingModelHint.value : "请选择已配置的文本模型")); return; }
   busy.value = true;
   formError.value = "";
   const owner = lifecycle;
@@ -219,9 +219,9 @@ async function send(content = draft.value) {
   const notifiedQuestions = new Set<string>();
   try {
     const id = await ensureSession(owner, signal);
-    await refreshModelChoices(true, signal);
+    await refreshModelChoices(signal);
     const currentModel = selectedModelChoice.value;
-    if (!currentModel) throw new Error("请选择已配置的文本模型");
+    if (!currentModel) throw new Error(publicWeb.value ? missingModelHint.value : "请选择已配置的文本模型");
     signal.throwIfAborted();
     changeStatus("running");
     following = true;

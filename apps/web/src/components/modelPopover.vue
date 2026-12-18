@@ -12,7 +12,7 @@
       <template #reference>
         <el-button class="modelButton" text :disabled="disabled" aria-label="模型与思考强度设置">
           <modelIcon v-if="selectedModelChoice" :model="selectedModelChoice.modelId" :src="selectedModelChoice.icon" :size="14" />
-          <modelLabel class="modelName" :label="selectedModelChoice?.label ?? (noMemberModels ? '暂无可用模型' : '选择模型')" :providerId="selectedModelChoice?.providerId" :tags="selectedModelChoice?.tags" />
+          <modelLabel class="modelName" :label="selectedModelChoice?.label ?? (modelChoicesLoading ? '加载中…' : noMemberModels ? '暂无可用模型' : '选择模型')" :providerId="selectedModelChoice?.providerId" :tags="selectedModelChoice?.tags" />
           <template v-if="reasoningLevels.length">
             ·
             <span class="reasoningLabel">{{ reasoningLabel }}</span>
@@ -20,7 +20,7 @@
           <component :is="visible ? IconChevronUp : IconChevronDown" :size="14" aria-hidden="true" />
         </el-button>
       </template>
-      <span v-if="noMemberModels" role="status">{{ missingModelHint }}</span>
+      <span v-if="modelChoicesStatus || noMemberModels" role="status">{{ missingModelHint }}</span>
       <el-form v-else class="modelOptions" labelPosition="top">
         <el-form-item label="模型">
           <el-select :modelValue="selectedModelChoice ? selectedModel : ''" filterable :disabled="disabled" :teleported="false" placeholder="选择模型" aria-label="选择模型" noDataText="请先在设置中添加模型" @update:modelValue="selectedModel = $event" @change="reasoningEffort = ''">
@@ -64,7 +64,7 @@ import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import { getNodeProviderLabel } from "@toonflow/node-shared/groupNodeModels";
 import type { ThinkingLevel } from "@toonflow/contracts/modelReasoning";
-import { missingModelHint, modelChoices, refreshModelChoices, toonflowAccountToken } from "@/stores/settings";
+import { missingModelHint, modelChoices, modelChoicesLoading, modelChoicesStatus, refreshModelChoices, toonflowAccountToken } from "@/stores/settings";
 import { publicWeb } from "@/stores/multiTenant";
 import modelLoginGuide from "./modelLoginGuide.vue";
 
@@ -76,7 +76,7 @@ const openSettingsPanel = inject<(id: string) => void>("openSettingsPanel");
 const reasoningId = useId();
 const reasoningLabels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
 const selectedModelChoice = useNodeModelSelection(modelChoices, selectedModel);
-const noMemberModels = computed(() => publicWeb.value && !modelChoices.value.length);
+const noMemberModels = computed(() => publicWeb.value && !modelChoices.value.length && !modelChoicesStatus.value);
 const modelGroups = computed(() => {
   const groups = new Map<string, { id: string; label: string; models: Array<(typeof modelChoices.value)[number]> }>();
   for (const model of modelChoices.value) {
@@ -100,7 +100,7 @@ watch([() => selectedModelChoice.value?.reasoningLevels, reasoningEffort], ([lev
 watch(() => !props.active || props.disabled, close => { if (close) visible.value = false; });
 watch(visible, async value => {
   if (!value) return;
-  try { await refreshModelChoices(publicWeb.value); }
+  try { await refreshModelChoices(); }
   catch (error) {
     if (visible.value) ElMessage.error(error instanceof Error ? error.message : "读取模型失败，请稍后重试");
   }

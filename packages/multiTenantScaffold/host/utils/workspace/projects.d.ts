@@ -18,4 +18,5 @@ export type ProjectRegistry = {
 export type WriteChange = ({ bytes: number } | { source: string }) & { replace?: string; target?: string; project?: string };
 export function projectRegistry(): ProjectRegistry;
 export function assertStorageAvailable(req: Request): Promise<void>;
-export function beginWorkspaceWrite(change: WriteChange, owner?: string): Promise<EventPermit | undefined>;
+/** 管理员代成员导入或恢复项目时，分别传入已认证的操作人和占用空间的项目所有者。 */
+export function beginWorkspaceWrite(change: WriteChange, userId?: string, ownerUserId?: string): Promise<EventPermit | undefined>;

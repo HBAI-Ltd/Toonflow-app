@@ -1,4 +1,8 @@
 <template>
+  <div class="pageActions">
+    <el-button type="primary" size="small" :icon="IconUpload" :disabled="busy" @click="importVisible = true">{{ translate("导入项目") }}</el-button>
+  </div>
+  <importDialog v-model="importVisible" :request="request" @imported="imported" @sessionExpired="emit('sessionExpired')" />
   <div class="adminTabs" role="group" :aria-label="translate('项目状态')">
     <button type="button" :disabled="changing" :aria-pressed="status === 'active'" @click="selectSection('active')">{{ translate("使用中") }}</button>
     <button type="button" :disabled="changing" :aria-pressed="status === 'deleted'" @click="selectSection('deleted')">{{ translate("回收站") }}</button>
@@ -62,7 +66,8 @@
 import { locale, t, translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useAdminSection } from "@toonflow/multi-tenant-scaffold/admin/routes";
-import { IconRefresh, IconSearch } from "@tabler/icons-vue";
+import { IconRefresh, IconSearch, IconUpload } from "@tabler/icons-vue";
+import importDialog from "./importDialog.vue";
 import { ElAlert, ElButton, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTag, vLoading } from "element-plus";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
 import "element-plus/es/components/alert/style/css";
@@ -92,6 +97,7 @@ const pageSize = ref(20);
 const total = ref(0);
 const loading = ref(false);
 const changing = ref(false);
+const importVisible = ref(false);
 const listError = ref("");
 const busy = computed(() => loading.value || changing.value);
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
@@ -164,6 +170,12 @@ async function load(): Promise<void> {
     if (request.signal.aborted || listRequest !== request) return;
     listError.value = errorMessage(cause, translate("占用空间统计失败，请重试"));
   } finally { if (listRequest === request) measuring.value = false; }
+}
+
+function imported() {
+  keyword.value = "";
+  if (status.value === "active") search();
+  else void selectSection("active");
 }
 
 function clearSearch() {

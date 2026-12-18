@@ -9,11 +9,11 @@ export default {
   routes: [{ path: "projects", name: "multiTenantProjects", component: () => import("./projects.vue") }],
   menu: [{ group: "workspace", order: 10, name: "multiTenantProjects", label: () => translate("项目管理"), icon: IconFolder,
     searchLinks: () => [
-      { label: translate("使用中"), query: { section: "active" }, keywords: [translate("正常项目")] },
+      { label: translate("使用中"), query: { section: "active" }, keywords: [translate("正常项目"), translate("导入项目")] },
       { label: translate("回收站"), query: { section: "deleted" }, keywords: [translate("恢复项目"), translate("彻底删除"), translate("已删除")] },
     ],
   }],
   operations: () => ({
-    restore: translate("恢复项目"), purge: translate("彻底删除项目"),
+    import: translate("导入项目"), restore: translate("恢复项目"), purge: translate("彻底删除项目"),
   }),
 } satisfies AdminModule;

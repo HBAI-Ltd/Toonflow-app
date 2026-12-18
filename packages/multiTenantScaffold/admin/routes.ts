@@ -1,10 +1,20 @@
-import { computed } from "vue";
+import { computed, inject } from "vue";
 import { useRoute, useRouter, type RouteRecordRaw } from "vue-router";
-import type { AdminModule } from "./types";
+import { adminShellKey, type AdminModule } from "./types";
 
 // 后台子页走 hash。接口和需登录的文件跟随文档入口，创作端与单机仍从根路径访问。
 export function adminEntryPath() {
   return window.location.pathname.match(/^(\/[a-f0-9]{32})\/?$/)?.[1] ?? "";
+}
+
+// 可选模块的菜单随模块装卸而变化，路由登记失败时也不能创建跳转链接。
+export function useAdminMenuAvailable(name: string) {
+  const shell = inject(adminShellKey);
+  const router = useRouter();
+  return computed(() => {
+    const item = shell?.modules.flatMap(module => module.menu).find(entry => entry.name === name);
+    return !!item && (!item.visible || item.visible() === true) && router.hasRoute(name);
+  });
 }
 
 // 分区只占用当前页面的 section 参数，保留其他筛选条件。旧链接和未知值均回到首项。

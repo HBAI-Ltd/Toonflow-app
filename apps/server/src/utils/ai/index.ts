@@ -13,7 +13,7 @@ import { readDocument } from "@/utils/documents";
 import { compareModelIndex, getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, isProviderDisabled, localProviderSchema, providerSchema } from "@/utils/ai/provider";
 import { streamCli } from "@/utils/ai/cli";
 import { platformModels, requireDirectModelAccess } from "@/utils/ai/platformModels";
-import type { PlatformAttempt, PlatformExecution, TextUpstream } from "@/utils/ai/platformModels";
+import type { EmptyModelReporter, PlatformAttempt, PlatformExecution, TextUpstream } from "@/utils/ai/platformModels";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
@@ -69,8 +69,8 @@ export function getLocalModelAuth({ provider, execution, baseUrl }: ConfiguredMo
   return { apiKey: "unused", headers: { authorization: null, "x-api-key": null, ...provider.headers } };
 }
 
-export async function listAiModels() {
-  if (isEnabled()) return platformModels().textCatalog();
+export async function listAiModels(onEmpty?: EmptyModelReporter) {
+  if (isEnabled()) return platformModels().textCatalog(onEmpty);
   return getConfiguredProviders().flatMap(item => {
     const parsed = localProviderSchema.and(z.object({ id: z.string().min(1), label: z.string() })).safeParse(item);
     if (!parsed.success || isProviderDisabled("text", parsed.data.id)) return [];

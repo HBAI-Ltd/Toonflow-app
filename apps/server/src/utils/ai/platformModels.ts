@@ -12,6 +12,7 @@ import { isEnabled } from "@/utils/multiTenant/mode";
 // 单机模式不经过这里，直接用本机配置的供应商。
 
 export type ModelKind = "text" | "image" | "video" | "audio";
+export type EmptyModelReporter = (type: ModelKind, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void;
 type TextProvider = z.infer<typeof providerSchema>;
 /** 调用一个上游文本模型要用的内容：供应商连接配置与模型定义。 */
 export const textUpstreamSchema = z.strictObject({ provider: providerSchema, model: providerSchema.shape.models.element });
@@ -70,8 +71,8 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
   /** 复用已解析的路由，为本轮请求取得当前计费快照。 */
   currentTerms(route: Route): Promise<unknown>;
   /** 创作端可选的平台文本模型、媒体模型。 */
-  textCatalog(): Promise<PlatformTextModel[]>;
-  mediaCatalog(): Promise<MediaModel[]>;
+  textCatalog(onEmpty?: EmptyModelReporter): Promise<PlatformTextModel[]>;
+  mediaCatalog(onEmpty?: EmptyModelReporter): Promise<MediaModel[]>;
   quote(execution: PlatformExecution<unknown, Route>, usage: PlatformUsage, request?: unknown): { amount: string; unit: string; revision: number } | null;
   quoteRequest(type: ModelKind, providerId: string, modelId: string, request: unknown): Promise<{ amount: string; unit: string; revision: number } | null>;
   /** 把这次请求可用的路由与目标封存成密文，随任务保存，之后只按它恢复。 */

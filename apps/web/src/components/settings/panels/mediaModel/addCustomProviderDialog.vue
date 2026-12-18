@@ -30,7 +30,7 @@
           <span>{{ item.name }}</span>
         </button>
       </aside>
-      <el-scrollbar class="providerDetails">
+      <el-scrollbar class="providerDetails" :native="mode === 'custom' && activeTab === 'code'">
         <section v-if="mode === 'builtin' && (listLoading || builtinSourceLoading || listError || sourceError || !vendors.length)" class="providerContent" :aria-busy="listLoading || builtinSourceLoading">
           <el-text v-if="listLoading || builtinSourceLoading" type="info">正在获取…</el-text>
           <template v-else-if="listError || sourceError">
@@ -57,7 +57,7 @@
           <el-alert v-if="formError" ref="errorAlert" :title="formError" type="error" :closable="false" showIcon />
         </section>
         <section v-else v-loading="loadingSource" class="providerContent dialogContent">
-          <el-form class="importForm" labelPosition="top" :disabled="saving || loadingSource || (!!provider && !revision)" @submit.prevent>
+          <el-form class="importForm" labelPosition="top" :disabled="sourceDisabled" @submit.prevent>
             <el-form-item v-if="!provider" class="methodField" label="添加方式">
               <el-segmented v-model="activeTab" :options="addMethods" block ariaLabel="添加方式">
                 <template #default="{ item }">
@@ -79,8 +79,9 @@
                 <el-text class="fieldHint" type="info" size="small">支持 .ts 文件，最大 1 MB。</el-text>
               </div>
             </el-form-item>
-            <el-form-item v-else-if="activeTab === 'code'" class="sourceField" label="供应商代码">
-              <el-input v-model="code" class="sourceInput" type="textarea" dir="ltr" :rows="10" resize="none" aria-label="供应商代码" />
+            <el-form-item v-else-if="activeTab === 'code'" class="sourceField" label="供应商代码" :for="codeInputId">
+              <!-- 固定高度的源码框无需 el-input 每次复制全文到隐藏文本框测量。 -->
+              <textarea :id="codeInputId" v-model="code" class="sourceInput" dir="ltr" rows="10" :disabled="sourceDisabled" spellcheck="false" aria-label="供应商代码"></textarea>
             </el-form-item>
             <el-form-item v-else class="sourceField" label="供应商文件链接">
               <div class="urlImport">
@@ -96,13 +97,13 @@
             <h4>{{ provider ? '使用 AI 修改供应商' : '还没有供应商文件？' }}</h4>
             <p>{{ provider ? '将当前代码交给 AI，说明需要修改的功能，生成后可继续编辑并保存。' : '让 AI 读取接口文档并生成代码，遇到登录可手动操作。' }}</p>
             <div class="assistantActions">
-              <el-button type="primary" :icon="IconSparkles" :loading="openingAgent" :disabled="!modelChoices.length || saving || loadingSource || (!!provider && !revision)" @click="openAgent">{{ provider ? 'AI 修改供应商' : 'AI 生成供应商' }}</el-button>
+              <el-button type="primary" :icon="IconSparkles" :loading="openingAgent" :disabled="!modelChoices.length || sourceDisabled" @click="openAgent">{{ provider ? 'AI 修改供应商' : 'AI 生成供应商' }}</el-button>
               <el-button :icon="IconCopy" :disabled="loadingSource || (!!provider && !revision)" @click="copyPrompt">复制提示词给其他 AI</el-button>
             </div>
             <el-text v-if="!modelChoices.length" class="fieldHint" type="info" size="small">请先在文本模型设置中配置模型。</el-text>
             <details class="promptDetails" :open="promptExpanded" @toggle="promptExpanded = ($event.target as HTMLDetailsElement).open">
               <summary>查看完整提示词</summary>
-              <el-input v-if="promptExpanded" :modelValue="developmentPrompt" type="textarea" :rows="10" resize="none" readonly aria-label="供应商开发提示词" />
+              <textarea v-if="promptExpanded" class="promptInput" :value="developmentPrompt" rows="10" readonly aria-label="供应商开发提示词"></textarea>
             </details>
           </section>
           <el-alert v-if="formError" ref="errorAlert" class="formError" :title="formError" type="error" :closable="false" showIcon />
@@ -120,7 +121,7 @@
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch, type Component, type ComponentPublicInstance } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, useId, watch, type Component, type ComponentPublicInstance } from "vue";
 import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
 import { copyProviderRules } from "@toonflow/provider-web/providerRules";
 import { IconFileCode, IconCode, IconFolderOpen, IconCopy, IconSparkles, IconLink } from "@tabler/icons-vue";
@@ -135,6 +136,7 @@ import { modelChoices, saveSettings } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
 import { actualPlatform } from "@/lib/platform";
 import { withTerminalConfirm } from "@/lib/pluginInstallConfirmation";
+import "@toonflow/provider-web/providerDialog.scss";
 
 const { provider } = defineProps<{ provider?: MediaProvider }>();
 const visible = defineModel<boolean>({ default: false });
@@ -155,6 +157,7 @@ const addMethods = [
   { label: "通过链接获取", value: "url", icon: IconLink },
 ];
 const promptExpanded = ref(false);
+const codeInputId = useId();
 const code = ref("");
 const sourceUrl = ref("");
 const fileSource = ref("");
@@ -163,6 +166,7 @@ const fileInput = ref<HTMLInputElement>();
 const saving = ref(false);
 const loadingSource = ref(false);
 const revision = ref("");
+const sourceDisabled = computed(() => saving.value || loadingSource.value || (!!provider && !revision.value));
 let sourceLoading: AbortController | undefined;
 const openingAgent = ref(false);
 const agentVisible = ref(false);
@@ -229,7 +233,7 @@ async function loadSource(fileName: string) {
 }
 
 async function openAgent() {
-  if (openingAgent.value || saving.value || loadingSource.value || (provider && !revision.value) || !modelChoices.value.length) return;
+  if (openingAgent.value || sourceDisabled.value || !modelChoices.value.length) return;
   openingAgent.value = true;
   formError.value = "";
   const controller = new AbortController();
@@ -276,7 +280,7 @@ async function readSourceFile(event: Event) {
 }
 
 async function addProvider() {
-  if (saving.value || loadingSource.value || (provider && !revision.value) || !(isUrlImport.value ? sourceUrl.value : source.value).trim()) return;
+  if (sourceDisabled.value || !(isUrlImport.value ? sourceUrl.value : source.value).trim()) return;
   if (mode.value === "builtin" && !formApi.value) return;
   saving.value = true;
   formError.value = "";
@@ -346,6 +350,29 @@ async function copyPrompt() {
 
 <style lang="scss" scoped>
 .dialogContent {
+  .sourceInput,
+  .promptInput {
+    display: block;
+    width: 100%;
+    resize: none;
+    padding: 12px;
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-blank);
+    color: var(--el-text-color-regular);
+    font: inherit;
+    line-height: 1.7;
+
+    &:hover { border-color: var(--el-border-color-hover); }
+    &:focus { outline: none; border-color: var(--el-color-primary); }
+    &:disabled {
+      border-color: var(--el-disabled-border-color);
+      background: var(--el-disabled-bg-color);
+      color: var(--el-disabled-text-color);
+      cursor: not-allowed;
+    }
+  }
+
   .importForm {
     .methodField {
       :deep(.el-segmented) { width: 100%; }
@@ -400,13 +427,11 @@ async function copyPrompt() {
         }
       }
 
-      .sourceInput :deep(.el-textarea__inner) {
+      .sourceInput {
         height: min(28dvh, 240px);
         min-height: 140px;
-        padding: 12px;
         font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
         font-size: 13px;
-        line-height: 1.7;
       }
     }
   }
@@ -462,14 +487,9 @@ async function copyPrompt() {
         }
       }
 
-      .el-textarea {
+      .promptInput {
         margin-top: 12px;
-
-        :deep(.el-textarea__inner) {
-          padding: 12px;
-          font-size: 12px;
-          line-height: 1.7;
-        }
+        font-size: 12px;
       }
     }
   }
@@ -491,5 +511,3 @@ async function copyPrompt() {
   }
 }
 </style>
-
-<style lang="scss" src="@toonflow/provider-web/providerDialog.scss"></style>
