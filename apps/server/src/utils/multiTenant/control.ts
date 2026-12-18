@@ -13,7 +13,7 @@ export const dataDirectory = dirname(conf.path);
 // 身份存储供账号目录与登录适配器共用。
 export const accounts = useAccounts(dataDirectory);
 export { requestIdentity } from "./context";
-export { trackBackground } from "./transfer";
+export { trackBackground, trackRouteWrite } from "./transfer";
 
 // 账号类接口只接受 Toonflow 页面的请求，规则与其他接口相同（assertAppRequest），这里只换成账号接口的提示。
 export function assertUserRequest(req: Request) {

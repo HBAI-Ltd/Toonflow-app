@@ -31,6 +31,7 @@
         <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
           <div class="promptFooter">
             <modelSelect
+              modelType="audio"
               :empty="!models.length"
               :modelValue="selectedModel ? data.model : ''"
               :missing="!!data.model && !selectedModel && modelsLoaded"
@@ -155,7 +156,7 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
   };
 });
-const mediaQuote = useMediaPrice(ai, "audio", () => generationInput.value, () => selectedModel.value?.supportsPrice === true);
+const mediaQuote = useMediaPrice(ai, "audio", () => generationInput.value, selectedModel);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), { ai, models, quote: mediaQuote });
 const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
 const busy = computed(() => generating.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
@@ -183,12 +184,10 @@ onScopeDispose(() => {
 
 async function refreshProviderModels(event?: Event) {
   if (event?.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
-  modelsRefreshPending = true;
-  if (disposed || busy.value) return;
+  if (disposed) return;
+  modelsRefreshPending = busy.value;
+  if (modelsRefreshPending) return;
   try {
-    await modelsRequest;
-    if (disposed || busy.value) return;
-    modelsRefreshPending = false;
     await loadModels();
   } catch (error) {
     if (!disposed) showNodeError(error, "模型读取失败");

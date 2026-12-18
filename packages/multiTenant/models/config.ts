@@ -62,6 +62,8 @@ export type ModelRoute = z.infer<typeof modelRouteSchema>;
 export type ModelRouteTarget = z.infer<typeof modelRouteTargetSchema>;
 export type ModelCircuit = z.infer<typeof modelCircuitSchema>;
 export type ModelRoutingSnapshot = { routes: ModelRoute[]; revision: number; cloudConfigured: boolean };
+export type RouteAvailability = "available" | "unpriced" | "unavailable";
+export type AdminModelRouting = ModelRoutingSnapshot & { availability: Record<string, RouteAvailability> | null };
 
 export function getPublicModelId(route: Pick<ModelRoute, "id" | "publicId">) {
   return route.publicId ?? route.id;

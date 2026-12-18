@@ -152,7 +152,9 @@ onBeforeUnmount(() => {
 document.documentElement.style.setProperty("--titleBarHeight", titleBarPlatform ? "40px" : "0px");
 
 const { currentZIndex } = useZIndex();
-watchEffect(() => document.documentElement.style.setProperty("--markdown-tooltip-z-index", String(currentZIndex.value + 1)));
+// vue-stream-markdown 复用这个浮层容器，避免每次打开弹窗都修改整页继承的样式。
+const markdownOverlay = document.getElementById("stream-markdown-overlay")!;
+watchEffect(() => markdownOverlay.style.setProperty("--markdown-tooltip-z-index", String(currentZIndex.value + 1)));
 
 watchEffect(() => {
   if (!isMobile) return;

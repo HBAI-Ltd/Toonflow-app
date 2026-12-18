@@ -4,12 +4,12 @@
     <section class="settingCard">
       <div class="toolbar">
         <el-input v-model="search" :placeholder="translate('搜索名称或模型 ID')" :aria-label="translate('搜索名称或模型 ID')" :prefixIcon="IconSearch" clearable />
-        <el-checkbox v-model="onlyUnpriced">{{ translate("仅看未定价") }} ({{ unpricedCount }})</el-checkbox>
+        <el-checkbox v-model="onlyUnpriced">{{ translate("仅看已启用且未定价的模型") }} ({{ unpricedRows.length }})</el-checkbox>
         <el-button v-if="search || onlyUnpriced" @click="search = ''; onlyUnpriced = false">{{ translate("重置") }}</el-button>
         <el-button class="toolbarEnd" :icon="IconRefresh" :loading="loading" :disabled="saving" @click="load">{{ translate("刷新") }}</el-button>
       </div>
       <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
-      <el-table v-loading="loading" :data="visible" rowKey="id" :emptyText="!rows.length ? translate('暂无可定价的模型路由') : search.trim() ? translate('没有符合筛选条件的模型') : translate('所有模型均已定价')">
+      <el-table v-loading="loading" :data="visible" rowKey="id" :emptyText="!rows.length ? translate('暂无可定价的模型路由') : search.trim() ? translate('没有符合筛选条件的模型') : translate('暂无已启用且未定价的模型')">
         <el-table-column :label="translate('对外模型')" minWidth="165">
           <template #default="{ row }"><strong>{{ row.label }}</strong><div v-if="row.publicId !== row.label">{{ row.publicId }}</div></template>
         </el-table-column>
@@ -63,6 +63,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, vLoading } from "element-plus";
 import { t, translate } from "@toonflow/i18n/vue";
@@ -97,10 +98,18 @@ const price = ref<ModelPrice>({ mode: "perRequest", amount: "" });
 const periods = ref<(PricePeriod & { id: number })[]>([]);
 const activePeriod = ref(0);
 let periodId = 0;
-const onlyUnpriced = ref(false);
-const unpricedCount = computed(() => rows.value.filter(row => !row.price).length);
-const visible = computed(() => rows.value.filter(row => (!onlyUnpriced.value || !row.price)
-  && [row.label, row.publicId].some(value => value.toLowerCase().includes(search.value.trim().toLowerCase()))));
+const route = useRoute();
+const router = useRouter();
+const onlyUnpriced = computed({
+  get: () => route.query.unpriced === "1",
+  set(value: boolean) {
+    const unpriced = value ? "1" : undefined;
+    if (unpriced !== route.query.unpriced) void router.replace({ query: { ...route.query, unpriced }, hash: route.hash });
+  },
+});
+const unpricedRows = computed(() => rows.value.filter(row => row.enabled && !row.price));
+const visible = computed(() => (onlyUnpriced.value ? unpricedRows.value : rows.value).filter(row =>
+  [row.label, row.publicId].some(value => value.toLowerCase().includes(search.value.trim().toLowerCase()))));
 function typeName(type: ProductType) { return translate({ text: "文本", image: "图片", video: "视频", audio: "音频" }[type]); }
 function showError(cause: unknown) {
   if (controller.signal.aborted) return;

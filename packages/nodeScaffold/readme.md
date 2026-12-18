@@ -206,6 +206,9 @@ await ai.generate({
 });
 ```
 
+- `ai.getModels(signal?)` 和 `ai.getMediaModels(signal?)` 不缓存目录结果。宿主与节点只合并同类进行中的请求；单个调用方取消等待不影响其他调用方。
+- 多租户下，使用 `modelSelect` 的媒体节点应传入 `modelType="image"`、`"video"` 或 `"audio"`（默认 `"text"`）。目录为空时由宿主按分类提示原因，不能用媒体目录的总长度判断某一类是否已定价。
+- 切回窗口时，宿主先同步设置，再复查已读取且当前空闲的目录。目录只保留摘要，读取到内容变动时通知其他节点共享本次请求。供应商配置变化会取消受影响的旧请求，等待中的调用方改用新请求。仅切回窗口不清空报价。
 - `ai.getModels(signal?)`：读取设置中已配置的模型，返回 `providerId`、`providerLabel`、`modelId`、`label`、`protocol` 和可选的上下文、输出长度；`protocol` 为 `openai-completions`、`openai-responses` 或 `anthropic-messages`，不返回密钥或接口地址。
 - `ai.generate(input)`：始终返回 `{ text, reasoning? }`。`input` 包含 `providerId`、`modelId`、`prompt`，可选 `systemPrompt`、`references`、`directory`、`tools`、`onEvent` 和 `signal`。
 - `onEvent` 接收正文或思考增量 `{ type: "text" | "reasoning", delta }`，以及工具开始 `{ type: "toolStart", id, name, args }`、工具完成 `{ type: "toolEnd", id, name, result, isError }`。不传回调也使用相同执行流程，等待最终结果即可。

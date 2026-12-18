@@ -7,7 +7,7 @@ import type { MediaGenerationRequest, MediaModel } from "@toonflow/tools-scaffol
 import type { NodeOutput } from "./values";
 import { readNodeModels, subscribeNodeModels } from "./modelCatalog";
 import { nodeFetch } from "./nodeFetch";
-export { invalidateNodeModels, readNodeModels, subscribeNodeModels } from "./modelCatalog";
+export { emptyModelHint, invalidateNodeModels, readNodeModels, refreshIdleNodeModels, subscribeNodeModels, type ModelKind } from "./modelCatalog";
 
 export type NodeAiModel = {
   providerId: string;
@@ -23,6 +23,7 @@ export type NodeAiModel = {
 };
 export type NodeMediaModel = Omit<MediaModel, "mode"> & {
   routeId?: string;
+  salePrice?: unknown;
   mode?: (string | string[])[];
 };
 type ModelIdentity = { providerId: string; modelId: string; routeId?: string };
@@ -142,7 +143,7 @@ const mediaPriceCacheHost = globalThis as typeof globalThis & { [mediaPriceCache
 const mediaPriceCache = mediaPriceCacheHost[mediaPriceCacheKey] ??= (() => {
   const cache: MediaPriceCache = { prices: new Map(), requestedAt: new Map() };
   if (typeof window !== "undefined") {
-    subscribeNodeModels(type => { if (type === "media") cache.prices.clear(); });
+    subscribeNodeModels((type, reason) => { if (type === "media" && reason === "invalidated") cache.prices.clear(); });
   }
   return cache;
 })();
@@ -330,23 +331,27 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
   });
   onScopeDispose(unsubscribe);
 
-  async function getModels(signal?: AbortSignal, fresh = false) {
+  async function getModels(signal?: AbortSignal) {
     loadedTypes.add("language");
-    return readNodeModels<NodeAiModel>("language", requestSignal(signal), fresh);
+    return readNodeModels<NodeAiModel>("language", requestSignal(signal));
   }
 
-  async function getMediaModels(signal?: AbortSignal, fresh = false) {
+  async function getMediaModels(signal?: AbortSignal) {
     loadedTypes.add("media");
-    return readNodeModels<NodeMediaModel>("media", requestSignal(signal), fresh);
+    return readNodeModels<NodeMediaModel>("media", requestSignal(signal));
   }
 
   async function getMediaPrice(input: NodeMediaPriceRequest, signal?: AbortSignal, fresh = false): Promise<NodeMediaPrice | null> {
     const waitingSignal = requestSignal(signal);
     waitingSignal.throwIfAborted();
     const requestedInput = input;
-    if (input.providerId === "multiTenant") {
-      const selected = findNodeModel(await getMediaModels(waitingSignal, true), input);
+    const platform = input.providerId === "multiTenant";
+    let salePrice: unknown;
+    if (platform) {
+      const selected = findNodeModel(await getMediaModels(waitingSignal), input);
       if (!selected) throw new Error("所选模型不存在，请重新选择");
+      if (selected.supportsPrice === false) return null;
+      salePrice = selected.salePrice;
       input = { ...input, modelId: selected.modelId };
     }
     const now = Date.now();
@@ -354,7 +359,8 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     for (const [key, entry] of prices) if (entry.expires <= now) prices.delete(key);
     for (const [key, time] of requestedAt) if (time + 2000 <= now) requestedAt.delete(key);
     const language = locale.value;
-    const key = JSON.stringify([language, getMediaPriceKey(input)]);
+    // 目录调价后不复用旧价格下的在途请求。售价只参与本地比较，金额由报价接口计算。
+    const key = JSON.stringify([language, getMediaPriceKey(input), salePrice]);
     let entry = prices.get(key);
     if (fresh && !(entry?.fresh && entry.expires === Infinity)) entry = undefined;
     if (!entry) {
@@ -382,7 +388,7 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       const hasReferences = !!(input.images?.length || ("videos" in input && input.videos?.length) || ("audios" in input && input.audios?.length)
         || ("firstFrame" in input && input.firstFrame) || ("lastFrame" in input && input.lastFrame));
       const pending = { expires: Infinity, fresh, value: Promise.resolve<NodeMediaPrice | null>(null) };
-      // ACT: 最多缓存 500 条 / 30 秒；参考文件没有前端修订号，只合并进行中的查询，避免同路径覆盖后复用旧价。
+      // 平台可能调价或切换计价时段，参考文件也可能同路径覆盖，这两种情况只合并进行中的查询。
       pending.value = nodeFetch("/api/ai/media/price", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
@@ -393,10 +399,10 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
           (price.totalAmount !== undefined && !(Number.isFinite(price.totalAmount) && price.totalAmount >= 0 && price.totalAmount <= Number.MAX_SAFE_INTEGER)))) {
           throw new Error("价格响应格式不正确");
         }
-        pending.expires = hasReferences ? 0 : Date.now() + 30000;
+        pending.expires = platform || hasReferences ? 0 : Date.now() + 30000;
         return price;
       }).catch(error => {
-        pending.expires = Date.now() + 5000;
+        pending.expires = platform ? 0 : Date.now() + 5000;
         throw error;
       });
       prices.set(key, pending);
@@ -420,7 +426,7 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     const waitingSignal = requestSignal(signal);
     waitingSignal.throwIfAborted();
     if (input.providerId === "multiTenant") {
-      const selected = findNodeModel(await getMediaModels(waitingSignal, true), input);
+      const selected = findNodeModel(await getMediaModels(waitingSignal), input);
       if (!selected) throw new Error("所选模型不存在，请重新选择");
       input = { ...input, modelId: selected.modelId };
       waitingSignal.throwIfAborted();
@@ -502,7 +508,7 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     if (!prompt.trim()) throw new Error("请输入提示词");
     const definitions = input.tools ?? [];
     if (new Set(definitions.map(tool => tool.name)).size !== definitions.length) throw new Error("工具名称不能重复");
-    const selected = findNodeModel(await getModels(callSignal, providerId === "multiTenant"), { providerId, modelId });
+    const selected = findNodeModel(await getModels(callSignal), { providerId, modelId });
     if (!selected) throw new Error("所选模型不存在，请重新选择");
     const model: Model<NodeAiModel["protocol"]> = {
       id: selected.modelId, name: selected.label, provider: selected.providerId, api: selected.protocol, baseUrl: "",
@@ -537,7 +543,7 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       }
     }, callSignal, async (_model, context) => {
       const current = requests++ === 0 || selected.providerId !== "multiTenant" ? selected
-        : findNodeModel(await getModels(callSignal, true), identity);
+        : findNodeModel(await getModels(callSignal), identity);
       if (!current) throw new Error("所选模型不存在，请重新选择");
       return requestModel({ ...input, providerId: current.providerId, modelId: current.modelId }, context, model, callSignal);
     });

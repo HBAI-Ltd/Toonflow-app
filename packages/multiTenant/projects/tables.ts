@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { changed, columnTypes, count, createIndex, engine, like, openModule, sql } from "@toonflow/multi-tenant-scaffold";
 import type { Kysely, Selectable, SqlBool } from "@toonflow/multi-tenant-scaffold";
 import type { ModuleSchema } from "@toonflow/multi-tenant-scaffold";
@@ -11,9 +13,12 @@ type Tables = {
     id: string; ownerUserId: string; name: string; nameKey: string; createdAt: number; updatedAt: number; deletedAt: number;
     ownerVersion: number; transferToken: string | null; transferUntil: number; sharingId: string | null;
   };
+  multiTenantProjectFolderLease: { ownerUserId: string; token: string; expiresAt: number };
 };
 
 type Verify = (transaction: unknown) => Promise<void>;
+type FolderLeaseOptions = { moving?: { id: string; token: string }; signal?: AbortSignal };
+const folderLeaseDuration = 120000;
 function conflict(): never { throw Object.assign(new Error("项目或共享权限已变更，请刷新后重试"), { status: 409 }); }
 const projectColumns = ["id", "ownerUserId", "name", "nameKey", "createdAt", "updatedAt", "deletedAt", "ownerVersion", "transferUntil", "sharingId"] as const;
 export type ProjectRecord = Pick<Selectable<Tables["multiTenantProject"]>, typeof projectColumns[number]>;
@@ -107,6 +112,16 @@ const schema: ModuleSchema = {
         await createIndex(db, "multiTenantProjectSharing", "multiTenantProject", ["sharingId", "ownerUserId"]);
       },
     },
+    "0007ProjectFolderLease": {
+      async up(db) {
+        const type = columnTypes(dialect);
+        await db.schema.createTable("multiTenantProjectFolderLease")
+          .addColumn("ownerUserId", type.varchar(36), column => column.primaryKey())
+          .addColumn("token", type.varchar(36), column => column.notNull())
+          .addColumn("expiresAt", "bigint", column => column.notNull())
+          .$call(engine(dialect)).execute();
+      },
+    },
   }),
 };
 
@@ -118,6 +133,51 @@ export async function openProjectStore(dataDirectory: string) {
   const active = (id: string, owner: string) => db.updateTable("multiTenantProject")
     .where(namedProject).where("id", "=", id).where("ownerUserId", "=", owner).where("deletedAt", "=", 0);
   return {
+    // 两个模块各自加载，SQLite 也通过同一行协调建目录与改名。文件操作不占用数据库事务。
+    async withFolderLease<T>(ownerUserId: string, change: (verify: () => Promise<void>) => Promise<T>, { moving, signal }: FolderLeaseOptions = {}) {
+      const token = randomUUID();
+      const deadline = Date.now() + 15000;
+      const insert = db.insertInto("multiTenantProjectFolderLease").values({ ownerUserId, token, expiresAt: 0 });
+      await (database.mysql ? insert.onDuplicateKeyUpdate({ ownerUserId }) : insert.onConflict(c => c.column("ownerUserId").doNothing())).execute();
+      const lease = db.updateTable("multiTenantProjectFolderLease").where("ownerUserId", "=", ownerUserId);
+      let expiresAt: number;
+      while (true) {
+        signal?.throwIfAborted();
+        const now = Date.now();
+        expiresAt = now + folderLeaseDuration;
+        if (changed(await lease.set({ token, expiresAt }).where("expiresAt", "<=", now).executeTakeFirst())) break;
+        if (now >= deadline) throw Object.assign(new Error("该账号正在变更项目目录，请稍后重试"), { status: 409 });
+        await wait(100, undefined, { signal });
+      }
+      const owned = lease.where("token", "=", token);
+      // 云端改名可能逐个复制大量对象。移动前和移动期间同时核对目录租约及原项目的冻结令牌。
+      async function renew() {
+        const now = Date.now();
+        // 同一毫秒内也要实际改变值，避免 MySQL 返回零行。
+        expiresAt = Math.max(expiresAt + 1, now + folderLeaseDuration);
+        if (!changed(await owned.set({ expiresAt }).where("expiresAt", ">", now).executeTakeFirst())) conflict();
+        if (moving && !changed(await active(moving.id, ownerUserId).set({ transferUntil: expiresAt })
+          .where("transferToken", "=", moving.token).where("transferUntil", ">", now).executeTakeFirst())) conflict();
+      }
+      let renewing: Promise<void> | undefined;
+      function verify() {
+        return renewing ??= renew().finally(() => { renewing = undefined; });
+      }
+      const timer = setInterval(() => {
+        void verify().catch(error => console.warn("项目目录租约续期失败", error));
+      }, folderLeaseDuration / 4);
+      timer.unref();
+      let result: T;
+      let released: number;
+      try { result = await change(verify); }
+      finally {
+        clearInterval(timer);
+        await renewing?.catch(() => {});
+        released = changed(await owned.set({ expiresAt: 0 }).where("expiresAt", ">", Date.now()).executeTakeFirst());
+      }
+      if (!released) throw Object.assign(new Error("项目目录变更许可已失效，请重试"), { status: 409 });
+      return result;
+    },
     async createProject(project: Pick<ProjectRecord, "id" | "ownerUserId" | "name" | "nameKey" | "createdAt" | "updatedAt">, verify?: Verify) {
       await db.transaction().execute(async trx => {
         await verify?.(trx);
@@ -148,7 +208,7 @@ export async function openProjectStore(dataDirectory: string) {
     // 改名期间冻结项目。进程中断后自动解冻，过期持有者不能提交。
     async freeze(project: ProjectRecord, token: string) {
       const now = Date.now();
-      return changed(await active(project.id, project.ownerUserId).set({ transferToken: token, transferUntil: now + 120000 })
+      return changed(await active(project.id, project.ownerUserId).set({ transferToken: token, transferUntil: now + folderLeaseDuration })
         .where("ownerVersion", "=", project.ownerVersion).where("transferUntil", "<=", now).executeTakeFirst()) === 1;
     },
     async unfreeze(id: string, token: string) {
@@ -172,7 +232,7 @@ export async function openProjectStore(dataDirectory: string) {
     },
     async renameProject(id: string, ownerUserId: string, name: string, nameKey: string, at: number, token: string) {
       return changed(await active(id, ownerUserId).set(eb => ({ name, nameKey, updatedAt: at, ownerVersion: eb("ownerVersion", "+", 1),
-        transferToken: null, transferUntil: 0 })).where("transferToken", "=", token).executeTakeFirst()) === 1;
+        transferToken: null, transferUntil: 0 })).where("transferToken", "=", token).where("transferUntil", ">", at).executeTakeFirst()) === 1;
     },
     // deleted 为真时移入回收站（限定归属），为假时恢复；状态没有变化时返回 false。
     async setProjectDeleted(id: string, ownerUserId: string | undefined, deleted: boolean, at: number, verify?: Verify) {

@@ -91,8 +91,7 @@ bun run dev
 | `bun run dev:server` | 单独启动业务 Server。 |
 | `bun run dev:plugins` | 构建节点和工具，并同步到开发数据目录。 |
 | `bun run dev:desktop` | 同步开发插件、构建 Web，并启动桌面应用。 |
-| `bun run build` | 构建工具、Web、Server、MCP，并输出技能和提供方文件。 |
-| `bun run build:server` | 构建独立部署所需的节点、工具、Web、Server、MCP、技能和提供方，支持 Linux。 |
+| `bun run build` 或 `bun run build:server` | 构建独立部署所需的节点、工具、文件扩展、Web、Server、MCP 和技能，支持 Linux。 |
 | `bun run build:nodes` | 构建节点到 `build/nodes/`，不写入 `data/nodes/`。 |
 | `bun run build:tools` | 构建默认工具到 `build/tools/`，不写入 `data/tools/`；不包含可选的插件开发套件。 |
 | `bun run start:server` | 运行 `build/server/` 中已构建的服务。 |

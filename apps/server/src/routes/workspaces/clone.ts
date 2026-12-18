@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { lstat, mkdir, realpath, rm } from "@toonflow/file";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import u from "@/utils";
 import { validateFields } from "@/lib/middleware";
@@ -42,32 +42,12 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     const maxBytes = 512 * 1024 * 1024;
     const bytes = await u.workspaceDownload.downloadPublicFile(input.url, { signal, maxBytes, label: "项目包", httpsOnly: true });
     signal.throwIfAborted();
-    const files = u.pluginInstall.skillZip(bytes, { maxBytes, maxEntries: 20000 });
-    const paths = [...files.keys()];
-    const hasCanvas = paths.some(path => {
-      const content = files.get(path)!;
-      // ACT: 只解析非素材目录内不超过 20 MB 的画布候选；包内所有文件仍原样保存，避免为识别项目解析超大 JSON。
-      if (path.split("/").some(part => part.toLowerCase() === "assets") || !/\.json$/i.test(path) || content.byteLength > 20 * 1024 * 1024) return false;
-      try {
-        const canvas = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content));
-        if (canvas?.toonflowCanvas !== true || !Array.isArray(canvas.nodes) || !Array.isArray(canvas.edges) || !canvas.viewport
-          || ![canvas.viewport.x, canvas.viewport.y, canvas.viewport.zoom].every(Number.isFinite) || canvas.viewport.zoom <= 0) return false;
-        const nodeIds = new Set<string>();
-        for (const node of canvas.nodes) {
-          if (!node || typeof node.id !== "string" || !node.id || nodeIds.has(node.id)) return false;
-          nodeIds.add(node.id);
-        }
-        return canvas.edges.every((edge: { source?: unknown; target?: unknown }) => edge
-          && typeof edge.source === "string" && typeof edge.target === "string" && nodeIds.has(edge.source) && nodeIds.has(edge.target));
-      } catch { return false; }
-    });
-    if (!hasCanvas) throw Object.assign(new Error("项目包必须包含有效的 Toonflow 画布 JSON 文件"), { status: 400 });
+    const { files, total } = u.workspaceArchive.readProjectArchive(bytes, maxBytes);
     signal.throwIfAborted();
     let name = input.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "").slice(0, 80);
     if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "Toonflow";
     if (projectId) {
       // 按解压后的实际总字节数核对一次，写入期间不重复计算尚未登记的目录。
-      const total = paths.reduce((sum, path) => sum + files.get(path)!.byteLength, 0);
       finishWrite = await u.workspace.beginWorkspaceWrite({ bytes: total });
       // 多租户：在本人名下建「账号编号/项目名」文件夹，名称被占用时自动加编号。
       const folder = await u.workspace.projectRegistry().prepareFolder(req, name);
@@ -78,25 +58,17 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
       directory = join(parent, `${name}-${randomUUID().slice(0, 8)}`);
       await mkdir(directory, { mode: 0o700 });
     }
-    created = await lstat(directory);
-    if (!u.workspaceFile.isWithin(parent, await realpath(directory))) throw new Error("项目下载目录超出所选位置");
     release = u.workspaceFile.lockWorkspaceFiles([directory]);
-    for (const [path, content] of files) {
-      signal.throwIfAborted();
-      const candidate = await u.workspaceFile.resolveWorkspacePath(directory, path, true);
-      await mkdir(dirname(candidate.path), { recursive: true });
-      const target = await u.workspaceFile.resolveWorkspacePath(directory, path);
-      await u.workspaceFile.writeWorkspaceFile(target.path, content, true);
-    }
-    signal.throwIfAborted();
+    created = await lstat(directory);
+    await u.workspaceArchive.writeProjectArchive(parent, directory, files, signal);
     if (projectId) {
-      // 文件全部写入后才登记，失败时不会留下指向半成品的项目。
       const project = await u.workspace.projectRegistry().register(req, projectId, name, finishWrite?.verify);
       registered = true;
       res.json(success({ directory: project.id, name: project.name }));
     } else res.json(success({ directory }));
   } catch (error) {
-    if (directory && created && !registered) {
+    // 没有有效 inode 时无法证明仍是本次新建的目录，保留已写入的文件。
+    if (directory && created?.ino && !registered) {
       try {
         const current = await lstat(directory);
         const actual = await realpath(directory);

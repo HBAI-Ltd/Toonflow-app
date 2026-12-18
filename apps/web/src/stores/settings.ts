@@ -3,7 +3,7 @@ import { defaultUiSettings, resolveUiSettings } from "@/lib/appearance";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { getNodeModelKey, invalidateNodeModels, readNodeModels, subscribeNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
+import { emptyModelHint, getNodeModelKey, invalidateNodeModels, readNodeModels, refreshIdleNodeModels, subscribeNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
 import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcuts } from "@/lib/canvasShortcuts";
 import { resolveCanvasLayout } from "@/lib/canvasLayouts";
 import { normalizeNodeMenu, type StoredNodeMenuItem } from "@toonflow/contracts/nodeMenu";
@@ -226,18 +226,34 @@ export async function refreshToonflowProvider() {
 
 type ResolvedAiModel = { providerId: string; providerLabel: string; modelId: string; routeId?: string; label: string; tags?: { text: string; style: string }[]; icon?: string; contextWindow: number; reasoningLevels: ThinkingLevel[] };
 const availableModels = ref<ResolvedAiModel[]>([]);
+const modelRequests = ref(0);
+const modelLoadFailed = ref(false);
+let modelRequestId = 0;
+let lastSuccessfulModelRequest = 0;
 export const modelChoices = computed(() => availableModels.value.map(model => ({ ...model, value: getNodeModelKey(model) })));
-export const missingModelHint = computed(() => publicWeb.value && !modelChoices.value.length
-  ? translate("暂无可用模型，请联系管理员开通") : translate("请先选择模型"));
+export const modelChoicesLoading = computed(() => !modelChoices.value.length && modelRequests.value > 0);
+export const modelChoicesStatus = computed(() => {
+  if (modelChoicesLoading.value) return translate("加载中…");
+  return !modelChoices.value.length && modelLoadFailed.value ? translate("读取模型失败，请稍后重试") : "";
+});
+export const missingModelHint = computed(() => modelChoicesStatus.value || (publicWeb.value && !modelChoices.value.length
+  ? emptyModelHint("text") : translate("请先选择模型")));
 
-function applyModelReasoning(models: ResolvedAiModel[]) {
-  availableModels.value = models;
-}
-
-export async function refreshModelChoices(fresh = false, signal?: AbortSignal) {
+export async function refreshModelChoices(signal?: AbortSignal) {
   // 后台只读个人偏好，模型管理走模块自己的接口，不加载创作端的模型选择器。
   if (currentUser.value?.role === "admin") return;
-  applyModelReasoning(await readNodeModels<ResolvedAiModel>("language", signal, fresh));
+  const requestId = ++modelRequestId;
+  modelRequests.value++;
+  try {
+    availableModels.value = await readNodeModels<ResolvedAiModel>("language", signal);
+    lastSuccessfulModelRequest = Math.max(lastSuccessfulModelRequest, requestId);
+    modelLoadFailed.value = false;
+  } catch (error) {
+    if (!signal?.aborted && requestId > lastSuccessfulModelRequest) modelLoadFailed.value = true;
+    throw error;
+  } finally {
+    modelRequests.value--;
+  }
 }
 
 subscribeNodeModels(type => {
@@ -260,7 +276,6 @@ export async function loadSettings() {
   settingsRevision = revision;
   syncedText = stableText(latest);
   syncedUnsure = false;
-  await refreshModelChoices();
   // 等初始化引发的监听执行完，再允许自动保存。
   await nextTick();
   settingsReady = true;
@@ -269,6 +284,8 @@ export async function loadSettings() {
     collabNameChannel = new BroadcastChannel("toonflow.collabName");
     collabNameChannel.onmessage = syncSettings;
   }
+  // 模型选择器显示读取进度和失败状态，首页只需等待用户设置。
+  void refreshModelChoices().catch(() => {});
   void refreshToonflowProvider();
 }
 
@@ -287,6 +304,21 @@ function overlayChanges(latest: Record<string, unknown>, local: Record<string, u
 const storeMerges = new Map<string, (latest: unknown, local: unknown, synced: unknown) => unknown>();
 export function registerStoreMerge(key: string, merge: (latest: unknown, local: unknown, synced: unknown) => unknown) {
   storeMerges.set(key, merge);
+}
+
+function notifyProviderChanges(previous: Record<string, unknown>, accountProviderInstalled = false) {
+  const current = settings.value;
+  // 首次保存时服务端补齐的空列表、空配置和 null 不算供应商变更。
+  const changed = (field: string, empty: unknown = null) => previous[field] !== current[field]
+    && stableText(previous[field] ?? empty) !== stableText(current[field] ?? empty);
+  if (accountProviderInstalled || changed("toonflowProvider") || changed("toonflowAccount") || changed("mediaProviderConfigs", {})) {
+    // 共享模型目录已监听此事件，同时刷新文本和媒体模型。
+    window.dispatchEvent(new Event("toonflow:provider-config-changed"));
+    return;
+  }
+  const switchChanged = changed("disabledProviders", {});
+  if (switchChanged || changed("customProviders", [])) invalidateNodeModels("language");
+  if (switchChanged) invalidateNodeModels("media");
 }
 
 // 只覆盖本窗口改过的项。外观、通用设置按字段合并，stores 按每个 store 的键合并，其余按顶层项合并。
@@ -314,6 +346,7 @@ function applyLatest(latest: Record<string, unknown>, revision: number | undefin
   applyingSettings = true;
   try { settings.value = merged; }
   finally { applyingSettings = false; }
+  notifyProviderChanges(local);
   window.dispatchEvent(new Event("toonflow:settings-synced"));
 }
 
@@ -337,7 +370,7 @@ async function sameAccount(signal?: AbortSignal) {
 // 同一账号的别的窗口（或连同一服务的另一个客户端）保存过设置时，窗口重新获得焦点或重新可见就读回最新设置，有变化才套用。
 // ACT: 获得焦点后、读回之前就改了同一个 store，仍按上面 applyLatest 的上限处理。
 let syncingSettings = false;
-function syncSettings() {
+function syncSettings(event: Event) {
   if (!settingsReady || syncingSettings || document.visibilityState !== "visible") return;
   syncingSettings = true;
   const sync = saveQueue.then(async () => {
@@ -347,7 +380,11 @@ function syncSettings() {
   });
   saveQueue = sync.then(() => {}, () => {});
   // 读不到时下次切回再试，不打扰用户。
-  void sync.catch(() => {}).finally(() => { syncingSettings = false; });
+  void sync.catch(() => {}).finally(() => {
+    syncingSettings = false;
+    // 先由配置变更取消旧请求，切回窗口时再补刷空闲目录，避免同一次切换拉取两遍。
+    if (event.type !== "message" && document.visibilityState === "visible") refreshIdleNodeModels();
+  });
 }
 window.addEventListener("focus", syncSettings);
 document.addEventListener("visibilitychange", syncSettings);
@@ -388,6 +425,7 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
       if (value !== undefined && (changed || current === requestedProviders[index])
         && JSON.stringify(changed ? savedPatch[field] : settings.value[field]) !== JSON.stringify(value)) savedPatch[field] = value;
     });
+    const previous = settings.value;
     if (Object.keys(savedPatch).length) {
       applyingSettings = true;
       try { settings.value = { ...settings.value, ...savedPatch }; }
@@ -404,13 +442,8 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
         settings.value = { ...settings.value, general };
       } finally { applyingSettings = false; }
     }
-    const accountChanged = Object.hasOwn(savedPatch, "toonflowProvider") || Object.hasOwn(savedPatch, "toonflowAccount");
-    const switchChanged = Object.hasOwn(savedPatch, "disabledProviders");
-    if (accountChanged || switchChanged || Object.hasOwn(savedPatch, "customProviders")) invalidateNodeModels("language");
-    if (accountChanged || switchChanged) invalidateNodeModels("media");
-    if (accountChanged || Object.hasOwn(savedPatch, "mediaProviderConfigs")) {
-      window.dispatchEvent(new Event("toonflow:provider-config-changed"));
-    }
+    // 官方安装会替换媒体脚本，返回的文本配置可能没变。只看主动提交的字段，忽略普通保存时服务端回填的配置。
+    notifyProviderChanges(previous, !!patch?.toonflowProvider);
     return true;
   };
   const saving = saveQueue.then(async () => {

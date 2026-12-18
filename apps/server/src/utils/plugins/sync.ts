@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { NextFunction, Request, Response } from "express";
-import { copyFile, mkdir, readdir, readFile, rm, rmdir, stat, unlink, writeAtomic } from "@toonflow/file";
+import { lstat, mkdir, readdir, readFile, rm, rmdir, stat, unlink, writeAtomic } from "@toonflow/file";
 import conf from "@/utils/conf";
 import { deploymentPaused, deploymentReady } from "@/utils/multiTenant/deployment";
 import { currentModules } from "@/utils/multiTenant/registry";
@@ -34,9 +34,13 @@ function skipped(kind: string, name: string) {
 }
 
 async function walk(base: string, kind: string, folder: string, files: Map<string, string>) {
-  const entries = await readdir(join(base, kind, folder), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => missing(error) ? [] : Promise.reject(error));
+  const entries = await readdir(join(base, kind, folder), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (!folder && missing(error)) return [];
+    throw error;
+  });
   for (const entry of entries) {
     if (!folder && skipped(kind, entry.name)) continue;
+    if (!entry.name || entry.name === "." || entry.name === ".." || /[\\/]/.test(entry.name)) throw new Error("插件文件路径无效");
     const path = folder ? `${folder}/${entry.name}` : entry.name;
     if (entry.isDirectory()) await walk(base, kind, path, files);
     else if (entry.isFile()) {
@@ -63,7 +67,32 @@ function setEntry(key: SettingKey, name: string, value: unknown) {
   if (value === undefined) delete entries[name]; else entries[name] = value;
   conf.set(key, entries as never);
 }
-const entryToken = (name: string, value: unknown) => Bun.hash(JSON.stringify({ name, value })).toString(16);
+const entryToken = (content: string) => Bun.hash(content).toString(16);
+
+// 本机迁到云端与日常同步使用同一份清单。只展开插件配置，不复制整个宿主设置文件。
+export async function localPluginSnapshot() {
+  const files = new Map<string, string>();
+  for (const kind of kinds) {
+    const directory = await lstat(join(dataDirectory(), kind)).catch((error: NodeJS.ErrnoException) => missing(error) ? undefined : Promise.reject(error));
+    if (!directory) continue;
+    if (!directory.isDirectory()) throw new Error("插件目录必须是普通文件夹");
+    await walk(dataDirectory(), kind, "", files);
+  }
+  const settings = new Map<string, { key: SettingKey; name: string; content: string }>();
+  for (const key of settingKeys) {
+    for (const [name, value] of Object.entries(localEntries(key))) {
+      const path = entryFile(key, name);
+      const content = JSON.stringify({ name, value });
+      settings.set(path, { key, name, content });
+      files.set(path, entryToken(content));
+    }
+  }
+  async function read(path: string) {
+    const entry = settings.get(path);
+    return entry ? Buffer.from(entry.content) : readFile(join(dataDirectory(), path));
+  }
+  return { files, settings, read };
+}
 
 async function remoteToken(path: string) {
   const info = await stat(path);
@@ -87,7 +116,7 @@ async function pull(path: string, exists: boolean, settings: Map<string, { key: 
     }
     const { name, value } = JSON.parse(await readFile(remote, "utf8")) as { name: string; value: unknown };
     setEntry(path.split("/")[1] as SettingKey, name, value);
-    return entryToken(name, value);
+    return entryToken(JSON.stringify({ name, value }));
   }
   const local = join(dataDirectory(), path);
   const release = lockWorkspaceFiles([local]);
@@ -106,15 +135,13 @@ async function pull(path: string, exists: boolean, settings: Map<string, { key: 
   } finally { release(); }
 }
 
-async function push(path: string, exists: boolean, settings: Map<string, { key: SettingKey; name: string }>) {
+async function push(path: string, exists: boolean, read: (path: string) => Promise<Buffer>) {
   const remote = join(storageRoot(), path);
   if (!exists) {
     await rm(remote, { force: true });
     return null;
   }
-  const entry = settings.get(path);
-  if (entry) await writeAtomic(remote, JSON.stringify({ name: entry.name, value: localEntries(entry.key)[entry.name] }));
-  else await copyFile(join(dataDirectory(), path), remote);
+  await writeAtomic(remote, await read(path));
   return remoteToken(remote);
 }
 
@@ -124,18 +151,10 @@ async function syncOnce() {
   // 换了存储位置就当作第一次加入，不拿旧位置的记录去比较。
   const state: SyncState = saved?.storage === storage ? saved : { storage, revision: "", files: {} };
   const revision = await readFile(join(storageRoot(), "revision"), "utf8").catch((error: NodeJS.ErrnoException) => missing(error) ? "" : Promise.reject(error));
-  const local = new Map<string, string>();
+  const { files: local, settings, read } = await localPluginSnapshot();
   const remote = new Map<string, string>();
-  for (const kind of kinds) {
-    await walk(dataDirectory(), kind, "", local);
-    await walk(storageRoot(), kind, "", remote);
-  }
-  const settings = new Map<string, { key: SettingKey; name: string }>();
+  for (const kind of kinds) await walk(storageRoot(), kind, "", remote);
   for (const key of settingKeys) {
-    for (const [name, value] of Object.entries(localEntries(key))) {
-      settings.set(entryFile(key, name), { key, name });
-      local.set(entryFile(key, name), entryToken(name, value));
-    }
     for (const entry of await readdir(join(storageRoot(), "settings", key)).catch((error: NodeJS.ErrnoException) => missing(error) ? [] : Promise.reject(error))) {
       remote.set(`settings/${key}/${entry}`, await remoteToken(join(storageRoot(), "settings", key, entry)));
     }
@@ -147,19 +166,26 @@ async function syncOnce() {
   let pulled = false;
   for (const path of new Set([...local.keys(), ...remote.keys(), ...Object.keys(state.files)])) {
     const current = local.get(path) ?? null;
-    const stored = remote.get(path) ?? null;
-    const previous = state.files[path] ?? { local: null, remote: null };
-    const localChanged = current !== previous.local;
-    const remoteChanged = stored !== previous.remote;
-    if (!localChanged && !remoteChanged) continue;
+    const hadRemote = state.files[path]?.remote;
+    // 首轮缺少本机副本不代表卸载。即使拉取失败，下轮也不能按旧记录反向删除云端文件。
+    if (knownRevision === undefined && current === null) delete state.files[path];
     try {
+      let stored = remote.get(path) ?? null;
+      // 目录可能漏列整个类别，按上次同步过的对象逐一复核，再决定是否移除本机副本。
+      if (stored === null && hadRemote) {
+        if (remoteEmpty) continue;
+        stored = await remoteToken(join(storageRoot(), path)).catch((error: NodeJS.ErrnoException) => missing(error) ? null : Promise.reject(error));
+      }
+      const previous = state.files[path] ?? { local: null, remote: null };
+      const localChanged = current !== previous.local;
+      const remoteChanged = stored !== previous.remote;
+      if (!localChanged && !remoteChanged) continue;
       if (remoteChanged) {
-        if (stored === null && remoteEmpty) continue;
         if (localChanged && current !== null && stored !== null && previous.remote !== null) console.warn(`[插件同步] ${path} 本机和存储都改过，以存储为准`);
         state.files[path] = { local: await pull(path, stored !== null, settings), remote: stored };
         pulled ||= !path.startsWith("settings/");
       } else {
-        state.files[path] = { local: current, remote: await push(path, current !== null, settings) };
+        state.files[path] = { local: current, remote: await push(path, current !== null, read) };
         pushed = true;
       }
     } catch (error) {
@@ -174,8 +200,8 @@ async function syncOnce() {
     state.revision = randomUUID();
     await writeAtomic(join(storageRoot(), "revision"), state.revision);
   }
-  knownRevision = state.revision;
   await writeAtomic(statePath(), JSON.stringify(state));
+  knownRevision = state.revision;
   if (pulled) notifyModelCatalogChange();
 }
 

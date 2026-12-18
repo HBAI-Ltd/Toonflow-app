@@ -219,6 +219,7 @@ import { useBuiltinProviders, type BuiltinLanguageProvider } from "@/lib/builtin
 import { modelIcon } from "@toonflow/model-icons";
 import { thinkingLevels, type ThinkingLevel, type ReasoningEfforts } from "@toonflow/contracts/modelReasoning";
 import addProviderDialog from "./addProviderDialog.vue";
+import "@toonflow/provider-web/providerDialog.scss";
 
 const props = defineProps<{ provider?: CustomProvider }>();
 const visible = defineModel<boolean>({ default: false });
@@ -540,8 +541,6 @@ async function addProvider() {
   }
 }
 </script>
-
-<style lang="scss" src="@toonflow/provider-web/providerDialog.scss"></style>
 
 <style lang="scss" scoped>
 .customProviderForm {

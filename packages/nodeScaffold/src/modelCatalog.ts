@@ -1,32 +1,31 @@
 import { locale, translate } from "@toonflow/i18n/vue";
-import { watch } from "vue";
+import { shallowReactive, watch } from "vue";
 import { nodeFetch } from "./nodeFetch";
 
 type ModelType = "language" | "media";
-type CatalogEntry = { models?: unknown[]; pending?: Promise<unknown[]>; expires: number };
-type CatalogState = { entries: Map<ModelType, CatalogEntry>; listeners: Set<(type: ModelType) => void> };
+export type ModelKind = "text" | "image" | "video" | "audio";
+type ModelRequest = { pending: Promise<unknown[]>; controller: AbortController };
+type ModelListener = (type: ModelType, reason: "changed" | "invalidated") => void;
+type CatalogState = {
+  requests: Map<ModelType, ModelRequest>;
+  revisions: Map<ModelType, string>;
+  listeners: Set<ModelListener>;
+  emptyReasons?: Partial<Record<ModelKind, string | null>>;
+};
 
-const catalogKey = Symbol.for("toonflow.modelCatalog.v1");
+const catalogKey = Symbol.for("toonflow.modelCatalog.v2");
 const catalogHost = globalThis as typeof globalThis & { [catalogKey]?: CatalogState };
-const catalogLifetime = 30000;
-// ACT: 独立节点 UMD 与宿主共用一份目录；只在读取、重新激活页面时检查有效期，不后台轮询。
+// ACT: 宿主和独立节点 UMD 只共享进行中的同类请求，不保留模型列表。
 const catalog = catalogHost[catalogKey] ??= createCatalog();
+const emptyReasons = catalog.emptyReasons ??= shallowReactive<Partial<Record<ModelKind, string | null>>>({});
 
 function createCatalog(): CatalogState {
-  const state: CatalogState = { entries: new Map(), listeners: new Set() };
+  const state: CatalogState = { requests: new Map(), revisions: new Map(), listeners: new Set() };
   if (typeof window !== "undefined") {
-    const refresh = () => {
-      if (document.visibilityState === "hidden") return;
-      for (const [type, entry] of state.entries) {
-        if (!entry.pending && entry.expires <= Date.now()) void readNodeModels(type).catch(() => {});
-      }
-    };
     const invalidate = () => {
       invalidateNodeModels("language");
       invalidateNodeModels("media");
     };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
     window.addEventListener("toonflow:provider-config-changed", invalidate);
     window.addEventListener("toonflow:plugin-installed", event => {
       if ((event as CustomEvent<{ type?: string }>).detail?.type === "provider") invalidate();
@@ -36,58 +35,91 @@ function createCatalog(): CatalogState {
   return state;
 }
 
-function announce(type: ModelType) {
-  for (const listener of catalog.listeners) listener(type);
+export function emptyModelHint(kind: ModelKind) {
+  switch (emptyReasons[kind]) {
+    case "unconfigured": return translate("暂未开放此类模型，请联系管理员配置模型路由");
+    case "disabled": return translate("此类模型已全部停用，请联系管理员启用");
+    case "unpriced": return translate("模型尚未设置售价，请联系管理员完成定价");
+    case "unavailable": return translate("模型服务暂不可用，请联系管理员检查配置");
+    case "mixed": return translate("部分模型未定价，其余模型暂不可用，请联系管理员检查配置");
+    case "failed": return translate("读取模型失败，请稍后重试");
+    default: return translate("暂无可用模型，请联系管理员开通");
+  }
 }
 
-export function subscribeNodeModels(listener: (type: ModelType) => void) {
+function announce(type: ModelType, reason: "changed" | "invalidated") {
+  for (const listener of catalog.listeners) listener(type, reason);
+}
+
+export function subscribeNodeModels(listener: ModelListener) {
   catalog.listeners.add(listener);
   return () => { catalog.listeners.delete(listener); };
 }
 
-export function invalidateNodeModels(type: ModelType) {
-  catalog.entries.delete(type);
-  announce(type);
+export function refreshIdleNodeModels() {
+  // 切回窗口只复查已用过的目录。内容不变时保留节点当前的模型和报价。
+  for (const type of catalog.revisions.keys()) {
+    if (!catalog.requests.has(type)) void readNodeModels(type).catch(() => {});
+  }
 }
 
-export async function readNodeModels<T>(type: ModelType, signal?: AbortSignal, fresh = false): Promise<T[]> {
+export function invalidateNodeModels(type: ModelType) {
+  const request = catalog.requests.get(type);
+  catalog.requests.delete(type);
+  catalog.revisions.delete(type);
+  request?.controller.abort();
+  announce(type, "invalidated");
+}
+
+function requestModels(type: ModelType) {
+  const controller = new AbortController();
+  const kinds: ModelKind[] = type === "language" ? ["text"] : ["image", "video", "audio"];
+  const pending = nodeFetch(type === "language" ? "/api/ai/models" : "/api/ai/media/models", {
+    cache: "no-store", headers: { "x-toonflow-workspace": "1" }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+  }).then(async response => {
+    const result = await response.json();
+    if (!response.ok || result.code !== 200 || !Array.isArray(result.data)) throw new Error(result.message || translate("读取模型失败，请稍后重试"));
+    // 只保留内容摘要。代理移除 ETag 时在本地计算，目录本身只在请求期间共享。
+    const revision = response.headers.get("ETag") || new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(result.data))),
+    ).join(",");
+    if (!controller.signal.aborted) {
+      for (const kind of kinds) emptyReasons[kind] = response.headers.get(`X-Toonflow-Empty-${kind}`);
+      const previous = catalog.revisions.get(type);
+      catalog.revisions.set(type, revision);
+      // 在请求移出 requests 前通知，其他节点可直接复用这次读取。
+      if (previous !== undefined && previous !== revision) announce(type, "changed");
+    }
+    return result.data as unknown[];
+  }).catch(error => {
+    if (!controller.signal.aborted) {
+      // 首次读取失败的目录也需要在切回窗口时重试，恢复后让消费者更新错误状态。
+      catalog.revisions.set(type, "");
+      for (const kind of kinds) emptyReasons[kind] = "failed";
+    }
+    throw error;
+  }).finally(() => {
+    if (catalog.requests.get(type)?.controller === controller) catalog.requests.delete(type);
+  });
+  const request = { pending, controller };
+  catalog.requests.set(type, request);
+  return request;
+}
+
+export async function readNodeModels<T>(type: ModelType, signal?: AbortSignal): Promise<T[]> {
   signal?.throwIfAborted();
-  let entry = catalog.entries.get(type);
-  if (!entry || !entry.pending && (fresh || entry.expires <= Date.now())) {
-    const previous = entry?.models;
-    const expired = !!entry && entry.expires <= Date.now();
-    const next: CatalogEntry = { models: previous, expires: Infinity };
-    catalog.entries.set(type, next);
-    next.pending = nodeFetch(type === "language" ? "/api/ai/models" : "/api/ai/media/models", {
-      cache: "no-store", headers: { "x-toonflow-workspace": "1" }, signal: AbortSignal.timeout(15000),
-    }).then(async response => {
-      const result = await response.json();
-      if (!response.ok || result.code !== 200 || !Array.isArray(result.data)) throw new Error(result.message || translate("读取模型失败，请稍后重试"));
-      return result.data as unknown[];
-    }).then(models => {
-      next.models = models;
-      next.pending = undefined;
-      next.expires = Date.now() + catalogLifetime;
-      if (catalog.entries.get(type) === next && previous && (expired || JSON.stringify(previous) !== JSON.stringify(models))) announce(type);
-      return models;
-    }).catch(cause => {
-      if (catalog.entries.get(type) === next) {
-        if (previous) { next.pending = undefined; next.expires = 0; }
-        else catalog.entries.delete(type);
-      }
-      throw cause;
-    });
-    entry = next;
-  }
-  const waiting = entry;
+  const { pending, controller } = catalog.requests.get(type) ?? requestModels(type);
   let abort = () => {};
   try {
-    const result = waiting.pending ?? Promise.resolve(waiting.models ?? []);
-    const models = signal ? await Promise.race([result, new Promise<never>((_resolve, reject) => {
+    const models = signal ? await Promise.race([pending, new Promise<never>((_resolve, reject) => {
       abort = () => reject(signal.reason);
       signal.addEventListener("abort", abort, { once: true });
-    })]) : await result;
+    })]) : await pending;
     signal?.throwIfAborted();
-    return catalog.entries.get(type) === waiting ? models as T[] : readNodeModels(type, signal, fresh);
+    if (!controller.signal.aborted) return models as T[];
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
   } finally { signal?.removeEventListener("abort", abort); }
+  // 仅目录失效时跟随新请求，调用方自己的取消不影响其他等待者。
+  return readNodeModels<T>(type, signal);
 }

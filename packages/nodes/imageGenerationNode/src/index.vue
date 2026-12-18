@@ -62,6 +62,7 @@
           <div class="promptFooter">
             <modelSelect
               v-if="editor?.mode !== 'inpaint'"
+              modelType="image"
               :empty="!models.length"
               :modelValue="selectedModel ? data.model : ''"
               :missing="!!data.model && !selectedModel && modelsLoaded"
@@ -212,6 +213,7 @@ const inpaintPreviewVisible = ref(false);
 let generationController: AbortController | undefined;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
+let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const modelMemory = useModelMemory("image", data, ["size", "ratio"]);
 const { sizeOptions, ratioOptions } = useImageModelForm(data, selectedModel);
@@ -252,7 +254,7 @@ const priceInput = computed(() => {
   if (!input || inpaint && !Array.isArray(inpaint.images)) return;
   return inpaint ? buildInpaintRequest(input, inpaint) : input;
 });
-const mediaQuote = useMediaPrice(ai, "image", () => priceInput.value, () => selectedModel.value?.supportsPrice === true);
+const mediaQuote = useMediaPrice(ai, "image", () => priceInput.value, selectedModel);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), {
   ai,
   models,
@@ -265,7 +267,9 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
   },
 });
 const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
-watch(generating, value => { if (!value && !disposed && !deleting.value && !models.value.length) void loadModels().catch(error => showNodeError(error, "模型读取失败")); });
+watch(generating, value => {
+  if (!value && (modelsRefreshPending || !models.value.length)) void refreshProviderModels();
+});
 const outputFile = computed(() => outputs.value.image?.dataType === "IMAGE" ? outputs.value.image.value : undefined);
 const inpaintGuideUrl = files.useFileUrl(
   () => data.value.inpaint?.guide ? { url: data.value.inpaint.guide, mimeType: "image/png" } : undefined,
@@ -287,7 +291,7 @@ watch(imageAspect, async () => {
 onMounted(() => {
   window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
-  void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
+  void refreshProviderModels();
 });
 onScopeDispose(() => {
   disposed = true;
@@ -298,9 +302,12 @@ onScopeDispose(() => {
 
 async function refreshProviderModels(event?: Event) {
   if (event?.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (disposed || deleting.value) return;
+  // 协作成员发起的任务没有本地 generation，等节点空闲后再刷新。
+  modelsRefreshPending = generating.value;
+  if (modelsRefreshPending) return;
   try {
-    await generation;
-    if (!disposed && !deleting.value) await loadModels();
+    await loadModels();
   } catch (error) {
     if (!disposed) showNodeError(error, "模型读取失败");
   }
@@ -335,7 +342,11 @@ function loadModels() {
   if (modelsRequest) return modelsRequest;
   modelsLoading.value = true;
   modelsRequest = ai.getMediaModels().then((items) => {
-    if (disposed || generating.value || deleting.value) return;
+    if (disposed || deleting.value) return;
+    if (generating.value) {
+      modelsRefreshPending = true;
+      return;
+    }
     models.value = items.filter((item) => item.type === "image");
     modelsLoaded.value = true;
     // ACT: 只给空配置选默认模型（优先上次手动选择的模型和参数），保留暂时不可用的旧选择及其参数。

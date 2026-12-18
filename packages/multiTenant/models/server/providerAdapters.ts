@@ -1,9 +1,25 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { modelProviderSchema, modelProvidersSchema } from "../config";
 import type { ManagedModelProvider, ModelProvider } from "../config";
 import { translateMessage, validationOptions } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
 import conf from "@toonflow/multi-tenant-scaffold/host/utils/conf";
 import { getConfiguredProviders, providerSchema } from "@toonflow/multi-tenant-scaffold/host/utils/ai/provider";
 import { getMediaProvider, listMediaProviders, mediaModelsSchema, replaceMediaProviderModels, validateMediaProviderSource, validateTextProviderSource } from "@toonflow/multi-tenant-scaffold/host/utils/media/provider";
+
+// 仅在一次目录读取或路由保存中复用同一份源码的解析结果。保存供应商时的严格校验仍单独执行。
+const mediaMetadata = new AsyncLocalStorage<Map<string, ReturnType<typeof validateMediaProviderSource>>>();
+export function withMediaMetadata<T>(read: () => Promise<T>) {
+  return mediaMetadata.run(new Map(), read);
+}
+
+export function readMediaMetadata(source: string) {
+  const cache = mediaMetadata.getStore();
+  const cached = cache?.get(source);
+  if (cached) return cached;
+  const metadata = validateMediaProviderSource(source);
+  cache?.set(source, metadata);
+  return metadata;
+}
 
 function invalid(message: string): never { throw Object.assign(new Error(message), { status: 400 }); }
 
@@ -16,7 +32,7 @@ function normalizeProvider(input: ModelProvider): ModelProvider {
   if (provider.id.toLowerCase() === "toonflow") invalid("平台模型不能使用个人云端凭据");
   if (provider.kind === "media") {
     if (!provider.source) invalid("供应商源码不能为空");
-    const metadata = validateMediaProviderSource(provider.source);
+    const metadata = readMediaMetadata(provider.source);
     if (metadata.id !== provider.id) invalid("供应商 ID 与代码不一致");
     return { ...provider, label: metadata.label };
   }

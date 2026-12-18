@@ -1,7 +1,7 @@
 import { computed, inject, onScopeDispose, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from "vue";
 import { getQuoteTotal } from "@toonflow/providers";
 import { t } from "@toonflow/i18n/vue";
-import { getMediaPriceKey, subscribeNodeModels, type NodeMediaPrice, type NodeMediaPriceRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
+import { getMediaPriceKey, subscribeNodeModels, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
 
 type MediaPriceState = { supported: boolean; loading: boolean; price: NodeMediaPrice | null; error: string };
 type MediaPriceInput = Omit<NodeMediaPriceRequest, "directory" | "mediaType">;
@@ -26,7 +26,7 @@ export function useMediaPrice(
   ai: Pick<ReturnType<typeof useNodeAi>, "getMediaPrice">,
   mediaType: MaybeRefOrGetter<NodeMediaPriceRequest["mediaType"]>,
   getInput: () => MediaPriceInput | MediaPriceInput[] | undefined,
-  isSupported: () => boolean,
+  model: MaybeRefOrGetter<Pick<NodeMediaModel, "supportsPrice" | "salePrice"> | undefined>,
 ) {
   const getDirectory = inject<(() => string) | undefined>("workspaceDirectory", undefined);
   const remindersEnabled = inject<(providerId: string) => boolean>("mediaCostReminderEnabled", () => true);
@@ -34,10 +34,14 @@ export function useMediaPrice(
   const revision = ref(0);
   const state = shallowRef<MediaPriceState>({ supported: false, loading: false, price: null, error: "" });
   const getInputs = () => [getInput() ?? []].flat();
+  const isSupported = () => toValue(model)?.supportsPrice === true;
+  // 比较当期计价规则的内容，同一价格的目录重读不触发询价。
+  const salePrice = () => JSON.stringify(toValue(model)?.salePrice);
   const blocked = computed(() => state.value.loading && remindersEnabled(getInputs()[0]?.providerId ?? ""));
   let current: { keys: string[]; start: () => void } | undefined;
 
-  onScopeDispose(subscribeNodeModels(type => { if (type === "media") revision.value++; }));
+  // 目录更新由所选模型的参数和售价驱动。供应商配置失效时即使模型不变也要重新询价。
+  onScopeDispose(subscribeNodeModels((type, reason) => { if (type === "media" && reason === "invalidated") revision.value++; }));
   const requestKey = computed(() => {
     if (!visible.value) return;
     const inputs = getInputs();
@@ -46,7 +50,7 @@ export function useMediaPrice(
     try { directory = getDirectory?.(); } catch { /* 工作区关闭时由价签显示失败。 */ }
     return JSON.stringify(inputs.map(input => getMediaPriceKey({ ...input, mediaType: toValue(mediaType), directory: directory ?? "" } as NodeMediaPriceRequest)));
   });
-  watch([requestKey, isSupported, revision], ([key, supported], _previous, onCleanup) => {
+  watch([requestKey, isSupported, salePrice, revision], ([key, supported], _previous, onCleanup) => {
     current = undefined;
     const keys: string[] = key && supported ? JSON.parse(key) : [];
     const inputs = getInputs();
@@ -62,7 +66,7 @@ export function useMediaPrice(
       void Promise.all(requests.map(request => ai.getMediaPrice(request, controller.signal))).then(prices => {
         if (!controller.signal.aborted) state.value = { supported, loading: false, price: sumMediaPrices(prices), error: "" };
       }, failure => {
-        if (!controller.signal.aborted) state.value = { supported, loading: false, price: null, error: failure instanceof Error ? failure.message : "价格查询失败" };
+        if (!controller.signal.aborted) state.value = { supported, loading: false, price: null, error: failure instanceof Error && failure.message || "价格查询失败" };
       });
     };
     current = { keys, start };
@@ -73,15 +77,19 @@ export function useMediaPrice(
 
   async function getQuote(request: NodeMediaPriceRequest, signal: AbortSignal) {
     signal.throwIfAborted();
-    const input = getInputs()[0];
-    if (input?.providerId === request.providerId && input.modelId === request.modelId && !isSupported()) return null;
-    // 平台分时价可能在参数不变时切换，确认费用前由节点 AI 刷新目录并核对报价缓存。
-    if (request.providerId !== "multiTenant" && current?.keys.length === 1 && current.keys[0] === getMediaPriceKey(request)) {
-      if (!state.value.loading) return state.value.price;
-      // 工具也可触发生成；若仍在防抖中，立即开始，由节点 AI 复用同一个进行中的请求。
-      current.start();
+    const match = current?.keys.length === 1 && current.keys[0] === getMediaPriceKey(request) ? current : undefined;
+    const platform = request.providerId === "multiTenant";
+    if (!platform) {
+      const input = getInputs()[0];
+      if (input?.providerId === request.providerId && input.modelId === request.modelId && !isSupported()) return null;
+      if (match && state.value.loading) match.start();
     }
-    return ai.getMediaPrice(request, signal);
+    // 单机报价的有效期由 getMediaPrice 统一判断，不能一直复用界面上显示的价格。
+    // 平台确认和单机价签失败后的手动生成都重新询价。
+    const fresh = platform || (match !== undefined && !!state.value.error);
+    const price = await ai.getMediaPrice(request, signal, fresh);
+    if (match && current === match && !state.value.loading) state.value = { ...state.value, price, error: "" };
+    return price;
   }
 
   return { state, blocked, visible, getQuote };

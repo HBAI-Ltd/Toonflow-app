@@ -19,7 +19,7 @@ const props = defineProps<{
   input?: Omit<NodeMediaPriceRequest, "directory">;
   supported?: boolean;
 }>();
-const quote = props.quote ?? useMediaPrice(useNodeAi(), () => props.input!.mediaType, () => props.input, () => props.supported === true);
+const quote = props.quote ?? useMediaPrice(useNodeAi(), () => props.input!.mediaType, () => props.input, () => ({ supportsPrice: props.supported }));
 const { state } = quote;
 quote.visible.value = true;
 onScopeDispose(() => { quote.visible.value = false; });

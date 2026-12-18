@@ -1,13 +1,14 @@
 <template>
   <nodeSkeleton v-bind="nodeProps" class="trumanMapNode" :topVisible="false" :fullscreenVisible="false">
-    <button type="button" class="sceneCover nodrag nopan" :disabled="saving || closing" aria-label="打开 TrumanMap 场景编辑器" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @click.stop="openEditor">
+    <button type="button" class="sceneCover nodrag nopan" :disabled="saving" aria-label="打开 TrumanMap 场景编辑器" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @click.stop="openEditor">
       <icon-cube-3d-sphere :size="46" stroke="1.2" />
       <span>{{ sceneLoading ? "正在载入场景" : "打开场景编辑器" }}</span>
     </button>
     <p v-if="errorMessage && !editing" class="nodeError" role="alert">{{ errorMessage }}</p>
   </nodeSkeleton>
-  <el-dialog v-if="editing || closing" :modelValue="editing" class="trumanMapDialog" fullscreen appendToBody :destroyOnClose="true" :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" :beforeClose="closeEditor" @closed="closing = false">
-    <sceneStudio ref="editor" v-model="document" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="getPlatformName() ? undefined : generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="project ? closeProject() : closeEditor()" />
+  <!-- ACT: 全屏 WebGL 忙时，离场动画等两帧就可能耗时数秒。关闭直接卸载，停止渲染并释放画布。 -->
+  <el-dialog v-if="editing" :modelValue="true" class="trumanMapDialog" fullscreen appendToBody :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" :beforeClose="closeEditor">
+    <sceneStudio ref="editor" v-model="document" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="getPlatformName() ? undefined : generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="closeEditor" />
   </el-dialog>
 </template>
 
@@ -42,7 +43,10 @@ import { exportItemInfo, type CanvasExportBundle, type ExportAsset } from "./exp
 import { editorEvents, summarizeScene, type EditorEventArgs, type EditorEventName, type StudioEventFile, type StudioEventInput, type StudioEventName } from "./editorEvents";
 
 defineOptions({ inheritAttrs: false, ...nodeOptions });
-const { id, node, nodeProps, files, nodeEvent, nodeTools, ai } = useNode({ label: "白模预演TrumanMap" });
+const { id, node, nodeProps, files, nodeEvent, nodeTools, ai } = useNode({
+  label: "白模预演TrumanMap",
+  onModelsChanged: () => { if (editing.value) void loadModels(); },
+});
 const getPersistence = useNodePersistence();
 // 白模预演把本节点当独立项目全屏打开：没有画布，导出存进全局素材库，关闭即退出项目。
 const project = useNodeProject();
@@ -107,7 +111,6 @@ function findCanvasSpot(width: number, height: number, gap: number) {
   return { x, y };
 }
 const editing = ref(false);
-const closing = ref(false);
 const saving = ref(false);
 const statusMessage = ref("");
 const errorMessage = ref("");
@@ -758,7 +761,7 @@ const hostJobs = new Map<string, HostJob>();
 const hostWaitMs = 100000;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function ensureEditor() {
-  for (let tries = 0; closing.value && tries < 100; tries++) await wait(100);
+  if (!editing.value && editor.value) await nextTick();
   if (!editing.value) {
     await openEditor();
     if (!editing.value) throw new Error(errorMessage.value || "无法打开场景编辑器");
@@ -912,7 +915,7 @@ function saveScene(): Promise<boolean> {
   errorMessage.value = "";
   sceneSave = (async () => {
     try {
-      editor.value?.flushView();
+      if (editing.value) editor.value?.flushView();
       parseSceneDocument(document.value);
       if (!persistence) throw new Error("当前画布已关闭，请重新打开场景");
       await flushSceneWrite();
@@ -924,29 +927,23 @@ function saveScene(): Promise<boolean> {
   return sceneSave;
 }
 
-function closeEditor() {
+async function closeEditor() {
   if (!editing.value || disposed) return;
-  try { editor.value?.flushView(); }
-  catch (error) { reportError(error); }
-  closing.value = true;
   editing.value = false;
-  saveAfterClose = true;
-  if (!saving.value) void saveScene();
-}
+  let saved = false;
+  try {
+    // 卸载前只取一次最终快照。画布可能正在保存或采用草稿，等写入结束后再存。
+    editor.value?.flushView();
+    if (!project && saving.value) { saveAfterClose = true; return; }
+    if (sceneSave) await sceneSave;
+    if (disposed) return;
+    saved = await saveScene();
+  } catch (error) { reportError(error); }
 
-// ACT: 独立项目没有画布可回：关闭后等场景保存落盘才退出；保存失败就重新打开编辑器显示原因（关闭时编辑器已停掉自身操作，不能留用），
-// 内存里的场景还在，可以重试保存或再关一次。
-async function closeProject() {
-  if (!editing.value || disposed) return;
-  try { editor.value?.flushView(); }
-  catch (error) { reportError(error); }
-  closing.value = true;
-  editing.value = false;
-  if (sceneSave) await sceneSave;
-  if (await saveScene()) { project!.close(); return; }
+  // 独立项目等保存落盘才退出，失败时用内存中的场景重新打开以便重试。
+  if (!project || disposed) return;
+  if (saved) { project.close(); return; }
   const message = errorMessage.value;
-  for (let tries = 0; closing.value && tries < 100; tries++) await wait(100);
-  if (disposed) return;
   await openEditor();
   if (!errorMessage.value) errorMessage.value = message;
 }

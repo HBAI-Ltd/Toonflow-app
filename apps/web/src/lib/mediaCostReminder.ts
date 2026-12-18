@@ -1,4 +1,5 @@
 import { onScopeDispose, provide, shallowRef } from "vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { getQuoteTotal } from "@toonflow/providers";
 import type { ConfirmMediaCost } from "@toonflow/node-shared/useNodeGeneration";
 import { getMediaCostReminder, saveMediaCostReminder } from "@/stores/settings";
@@ -25,8 +26,16 @@ export function useMediaCostReminder() {
     const signal = AbortSignal.any([nodeSignal, lifetime.signal]);
     if (signal.aborted) return false;
     if (!reminderEnabled(request.providerId)) return true;
-    const quote = await getQuote(signal).catch(() => null);
+    let quote;
+    try { quote = await getQuote(signal); }
+    catch (cause) {
+      if (signal.aborted) return false;
+      const message = cause instanceof Error && cause.message
+        ? t`费用预估失败，请重试（${cause.message}）` : translate("费用预估失败，请重试");
+      throw new Error(message, { cause });
+    }
     if (signal.aborted) return false;
+    // 供应商明确返回无报价时允许继续。查询失败不能跳过提醒直接发单。
     if (!quote) return true;
     const estimatedPrice = quote.price;
     const total = quote.totalAmount ?? getQuoteTotal(estimatedPrice, quote.tips);

@@ -3,6 +3,7 @@ import type { getModelReasoning, TextProvider } from "./provider";
 import type { MediaModel } from "../media/provider";
 
 export type ModelKind = "text" | "image" | "video" | "audio";
+export type EmptyModelReporter = (type: ModelKind, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void;
 export type TextUpstream = { provider: TextProvider; model: TextProvider["models"][number] };
 export const textUpstreamSchema: z.ZodType<TextUpstream>;
 type MediaSource = {
@@ -55,8 +56,8 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
   /** 复用已解析的路由，为本轮请求取得当前计费快照。 */
   currentTerms(route: Route): Promise<unknown>;
   /** 创作端可选的平台文本模型、媒体模型。 */
-  textCatalog(): Promise<PlatformTextModel[]>;
-  mediaCatalog(): Promise<(PublicModel & { type: Exclude<ModelKind, "text"> })[]>;
+  textCatalog(onEmpty?: EmptyModelReporter): Promise<PlatformTextModel[]>;
+  mediaCatalog(onEmpty?: EmptyModelReporter): Promise<(PublicModel & { type: Exclude<ModelKind, "text"> })[]>;
   quote(execution: PlatformExecution<unknown, Route>, usage: PlatformUsage, request?: unknown): { amount: string; unit: string; revision: number } | null;
   quoteRequest(type: ModelKind, providerId: string, modelId: string, request: unknown): Promise<{ amount: string; unit: string; revision: number } | null>;
   /** 把这次请求可用的路由与目标封存成密文，随任务保存，之后只按它恢复。 */

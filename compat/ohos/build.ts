@@ -1,6 +1,7 @@
 import { copyFile, cp, existsSync, mkdir, readFile, readdir, realpath, rm, writeAtomic } from "@toonflow/file";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import config from "../../electrobun.config";
+import { appVersion } from "../../appVersion";
+import { installAbortSignalAny } from "../abortSignal";
 import nodeBuildPlugin from "./nodeBuildPlugin";
 import { installBrowserCompatibility } from "./browserCompatibility";
 
@@ -17,7 +18,7 @@ const setup = process.argv[2] === "setup";
 const runtimePath = resolve(process.env.ohosNodePath || join(buildRoot, "runtime/libnode.so"));
 const nodeHeaders = resolve(process.env.ohosNodeHeaders || join(buildRoot, "nodeHeaders/node-v24.2.0/include/node"));
 const abi = process.env.ohosArch || "arm64-v8a";
-const version = config.app.version;
+const version = appVersion;
 if (process.argv.length > (setup ? 3 : 2)) throw new Error("用法：bun compat/ohos/build.ts [setup]");
 if (process.platform !== "win32") throw new Error("当前 OHOS 打包使用 Windows DevEco Studio SDK。");
 if (!["arm64-v8a", "x86_64"].includes(abi)) throw new Error("ohosArch 必须为 arm64-v8a 或 x86_64。");
@@ -99,7 +100,8 @@ for (const name of ["imageNative.cpp", "imageNative.h"]) {
   await copyFile(join(import.meta.dir, "native", name), join(staging, "entry/src/main/cpp", name));
 }
 await cp(join(import.meta.dir, "native/ets"), join(staging, "entry/src/main/ets"), { recursive: true });
-await write("entry/src/main/ets/browserCompatibility.ets", `export default ${JSON.stringify(`(${installBrowserCompatibility.toString()})();`)};\n`);
+const browserCompatibility = [installBrowserCompatibility, installAbortSignalAny].map(install => `(${install.toString()})();`).join("\n");
+await write("entry/src/main/ets/browserCompatibility.ets", `export default ${JSON.stringify(browserCompatibility)};\n`);
 const nativeDirectory = join(staging, "entry/libs", abi);
 await mkdir(nativeDirectory, { recursive: true });
 await rm(join(nativeDirectory, "libbun.so"), { force: true });

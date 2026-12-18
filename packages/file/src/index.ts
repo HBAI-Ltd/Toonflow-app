@@ -7,6 +7,7 @@ import { acquireFileAccess, withFileAccess, withSyncFileAccess } from "./access.
 import { assertLocal, isStoragePath, remote, remoteCopyFile, remoteCp, remoteRename } from "./storage.ts";
 
 export { withFileAccess } from "./access.ts";
+export { isAtomicTemporary } from "./atomicTemporary.ts";
 export { isStoragePath, mountStorage } from "./storage.ts";
 export type { StorageBackend, StorageDriver, StorageObject } from "./storage.ts";
 export { constants } from "node:fs";
@@ -222,11 +223,6 @@ export async function localCopy(path: string): Promise<{ path: string; release()
   try { await copyTree(path, target); }
   catch (error) { await release(); throw error; }
   return { path: target, release };
-}
-
-// 只保留本包原子写入所用的 UUID v4 名称。崩溃后可能存在这类文件，不把它们当成用户提交的内容。
-export function isAtomicTemporary(name: string) {
-  return /^\.write-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/i.test(name);
 }
 
 export async function writeAtomic(path: string, content: string | Uint8Array, options: { exclusive?: boolean; mode?: number } = {}) {

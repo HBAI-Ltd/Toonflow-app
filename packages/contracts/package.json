@@ -6,6 +6,7 @@
     "./desktop": "./src/desktop.ts",
     "./pluginDevelopment": "./src/pluginDevelopment.ts",
     "./documentFormats": "./src/documentFormats.ts",
+    "./projectArchive": "./src/projectArchive.ts",
     "./nodeMenu": "./src/nodeMenu.ts",
     "./modelReasoning": "./src/modelReasoning.ts",
     "./localModels": "./src/localModels.ts",

@@ -3,8 +3,10 @@ import { createMultiTenantConfig } from "@toonflow/multi-tenant-scaffold/build";
 export default [
   createMultiTenantConfig({
     name: "projects",
+    version: "1.1.0",
+    dataVersion: { writeVersion: 2, readRange: "2" },
     displayName: "项目管理",
-    description: "后台项目查询、回收站和项目恢复。",
+    description: "后台项目导入、归属查询、回收站和项目恢复。",
     packageId: "toonflow.projects",
     roles: [
       "admin",
@@ -26,8 +28,8 @@ export default [
   }, import.meta.url),
   createMultiTenantConfig({
     name: "workspace",
-    version: "1.2.0",
-    dataVersion: { writeVersion: 2, readRange: "2" },
+    version: "1.3.0",
+    dataVersion: { writeVersion: 3, readRange: "3" },
     displayName: "成员工作区",
     description: "项目登记、所有权校验和成员项目操作。",
     packageId: "toonflow.workspace",

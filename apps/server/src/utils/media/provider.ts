@@ -420,17 +420,17 @@ function parseProvider(source: string, accountLanguage = false) {
 }
 
 // saving：安装、保存和解析供应商时为 true，导入了模块就拦下并说明原因；读取已保存的代码不拦，旧代码仍能打开修改。
-function metadata(fileName: string, source: string, saving = false) {
+function metadata(fileName: string | undefined, source: string, saving = false) {
   const { id, label, icon, version, readme, modelsUrl, rules, models, supportsPrice, supportsBalance, terminal, imports } = parseProvider(source);
-  if (fileName !== `${id}.ts`) invalid("供应商 ID 与文件名不一致");
+  const expectedName = `${id}.ts`;
+  if (fileName !== undefined && fileName !== expectedName) invalid("供应商 ID 与文件名不一致");
   if (saving && imports) invalid("供应商不能导入模块，请使用 this.tool 中的宿主工具");
-  return { fileName, id, label, icon, version, readme, modelsUrl, rules, models,
+  return { fileName: expectedName, id, label, icon, version, readme, modelsUrl, rules, models,
     supportsPrice, supportsBalance, terminal, revision: createHash("sha256").update(source).digest("hex"), loadError: "" };
 }
 
 export function validateMediaProviderSource(source: string, saving = false) {
-  const { id } = parseProvider(source);
-  return metadata(`${id}.ts`, source, saving);
+  return metadata(undefined, source, saving);
 }
 
 export function validateTextProviderSource(source: string) {

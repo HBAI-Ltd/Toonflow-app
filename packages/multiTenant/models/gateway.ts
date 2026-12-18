@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { getPublicModelId, getTargetKey, modelRouteSchema, modelRouteTargetSchema, modelRoutesSchema, modelRoutingRevisionSchema, modelUsageSchema, publicModelIdSchema, modelProviderSchema, modelProvidersSchema } from "./config";
-import type { ManagedModelProvider, ModelProvider, ModelRoute, ModelRouteTarget, ModelUsage, ProviderConfigurationSnapshot } from "./config";
+import type { AdminModelRouting, ManagedModelProvider, ModelProvider, ModelRoute, ModelRouteTarget, ModelRoutingSnapshot, ModelUsage, ProviderConfigurationSnapshot, RouteAvailability } from "./config";
 import { createModelRouting } from "./routing";
 import type { AvailableModel, ModelAttempt, ModelCircuitState, ModelExecution, ModelFinalization, ModelGatewayOptions, ModelMap, ModelOutcome, ModelRequestContext, ModelRunFailure, ModelRunInput, ModelTargetUpstream, ModelType, ModelExecutionResources, PublicModel } from "./types";
 
@@ -361,8 +361,56 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     return settlement;
   }
 
+  // 后台开放状态与成员目录共用同一次判定。成员接口只报告分类为空的原因，不公开内部路由。
+  async function buildCatalog<K extends ModelType>(current: ModelRoutingSnapshot, types: readonly K[]) {
+    const resources = executionResources(current.revision);
+    const catalog: (Catalogs[K] & PublicModel)[] = [];
+    const availability: Record<string, RouteAvailability> = {};
+    const billing = options.billing();
+    const visible = current.routes.filter(route => route.enabled && types.includes(route.type as K));
+    const plans = billing ? await billingAccess(() => billing.terms(visible.map(({ id, type }) => ({ id, type })))) : undefined;
+    for (const route of visible) {
+      const plan = plans?.get(route.id);
+      if (billing && !plan) {
+        availability[route.id] = "unpriced";
+        continue;
+      }
+      availability[route.id] = "unavailable";
+      const adapter = options.adapters[route.type as K];
+      // 公开能力取权重数字最小、能解析出来的目标。单个失效目标不影响备用目标。
+      let primary: ModelTargetUpstream<Upstreams[K]> | undefined;
+      for (const target of [...route.targets].sort((left, right) => left.weight - right.weight)) {
+        try { primary = { target, upstream: await readUpstream(route.type as K, target, resources) }; break; }
+        catch { /* 这个目标已失效，看下一个 */ }
+      }
+      if (!primary) continue;
+      let attributes: Catalogs[K];
+      try {
+        attributes = adapter.publicModel(attemptOf({ route, revision: current.revision }, primary));
+        if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) throw new Error("平台模型能力配置无效");
+      } catch (cause) {
+        console.error("[模型目录] 路由能力配置无效，已跳过", route.id, cause);
+        continue;
+      }
+      availability[route.id] = "available";
+      catalog.push({ ...attributes, providerId: "multiTenant", providerLabel: "Toonflow", routeId: route.id, modelId: getPublicModelId(route),
+        label: route.label, ...(plan ? { salePrice: plan.value, priceLabel: plan.label } : { supportsPrice: false }) });
+    }
+    return { catalog, availability };
+  }
+
   return {
     name: "models",
+    async adminRouting(snapshot: ModelRoutingSnapshot): Promise<AdminModelRouting> {
+      try {
+        const { availability } = await buildCatalog(snapshot, modelTypes);
+        return { ...snapshot, availability };
+      } catch (cause) {
+        // 保存可能已经提交，状态读取失败不能让管理员重复提交或误报已开放。
+        console.error("[模型路由] 无法读取开放状态", cause);
+        return { ...snapshot, availability: null };
+      }
+    },
     async beforeUnload() { await options.billing()?.assertNoReservations(); },
     access: accessRules,
     /** 启动时调用：把本模块的表升级到最新；还没有数据源时什么都不做。 */
@@ -459,37 +507,18 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       const modelRouteCipher = platformFunded && options.runEvent ? await admit(execution.route, contextSchema.parse(context), true, seal) : await seal();
       return { modelRouteCipher, platformFunded };
     },
-    async catalog<K extends ModelType>(types: readonly K[]): Promise<(Catalogs[K] & PublicModel)[]> {
+    async catalog<K extends ModelType>(types: readonly K[], onEmpty?: (type: K, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void) {
       if (!options.enabled()) fail("多租户模型路由尚未开启", 403);
       const current = await read();
-      const resources = executionResources(current.revision);
-      const catalog: (Catalogs[K] & PublicModel)[] = [];
-      const billing = options.billing();
-      const visible = current.routes.filter(route => route.enabled && types.includes(route.type as K));
-      const plans = billing ? await billingAccess(() => billing.terms(visible.map(({ id, type }) => ({ id, type })))) : undefined;
-      for (const route of visible) {
-        const plan = plans?.get(route.id);
-        if (billing && !plan) continue;
-        const adapter = options.adapters[route.type as K];
-        // ACT: 创作端看到的能力取权重数字最小、能解析出来的那个目标；备用目标不支持的参数在失败转移时跳过该目标。
-        let primary: ModelTargetUpstream<Upstreams[K]> | undefined;
-        for (const target of [...route.targets].sort((left, right) => left.weight - right.weight)) {
-          try { primary = { target, upstream: await readUpstream(route.type as K, target, resources) }; break; }
-          catch { /* 这个目标已失效，看下一个 */ }
-        }
-        if (!primary) continue;
-        // 一条路由的能力配置无效只跳过这一条（原因输出到服务端），不让整个目录不可用。
-        let attributes: Catalogs[K];
-        try {
-          attributes = adapter.publicModel(attemptOf({ route, revision: current.revision }, primary));
-          if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) throw new Error("平台模型能力配置无效");
-        } catch (cause) {
-          console.error("[模型目录] 路由能力配置无效，已跳过", route.id, cause);
-          continue;
-        }
-        catalog.push({ ...attributes, providerId: "multiTenant", providerLabel: "Toonflow", routeId: route.id, modelId: getPublicModelId(route),
-          ...(plan ? { label: `${route.label} · ${plan.label}`, salePrice: plan.value, priceLabel: plan.label }
-            : { label: route.label, supportsPrice: false }) });
+      const { catalog, availability } = await buildCatalog(current, types);
+      if (onEmpty) for (const type of types) {
+        const routes = current.routes.filter(route => route.type === type);
+        const states = new Set(routes.filter(route => route.enabled).map(route => availability[route.id]));
+        if (states.has("available")) continue;
+        if (!routes.length) onEmpty(type, "unconfigured");
+        else if (!states.size) onEmpty(type, "disabled");
+        else if (states.size > 1) onEmpty(type, "mixed");
+        else onEmpty(type, states.has("unpriced") ? "unpriced" : "unavailable");
       }
       return catalog;
     },

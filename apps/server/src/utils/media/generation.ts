@@ -12,7 +12,7 @@ import { withWorkspaceWrite } from "@/utils/workspace/projects";
 import { beginGeneration, getProviderPrice } from "@/utils/media/billing";
 import { detectMimeType, readPriceReference } from "@/utils/media/priceReference";
 import { platformModels } from "@/utils/ai/platformModels";
-import type { MediaUpstream, PlatformTarget } from "@/utils/ai/platformModels";
+import type { EmptyModelReporter, MediaUpstream, PlatformTarget } from "@/utils/ai/platformModels";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import type { TaskLog } from "@/utils/media/taskLog";
 
@@ -79,8 +79,8 @@ function imageOptions(value: unknown, pattern: RegExp) {
   return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length <= 64 && item === item.trim() && pattern.test(item)))] : undefined;
 }
 
-export async function listMediaModels(): Promise<MediaModel[]> {
-  if (isEnabled()) return platformModels().mediaCatalog();
+export async function listMediaModels(onEmpty?: EmptyModelReporter): Promise<MediaModel[]> {
+  if (isEnabled()) return platformModels().mediaCatalog(onEmpty);
   const installedProviders = await listMediaProviders();
   installedProviders.sort((left, right) => Number(right.id === "toonflow") - Number(left.id === "toonflow"));
   // ACT: 模型能力以已安装源码为准，读取目录不请求在线预设；旧源码需更新后才能获得新增能力。

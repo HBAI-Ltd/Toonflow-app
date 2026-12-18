@@ -58,38 +58,38 @@ export async function assertStorageAvailable(req: Request) {
 export function invalidateWorkspaceUsage() {
   if (isEnabled()) void notifyEvent("workspace.changed", { userId: currentIdentity()?.id });
 }
-function writeOwner(owner?: string) {
+function writeActor(userId?: string) {
   const user = currentIdentity();
-  const id = owner ?? (user?.role === "user" ? user.id : undefined);
+  const id = userId ?? (user?.role === "user" ? user.id : undefined);
   if (!id) throw Object.assign(new Error("无法确认项目所属账号"), { status: 403 });
   return id;
 }
-export async function beginWorkspaceWrite(change: WriteChange, owner?: string) {
+export async function beginWorkspaceWrite(change: WriteChange, userId?: string, ownerUserId?: string) {
   if (!isEnabled()) return;
   const path = change.target ?? change.replace;
-  const actor = writeOwner(owner);
+  const actor = writeActor(userId);
   const file = projectForFile(path);
   if (file && change.project && file.id !== change.project) throw Object.assign(new Error("项目已变更，请重新打开"), { status: 409 });
   return beginEvent("workspace.write", {
-    userId: actor, ownerUserId: file?.ownerUserId ?? actor, projectId: change.project ?? file?.id,
+    userId: actor, ownerUserId: file?.ownerUserId ?? ownerUserId ?? actor, projectId: change.project ?? file?.id,
     bytes: "bytes" in change ? change.bytes : undefined, extension: path ? extname(path).toLowerCase() : undefined,
     change: Object.freeze({ ...change }),
   });
 }
 // 建目录、改名和删除同样在提交时核对共享权限。
-export async function withProjectMutation(project: string | undefined, write: () => Promise<void>, owner?: string) {
+export async function withProjectMutation(project: string | undefined, write: () => Promise<void>, userId?: string) {
   if (!isEnabled()) return write();
   if (!project) throw Object.assign(new Error("无法确认项目归属，请重新打开项目"), { status: 409 });
-  const id = writeOwner(owner);
+  const id = writeActor(userId);
   const finish = await beginEvent("workspace.mutate", { userId: id, projectId: project });
   let success = false;
   try {
     success = await commitFile(id, finish, write, trx => projectRegistry().verifyWrite(trx, id, project));
   } finally { await finish(success); }
 }
-export async function withWorkspaceWrite(change: WriteChange, write: () => Promise<void>, owner?: string, operation?: WriteOperation) {
+export async function withWorkspaceWrite(change: WriteChange, write: () => Promise<void>, userId?: string, operation?: WriteOperation) {
   if (!isEnabled()) return write();
-  const id = writeOwner(owner);
+  const id = writeActor(userId);
   const project = operation?.project ?? change.project ?? projectForFile(change.target ?? change.replace)?.id;
   if (!project) throw Object.assign(new Error("无法确认项目归属，请重新打开项目"), { status: 409 });
   const verify = (trx: unknown) => projectRegistry().verifyWrite(trx, id, project);

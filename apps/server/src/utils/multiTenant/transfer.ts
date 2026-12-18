@@ -9,7 +9,7 @@ export function trackWrite(req: Request, res: Response) {
   if (res.destroyed) throw Object.assign(new Error("连接已断开"), { status: 409 });
   writes.add(req);
   res.once("close", () => {
-    writes.delete(req);
+    if (!writes.delete(req)) return;
     // Express 的 next 不返回路由的 Promise。已进入路由的请求异常断开后，不能把断线当作提交完成。
     if (req.route && !res.writableFinished && !res.writableEnded && !interrupted) {
       interrupted = true;
@@ -21,6 +21,14 @@ export function trackWrite(req: Request, res: Response) {
 export function trackBackground<T>(job: Promise<T>): Promise<T> {
   background++;
   return job.finally(() => { background--; });
+}
+
+// 末端处理器覆盖接收请求体到写入收尾的全过程，迁移直接等它结束，不再凭连接断开推断写入状态。
+export function trackRouteWrite(handler: (req: Request, res: Response) => Promise<void>) {
+  return (req: Request, res: Response) => {
+    writes.delete(req);
+    return trackBackground(handler(req, res));
+  };
 }
 
 export function trackHandler<T>(req: Request, job: Promise<T>): Promise<T> {

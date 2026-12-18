@@ -16,10 +16,10 @@ export async function listAllProjects(req: Request, options: ListProjectOptions,
 }
 
 export async function restoreProject(req: Request, id: string) {
-  requireAdmin(req);
+  const admin = requireAdmin(req);
   const project = await accessControl(() => projects.get(id));
   const source = project?.deletedAt && projects.location(project);
-  const finish = source && project ? await beginWorkspaceWrite({ source, project: id }, project.ownerUserId) : undefined;
+  const finish = source && project ? await beginWorkspaceWrite({ source, project: id }, admin.id, project.ownerUserId) : undefined;
   let restored = false;
   try {
     await accessControl(() => projects.restore(id, finish?.verify, project?.ownerUserId));

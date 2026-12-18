@@ -69,6 +69,8 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   /** 按账号状态筛选；变化后回到第一页重新读取。 */
   status?: "all" | "enabled" | "disabled";
+  /** 固定的账号范围不参与筛选提示和重置。 */
+  fixedStatus?: boolean;
   /** 操作列的宽度。 */
   actionsWidth?: number;
 }>(), { status: "all", actionsWidth: 120 });
@@ -83,7 +85,8 @@ const observer = new ResizeObserver(([entry]) => {
 const accounts = ref<AdminAccount[]>([]);
 const search = ref("");
 const activeSearch = ref("");
-const filtered = computed(() => !!activeSearch.value || props.status !== "all");
+const statusFiltered = computed(() => !props.fixedStatus && props.status !== "all");
+const filtered = computed(() => !!activeSearch.value || statusFiltered.value);
 const page = ref(1);
 const pageSize = ref(10);
 const total = ref(0);
@@ -125,7 +128,7 @@ async function load(): Promise<void> {
 
 function clearFilters() {
   search.value = "";
-  if (props.status !== "all") emit("resetFilters");
+  if (statusFiltered.value) emit("resetFilters");
   else void reset();
 }
 

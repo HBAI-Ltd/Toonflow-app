@@ -1,6 +1,6 @@
 <template>
   <footer class="variationFooter">
-    <modelSelect :modelValue="selectedModel ? settings.model : ''" :missing="!!settings.model && !selectedModel && modelsLoaded" :empty="!models.length" class="modelSelect" filterable :loading="modelsLoading" :disabled="busy" placeholder="选择图片模型" :aria-label="`${label}模型`" noDataText="请先在设置中添加图片模型" placement="top-start" @update:modelValue="settings.model = $event" @visibleChange="(visible: boolean) => visible && refreshModels()">
+    <modelSelect modelType="image" :modelValue="selectedModel ? settings.model : ''" :missing="!!settings.model && !selectedModel && modelsLoaded" :empty="!models.length" class="modelSelect" filterable :loading="modelsLoading" :disabled="busy" placeholder="选择图片模型" :aria-label="`${label}模型`" noDataText="请先在设置中添加图片模型" placement="top-start" @update:modelValue="settings.model = $event" @visibleChange="(visible: boolean) => visible && refreshModels()">
       <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
       <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
         <el-option v-for="model in provider.models" :key="model.modelId" :label="model.label" :value="getNodeModelKey(model)">
@@ -57,6 +57,7 @@ const sizeOptions = computed(() => selectedModel.value?.imageSizes?.length ? sel
 const ratioOptions = computed(() => selectedModel.value?.imageRatios?.length ? selectedModel.value.imageRatios : ["16:9"]);
 let generationController: AbortController | undefined;
 let disposed = false;
+let modelsRefreshPending = false;
 let inheritModelConfig = true;
 let ratioFromSource = !props.settings.ratio;
 
@@ -75,11 +76,14 @@ watch(() => props.aspectRatio, value => {
   if (value && ratioFromSource && selectedModel.value) { props.settings.ratio = nearestRatio(); ratioFromSource = false; }
 });
 watch(() => [props.source?.url, props.source?.mimeType], () => generationController?.abort(), { flush: "sync" });
+watch(busy, value => { if (!value && modelsRefreshPending) void refreshModels(); });
 onMounted(refreshModels);
 onScopeDispose(() => { disposed = true; generationController?.abort(); });
 
 async function refreshModels() {
-  if (modelsLoading.value || busy.value) return;
+  if (disposed || modelsLoading.value) return;
+  modelsRefreshPending = busy.value;
+  if (modelsRefreshPending) return;
   modelsLoading.value = true;
   try {
     const result = await ai.getMediaModels();

@@ -97,17 +97,20 @@ async function completeSetup() {
 
 <style lang="scss" scoped>
 .hello {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  min-height: 100svh;
+  grid-template-rows: minmax(min-content, 1fr);
+  height: calc(100dvh - var(--titleBarHeight, 0px));
+  overflow-y: auto;
   padding: 8px;
   background: var(--el-bg-color);
   color: var(--el-text-color-primary);
   font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 
   .pageLanguage {
-    position: fixed;
-    top: calc(var(--titleBarHeight, 0px) + 16px);
+    position: absolute;
+    top: 16px;
     inset-inline-end: calc(50% + 8px);
     z-index: 2;
     max-width: calc(50% - 24px);
@@ -245,8 +248,7 @@ async function completeSetup() {
   }
 
   &.configuring {
-    height: calc(100dvh - var(--titleBarHeight, 0px));
-    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
     overflow: hidden;
 
     .welcomePanel {

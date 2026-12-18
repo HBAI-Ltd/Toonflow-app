@@ -58,7 +58,9 @@ defineExpose({ state, send });
 
 <style scoped lang="scss">
 .titleBar {
-  position: relative;
+  // 保留标题栏占位，整页发生滚动时窗口按钮仍在顶部。
+  position: sticky;
+  top: 0;
   // 盖在弹窗遮罩之上，弹窗打开时仍可拖动和使用窗口按钮。
   z-index: 9999;
   display: flex;
