@@ -454,7 +454,9 @@ async function start() {
       if (customWindowsFrame) {
         // SWP_FRAMECHANGED 让 SDK 重新计算自绘标题栏的客户区，保留位置、大小、层级和焦点。
         function refreshFrame() {
-          if (!native.SetWindowPos(window, null, 0, 0, 0, 0, 0x37)) console.warn("刷新窗口边框失败");
+          const refreshed = native.SetWindowPos(window, null, 0, 0, 0, 0, 0x37);
+          if (!refreshed) console.warn("刷新窗口边框失败");
+          return refreshed;
         }
         // ACT: 补齐 Electrobun 2.0.7 缺少的 WS_SYSMENU、WS_MINIMIZEBOX、WS_MAXIMIZEBOX，升级到 2.0.8 后移除样式补丁。
         const style = native.GetWindowLongW(window, -16);
@@ -464,44 +466,77 @@ async function start() {
           else console.warn("设置窗口边框样式失败");
         }
 
-        const alignmentDelay = 150;
-        let nextFrameRefresh = 0;
+        const alignmentDelay = 80;
+        const frameCheckInterval = 1000;
+        const autoHideInset = 2;
+        let refreshedBounds = "";
         // WINDOWINFO 的 rcWindow、rcClient 和 MONITORINFO 的 rcWork 均为虚拟桌面坐标。
         const windowInfo = new Int32Array(15);
         windowInfo[0] = windowInfo.byteLength;
+        const outerFrame = windowInfo.subarray(1, 5);
         const monitorInfo = new Int32Array(10);
         monitorInfo[0] = monitorInfo.byteLength;
-        function alignMaximizedWindow() {
-          if (isClosing || !mainWindow.isMaximized() || mainWindow.isMinimized() || !mainWindow.isVisible() || mainWindow.isFullScreen()) return;
-          const now = performance.now();
-          if (now < nextFrameRefresh || !native.GetWindowInfo(window, ptr(windowInfo))) return;
+        const currentBounds = () => `${windowInfo.subarray(1, 9)}/${monitorInfo.subarray(5, 9)}`;
+        function alignMaximizedWindow(settled = true) {
+          if (isClosing || !mainWindow.isMaximized() || mainWindow.isMinimized() || !mainWindow.isVisible() || mainWindow.isFullScreen()) {
+            refreshedBounds = "";
+            return;
+          }
+          // 只改外框而客户区不变时 Windows 不发 move/resize。仅在可见的最大化窗口低频复核。
+          if (settled) alignmentTimer = setTimeout(alignMaximizedWindow, frameCheckInterval);
+          if (!native.GetWindowInfo(window, ptr(windowInfo))) return;
           const [, left, top, right, bottom, clientLeft, clientTop, clientRight, clientBottom] = windowInfo;
-          // 客户区可能向上多出一整屏，按整个窗口的重叠面积会选错屏。用仍然贴底的最后一行定位。
+          // 恢复动画开始时最大化标记可能已生效，但窗口仍停在最小化位置。
+          if (clientRight <= clientLeft) return;
+          // 上下排列时顶部可能越过一整屏。优先相信贴底的最后一行，底边也错位时再用外框选屏。
           const lastRow = new Int32Array([clientLeft, clientBottom - 1, clientRight, clientBottom]);
-          const monitor = native.MonitorFromRect(ptr(lastRow), 0);
-          if (!monitor || !native.GetMonitorInfoW(monitor, ptr(monitorInfo))) return;
+          const bottomMonitor = native.MonitorFromRect(ptr(lastRow), 0);
+          if (!bottomMonitor || !native.GetMonitorInfoW(bottomMonitor, ptr(monitorInfo)) || clientBottom !== monitorInfo[8]) {
+            const nearest = native.MonitorFromRect(ptr(outerFrame), 2);
+            if (!nearest || !native.GetMonitorInfoW(nearest, ptr(monitorInfo))) return;
+          }
           const [, , , , , workLeft, workTop, workRight, workBottom] = monitorInfo;
-          if (clientTop >= workTop) return;
-          // 边框刷新可能再次触发移动和缩放，避免重复纠正。
-          nextFrameRefresh = now + alignmentDelay * 2;
-          // 仅当其余三边贴合工作区且外框也被拉高时，按下边框厚度还原上边框，保持底边不动。
-          const frameTop = workTop - (bottom - clientBottom);
-          if (clientLeft === workLeft && clientRight === workRight && clientBottom === workBottom && top < frameTop) {
-            if (!native.SetWindowPos(window, null, left, frameTop, right - left, bottom - frameTop, 0x14)) {
-              console.warn("恢复最大化窗口高度失败");
+          // 跨 DPI 后 WINDOWINFO 的边框字段可能仍是旧屏的值，从当前外框与客户区量取。
+          const borderX = clientLeft - left;
+          const borderY = clientBottom > clientTop ? bottom - clientBottom : borderX;
+          const frameTop = workTop - borderY;
+          // 保留系统给自动隐藏任务栏的微小间隙。动画期间先处理黑边，位置稳定后才调整外框。
+          const adjustFrame = settled && Math.max(
+            Math.abs(clientLeft - workLeft), Math.abs(top - frameTop),
+            Math.abs(clientRight - workRight), Math.abs(clientBottom - workBottom),
+          ) > autoHideInset;
+          if (!adjustFrame && clientTop === workTop) {
+            refreshedBounds = "";
+            return;
+          }
+          if (refreshedBounds && currentBounds() === refreshedBounds) return;
+          if (adjustFrame) {
+            const width = workRight - workLeft + borderX + (right - clientRight);
+            const height = workBottom - workTop + 2 * borderY;
+            if (!native.SetWindowPos(window, null, workLeft - borderX, frameTop, width, height, 0x14)) {
+              console.warn("恢复最大化窗口边界失败");
+              return;
             }
           }
-          // 跨屏调整时 SDK 可能仍按调整前的屏幕计算顶部，在窗口就位后重新计算客户区。
-          refreshFrame();
+          // 窗口就位后让 SDK 按当前屏重算客户区，不切换窗口状态。
+          if (!refreshFrame()) return;
+          // 仅忽略刷新后边界未变的移动和尺寸事件，不能用冷却时间跳过下一次跨屏或恢复。
+          if (settled && native.GetWindowInfo(window, ptr(windowInfo))) refreshedBounds = currentBounds();
         }
         // 跨屏时位置、尺寸和显示器事件会接连到达，等最后一次变化稳定后再检查。
-        scheduleWindowAlignment = () => {
+        function queueAlignment() {
           if (isClosing) return;
           clearTimeout(alignmentTimer);
           alignmentTimer = setTimeout(alignMaximizedWindow, alignmentDelay);
+        }
+        scheduleWindowAlignment = () => {
+          // 从任务栏恢复时尽早纠正，动画和 DPI 切换结束后再按最终位置复核。
+          refreshedBounds = "";
+          alignMaximizedWindow(false);
+          queueAlignment();
         };
-        mainWindow.on("move", scheduleWindowAlignment);
-        mainWindow.on("resize", scheduleWindowAlignment);
+        mainWindow.on("move", queueAlignment);
+        mainWindow.on("resize", queueAlignment);
         mainWindow.on("focus", scheduleWindowAlignment);
         alignMaximizedWindow();
       }
