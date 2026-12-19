@@ -25,6 +25,10 @@ if (!runtime || Bun.version !== runtimeInfo.version || file(process.execPath).si
 }
 
 const build = resolve(import.meta.dirname, "../../../build");
+const info = await file(resolve(build, "server/siteInfo.json")).json();
+if (info.version !== appVersion || info.platform !== process.platform || info.arch !== process.arch) {
+  throw new Error("服务端构建与目标版本或平台不匹配，请先重新构建服务端");
+}
 const archive = resolve(folder, `toonflow-${appVersion}-site-${target}.tar.gz`);
 const executable = platform === "windows" ? "bun.exe" : "bun";
 // ACT: Windows 的 Git Bash 自带 GNU tar，会把盘符当作远程主机。
@@ -34,9 +38,22 @@ try {
   const binary = resolve(staged, executable);
   await copyFile(process.execPath, binary);
   if (platform !== "windows") await chmod(binary, 0o755);
+  const extras = [executable];
+  if (platform === "linux") {
+    // 目标机只需解压站点包，Docker 构建无需再访问 GitHub 或安装编译器。
+    const source = resolve(staged, "whisperBuild");
+    const runtimeDirectory = resolve(staged, "whisper");
+    await mkdir(source);
+    await $`${process.execPath} ${resolve(import.meta.dirname, "buildWhisper.ts")} ${source}`;
+    await mkdir(runtimeDirectory);
+    await copyFile(resolve(source, "build/bin/whisper-cli"), resolve(runtimeDirectory, "whisper-cli"));
+    await chmod(resolve(runtimeDirectory, "whisper-cli"), 0o755);
+    await copyFile(resolve(source, "LICENSE"), resolve(runtimeDirectory, "LICENSE"));
+    extras.push("whisper");
+  }
   await mkdir(dirname(archive), { recursive: true });
   // 只交付通用模块和运行所需的目录，不读取企业审批、站点数据和其他构建产物。
-  await $`${tar} -czf ${archive} server web mcp nodes tools ext skills -C ${relative(build, staged)} multiTenant ${executable}`.cwd(build);
+  await $`${tar} -czf ${archive} server web mcp nodes tools ext skills -C ${relative(build, staged)} multiTenant ${extras}`.cwd(build);
   await writeAtomic(archive + ".sha256", await sha256(archive) + "\n");
   console.log("独立站点已打包", archive);
 } finally {

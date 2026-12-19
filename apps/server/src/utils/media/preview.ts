@@ -1,46 +1,51 @@
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "@toonflow/file";
+import { mediaInputOptions } from "@toonflow/ffmpeg";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
+import { mediaEnvironment, prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
+import { isEnabled } from "@/utils/multiTenant/mode";
 
 export type PreviewKind = "video" | "image" | "audio";
 
-let runningPreviews = 0;
-const previewQueue = new Set<() => void>();
+// 模型处理可能再调用兼容预览，两类任务各有两个名额，避免相互等待。
+const conversions = { running: 0, queue: new Set<() => void>() };
+const models = { running: 0, queue: new Set<() => void>() };
 const previewLimit = 100 * 1024 * 1024;
 
-function acquirePreview(signal: AbortSignal) {
+export function acquireMediaSlot(signal: AbortSignal, kind: "media" | "model" = "media") {
   signal.throwIfAborted();
+  const slots = kind === "model" ? models : conversions;
+  if (kind === "model" && slots.queue.size >= 8) throw Object.assign(new Error("本地模型正在运行，请稍后再试"), { status: 429 });
   return new Promise<() => void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => { clearTimeout(timer); previewQueue.delete(start); reject(signal.reason); };
+    const cancel = () => { clearTimeout(timer); slots.queue.delete(start); reject(signal.reason); };
     const start = () => {
       clearTimeout(timer);
-      previewQueue.delete(start);
+      slots.queue.delete(start);
       signal.removeEventListener("abort", cancel);
       if (signal.aborted) { reject(signal.reason); return; }
-      runningPreviews++;
+      slots.running++;
       resolve(() => {
-        runningPreviews--;
-        previewQueue.values().next().value?.();
+        slots.running--;
+        slots.queue.values().next().value?.();
       });
     };
     // ACT: 单进程最多并行转换两个媒体；等待最多两分钟，取消即出队，不占用 FFmpeg 或临时磁盘。
-    if (runningPreviews < 2) start();
+    if (slots.running < 2) start();
     else {
-      previewQueue.add(start);
+      slots.queue.add(start);
       signal.addEventListener("abort", cancel, { once: true });
       timer = setTimeout(() => {
-        previewQueue.delete(start);
+        slots.queue.delete(start);
         signal.removeEventListener("abort", cancel);
-        reject(Object.assign(new Error("兼容预览等待超时，请稍后重试"), { status: 504 }));
+        reject(Object.assign(new Error("媒体处理等待超时，请稍后重试"), { status: 504 }));
       }, 120000);
     }
   });
 }
 
 export async function createPreview(content: Buffer, kind: PreviewKind, signal: AbortSignal, maxImagePixels?: number) {
-  const release = await acquirePreview(signal);
+  const release = await acquireMediaSlot(signal);
   const timeout = AbortSignal.timeout(120000);
   const active = AbortSignal.any([signal, timeout]);
   let temporaryRoot = "";
@@ -53,11 +58,9 @@ export async function createPreview(content: Buffer, kind: PreviewKind, signal: 
     const source = join(directory, "source");
     const output = join(directory, kind === "video" ? "preview.mp4" : kind === "image" ? "preview.png" : "preview.mp3");
     await writeFile(source, content, { flag: "wx", mode: 0o600, signal: active });
-    // ACT: 仅接收自包含媒体；禁止播放列表、文件序列和网络协议，MOV 另禁外部轨道引用。
-    const mov = ["ftyp", "moov", "mdat", "wide", "free", "skip", "pnot"].includes(content.toString("ascii", 4, 8));
-    const inputOptions = mov
-      ? ["-f", "mov", "-format_whitelist", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"]
-      : ["-format_whitelist", "matroska,webm,avi,asf,mpeg,mpegts,ogg,wav,aiff,mp3,aac,flac,amr,ape,wv,tta,au,caf,tiff_pipe,png_pipe,jpeg_pipe,jpegls_pipe,jpegxl_pipe,webp_pipe,bmp_pipe,gif,apng,ico"];
+    const restricted = isEnabled();
+    const inputOptions = mediaInputOptions(content, restricted ? kind : false);
+    if (restricted && kind !== "video") inputOptions.push("-threads", "1");
     const outputOptions = kind === "video"
       ? ["-map", "0:V:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "fast", "-crf", "18",
         "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-movflags", "+faststart"]
@@ -66,11 +69,11 @@ export async function createPreview(content: Buffer, kind: PreviewKind, signal: 
         : ["-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "48000", "-ac", "2"];
     active.throwIfAborted();
     const child = Bun.spawn([paths.ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-n",
-      "-protocol_whitelist", "file", "-max_streams", "32", ...inputOptions,
-      ...(kind === "image" && maxImagePixels ? ["-max_pixels", String(maxImagePixels)] : []), "-i", source,
-      ...outputOptions, "-map_metadata", "-1", "-fs", String(previewLimit), output], {
+      ...inputOptions, ...(kind === "image" && maxImagePixels ? ["-max_pixels", String(maxImagePixels)] : []), "-i", source,
+      ...outputOptions, ...(restricted && kind === "image" ? ["-threads", "1"] : []),
+      "-map_metadata", "-1", "-fs", String(previewLimit), output], {
       cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true, signal: active,
-      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT")),
+      env: mediaEnvironment(),
     });
     const readErrors = async () => {
       const decoder = new TextDecoder();

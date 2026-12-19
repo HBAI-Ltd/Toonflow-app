@@ -5,6 +5,7 @@ import { createReadStream, lstat, mkdir, open, rename, unlink } from "@toonflow/
 import { t, translateMessage } from "@/lib/i18n";
 import { getRuntimePlatform } from "@/lib/platform";
 import conf from "@/utils/conf";
+import { isEnabled } from "@/utils/multiTenant/mode";
 import { modelAssets, type ModelAsset } from "@/utils/localModel/catalog";
 import type { LocalModelItem, LocalModelsStatus } from "@/types/localModels";
 import { localModelId, localModelOwnerSchema } from "@toonflow/plugin-server/localModels";
@@ -16,7 +17,7 @@ import { notifyModelChange } from "@/utils/localModel/events";
 export { modelChanges, notifyModelCatalogChange } from "@/utils/localModel/events";
 
 const version = "1.22.0";
-const directory = join(dirname(conf.path), "model");
+const directory = join(dirname(conf.path), isEnabled() ? "multiTenant/model" : "model");
 const runtime = getRuntimePlatform();
 const platform = runtime.mobile && runtime.os === "linux" ? "android" : runtime.os;
 const target = `${platform}-${process.arch}`;
@@ -45,8 +46,14 @@ const directMlBuilds: Record<string, { size: number; sha256: string }> = {
   "win32-arm64": { size: 18444840, sha256: "a82404215a52af1597e8740df04c2273107729a1f6e91f3236696432f82c3420" },
 };
 const directMl = directMlBuilds[target];
+// 仅收录画布媒体工具及其依赖。插件自定义清单和单机模型目录不参与站点安装或解析。
+const mediaModels = new Set([
+  "rife", "realEsrgan", "rvmMobileNet", "ormbg", "vitTrack", "bigLama", "ppOcrV5Det", "ppOcrV5Rec", "sttn", "raft",
+  "demucs", "deepFilterNet", "sileroVad", "whisper", "whisperRuntime",
+  "teed", "animeFace", "palmDetection", "handPose", "deepBump", "migan", "depthAnything", "xfeat",
+]);
 const builtinAssets: ModelAsset[] = [runtimeAsset, ...(directMl ? [{ id: "directMl", name: "DirectML", displayName: markMessages("Windows 显卡加速运行库"), version,
-  fileName: "DirectML.dll", ...directMl, sources: runtimeSources("DirectML.dll") }] : []), ...modelAssets];
+  fileName: "DirectML.dll", ...directMl, sources: runtimeSources("DirectML.dll") }] : []), ...modelAssets.filter(asset => !isEnabled() || mediaModels.has(asset.id))];
 const installing = new Map<string, NonNullable<LocalModelItem["progress"]>>();
 const verification = new Map<string, { fingerprint: string; matches: Promise<boolean> }>();
 
@@ -63,7 +70,7 @@ function assetsForPlugin(manifest: Awaited<ReturnType<typeof getPluginModelOwner
 }
 
 async function findAsset(id: string) {
-  if (!id.includes(":")) return builtinAssets.find(asset => asset.id === id);
+  if (isEnabled() || !id.includes(":")) return builtinAssets.find(asset => asset.id === id);
   const [kind, name, key, ...rest] = id.split(":");
   const owner = localModelOwnerSchema.safeParse({ kind, name });
   if (!owner.success || !key || rest.length) return;
@@ -119,10 +126,21 @@ async function isInstalled(asset: ModelAsset) {
   }
 }
 
+// 转录只需判断可选的对白检测能否运行，不扫描其它模型或插件清单。
+export async function canDetectSpeech() {
+  const model = await getRegisteredModel("sileroVad");
+  if (getDeploymentModelRunner(model)) return true;
+  await ensureDirectory();
+  return await isInstalled(model) && await isInstalled(runtimeAsset);
+}
+
 export async function getStatus(): Promise<LocalModelsStatus> {
   await ensureDirectory();
-  const [manifests, changes] = await Promise.all([listPluginModelOwners(), readPluginModelChanges()]);
-  const assets = [...builtinAssets, ...manifests.flatMap(manifest => assetsForPlugin(manifest, changes))];
+  const assets = [...builtinAssets];
+  if (!isEnabled()) {
+    const [manifests, changes] = await Promise.all([listPluginModelOwners(), readPluginModelChanges()]);
+    assets.push(...manifests.flatMap(manifest => assetsForPlugin(manifest, changes)));
+  }
   if (assets.length > builtinAssets.length) await ensureDirectory(join(directory, "plugins"));
   const installedIds = new Set<string>();
   const remoteIds = new Set<string>();
@@ -162,7 +180,7 @@ export async function resolveInstalledModel(id: string) {
   const asset = await getRegisteredModel(id);
   await ensureDirectory();
   if (asset.owner) await ensureDirectory(join(directory, "plugins"));
-  if (!await isInstalled(asset)) throw Object.assign(new Error("请先在本地模型列表中安装对应版本的文件"), { status: 409 });
+  if (!await isInstalled(asset)) throw Object.assign(new Error(isEnabled() ? "请联系管理员安装本地模型及其依赖" : "请先在本地模型列表中安装对应版本的文件"), { status: 409 });
   await checkPluginAsset(asset);
   return { ...asset, path: assetPathFor(asset) };
 }

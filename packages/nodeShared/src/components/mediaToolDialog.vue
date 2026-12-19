@@ -67,6 +67,7 @@ import mediaChoicePreview from "./mediaChoicePreview.vue";
 import { ElButton, ElColorPicker, ElDialog, ElInput, ElInputNumber, ElMessage, ElPopover } from "element-plus";
 import { useNodeEvent, useNodeFfmpeg, useNodeFiles, type NodeMediaValue, type WorkspaceFiles } from "@toonflow/nodes-scaffold/runtime";
 import { showNodeError } from "../showNodeError";
+import { getPlatformName } from "../groupNodeModels";
 import type { MediaTool, MediaToolAttachment, MediaToolOutput, MediaToolResults, MediaToolRunner, MediaToolSelection } from "../mediaTools";
 
 const props = defineProps<{
@@ -386,6 +387,8 @@ async function process(selected: MediaTool, source: NodeMediaValue, current: Abo
     });
     ElMessage.success(`已生成 ${destinations.length} 个结果节点`);
   } catch (error) {
+    // 服务端可能已提交部分结果。成员取消或画布提交失败时保留已写入的素材。
+    if (selected.modelId && getPlatformName()) temporaryDirectories.length = 0;
     if (!signal.aborted) showNodeError(error, "素材处理失败");
   } finally {
     resultHost?.discard(destinations.map(item => item.id));

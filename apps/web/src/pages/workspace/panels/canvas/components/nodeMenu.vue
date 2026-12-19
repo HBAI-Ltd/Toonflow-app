@@ -113,6 +113,7 @@ import { nodeTarget, type WorkspaceTarget } from "@/pages/workspace/tenantTarget
 import { filterNodeMenu, resolveNodeMenu } from "@toonflow/contracts/nodeMenu";
 import { getSelectionConnections } from "../selectionConnections";
 import { getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { canConnectNode, mountRemoteNode } from "../useDeferredNodes";
 import { arrangeSelection } from "../arrangeSelection";
 import {
   IconClipboard,
@@ -173,6 +174,7 @@ let nodePosition = { x: 0, y: 0 };
 type DraggedHandle = { node: GraphNode; id: string; type: HandleType; start: ConnectingHandle };
 const pendingHandle = shallowRef<DraggedHandle>();
 const pendingGroup = shallowRef<GraphNode[]>([]);
+let connectingId: string | undefined;
 const selectionHandleRef = ref<InstanceType<typeof selectionHandle>>();
 const groupHandleRefs = ref<InstanceType<typeof selectionHandle>[]>([]);
 const handleLayer = ref<HTMLElement>();
@@ -198,7 +200,7 @@ const filteredNodes = computed(() => {
     icon: (flow.nodeTypes?.value?.[node.type] as { icon?: Component } | undefined)?.icon ?? IconBox,
   }));
   if (pendingGroup.value.length) {
-    if (!flow.nodesConnectable.value || pendingGroup.value.some(node => flow.findNode(node.id) !== node || node.connectable === false)) return [];
+    if (!flow.nodesConnectable.value || pendingGroup.value.some(node => flow.findNode(node.id) !== node || !canConnectNode(node))) return [];
     return nodes.filter(node => {
       const targets = (flow.nodeTypes?.value?.[node.type] as { handles?: NodeHandle[] } | undefined)?.handles?.filter(handle => handle.type === "target") ?? [];
       return pendingGroup.value.every(source => (source.data.handles as NodeHandle[] | undefined)?.some(output =>
@@ -207,7 +209,7 @@ const filteredNodes = computed(() => {
   }
   const handle = pendingHandle.value;
   if (!handle) return nodes;
-  if (flow.findNode(handle.node.id) !== handle.node || !flow.nodesConnectable.value || handle.node.connectable === false) return [];
+  if (flow.findNode(handle.node.id) !== handle.node || !flow.nodesConnectable.value || !canConnectNode(handle.node)) return [];
   const port = (handle.node.data.handles as NodeHandle[] | undefined)?.find((item) => item.id === handle.id && item.type === handle.type);
   if (!port) return [];
   return nodes.filter((node) => {
@@ -239,6 +241,7 @@ function clearSelectionHandles() {
 }
 
 function clearConnection() {
+  connectingId = undefined;
   if (pendingHandle.value) {
     pendingHandle.value = undefined;
     flow.endConnection();
@@ -375,7 +378,7 @@ async function handleCommand(command: unknown) {
 async function runCommand(command: unknown) {
   if (command === "horizontal" || command === "vertical" || command === "grid") {
     if (!canArrangeSelection.value) return;
-    arrangeSelection(flow, selectedNodes.value, command);
+    await arrangeSelection(flow, selectedNodes.value, command);
     menu.value?.handleClose();
     return;
   }
@@ -394,7 +397,7 @@ async function runCommand(command: unknown) {
     return;
   }
   const node = filteredNodes.value.find((option) => option.type === command);
-  if (!node) return;
+  if (!node || connectingId) return;
   const handle = pendingHandle.value;
   const group = pendingGroup.value;
   if (handle && flow.findNode(handle.node.id) !== handle.node) return;
@@ -408,11 +411,25 @@ async function runCommand(command: unknown) {
     if (created) flow.addSelectedNodes([created]);
     return menu.value?.handleClose();
   }
-  // ACT: 远端节点挂载后才注册端口，沿用画布工具的 nextTick 等待方式。
-  await nextTick();
-  const created = flow.findNode(id);
+  // 关菜单、重新拖线或切换画布会清掉本次连接，旧加载完成后不能操作新的菜单和选区。
+  connectingId = id;
+  let created: GraphNode;
+  try {
+    created = await mountRemoteNode(flow, flow.findNode(id));
+  } catch (error) {
+    if (connectingId !== id) return;
+    clearConnection();
+    menu.value?.handleClose();
+    ElMessage.error(error instanceof Error ? error.message : "节点加载失败");
+    return;
+  }
+  if (connectingId !== id || disabled) return;
+  connectingId = undefined;
+  if ((handle && flow.findNode(handle.node.id) !== handle.node) || group.some(source => flow.findNode(source.id) !== source)) {
+    clearConnection();
+    return menu.value?.handleClose();
+  }
   if (group.length) {
-    if (!created) return;
     const connections = flow.nodesConnectable.value
       ? getSelectionConnections(group, created, flow)
       : undefined;
@@ -432,10 +449,6 @@ async function runCommand(command: unknown) {
     return;
   }
   if (!handle) return;
-  if (!created || flow.findNode(handle.node.id) !== handle.node) {
-    clearConnection();
-    return menu.value?.handleClose();
-  }
   const sourceNode = handle.type === "source" ? handle.node : created;
   const targetNode = handle.type === "target" ? handle.node : created;
   const connection = (created.data.handles as NodeHandle[] | undefined)
@@ -449,8 +462,8 @@ async function runCommand(command: unknown) {
     .find(
       (item) =>
         flow.nodesConnectable.value &&
-        sourceNode.connectable !== false &&
-        targetNode.connectable !== false &&
+        canConnectNode(sourceNode) &&
+        canConnectNode(targetNode) &&
         validateConnection(item, { sourceNode, targetNode, nodes: flow.getNodes.value, edges: flow.getEdges.value })
     );
   if (connection) flow.addEdges(connection);

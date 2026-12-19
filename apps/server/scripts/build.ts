@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { cp, mkdir, realpath, rm } from "@toonflow/file";
+import { cp, mkdir, realpath, rm, writeAtomic } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
 import { appVersion } from "../../../appVersion";
 import copyDocumentPackages from "../../../scripts/copyDocumentPackages";
@@ -20,6 +20,7 @@ await $`${process.execPath} build src/index.ts src/clusterWorker.ts src/startSit
 await $`${process.execPath} build packages/ffmpeg/src/ffmpegWorker.ts --target=bun --minify --outdir ${outputDirectory}`.cwd(projectDir);
 await $`${process.execPath} build apps/server/src/utils/localModel/onnx/localModelProcess.ts --target=bun --minify --outdir ${outputDirectory}`.cwd(projectDir);
 await $`${process.execPath} build packages/tools/sandbox/src/sandboxProcess.ts --target=bun --minify --external just-bash --outdir ${outputDirectory}`.cwd(projectDir);
+await writeAtomic(resolve(outputDirectory, "siteInfo.json"), JSON.stringify({ version: appVersion, platform: process.platform, arch: process.arch }), { mode: 0o644 });
 const photonOutput = resolve(projectDir, "build/server/node_modules/@silvia-odwyer/photon-node");
 await rm(photonOutput, { recursive: true, force: true });
 await cp(photonDirectory, photonOutput, { recursive: true });

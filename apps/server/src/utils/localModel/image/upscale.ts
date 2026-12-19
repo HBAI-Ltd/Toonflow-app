@@ -7,7 +7,7 @@ import { createMaterialNormals } from "@/utils/localModel/image/materialNormals"
 import { createHandPose } from "@/utils/localModel/image/handPose";
 import { extractImageParts } from "@/utils/localModel/image/parts";
 import { createPreview } from "@/utils/media/preview";
-import { requireDirectModelAccess } from "@/utils/ai/platformModels";
+import { requireMediaModelAccess } from "@/utils/localModel/access";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 
 const resultPath = /^assets\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/([a-z]+)\.png$/i;
@@ -93,7 +93,7 @@ async function upscaleImage(source: Awaited<ReturnType<typeof decodeImage>>, sca
 
 export async function processWorkspaceImage(root: string, source: string, output: string, options: ImageModelOptions,
   onProgress: (completed: number, total: number) => void, signal: AbortSignal) {
-  requireDirectModelAccess();
+  requireMediaModelAccess();
   signal.throwIfAborted();
   const expectedName = options.operation === "upscale" ? "realEsrgan" : options.operation;
   if (resultPath.exec(output)?.[1] !== expectedName) throw Object.assign(new Error("文件路径无效"), { status: 400 });
@@ -113,7 +113,7 @@ export async function processWorkspaceImage(root: string, source: string, output
       case "handPose": result = await createHandPose(image, onProgress, signal); break;
       default: result = await extractImageParts(image, options, onProgress, signal);
     }
-    requireDirectModelAccess();
+    requireMediaModelAccess();
     if ((await resolveWorkspacePath(root, output)).path !== target.path) throw Object.assign(new Error("文件路径无效"), { status: 403 });
     signal.throwIfAborted();
     await writeWorkspaceFile(target.path, result, true);

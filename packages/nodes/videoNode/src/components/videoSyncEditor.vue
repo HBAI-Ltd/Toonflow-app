@@ -38,10 +38,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { ElButton, ElInputNumber, ElRadioButton, ElRadioGroup, ElSlider } from "element-plus";
 import { IconPlayerPause, IconPlayerPlay } from "@tabler/icons-vue";
 import { useNodeFfmpeg, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import { probeMedia } from "@toonflow/node-shared/mediaCommands";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import type { MediaTool } from "@toonflow/node-shared/mediaTools";
@@ -50,6 +52,7 @@ import videoFilmstrip from "./videoFilmstrip.vue";
 const props = defineProps<{ tool: MediaTool; source: NodeMediaValue; src: string; values: Record<string, string | number> }>();
 const emit = defineEmits<{ updateValues: [values: Record<string, number>]; ready: [value: boolean] }>();
 const ffmpeg = useNodeFfmpeg();
+const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const videoPreview = useMediaPreview(() => props.src, "video");
 const audioPreview = useMediaPreview(() => props.src, "audio");
 const picture = ref<HTMLVideoElement>();
@@ -162,7 +165,11 @@ watch(() => props.source.url, async (path, _, cleanup) => {
   hasAudio.value = false;
   readError.value = "";
   try {
-    const media = await probeMedia(await ffmpeg(controller.signal), path, controller.signal);
+    const media = getPlatformName()
+      ? await runMediaJob<Awaited<ReturnType<typeof probeMedia>>>("/api/workspaces/processMedia", {
+        directory: getDirectory(), source: path, output: "", options: { action: "probe" },
+      }, controller.signal)
+      : await probeMedia(await ffmpeg(controller.signal), path, controller.signal);
     controller.signal.throwIfAborted();
     hasAudio.value = media.streams.some(stream => stream.codec_type === "audio");
     if (!hasAudio.value) readError.value = "原视频没有音轨，请选择包含声音的视频";

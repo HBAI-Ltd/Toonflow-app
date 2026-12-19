@@ -66,9 +66,12 @@ export async function prepareSite(root: string, webRoot: string, args: string[])
     await assertPortFree(port);
   } catch (cause) {
     if ((cause as { status?: number }).status !== 409) throw cause;
-    if (existing || published) throw new Error(`端口 ${port} 已被占用，请确认站点是否已在运行，或释放该端口后重试。`);
+    if (existing || published) {
+      if ((cause as NodeJS.ErrnoException).code === "EACCES") throw cause;
+      throw new Error(`端口 ${port} 已被占用，请确认站点是否已在运行，或释放该端口后重试。`);
+    }
     port = await probePort();
-    console.log(`端口 ${defaultPort} 已被占用，新站将使用 ${port}。以后启动会沿用这个端口。`);
+    console.log(`端口 ${defaultPort} 不可用，新站将使用 ${port}。以后启动会沿用这个端口。`);
   }
   const url = `http://${address}:${port}`;
   if (!existing) {

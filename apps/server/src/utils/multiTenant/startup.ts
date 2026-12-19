@@ -113,7 +113,13 @@ export function lanAddresses(port: number) {
 export function probePort(port = 0) {
   return new Promise<number>((resolve, reject) => {
     const probe = createServer();
-    probe.once("error", () => reject(Object.assign(new Error(port ? "访问端口已被占用，请返回上一步重新分配" : "无法分配访问端口，请稍后重试"), { status: 409 })));
+    probe.once("error", (cause: NodeJS.ErrnoException) => {
+      if (port && cause.code === "EACCES") {
+        reject(Object.assign(new Error(`系统不允许监听端口 ${port}，请检查系统保留端口范围和运行权限。`), { status: 409, code: cause.code }));
+        return;
+      }
+      reject(Object.assign(new Error(port ? "访问端口已被占用，请返回上一步重新分配" : "无法分配访问端口，请稍后重试"), { status: 409 }));
+    });
     probe.listen(port, () => {
       const address = probe.address();
       probe.close(() => {

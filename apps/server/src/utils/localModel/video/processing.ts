@@ -2,11 +2,13 @@ import { execFile, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { constants, copyFile, lstat, mkdtemp, rm, writeFile } from "@toonflow/file";
-import type { FfprobeData } from "@toonflow/ffmpeg";
+import { constants, copyFile, createReadStream, lstat, mkdtemp, rm, writeFile } from "@toonflow/file";
+import { mediaInputOptions, type FfprobeData } from "@toonflow/ffmpeg";
 import { interpolateFramePair } from "@toonflow/node-video/rifeFrames";
+import { fitsVideoModelSize, videoModelFrameRateLimit } from "@toonflow/node-video/videoProcessing";
 import type { PercentRect } from "@toonflow/node-video/videoTextDetection";
 import { createSubtitleRestorer, restoreSubtitleWindow, subtitleReach } from "@toonflow/node-video/subtitleRepair";
 import { recognizeSubtitles } from "@toonflow/node-video/videoRecognition";
@@ -16,14 +18,14 @@ import { createSubjectProcessor, getSubjectFrameSize } from "@toonflow/node-vide
 import { createPortraitMatting } from "@toonflow/node-video/portraitMatting";
 import { fitsUpscaleSize, predictUpscaleTile, upscaleTiles } from "@toonflow/node-image/upscaleTiles";
 import type { VideoModelOptions } from "@/routes/localModels/processVideo";
-import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
+import { mediaEnvironment, prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { runLocalModel } from "@/utils/localModel/inference";
-import { requireDirectModelAccess } from "@/utils/ai/platformModels";
+import { requireMediaModelAccess } from "@/utils/localModel/access";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
+import { isEnabled } from "@/utils/multiTenant/mode";
 
-// 只允许自包含的视频容器。协议和解封装器白名单同时应用到探测、解码和音轨复用。
-const mediaOptions = ["-protocol_whitelist", "file", "-format_whitelist",
-  "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,asf,mpeg,mpegts,mpegvideo,ogg,mxf,dv,rm,nut,ivf,h264,hevc,obu,yuv4mpegpipe"];
+const fileLimit = 100 * 1024 * 1024;
+const frameLimit = 18000;
 const resultPath = /^assets\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/(?:interpolated\.mp4|result\.(?:mp4|webm|vtt))$/i;
 
 function ratio(value: string | undefined, separator: string) {
@@ -32,9 +34,21 @@ function ratio(value: string | undefined, separator: string) {
 }
 
 async function probeSource(ffprobe: string, source: string, signal: AbortSignal) {
-  const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", ...mediaOptions, "-show_entries",
+  // 同一输入的探测、解码、音轨复用都使用相同限制，MOV 文件不允许引用其他媒体。
+  const restricted = isEnabled();
+  const header = await buffer(createReadStream(source, { start: 0, end: 11, signal }));
+  const input = mediaInputOptions(header, "video");
+  if (restricted) input.push("-threads", "2");
+  // 单机继续接受裸码流，MOV 必须沿用固定的解封装器和外部引用限制。
+  else if (!input.includes("-f")) input[input.indexOf("-format_whitelist") + 1] += ",mpegvideo,h264,hevc,obu,yuv4mpegpipe";
+  const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", ...input, "-show_entries",
     "stream=index,codec_type,codec_name,avg_frame_rate,r_frame_rate,width,height,duration,nb_frames,start_time,sample_aspect_ratio:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=start_time,duration",
-    "-of", "json", "-i", source], { encoding: "utf8", signal, windowsHide: true, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+    "-of", "json", "-i", source], { encoding: "utf8", signal, windowsHide: true, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024,
+      env: restricted ? mediaEnvironment() : process.env }).catch(cause => {
+    signal.throwIfAborted();
+    if (!restricted || typeof cause.code !== "number") throw cause;
+    throw Object.assign(new Error("无法读取视频，请检查文件格式和内容"), { status: 422, cause });
+  });
   const { streams, format } = JSON.parse(stdout) as FfprobeData;
   const video = streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
   if (!video) throw new Error("请提供包含视频画面的文件");
@@ -44,17 +58,20 @@ async function probeSource(ffprobe: string, source: string, signal: AbortSignal)
   const offset = Number(video.start_time ?? format.start_time ?? 0) - Number(format.start_time ?? 0);
   const rate = ratio(video.avg_frame_rate, "/") ?? ratio(video.r_frame_rate, "/");
   if (!rate || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0
-    || width * height * 3 > 100 * 1024 * 1024 || !Number.isFinite(offset)) throw new Error("无法取得视频帧率或画面尺寸");
+    || width * height * 3 > fileLimit || !Number.isFinite(offset)) throw new Error("无法取得视频帧率或画面尺寸");
+  if (restricted && (!fitsVideoModelSize(width, height) || rate[0] / rate[1] > videoModelFrameRateLimit)) {
+    throw new Error("视频尺寸或帧率过高，请缩小画面或降低帧率后重试");
+  }
   const aspect = ratio(video.sample_aspect_ratio, ":") ?? [1, 1];
   const estimatedFrames = Number(video.nb_frames) || Math.round((Number(video.duration) || Number(format.duration)) * rate[0] / rate[1]);
   const copyAudio = streams.filter(stream => stream.codec_type === "audio").every(stream => ["aac", "mp3", "alac", "ac3", "eac3"].includes(stream.codec_name ?? ""));
-  return { width, height, offset, index: video.index, rate, sar: swapped ? aspect.reverse().join("/") : aspect.join("/"),
+  return { input, restricted, width, height, offset, index: video.index, rate, sar: swapped ? aspect.reverse().join("/") : aspect.join("/"),
     estimatedFrames: Number.isSafeInteger(estimatedFrames) && estimatedFrames > 0 ? estimatedFrames : 0, copyAudio };
 }
 
 function startFfmpeg(executable: string, args: string[], signal: AbortSignal) {
-  const child = spawn(executable, ["-hide_banner", "-loglevel", "error", "-nostdin", ...args], {
-    stdio: "pipe", signal, killSignal: "SIGKILL", windowsHide: true,
+  const child = spawn(executable, ["-hide_banner", "-loglevel", "error", "-nostdin", ...(isEnabled() ? ["-filter_threads", "2"] : []), ...args], {
+    stdio: "pipe", signal, killSignal: "SIGKILL", windowsHide: true, env: isEnabled() ? mediaEnvironment() : process.env,
   });
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-4096); });
@@ -63,6 +80,7 @@ function startFfmpeg(executable: string, args: string[], signal: AbortSignal) {
     child.once("error", error => { failure = error; });
     child.once("close", code => {
       if (signal.aborted) reject(signal.reason);
+      else if (isEnabled() && (failure || code !== 0)) reject(Object.assign(new Error("视频处理失败，请检查文件格式和模型运行环境"), { status: 422 }));
       else if (failure || code !== 0) reject(failure ?? new Error(stderr.trim() || "FFmpeg 执行失败"));
       else resolve();
     });
@@ -70,7 +88,7 @@ function startFfmpeg(executable: string, args: string[], signal: AbortSignal) {
   return { child, finished };
 }
 
-async function* readFrames(stream: Readable, size: number) {
+async function* readFrames(stream: Readable, size: number, limit = Infinity) {
   let frame = Buffer.allocUnsafe(size), filled = 0;
   for await (const chunk of stream) {
     const bytes = chunk as Buffer;
@@ -80,6 +98,7 @@ async function* readFrames(stream: Readable, size: number) {
       offset += count;
       filled += count;
       if (filled === size) {
+        if (--limit < 0) throw new Error("视频帧数超过处理上限，请先截取片段");
         yield frame;
         frame = Buffer.allocUnsafe(size);
         filled = 0;
@@ -104,19 +123,43 @@ async function upscaleFrame(frame: Uint8Array, width: number, height: number, sc
 // 从 time 起逐帧读取最多 count 帧，片尾不足时返回实际读到的帧。
 async function readVideoFrames(ffmpeg: string, source: string, media: Awaited<ReturnType<typeof probeSource>>, time: number, count: number, signal: AbortSignal) {
   const stop = new AbortController(), lifetime = AbortSignal.any([signal, stop.signal]);
-  const decoder = startFfmpeg(ffmpeg, [...mediaOptions, "-ss", Math.max(0, time - 0.000001).toFixed(6), "-i", source,
-    "-map", `0:${media.index}`, "-frames:v", String(count), "-an", "-sn", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], lifetime);
+  // 单帧预览与播放器一致，取覆盖指定时刻的画面，避免在两帧之间跳到下一帧。
+  const single = count === 1;
+  const filter = single ? `setpts=PTS-${time.toFixed(6)}/TB,fps=1:start_time=0:round=up:eof_action=pass,` : "";
+  const decoder = startFfmpeg(ffmpeg, [...media.input, "-ss", Math.max(0, time - 0.000001).toFixed(6),
+    ...(single ? ["-noaccurate_seek", "-copyts", "-start_at_zero"] : []), "-i", source,
+    "-map", `0:${media.index}`, "-frames:v", String(count), "-an", "-sn", "-vf", `${filter}scale=${media.width}:${media.height}`,
+    "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], lifetime);
   decoder.child.stdin.end();
   const frames: Buffer[] = [];
-  const work = (async () => { for await (const frame of readFrames(decoder.child.stdout, media.width * media.height * 3)) frames.push(frame); })();
+  const work = (async () => { for await (const frame of readFrames(decoder.child.stdout, media.width * media.height * 3, count)) frames.push(frame); })();
   try { await Promise.all([decoder.finished, work]); }
   finally { stop.abort(); await Promise.allSettled([decoder.finished, work]); }
   if (!frames.length) throw new Error("无法读取视频帧");
   return frames;
 }
 
-export async function previewSubtitleFrame(root: string, source: string, time: number, area: PercentRect, signal: AbortSignal) {
-  requireDirectModelAccess();
+function checkSubtitleWindow(media: Awaited<ReturnType<typeof probeSource>>) {
+  // 擦除字幕需在内存保留约一秒的连续 RGB 帧，先限制这部分缓存再启动解码器。
+  const reach = subtitleReach(media.rate[0] / media.rate[1]);
+  if (media.restricted && media.width * media.height * 3 * (2 * reach + 1) > 256 * 1024 * 1024) {
+    throw new Error("字幕处理需要缓存的画面过大，请降低视频分辨率或帧率");
+  }
+  return reach;
+}
+
+export async function previewSourceFrame(root: string, source: string, time: number, signal: AbortSignal) {
+  const png = await previewVideoFrame(root, source, time, undefined, signal);
+  if (!png) throw new Error("无法读取视频帧");
+  return png;
+}
+
+export function previewSubtitleFrame(root: string, source: string, time: number, area: PercentRect, signal: AbortSignal) {
+  return previewVideoFrame(root, source, time, area, signal);
+}
+
+async function previewVideoFrame(root: string, source: string, time: number, area: PercentRect | undefined, signal: AbortSignal) {
+  requireMediaModelAccess();
   const input = await resolveWorkspacePath(root, source);
   const release = lockWorkspaceFiles([input.path]);
   try {
@@ -124,13 +167,13 @@ export async function previewSubtitleFrame(root: string, source: string, time: n
     const tools = await prepareWorkspaceFfmpeg(signal);
     const media = await probeSource(tools.ffprobe, input.path, signal);
     // 判断文字是否静止需要前后各 reach 帧，所以从目标帧之前开始读。
-    const step = media.rate[1]! / media.rate[0]!, reach = subtitleReach(1 / step), start = Math.max(0, time - reach * step);
+    const step = media.rate[1]! / media.rate[0]!, reach = area ? checkSubtitleWindow(media) : 0, start = Math.max(0, time - reach * step);
     const frames = await readVideoFrames(tools.ffmpeg, input.path, media, start, 2 * reach + 1, signal);
     const index = Math.min(frames.length - 1, Math.round((time - start) / step)), frame = frames[index]!;
-    const rgb = await restoreSubtitleWindow(frames, index, media.width, media.height, area, 1 / step, runLocalModel, signal);
+    const rgb = area ? await restoreSubtitleWindow(frames, index, media.width, media.height, area, 1 / step, runLocalModel, signal) : frame;
     signal.throwIfAborted();
-    requireDirectModelAccess();
-    if (rgb === frame) return;
+    requireMediaModelAccess();
+    if (area && rgb === frame) return;
     const rgba = new Uint8Array(media.width * media.height * 4);
     for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
       rgba[j] = rgb[i]!;
@@ -150,22 +193,46 @@ function cueTime(seconds: number) {
     .map(value => String(value).padStart(2, "0")).join(":") + "." + String(ms % 1000).padStart(3, "0");
 }
 
+function subtitleKey(text: string) {
+  // 仅比较时忽略排版和行尾标点。只在点分缩写内纠正重复字母，保留普通单词和数字的变化。
+  return text.normalize("NFKC").toLowerCase().replace(/\b([a-z])\.([a-z])\2(?=\.)/g, "$1.$2")
+    .replace(/[,。.]+$/gm, "").replace(/\s+/g, "") || text;
+}
+
 async function writeSubtitles(ffmpeg: string, source: string, staged: string, media: Awaited<ReturnType<typeof probeSource>>,
   options: Extract<VideoModelOptions, { operation: "readSubtitles" }>, onProgress: (done: number, total: number) => void, signal: AbortSignal) {
   const stop = new AbortController(), lifetime = AbortSignal.any([signal, stop.signal]);
-  const decoder = startFfmpeg(ffmpeg, [...mediaOptions, "-i", source, "-map", `0:${media.index}`, "-an", "-sn", "-dn", "-vf", "setpts=PTS-STARTPTS,fps=4",
+  const decoder = startFfmpeg(ffmpeg, [...media.input, "-i", source, "-map", `0:${media.index}`, "-an", "-sn", "-dn", "-vf", `setpts=PTS-STARTPTS,fps=4,scale=${media.width}:${media.height}`,
     "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], lifetime);
   decoder.child.stdin.end();
   const cues: string[] = [];
-  let text = "", start = 0, samples = 0;
+  let text = "", key = "", start = 0, samples = 0, bytes = 0;
+  const variants = new Map<string, number>();
   const duration = media.estimatedFrames * media.rate[1] / media.rate[0];
   function change(next: string, time: number) {
-    if (next === text) return;
-    if (text) cues.push(cueTime(start) + " --> " + cueTime(time) + "\n" + text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
-    text = next; start = time;
+    const nextKey = subtitleKey(next);
+    if (nextKey === key) {
+      if (!next) return;
+      const count = (variants.get(next) ?? 0) + 1;
+      variants.set(next, count);
+      // 同一句优先选没有被切碎的整行，同样行数采用出现次数最多的写法。
+      const lines = next.split("\n").length, current = text.split("\n").length;
+      if (lines < current || (lines === current && count > variants.get(text)!)) text = next;
+      return;
+    }
+    // 解码时 PTS 从首张画面重新计时，写回字幕时还原视频轨相对文件起点的偏移。
+    if (text && time > start && time + media.offset > 0) {
+      const cue = cueTime(start + media.offset) + " --> " + cueTime(time + media.offset) + "\n" + text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      bytes += Buffer.byteLength(cue) + 2;
+      if (media.restricted && bytes > fileLimit) throw new Error("字幕超过 100 MB，请先截取片段");
+      cues.push(cue);
+    }
+    variants.clear();
+    if (next) variants.set(next, 1);
+    text = next; key = nextKey; start = time;
   }
   async function collect() {
-    for await (const frame of readFrames(decoder.child.stdout, media.width * media.height * 3)) {
+    for await (const frame of readFrames(decoder.child.stdout, media.width * media.height * 3, media.restricted ? frameLimit : Infinity)) {
       lifetime.throwIfAborted();
       const value = await recognizeSubtitles(frame, media.width, media.height, options, runLocalModel, lifetime);
       change(value, samples / 4);
@@ -187,6 +254,7 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
   const lifetime = AbortSignal.any([signal, stop.signal]);
   const tasks: Promise<void>[] = [];
   const { width, height, rate } = media;
+  if (options.operation === "restoreSubtitles") checkSubtitleWindow(media);
   const tracker = options.operation === "trackTarget" ? createTargetTracker(width, height, options, runLocalModel, lifetime)
     : options.operation === "eraseObject" ? createObjectEraser(width, height, options, runLocalModel, lifetime) : undefined;
   const restorer = options.operation === "restoreSubtitles"
@@ -197,12 +265,15 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
   const scale = options.operation === "upscale" ? options.scale : 1;
   if (options.operation === "upscale" && !fitsUpscaleSize(width, height, scale)) throw new Error("输出尺寸超过上限，请降低倍率或裁剪原图");
   const output = options.operation === "reframe" ? getSubjectFrameSize(width, height, options.aspect) : { width: width * scale, height: height * scale };
+  if (media.restricted && !fitsVideoModelSize(width, height, scale)) {
+    throw new Error("输出尺寸超过上限，请降低倍率或裁剪原片");
+  }
   const processSubject = options.operation === "reframe" || options.operation === "blurBackground"
     ? createSubjectProcessor(width, height, options, runLocalModel, lifetime) : undefined;
   const matting = options.operation === "portraitMatting" ? options.outputMode : undefined;
   const matteFrame = matting ? createPortraitMatting(width, height, matting, runLocalModel, lifetime) : undefined;
   try {
-    const decoder = startFfmpeg(ffmpeg, [...mediaOptions, "-i", source, "-map", `0:${media.index}`, "-an", "-sn", "-dn",
+    const decoder = startFfmpeg(ffmpeg, [...media.input, "-i", source, "-map", `0:${media.index}`, "-an", "-sn", "-dn",
       "-vf", `setpts=PTS-STARTPTS,fps=${rate.join("/")}:eof_action=pass,scale=${width}:${height}`, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], lifetime);
     tasks.push(decoder.finished);
     decoder.child.stdin.end();
@@ -212,14 +283,15 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
       : ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast", "-movflags", "+faststart"];
     const audioEncoding = matting === "mask" ? ["-an"] : ["-map", "1:a?", ...(transparent ? ["-c:a", "libopus", "-b:a", "128k"] : media.copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"])];
     const encoder = startFfmpeg(ffmpeg, ["-f", "rawvideo", "-pix_fmt", transparent ? "rgba" : matting ? "gray" : "rgb24", "-video_size", `${output.width}x${output.height}`,
-      "-framerate", `${factor * rate[0]}/${rate[1]}`, "-itsoffset", String(media.offset), "-i", "pipe:0", ...mediaOptions, "-i", source,
+      "-framerate", `${factor * rate[0]}/${rate[1]}`, "-itsoffset", String(media.offset), "-i", "pipe:0", ...media.input, "-i", source,
       "-map", "0:v:0", ...audioEncoding, "-vf", `pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0,setsar=${media.sar}`, "-fps_mode", "passthrough",
-      ...videoEncoding, "-n", temporary], lifetime);
+      ...videoEncoding, ...(media.restricted ? ["-threads", "2", "-fs", String(fileLimit + 1),
+        ...(transparent ? ["-lag-in-frames", "0"] : ["-tune", "zerolatency"])] : []), "-n", temporary], lifetime);
     tasks.push(encoder.finished);
     encoder.child.stdout.resume();
     async function* transformFrames() {
       let previous: Buffer | undefined, completed = 0, repaired = false;
-      for await (const current of readFrames(decoder.child.stdout, width * height * 3)) {
+      for await (const current of readFrames(decoder.child.stdout, width * height * 3, media.restricted ? frameLimit : Infinity)) {
         lifetime.throwIfAborted();
         const total = media.estimatedFrames ? Math.max(media.estimatedFrames, completed + 1) : 0;
         if (restorer) {
@@ -271,7 +343,7 @@ async function processVideo(ffmpeg: string, source: string, temporary: string, m
 
 export async function processWorkspaceVideo(root: string, source: string, output: string, options: VideoModelOptions,
   onProgress: (completed: number, total: number) => void, signal: AbortSignal) {
-  requireDirectModelAccess();
+  requireMediaModelAccess();
   signal.throwIfAborted();
   const transparent = options.operation === "portraitMatting" && options.outputMode === "transparent";
   const subtitles = options.operation === "readSubtitles";
@@ -291,8 +363,10 @@ export async function processWorkspaceVideo(root: string, source: string, output
     const staged = join(temporary, subtitles ? "result.vtt" : transparent ? "result.webm" : "result.mp4");
     if (options.operation === "readSubtitles") await writeSubtitles(tools.ffmpeg, input.path, staged, media, options, onProgress, signal);
     else await processVideo(tools.ffmpeg, input.path, staged, media, options, onProgress, signal);
+    // FFmpeg 达到 -fs 也可能正常退出，不能提交被截断的结果。
+    if (media.restricted && (await lstat(staged)).size > fileLimit) throw new Error("处理结果超过 100 MB，请先截取片段");
     if ((await resolveWorkspacePath(root, output)).path !== target.path) throw Object.assign(new Error("文件路径无效"), { status: 403 });
-    requireDirectModelAccess();
+    requireMediaModelAccess();
     signal.throwIfAborted();
     // 编码完成后独占复制成片，可跨卷发布。提交开始后不再取消复制。
     await copyFile(staged, target.path, constants.COPYFILE_EXCL);

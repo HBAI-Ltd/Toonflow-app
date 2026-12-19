@@ -1,5 +1,5 @@
-import type { BrowserFfmpegCommand } from "@toonflow/ffmpeg/browser";
-import type { MediaTool, MediaToolContext, MediaToolResult, ToolField } from "@toonflow/node-shared/mediaTools";
+import type { BrowserFfmpegCommand, FfprobeData } from "@toonflow/ffmpeg/browser";
+import type { MediaTool, MediaProcessingContext, MediaToolResult, ToolField } from "@toonflow/node-shared/mediaToolTypes";
 import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
 
 export function numeric(key: string, label: string, value: number, min: number, max: number, step = 1): ToolField {
@@ -39,7 +39,16 @@ function relativePath(path: string) {
   return path;
 }
 
-export async function prepareJob(tool: MediaTool, context: MediaToolContext) {
+export type VideoToolContext = MediaProcessingContext & {
+  workspace?: {
+    read(path: string): Promise<ArrayBuffer>;
+    write(path: string, data: Blob | string | ArrayBuffer, exclusive?: boolean): Promise<void>;
+    remove(path: string): Promise<void>;
+  };
+  probe?: (path: string) => Promise<FfprobeData>;
+};
+
+export async function prepareJob(tool: MediaTool, context: VideoToolContext) {
   const { signal, workspace } = context;
   signal.throwIfAborted();
   const source = relativePath(context.source.url);
@@ -60,8 +69,8 @@ export async function prepareJob(tool: MediaTool, context: MediaToolContext) {
       values[f.key] = text;
     }
   }
-  const ffmpeg = await context.ffmpeg();
-  const probe = (path: string) => probeMedia(ffmpeg, path, signal);
+  const ffmpeg = context.probe ? undefined : await context.ffmpeg();
+  const probe = context.probe ?? ((path: string) => probeMedia(ffmpeg!, path, signal));
   const media = await probe(source);
   const video = media.streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
   const audio = media.streams.find(s => s.codec_type === "audio");
@@ -73,7 +82,10 @@ export async function prepareJob(tool: MediaTool, context: MediaToolContext) {
   const height = Number(swapped ? video?.width : video?.height) || 0;
   if (!video && !tool.sourceMimeTypes?.includes("audio/*")) throw new Error("请提供包含视频画面的文件");
   const file = (name: string) => `${directory}/${name}`;
-  const command = (path = source) => ffmpeg(path, { cwd: directory });
+  const command = (path = source) => {
+    if (!ffmpeg) throw new Error("当前步骤仅支持读取媒体信息");
+    return ffmpeg(path, { cwd: directory });
+  };
   const run = (cmd: BrowserFfmpegCommand) => runCommand(cmd, signal);
   async function output(cmd: BrowserFfmpegCommand, name: string, mimeType: string): Promise<MediaToolResult[]> {
     const path = file(name);

@@ -1,5 +1,5 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, toRaw, watch } from "vue";
-import { debounce } from "lodash-es";
+import { debounce, isEqual } from "lodash-es";
 import { useVueFlow, type Node, type Edge } from "@vue-flow/core";
 import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 
@@ -51,20 +51,54 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
     for (const id of removedEdges) remoteEdges.set(id, null);
   }
 
-  function merge<T extends { id: string }>(items: T[], changes: Map<string, T | null>) {
-    const result = items.flatMap(item => changes.has(item.id) ? changes.get(item.id) ?? [] : [item]);
+  function merge<T extends { id: string }>(items: T[], changes: Map<string, T | null>, update?: (item: T, next: T) => T, existingGroups?: Set<string>) {
+    const result = items.flatMap((item): T[] => {
+      const next = changes.get(item.id);
+      if (next === null) return [];
+      return [next === undefined ? item : update?.(item, next) ?? next];
+    });
     const existing = new Set(items.map(item => item.id));
-    for (const [id, item] of changes) if (item && !existing.has(id)) result.push(item);
+    // 已有分组在别处重新测量或改名，不等于对方新建了这个组。撤销本地打组时不能补回一个空组。
+    for (const [id, item] of changes) if (item && !existing.has(id) && !existingGroups?.has(id)) result.push(item);
     return result;
   }
 
   function applyRebase() {
     if (!remoteNodes.size && !remoteEdges.size) return;
+    // 对方只改了名称或节点内容时，旧快照保留当时的分组和坐标，撤销打组仍能回到原位。
+    const sameStructure = new Map<string, Node>();
+    const existingGroups = new Set<string>();
+    for (const node of snapshots.value[cursor.value]?.nodes ?? []) {
+      const next = remoteNodes.get(node.id);
+      if (node.type === "canvasGroup" && next) existingGroups.add(node.id);
+      if (next && isEqual({ ...node, data: undefined }, { ...next, data: undefined })) sameStructure.set(node.id, node);
+    }
     // ACT: 合并时重算每份快照的键，代价是历史步数 × 画布规模；只在有他人修改后的下一次提交或撤销时发生。
     const merged: CanvasSnapshot[] = [];
     let next = cursor.value;
     snapshots.value.forEach((snapshot, index) => {
-      const key = JSON.stringify({ nodes: merge(snapshot.nodes, remoteNodes), edges: merge(snapshot.edges, remoteEdges) });
+      const nodes = merge(snapshot.nodes, remoteNodes, (node, next) => {
+        const current = sameStructure.get(node.id);
+        if (!current) return next;
+        return current.data?.label === next.data?.label ? node : { ...node, data: next.data };
+      }, existingGroups);
+      const ids = new Set(nodes.map(node => node.id));
+      // 对方在本地新建的分组里添加或移动了节点，而旧快照里还没有这个组。把坐标换算到仍存在的祖先下。
+      for (const [nodeIndex, node] of nodes.entries()) {
+        if (!node.parentNode || ids.has(node.parentNode)) continue;
+        const position = { ...node.position };
+        let parent = flow.findNode(node.parentNode);
+        const visited = new Set([node.id]);
+        while (parent && !ids.has(parent.id) && !visited.has(parent.id)) {
+          visited.add(parent.id);
+          position.x += parent.position.x;
+          position.y += parent.position.y;
+          parent = flow.findNode(parent.parentNode);
+        }
+        nodes[nodeIndex] = { ...node, position, parentNode: parent && ids.has(parent.id) ? parent.id : undefined, extent: undefined, expandParent: false };
+      }
+      const edges = merge(snapshot.edges, remoteEdges).filter(edge => ids.has(edge.source) && ids.has(edge.target));
+      const key = JSON.stringify({ nodes, edges });
       // 本人改动被他人撤掉后，这一步与上一步相同，合并掉，避免撤销时按下却没有变化。
       if (key === merged.at(-1)?.key) {
         if (index <= cursor.value) next--;

@@ -17,4 +17,5 @@ for (const group of ["nodes", "tools", "ext"]) {
 }
 
 await $`${process.execPath} run build`.cwd(resolve(projectDir, "apps/web"));
-await $`${process.execPath} run build`.cwd(resolve(projectDir, "apps/server"));
+const serverTask = process.argv.includes("--assets-only") ? "build:modules" : "build";
+await $`${process.execPath} run ${serverTask}`.cwd(resolve(projectDir, "apps/server"));

@@ -1,15 +1,20 @@
 import { raw, Router } from "express";
 import { z } from "zod";
 import { validateFields } from "@/lib/middleware";
+import { trackRouteWrite } from "@/utils/multiTenant/transfer";
 import u from "@/utils";
 
 const kindSchema = z.enum(["video", "image", "audio"]);
+const readMedia = raw({ type: "application/octet-stream", limit: "100mb", inflate: false });
 
 export default Router().post("/",
-  (req, _res, next) => { u.mcpControl.assertAppRequest(req); next(); },
+  (req, _res, next) => {
+    u.mcpControl.assertAppRequest(req);
+    next();
+  },
   validateFields({ kind: kindSchema }, "query"),
-  raw({ type: "application/octet-stream", limit: "100mb", inflate: false }),
-  async (req, res) => {
+  trackRouteWrite(async (req, res) => {
+    await new Promise<void>((resolve, reject) => readMedia(req, res, error => error ? reject(error) : resolve()));
     if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length > 100 * 1024 * 1024) {
       throw Object.assign(new Error("预览媒体须为不超过 100 MB 的非空二进制文件"), { status: 400 });
     }
@@ -28,4 +33,4 @@ export default Router().post("/",
       req.off("aborted", close);
       req.socket.off("close", close);
     }
-  });
+  }));

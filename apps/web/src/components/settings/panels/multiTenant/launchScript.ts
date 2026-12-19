@@ -52,7 +52,8 @@ if ! docker info >/dev/null 2>&1; then
   admin docker info >/dev/null 2>&1 || admin systemctl start docker
   if [ "$(id -u)" != 0 ]; then engine() { sudo ${external ? "--preserve-env=TOONFLOW_MULTI_TENANT_SECRET " : ""}docker "$@"; }; fi
 fi
-recipe=$(printf '%s\\n' 'FROM ${baseImage}' 'WORKDIR /app' 'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg && mkdir data && chown 1000:1000 data' 'COPY --chown=1000:1000 . ./build' 'USER 1000:1000')
+[ -x "$build/whisper/whisper-cli" ] || { echo "站点包缺少语音转字幕运行库，请使用新版 Linux 站点包"; exit 1; }
+recipe=$(printf '%s\\n' 'FROM ${baseImage}' 'WORKDIR /app' 'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg fonts-noto-cjk && mkdir data && chown 1000:1000 data' 'COPY --chown=1000:1000 . ./build' 'ENV PATH="/app/build/whisper:$PATH"' 'USER 1000:1000')
 key=$(printf '%s\\n' "$expected" "$recipe" | sha256sum)
 image="toonflow-site:\${key%% *}"
 if ! engine image inspect "$image" >/dev/null 2>&1; then

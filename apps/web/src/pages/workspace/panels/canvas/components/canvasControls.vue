@@ -166,6 +166,7 @@ let arrangeController: AbortController | undefined;
 const canArrange = computed(() => {
   const nodes = getNodes.value.filter((node) => !node.parentNode);
   return (
+    props.ready &&
     !!props.canvasId &&
     !!props.directory &&
     !arranging.value &&

@@ -1,0 +1,92 @@
+import type { BrowserFfmpegFactory, FfprobeData } from "@toonflow/nodes-scaffold/nodeFfmpeg";
+import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
+import { createSceneDetector, type SceneDetectorOptions } from "./sceneDetector";
+
+export type { SceneDetectorOptions };
+export type SceneAssetOptions =
+  | { action: "sceneFrame" | "sceneSample"; time: number }
+  | { action: "sceneClip"; start: number; end: number }
+  | { action: "sceneAudio" };
+
+export function videoInfo(media: FfprobeData) {
+  const video = media.streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
+  if (!video || !video.width || !video.height) throw new Error("素材没有可读取的视频画面");
+  const formatStart = Number(media.format.start_time) || 0;
+  const videoStart = Number(video.start_time);
+  const offset = Number.isFinite(videoStart) ? Math.max(0, videoStart - formatStart) : 0;
+  const videoDuration = Number(video.duration);
+  const estimatedDuration = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : Number(media.format.duration) - offset;
+  if (!Number.isFinite(estimatedDuration) || estimatedDuration <= 0) throw new Error("无法读取有效的视频时长");
+  const rate = String(video.avg_frame_rate || video.r_frame_rate || "25/1").split("/").map(Number);
+  const fps = rate[0] / (rate[1] || 1);
+  const fallbackFrameDuration = Number.isFinite(fps) && fps > 0 ? 1 / fps : 1 / 25;
+  return { media, video, width: video.width, height: video.height, offset, videoDuration, estimatedDuration, fallbackFrameDuration };
+}
+
+export function sceneDuration(lastTime: number, lastDuration: number, streamDuration: number, lastDelta: number) {
+  // ACT: VFR 末帧优先采用帧自身时长或有效流时长，只有二者都不可用才沿用上一帧间隔。
+  const duration = lastDuration > 0 ? lastTime + lastDuration
+    : Number.isFinite(streamDuration) && streamDuration > lastTime ? streamDuration
+      : lastTime + lastDelta;
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("无法确定视频的结束时间");
+  return duration;
+}
+
+export function createSceneReader(media: FfprobeData, options: SceneDetectorOptions, reportProgress?: (completed: number, total: number) => void) {
+  const { estimatedDuration, videoDuration, fallbackFrameDuration } = videoInfo(media);
+  const detector = createSceneDetector(options);
+  const timestamps: number[] = [];
+  const cuts: number[] = [];
+  let lastTime = 0;
+  let lastDuration = 0;
+  let lastDelta = fallbackFrameDuration;
+  let progress = 0;
+  return {
+    processFrame(rgb: Uint8Array, time: number, duration: number) {
+      cuts.push(...detector.processFrame(rgb, time));
+      if (timestamps.length) lastDelta = time - lastTime;
+      timestamps.push(time);
+      lastTime = time;
+      lastDuration = duration;
+      const percent = Math.min(100, Math.floor(time / estimatedDuration * 100));
+      if (percent > progress) {
+        progress = percent;
+        reportProgress?.(progress, 100);
+      }
+    },
+    finish() {
+      if (!timestamps.length) throw new Error("没有读取到视频画面");
+      cuts.push(...detector.finish());
+      return { cuts, timestamps, duration: sceneDuration(lastTime, lastDuration, videoDuration, lastDelta) };
+    },
+  };
+}
+
+export async function renderSceneAsset(ffmpeg: BrowserFfmpegFactory, source: string, output: string, options: SceneAssetOptions, signal: AbortSignal, streamIndex?: number) {
+  const stream = streamIndex === undefined ? "0:V:0" : `0:${streamIndex}`;
+  const command = ffmpeg(source);
+  if (options.action === "sceneAudio") {
+    command.noVideo().audioCodec("libmp3lame").audioBitrate(192).format("mp3").outputOptions("-map", "0:a:0");
+  } else if (options.action === "sceneClip") {
+    // ACT: 重编码用于按检测帧边界切割，避免 stream copy 只能在关键帧附近切开的误差。
+    command.seekInput(options.start).duration(options.end - options.start)
+      .videoCodec("libx264").audioCodec("aac").audioBitrate(192).format("mp4")
+      .videoFilters("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+      .outputOptions("-map", stream, "-map", "0:a:0?", "-preset", "fast", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart");
+  } else {
+    const sample = options.action === "sceneSample";
+    command.seekInput(Math.max(0, options.time - 0.000001)).noAudio().outputOptions("-map", stream, "-q:v", sample ? "4" : "2").frames(1);
+    if (sample) command.videoFilters("scale=640:640:force_original_aspect_ratio=decrease");
+  }
+  await runCommand(command.output(output), signal);
+  if (options.action === "sceneSample") return;
+  const { streams, format } = await probeMedia(ffmpeg, output, signal);
+  if (options.action === "sceneAudio") {
+    if (!streams.some(stream => stream.codec_type === "audio") || !(Number(format.duration) > 0)) throw new Error("原音轨生成失败");
+  } else if (options.action === "sceneClip") {
+    if (!streams.some(stream => stream.codec_type === "video") || !(Number(format.duration) > 0)) throw new Error("视频片段生成失败");
+  } else if (!streams.some(stream => stream.codec_type === "video" && stream.width && stream.height)) {
+    throw new Error("关键帧生成失败");
+  }
+}

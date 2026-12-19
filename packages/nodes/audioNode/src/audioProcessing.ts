@@ -1,18 +1,25 @@
 import type { BrowserFfmpegFactory, FfprobeData } from "@toonflow/ffmpeg/browser";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
 import { getPcmOptions, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
-import type { MediaToolContext } from "@toonflow/node-shared/mediaTools";
+import type { MediaProcessingContext } from "@toonflow/node-shared/mediaToolTypes";
 
 // 一次打开所有 WAV 输出，每个切点额外占用一个文件描述符。
 export const maxAudioCuts = 63;
 
-export async function splitAudio(ffmpeg: BrowserFfmpegFactory, context: MediaToolContext, pcm?: PcmOptions) {
-  const cuts: unknown = JSON.parse(String(context.values.cuts));
+export function readAudioCuts(value: string | number) {
+  let cuts: unknown;
+  try { cuts = JSON.parse(String(value)); }
+  catch { throw new Error("请在波形上添加有效的切点"); }
   if (!Array.isArray(cuts) || !cuts.length || cuts.length > maxAudioCuts || !cuts.every(t => typeof t === "number" && Number.isFinite(t) && t > 0)) {
     throw new Error("请在波形上添加有效的切点");
   }
+  return cuts as number[];
+}
+
+export async function splitAudio(ffmpeg: BrowserFfmpegFactory, source: string, outputDirectory: string, cuts: number[],
+  signal: AbortSignal, pcm?: PcmOptions, reportOutputs?: MediaProcessingContext["reportOutputs"]) {
   const inputOptions = audioInputOptions(pcm);
-  const media = await probeAudio(ffmpeg, context.source.url, context.signal, inputOptions);
+  const media = await probeAudio(ffmpeg, source, signal, inputOptions);
   const duration = audioDuration(media);
   const stream = media.streams.find(item => item.codec_type === "audio")!;
   const rate = Number(stream.sample_rate);
@@ -23,20 +30,20 @@ export async function splitAudio(ffmpeg: BrowserFfmpegFactory, context: MediaToo
   }
   const points = [0, ...samples.map(n => n / rate), duration];
   const results = points.slice(1).map((end, i) => ({
-    path: `${context.outputDirectory}/part${i + 1}.wav`,
+    path: `${outputDirectory}/part${i + 1}.wav`,
     mimeType: "audio/wav",
     label: `片段 ${i + 1}（${points[i]!.toFixed(2)}–${end.toFixed(2)} 秒）`,
   }));
-  context.reportOutputs?.(results);
-  const command = ffmpeg(context.source.url);
+  reportOutputs?.(results);
+  const command = ffmpeg(source);
   if (inputOptions.length) command.inputOptions(inputOptions);
   // 用同一解码流和整数采样点拆分，末段一直读到 EOF，避免逐段 seek 或近似时长截去尾部。
   command.complexFilter(`[0:a:0]asegment=samples=${samples.join("|")}${results.map((_, i) => `[part${i}]`).join("")}`);
   const codecs: Record<string, string> = { u8: "pcm_u8", s16: "pcm_s16le", s32: "pcm_s32le", flt: "pcm_f32le", dbl: "pcm_f64le" };
   const codec = codecs[String(stream.sample_fmt).replace(/p$/, "")] ?? "pcm_f32le";
   for (const [index, result] of results.entries()) command.output(result.path).outputOptions("-map", `[part${index}]`).audioCodec(codec).format("wav");
-  await runCommand(command, context.signal);
-  const last = await probeAudio(ffmpeg, results[results.length - 1]!.path, context.signal);
+  await runCommand(command, signal);
+  const last = await probeAudio(ffmpeg, results[results.length - 1]!.path, signal);
   if (!(Number(last.format.duration) > 0)) throw new Error("末尾切点超出了实际音频，请将切点往前移动");
   return results;
 }

@@ -1,9 +1,41 @@
-import { nextTick, onScopeDispose, shallowRef, toRaw } from "vue";
+import { nextTick, onScopeDispose, shallowReactive, shallowRef, toRaw } from "vue";
 import type { GraphNode, useVueFlow } from "@vue-flow/core";
-import { mountPendingNodesKey } from "@toonflow/nodes-scaffold/nodeEvent";
+import { mountPendingNodes, mountPendingNodesKey, useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 
 // 节点还没测量时，按这个尺寸上限估算它是否在视口里，与节点骨架判断“在视口附近”时一致。
 const estimatedSize = 600;
+
+// 载入画布时 data.handles 可能已有快照，实际端口和接收规则要等插件挂载后才能用。
+export const nodeMounts = shallowReactive(new WeakMap<GraphNode, { readonly ready: boolean; readonly pending?: Promise<void> }>());
+
+export function isNodeReady(node: GraphNode) {
+  return !node.type.startsWith("remote-") || !!nodeMounts.get(node)?.ready;
+}
+
+export function canConnectNode(node: GraphNode) {
+  return node.connectable !== false && isNodeReady(node);
+}
+
+// 插件未挂载时 copy 事件没有监听器，直接复制快照会让副本沿用原节点的正文路径。
+export async function copyNodeData(flow: ReturnType<typeof useVueFlow>, node: GraphNode) {
+  if (!isNodeReady(node)) await mountRemoteNode(flow, node);
+  return useNodeEvent(node.id, flow).emit("copy");
+}
+
+export async function mountRemoteNode(flow: ReturnType<typeof useVueFlow>, node?: GraphNode) {
+  if (!node) throw new Error("节点创建失败");
+  const { id, type } = node;
+  await nextTick();
+  if (flow.findNode(id) !== node || node.type !== type) throw new Error("节点已变化，请重新操作");
+  await mountPendingNodes(flow, id);
+  const mount = nodeMounts.get(node);
+  // 复用 remoteNode 已发起的加载，等组件替换加载占位并注册端口。
+  await mount?.pending;
+  await nextTick();
+  if (flow.findNode(id) !== node || node.type !== type || nodeMounts.get(node) !== mount) throw new Error("节点已变化，请重新操作");
+  if (!mount?.ready) throw new Error("节点未能正常加载，请刷新节点后重试");
+  return node;
+}
 
 /**
  * 几千个节点的画布打开时，视口外的节点先显示加载占位，空闲时由近到远分批挂上，画布不必等全部节点挂完才出现。

@@ -1,9 +1,5 @@
-import { markMessages } from "@toonflow/i18n/vue";
-import videoTimeEditor from "./components/videoTimeEditor.vue";
-import videoCadenceEditor from "./components/videoCadenceEditor.vue";
-import videoBoomerangEditor from "./components/videoBoomerangEditor.vue";
-import { IconArrowsJoin, IconBrightnessHalf, IconGauge, IconMovie, IconPhoto, IconPlayerPause, IconPlayerTrackPrev, IconRepeat, IconScissors } from "@tabler/icons-vue";
-import type { MediaToolResult } from "@toonflow/node-shared/mediaTools";
+import { markMessages } from "@toonflow/i18n";
+import type { MediaToolResult } from "@toonflow/node-shared/mediaToolTypes";
 import { choice, durationField, fitSize, imageAttachment, numeric, tempo, timeField, tool, videoAttachment, videoFrameRate, type VideoJob } from "./videoToolJob";
 
 const repeat = numeric("count", "播放次数", 2, 2, 100);
@@ -12,19 +8,19 @@ const seconds = numeric("seconds", "过渡时长（秒）", 0.5, 0.05, 120, 0.05
 const direction = choice("mode", "方向", markMessages({ both: "淡入与淡出", in: "淡入", out: "淡出" }));
 
 export const timelineTools = markMessages([
-  tool("剪辑", "merge-video", "拼接视频", [], { icon: IconArrowsJoin, ...videoAttachment, multiple: true, attachmentLabel: "按播放顺序添加视频" }),
-  tool("变速与循环", "reverse-video", "倒放视频", [choice("sound", "声音", { reverse: "同步倒放", mute: "静音" })], { icon: IconPlayerTrackPrev, menuField: "sound" }),
+  tool("剪辑", "merge-video", "拼接视频", [], { ...videoAttachment, multiple: true, attachmentLabel: "按播放顺序添加视频" }),
+  tool("变速与循环", "reverse-video", "倒放视频", [choice("sound", "声音", { reverse: "同步倒放", mute: "静音" })], { menuField: "sound" }),
   tool("变速与循环", "boomerang-video", "正放后倒放", [numeric("start", "开始时间（秒）", 0, 0, 86400, 0.01),
     numeric("end", "结束时间（秒）", 2, 0.01, 86400, 0.01), numeric("speed", "播放倍速", 1, 0.5, 2, 0.25),
-    numeric("repeats", "往返次数", 1, 1, 10)], { editor: videoBoomerangEditor, icon: IconRepeat }),
+    numeric("repeats", "往返次数", 1, 1, 10)]),
   tool("剪辑", "split-video", "拆分视频", [choice("splitMode", "拆分方式", { count: "按段数均分", duration: "按时长" }), length,
-    numeric("parts", "片段数量", 2, 2, 100)], { editor: videoTimeEditor, icon: IconScissors }),
-  tool("剪辑", "fade-video", "淡入淡出", [direction, seconds], { editor: videoTimeEditor, icon: IconBrightnessHalf, menuField: direction.key }),
-  tool("变速与循环", "speed-video", "调整播放速度", [numeric("speed", "播放倍速", 1.5, 0.25, 4, 0.05)], { editor: videoTimeEditor, icon: IconGauge }),
-  tool("变速与循环", "loop-video", "循环播放", [repeat], { editor: videoTimeEditor, icon: IconRepeat }),
-  tool("变速与循环", "freeze-video", "定格画面", [timeField, durationField], { editor: videoTimeEditor, icon: IconPlayerPause }),
-  tool("变速与循环", "stop-motion", "制作定格动画效果", [numeric("cadence", "每秒保留画面数", 6, 1, 24)], { editor: videoCadenceEditor, icon: IconMovie }),
-  tool("剪辑", "add-intro-image-to-video", "插入片头图片", [durationField], { icon: IconPhoto, ...imageAttachment }),
+    numeric("parts", "片段数量", 2, 2, 100)]),
+  tool("剪辑", "fade-video", "淡入淡出", [direction, seconds], { menuField: direction.key }),
+  tool("变速与循环", "speed-video", "调整播放速度", [numeric("speed", "播放倍速", 1.5, 0.25, 4, 0.05)]),
+  tool("变速与循环", "loop-video", "循环播放", [repeat]),
+  tool("变速与循环", "freeze-video", "定格画面", [timeField, durationField]),
+  tool("变速与循环", "stop-motion", "制作定格动画效果", [numeric("cadence", "每秒保留画面数", 6, 1, 24)]),
+  tool("剪辑", "add-intro-image-to-video", "插入片头图片", [durationField], { ...imageAttachment }),
 ]);
 
 function audioClip(index: number, duration: number, hasAudio: boolean) {
@@ -67,6 +63,7 @@ async function splitClips(job: VideoJob) {
   const equalParts = job.s("splitMode") === "count";
   const seconds = equalParts ? job.duration / job.n("parts") : job.n("seconds");
   const count = equalParts ? job.n("parts") : Math.ceil(job.duration / seconds);
+  if (!job.workspace && count > 100) throw new Error("一次最多拆分 100 个视频片段");
   const frameCount = Number(job.video?.nb_frames);
   if (Number.isFinite(frameCount) && frameCount > 0 && count > frameCount) throw new Error("片段数量超过源视频帧数，请减少段数或增加每段时长");
   const clips = [];
@@ -84,9 +81,20 @@ async function splitClips(job: VideoJob) {
     if (job.audio) graph.push(`[0:${job.audio.index}]atrim=${range},asetpts=PTS-STARTPTS[a]`);
     const cmd = job.command().seekInput(clip.start).inputOptions("-copyts", "-start_at_zero").outputOptions("-fps_mode:v", "passthrough");
     const [result] = await job.mp4(cmd, graph, job.audio ? "[a]" : "", name);
+    if (!job.workspace) {
+      const part = await job.probe(result!.path);
+      if (!part.streams.some(item => item.codec_type === "video" && !item.disposition?.attached_pic && item.width && item.height)) {
+        throw new Error("拆分后存在没有画面的片段，请减少段数或增加每段时长");
+      }
+    }
     results.push({ ...result, label: clip.label });
   }
   return results;
+}
+
+function checkReverseSize(job: VideoJob, frames: number) {
+  // ACT: reverse 在滤镜内缓存全部解码帧。按约 3 亿像素限制站点单次倒放，长片需先分段。
+  if (!job.workspace && job.width * job.height * frames > 300_000_000) throw new Error("倒放需要缓存画面，请先截取较短的片段");
 }
 
 export async function runTimeline(id: string, job: VideoJob) {
@@ -96,12 +104,14 @@ export async function runTimeline(id: string, job: VideoJob) {
     case "add-intro-image-to-video":
       return concatenate(job, id === "add-intro-image-to-video");
     case "reverse-video":
+      checkReverseSize(job, Math.max(Number(job.video?.nb_frames) || 0, duration * (videoFrameRate(job.video)?.fps ?? 30)));
       return mp4(command(), ["[0:v:0]reverse[v]", ...(audio && s("sound") === "reverse" ? ["[0:a:0]areverse[a]"] : [])], audio && s("sound") === "reverse" ? "[a]" : "");
     case "boomerang-video": {
       const from = n("start"), to = Math.min(duration, n("end")), repeats = n("repeats");
       const length = to - from;
       if (from >= duration || length <= 0 || length > 10.001) throw new Error("请选择视频内最长 10 秒的片段");
       const frames = Math.round(length * 24 / n("speed"));
+      checkReverseSize(job, frames);
       if (frames < 1) throw new Error("选区太短，请延长片段或降低播放倍速");
       const graph = [`[0:${job.video!.index}]trim=duration=${length},setpts=(PTS-STARTPTS)/${n("speed")},fps=24:round=up,split[f][r]`,
         "[r]reverse,setpts=PTS-STARTPTS[b]", "[f][b]concat=n=2:v=1:a=0[v]"];

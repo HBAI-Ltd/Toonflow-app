@@ -27,7 +27,7 @@
       :only-render-visible-elements="false"
       :applyDefault="false"
       :nodes-draggable="true"
-      :node-types="flowNodeTypes"
+      :nodeTypes="flowNodeTypes"
       :snap-to-grid="snapEnabled"
       :snap-grid="[16, 16]"
       :minZoom="0.1"
@@ -60,17 +60,20 @@
       @paneClick="edgeDisconnect = undefined"
       @moveStart="edgeDisconnect = undefined"
       :default-edge-options="defaultEdgeOptions">
+      <template v-for="type in missingNodeTypes" :key="type" #[`node-${type}`]>
+        <component :is="remoteWrapper(type)" />
+      </template>
       <background v-if="canvasId" :gap="16" patternColor="var(--el-border-color)" />
       <alignmentGuides :lines="nodeAlignment.lines" />
       <div v-if="!canvasId" class="canvasOverlay" role="status" @contextmenu.prevent @dragover.prevent @drop.prevent>
-        从左上角打开一个画布，就可以开始创作啦
+        {{ canvasMenuRef?.loadError || "从左上角打开一个画布，就可以开始创作啦" }}
       </div>
       <canvasEmpty
         v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
         @create="createEmptyNode" />
       <canvasViewportHint v-if="active && !settingsVisible && project?.directory && canvasReady" :key="canvasId" />
-      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :preferredCanvasId="preferredCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" :getSnapshot="mediaResults.getSnapshot" :beforeApply="() => firstTypesSettled" :setRevision="setDiskRevision">
+      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :preferredCanvasId="preferredCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" :beforeApply="() => firstTypesSettled" :setRevision="setDiskRevision" :getDraft="getCanvasDraft">
         <assetLibrary v-if="!publicWeb" ref="assetLibraryRef" v-model="assetsVisible" :directory="project?.directory" />
         <!-- 保存失败后常驻在画布菜单下方，保存成功才消失；悬停显示原因。 -->
         <el-tag v-if="canvasId && saveFailed" type="danger" role="status" :title="canvasSaveError">未保存</el-tag>
@@ -184,7 +187,7 @@ import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
 import { loadNodeComponent, unloadNodeComponent } from "./loadNodeComponent";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { useCanvasCollab } from "./useCanvasCollab";
-import { useDeferredNodes } from "./useDeferredNodes";
+import { canConnectNode, copyNodeData, isNodeReady, mountRemoteNode, useDeferredNodes } from "./useDeferredNodes";
 import { useMediaToolResults } from "./useMediaToolResults";
 import { copyNodeToClipboard, copyNodesToClipboard, nodeClipboardCommand, readClipboardNodes } from "./nodeClipboard";
 import { remapNodeReferences } from "./canvasFiles";
@@ -215,7 +218,7 @@ import { useWorkspaceProject } from "@/stores/workspace";
 import { cloudStorage, publicWeb } from "@/stores/multiTenant";
 import { generalSettings, settingsStorage } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
 import anonymousData from "@/lib/anonymousData";
 import { createClipboardMediaFile, dropCanvasFiles, getCanvasFileType, getClipboardMediaFiles, importCanvasFiles, isCanvasFileDrag } from "./canvasDrop";
 import "@vue-flow/core/dist/style.css";
@@ -253,10 +256,11 @@ const handledPluginEvents = new WeakSet<Event>();
 const nodeErrors = ref<Record<string, string>>({});
 const availableNodes = computed(() => nodeOptions.value.filter(node => nodeTypes.value[node.type] && !nodeErrors.value[node.type]));
 const nodeListLoading = ref(true);
-const remoteNodeTypes = computed(() => [
-  ...new Set((flowData.value as { type?: string }[]).map((item) => item.type).filter((type): type is string => !!type?.startsWith("remote-"))),
+// 插件通过类型表判断能否创建其他节点。缺失的类型只用插槽展示原节点的加载和错误状态。
+const missingNodeTypes = computed(() => [
+  ...new Set((flowData.value as { type?: string }[]).map(item => item.type).filter((type): type is string => !!type?.startsWith("remote-") && !flowNodeTypes.value[type])),
 ]);
-// 每种远程节点用一个固定的包装组件交给 Vue Flow，不用动态插槽：动态插槽在画布每次重新渲染时都换成新函数，
+// 可用的远程节点用固定的包装组件交给 Vue Flow，动态插槽在画布每次重新渲染时都换成新函数，
 // 而 Vue Flow 在节点增删、撤销时都会重算节点类型表，各节点取到新函数就要全部重新渲染，几千个节点时一次撤销要卡一秒多。
 // 包装组件不往下传 Vue Flow 给的节点属性：远程节点通过 useNode 读取节点。视口外的节点先显示加载占位，见 useDeferredNodes。
 const remoteWrappers = new Map<string, Component>();
@@ -271,13 +275,20 @@ function remoteWrapper(type: string) {
         loading: deferred.value || nodeLoads.has(type) || (nodeListLoading.value && !nodeTypes.value[type] && !nodeErrors.value[type]),
       });
     }, { inheritAttrs: false }));
+    // 连线菜单从 Vue Flow 的类型表读取插件声明，复用包装组件时也要读到当前版本。
+    for (const key of ["handles", "icon"]) {
+      Object.defineProperty(wrapper, key, { get: () => (nodeTypes.value[type] as Record<string, unknown> | undefined)?.[key] });
+    }
     remoteWrappers.set(type, wrapper);
   }
   return wrapper;
 }
 const flowNodeTypes = computed<NodeTypesObject>(() => {
-  const types: NodeTypesObject = { ...nodeTypes.value };
-  for (const type of new Set([...Object.keys(types), ...remoteNodeTypes.value])) if (type.startsWith("remote-")) types[type] = remoteWrapper(type);
+  // 停用插件要先保存编辑内容。retireMissingNodes 保存成功并卸载后再移除包装，避免提前重挂丢失编辑。
+  const types: NodeTypesObject = { canvasGroup: nodeTypes.value.canvasGroup! };
+  for (const type of Object.keys(nodeTypes.value)) {
+    if (type.startsWith("remote-") && !nodeErrors.value[type]) types[type] = remoteWrapper(type);
+  }
   return types;
 });
 let loadRequest = 0;
@@ -495,12 +506,13 @@ async function readPickedAssets(pick: AssetPick, entries: PickedEntry[]) {
 
 function assetConnection(type: string, selection: AssetSelection, source?: GraphNode) {
   const target = selection.target;
-  if (selection.signal.aborted || findNode(target.id) !== target || !flow.nodesConnectable.value || target.connectable === false) return;
+  if (selection.signal.aborted || findNode(target.id) !== target || !flow.nodesConnectable.value || !canConnectNode(target)) return;
+  if (source && (findNode(source.id) !== source || !canConnectNode(source))) return;
   const sourceNode = source ?? { ...target, id: selection.sourceId, type, data: { handles: (nodeTypes.value[type] as { handles?: NodeHandle[] })?.handles }, connectable: true };
   const nodes = source ? flow.getNodes.value : [...flow.getNodes.value, sourceNode];
   return (sourceNode.data.handles as NodeHandle[] | undefined)?.filter(handle => handle.type === "source")
     .map(handle => ({ source: sourceNode.id, sourceHandle: handle.id, target: target.id, targetHandle: selection.targetHandleId }))
-    .find(connection => sourceNode.connectable !== false && validateConnection(connection, { sourceNode, targetNode: target, nodes, edges: flow.getEdges.value }));
+    .find(connection => validateConnection(connection, { sourceNode, targetNode: target, nodes, edges: flow.getEdges.value }));
 }
 
 function canSelectAsset(entry: { name: string; type: string }) {
@@ -536,8 +548,8 @@ async function selectAsset(entry: PickedEntry) {
         });
         if (!importedId) return;
         created = findNode(importedId);
-        await nextTick();
-        if (!created || findNode(importedId) !== created) throw new Error("素材节点已移除，请重新选择");
+        created = await mountRemoteNode(flow, created);
+        selection.signal.throwIfAborted();
         await useNodeEvent(importedId, flow).emit("save");
         selection.signal.throwIfAborted();
         const connection = assetConnection(created.type ?? "", selection, created);
@@ -594,7 +606,8 @@ if (publicWeb.value) provide("nodeMenuExtension", defineComponent((input: { node
 }, { props: ["nodeId"] }));
 const collab = useCanvasCollab({
   flow, canvasId: () => canvasId.value, ready: () => canvasReady.value, isPersistent: mediaResults.isPersistent,
-  rebase: (...change) => { savedText = undefined; savedTextVersion++; canvasHistory.rebase(...change); }, save: scheduleCanvasSave,
+  rebase: (...change) => { savedText = undefined; savedTextVersion++; canvasHistory.rebase(...change); },
+  save: scheduleCanvasSave, reconnect: reconnectCanvas,
 });
 const canDeleteSelection = computed(() => props.active && !props.settingsVisible && canvasReady.value
   && flow.getSelectedNodes.value.some(node => node.deletable !== false));
@@ -793,7 +806,6 @@ async function saveDocumentNode(directory: string, canvasPath: string, nodeId: s
       if (output?.dataType === "STRING") output.value = text;
       else if (textPath === undefined) (liveNode.data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
     }
-    canvasMenuRef.value?.syncDocumentNode(canvasPath, nodeId, handleId, text, textPath === undefined);
     if (textPath !== undefined) {
       await files.write(textPath, text);
     } else {
@@ -998,9 +1010,42 @@ let savedTextVersion = 0;
 // 同一服务的其他窗口、局域网浏览器、手机端保存过这个画布时版本对不上，以这份文本为基准合并双方的修改，见 writeCanvas。
 let diskRevision: string | undefined;
 let diskText: string | undefined;
-const setDiskRevision = (revision: string | undefined) => { diskRevision = revision; };
+let writingText: string | undefined;
 
-// 写入当前画布时带上磁盘版本，对不上时服务端返回 409：读出磁盘上的画布合并后带新版本再写；不知道版本（从缓存打开）时先读再写。
+function setDiskRevision(revision: string, restoredFrom?: string) {
+  diskRevision = revision;
+  if (restoredFrom === undefined) return;
+  // 装载时的监听把当前内容标成已保存。恢复的修改仍须以实际读到的文件为基准保存。
+  if (savedText && collab.room) collab.restoreChanges(JSON.parse(restoredFrom), JSON.parse(savedText));
+  diskText = savedText = restoredFrom;
+  scheduleCanvasSave();
+}
+
+function getCanvasDraft() {
+  if (saveCancelled || !canvasDirty.value || !diskRevision) return;
+  const text = mediaResults.serialize();
+  return { revision: diskRevision, text, writingText: writingText === text ? undefined : writingText };
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saveCancelled || !canvasId.value) return;
+  if (!canvasDirty.value && ![...nodeDocument.states.values()].some(state => state.dirty)) return;
+  saveCanvas.flush();
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+function mergeSnapshot(snapshot: TextSnapshot, reconnecting = false) {
+  const remote = JSON.parse(snapshot.text) as { toonflowCanvas?: boolean; nodes?: Node[]; edges?: Edge[] } | null;
+  if (remote?.toonflowCanvas !== true || !Array.isArray(remote.nodes) || !Array.isArray(remote.edges)) throw new Error("磁盘上的画布文件格式无效，未覆盖");
+  const base = diskText ? JSON.parse(diskText) : { nodes: [], edges: [] };
+  const conflicts = collab.merge(base, JSON.parse(mediaResults.serialize()), { nodes: remote.nodes, edges: remote.edges }, reconnecting);
+  if (conflicts) ElMessage.warning({ message: `${conflicts} 个节点或连线同时在其他窗口或设备上修改过，已保留当前窗口的版本`, grouping: true });
+  diskRevision = snapshot.revision;
+  diskText = snapshot.text;
+}
+
+// 写入当前画布时带上磁盘版本，对不上时服务端返回 409：读出磁盘上的画布合并后带新版本再写；不知道版本时先读再写。
 // ACT: 对方一直在保存时最多合并 5 次，之后按保存失败提示，修改留在本页等下次保存。
 async function writeCanvas(directory: string, fileName: string, text: string) {
   const files = useWorkspaceFiles(directory);
@@ -1008,11 +1053,14 @@ async function writeCanvas(directory: string, fileName: string, text: string) {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (diskRevision) {
       try {
+        writingText = text;
         const revision = await files.writeTextSnapshot(fileName, text, { revision: diskRevision, encoding: "utf-8" });
         if (isCurrent()) [diskRevision, diskText] = [revision, text];
         return text;
       } catch (error) {
         if (!axios.isAxiosError<{ data?: { code?: string } }>(error) || error.response?.status !== 409 || error.response.data.data?.code !== "ESTALE") throw error;
+      } finally {
+        writingText = undefined;
       }
     }
     const snapshot = await files.readTextSnapshot(fileName).catch((error: unknown) => {
@@ -1026,12 +1074,7 @@ async function writeCanvas(directory: string, fileName: string, text: string) {
       ElMessage.warning({ message: "画布文件已在其他窗口或设备上删除或移动，已按当前窗口的内容重新创建", grouping: true });
       return text;
     }
-    const remote = JSON.parse(snapshot.text) as { toonflowCanvas?: boolean; nodes?: Node[]; edges?: Edge[] } | null;
-    if (remote?.toonflowCanvas !== true || !Array.isArray(remote.nodes) || !Array.isArray(remote.edges)) throw new Error("磁盘上的画布文件格式无效，未覆盖");
-    const conflicts = collab.merge(diskText ? JSON.parse(diskText) : { nodes: [], edges: [] }, JSON.parse(mediaResults.serialize()), { nodes: remote.nodes, edges: remote.edges });
-    if (conflicts) ElMessage.warning({ message: `${conflicts} 个节点或连线同时在其他窗口或设备上修改过，已保留当前窗口的版本`, grouping: true });
-    diskRevision = snapshot.revision;
-    diskText = snapshot.text;
+    mergeSnapshot(snapshot);
     text = mediaResults.serialize();
   }
   throw new Error("画布正被其他窗口频繁保存，这次没有写入，修改仍在当前窗口");
@@ -1042,23 +1085,33 @@ const saveCanvas = debounce((directory: string, fileName: string) => {
     changedWhilePaused = true;
     return;
   }
-  const text = mediaResults.serialize();
-  const textVersion = savedTextVersion;
+  const queuedText = mediaResults.serialize();
+  const queuedVersion = savedTextVersion;
+  const queuedDiskRevision = diskRevision;
   const revision = saveRevision;
   const isCurrent = () => directory === project.value?.directory && fileName === canvasId.value;
   // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；多个页面的并发编辑由 writeCanvas 按磁盘版本合并。
   // 排在前面的写入完成后才比较，前一次写入还没落盘时撤销回原样，仍会写回。
-  // 已切走的画布（换了工作区）照原样写回，版本和合并只跟当前画布。
   saving = saving.then(async () => {
     try {
-      if (!isCurrent()) await useWorkspaceFiles(directory).write(fileName, text);
-      else if (text !== savedText) {
-        const written = await writeCanvas(directory, fileName, text);
-        if (isCurrent() && textVersion === savedTextVersion) savedText = written;
+      if (!isCurrent()) {
+        if (!queuedDiskRevision) throw new Error("画布已切换，无法确认文件版本，未覆盖画布");
+        await useWorkspaceFiles(directory).writeTextSnapshot(fileName, queuedText, { revision: queuedDiskRevision, encoding: "utf-8" });
+      } else {
+        // 前一笔写入可能刚合并了别处的修改，不能拿合并前的排队内容配合并后的磁盘版本。
+        const textVersion = savedTextVersion;
+        const text = queuedVersion === textVersion ? queuedText : mediaResults.serialize();
+        if (text !== savedText) {
+          const written = await writeCanvas(directory, fileName, text);
+          if (isCurrent() && textVersion === savedTextVersion) savedText = written;
+        }
       }
       saveError = undefined;
       canvasSaveError.value = "";
-      if (revision === saveRevision) canvasDirty.value = false;
+      if (revision === saveRevision) {
+        canvasDirty.value = false;
+        collab.saved();
+      }
     } catch (err) {
       saveError = err;
       // 没收到响应（断网、超时）时不知道服务端写没写进去，之后不再按上次的内容跳过。
@@ -1091,6 +1144,25 @@ watch(collabPaused, paused => {
   if (directory && canvasId.value) saveCanvas(directory, canvasId.value);
 });
 
+// 先补读断线期间已落盘的修改，再补存自己的修改。没有同伴在线时也要恢复保存。
+async function reconnectCanvas(signal: AbortSignal) {
+  const directory = project.value?.directory;
+  const fileName = canvasId.value;
+  if (!directory || !fileName || saveCancelled) return;
+  const current = () => !signal.aborted && !saveCancelled && directory === project.value?.directory && fileName === canvasId.value;
+  await saving;
+  if (!current()) return;
+  const version = savedTextVersion;
+  const revision = saveRevision;
+  try {
+    const snapshot = await useWorkspaceFiles(directory).readTextSnapshot(fileName, { signal });
+    if (current() && !savePaused && version === savedTextVersion && revision === saveRevision && snapshot.revision !== diskRevision) mergeSnapshot(snapshot, true);
+  } catch (error) {
+    if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : "画布同步失败");
+  }
+  if (current() && canvasDirty.value) scheduleCanvasSave();
+}
+
 function scheduleCanvasChange() {
   scheduleCanvasSave();
   canvasHistory.record();
@@ -1107,8 +1179,9 @@ const nodeRuntimeFields = new Set([
   "resizing",
   "dragging",
   "events",
+  "initialized",
 ]);
-const edgeRuntimeFields = new Set(["data", "selected", "sourceNode", "targetNode", "sourceX", "sourceY", "targetX", "targetY", "events"]);
+const edgeRuntimeFields = new Set(["data", "selected", "sourceNode", "targetNode", "sourceX", "sourceY", "targetX", "targetY", "events", "initialized"]);
 // ACT: 仅增删、替换元素时扫描列表；位移与 data 各自监听，单个节点变化不遍历其余节点。
 watch(
   () => [...persistentNodes.value, ...flow.edges.value.filter(mediaResults.isPersistent)],
@@ -1142,7 +1215,8 @@ watch(
         () => { if (changed()) scheduleCanvasChange(); },
         { deep: true, flush: "post" }
       );
-      const stopData = watch(() => element.data, () => { if (changed()) scheduleCanvasSave(); }, { deep: true, flush: "post" });
+      // 独立正文的加载和同步不改变画布 JSON，不能把包含旧标题的整节点当成本地修改回发。
+      const stopData = watch(() => JSON.stringify(element.data), () => { if (changed()) scheduleCanvasSave(); }, { flush: "post" });
       const stopName = isNode(element)
         ? watch(
             () => element.data?.label,
@@ -1351,10 +1425,13 @@ async function copyAssets(directory: string, outputs: NodeOutput[]) {
 }
 
 const nodeAssets = (node: GraphNode) => getAssetOutputs(node.data ?? {}).map(item => item.output);
+const needsText = (node: GraphNode) => node.type === "remote-textNode" && (node.data?.textPath || node.data?.textSnapshot !== undefined)
+  && !node.data.outputs?.text?.value;
 // 多选菜单的“复制素材到剪贴板”是否可用：选中的节点（连同分组里的节点）里有能放进剪贴板的素材。
 // 由菜单打开时调用，不随框选逐帧计算。
 function canCopyAssets(selection: GraphNode[]) {
-  return !!clipboardContent(getSelectionTree(selection, flow.getNodes.value).flatMap(nodeAssets));
+  const nodes = getSelectionTree(selection, flow.getNodes.value);
+  return !!clipboardContent(nodes.flatMap(nodeAssets)) || nodes.some(node => needsText(node) && !node.data.outputs?.text);
 }
 
 // 复制选中的节点。快捷键默认复制素材，选中的节点没有素材或当前环境放不进剪贴板时才复制节点；多选菜单的两项分别只复制素材、只复制节点。
@@ -1366,6 +1443,16 @@ async function copySelectedNodes(only?: "assets" | "nodes") {
   const signal = canvasController.signal;
   copyingNodes = true;
   try {
+    // 落盘的正文不在画布快照里。等选中的文本节点读完正文，再判断能复制哪些素材。
+    const texts = nodes.filter(needsText);
+    const textCopies = new Map<GraphNode, Record<string, unknown>>();
+    if (texts.length) {
+      await Promise.all(texts.map(async node => {
+        textCopies.set(node, await copyNodeData(flow, node));
+      }));
+      signal.throwIfAborted();
+      if (nodes.some(node => findNode(node.id) !== node)) throw new Error("节点已变化，请重新复制");
+    }
     const copied = only === "nodes" ? 0 : await copyAssets(directory, nodes.flatMap(nodeAssets));
     if (copied) {
       if (!signal.aborted) ElMessage.success(copied > 1 ? t`已复制 ${copied} 个素材` : "已复制素材");
@@ -1376,7 +1463,7 @@ async function copySelectedNodes(only?: "assets" | "nodes") {
     const snapshot = toObject();
     const savedNodes = new Map(snapshot.nodes.map(node => [node.id, node]));
     const copies = await Promise.all(nodes.map(async node => {
-      const patch = await useNodeEvent(node.id, flow).emit("copy");
+      const patch = textCopies.get(node) ?? await copyNodeData(flow, node);
       const saved = savedNodes.get(node.id)!;
       const parentNode = ids.has(saved.parentNode ?? "") ? saved.parentNode : undefined;
       return { ...saved, data: { ...saved.data, ...patch }, parentNode,
@@ -1384,7 +1471,7 @@ async function copySelectedNodes(only?: "assets" | "nodes") {
         position: parentNode ? { ...saved.position } : { x: node.computedPosition.x, y: node.computedPosition.y } };
     }));
     signal.throwIfAborted();
-    if (nodes.some(node => findNode(node.id) !== node)) throw new Error("节点已变化，请重新复制");
+    if (nodes.some(node => findNode(node.id) !== node || !isNodeReady(node))) throw new Error("节点已变化，请重新复制");
     const edges = snapshot.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target));
     await copyNodesToClipboard(copies, edges, directory);
     if (!signal.aborted) ElMessage.success("已复制节点");
@@ -1632,7 +1719,7 @@ watch([() => props.active, () => props.settingsVisible, () => generalSettings.va
 function refreshInstalled(event: WindowEventMap["toonflow:plugin-installed"]) {
   const { type, name, status } = event.detail;
   if (type !== "node" || handledPluginEvents.has(event)) return;
-  if (!name) creationEnabled = status !== "disabled";
+  if (!name && (status === "enabled" || status === "disabled")) creationEnabled = status === "enabled";
   void loadRemoteNodes(name);
 }
 
@@ -1685,6 +1772,7 @@ onMounted(() => {
   window.addEventListener("keydown", updateCanvasKeys, true);
   window.addEventListener("keyup", updateCanvasKeys, true);
   window.addEventListener("blur", resetCanvasKeys);
+  window.addEventListener("beforeunload", beforeUnload);
   window.addEventListener("toonflow:plugin-installed", refreshInstalled);
   window.addEventListener("toonflow:node-config-updated", refreshNodeConfig);
   document.addEventListener("paste", pasteNode);
@@ -1697,6 +1785,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", updateCanvasKeys, true);
   window.removeEventListener("keyup", updateCanvasKeys, true);
   window.removeEventListener("blur", resetCanvasKeys);
+  window.removeEventListener("beforeunload", beforeUnload);
   window.removeEventListener("toonflow:plugin-installed", refreshInstalled);
   window.removeEventListener("toonflow:node-config-updated", refreshNodeConfig);
   document.removeEventListener("paste", pasteNode);
@@ -1708,6 +1797,7 @@ onBeforeUnmount(() => {
   mediaResults.cancelAll();
   saveCanvas.flush();
   loadRequest++;
+  resolveFirstTypes();
   nodeLoads.clear();
 });
 
@@ -1753,12 +1843,11 @@ function commitNodeTypes() {
 }
 // 画布内容也等第一批节点类型登记完再放入（canvasMenu 的 beforeApply）：节点直接按真正的组件挂载一次。
 // 否则每个节点先挂一遍占位、脚本到了再整批换掉，几百个节点的占位挂载还会挡住插件脚本的处理。
-let releaseCanvas = () => {};
-const firstTypesSettled = new Promise<void>(resolve => { releaseCanvas = resolve; });
+const { promise: firstTypesSettled, resolve: resolveFirstTypes } = Promise.withResolvers<void>();
 function releaseNodeTypes() {
   holdingTypes = false;
   commitNodeTypes();
-  releaseCanvas();
+  resolveFirstTypes();
 }
 
 async function loadNode(name: string, url: string, force: boolean, revision: string, requestId: number): Promise<void> {

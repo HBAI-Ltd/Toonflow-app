@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import { createApp } from "./app";
+import { readStartup } from "@/utils/multiTenant/startup";
+import { siteRuntime } from "@/utils/multiTenant/siteRuntime";
 import { appVersion } from "../../../appVersion";
 
 const startTime = Date.now();
@@ -10,6 +12,9 @@ const fromSource = import.meta.path.endsWith(".ts");
 const appDirectory = resolve(import.meta.dirname, fromSource ? "../../.." : "../..");
 const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? resolve(appDirectory, "data");
 const webRoot = resolve(appDirectory, "build/web");
+const managed = !fromSource && process.env.TOONFLOW_CLUSTER !== "1" && !process.send &&
+  (process.argv[2] === "--deploy" || (await readStartup(dataDirectory)).mode === "multiTenant");
+const runtime = managed ? await siteRuntime(dataDirectory, appVersion, appDirectory) : undefined;
 const site = process.argv[2] === "--deploy"
   ? await (await import("@/utils/multiTenant/prepareSite")).prepareSite(dataDirectory, webRoot, process.argv.slice(3))
   : undefined;
@@ -24,17 +29,18 @@ const app = await createApp({
   // ACT: 暂不安装内置团队，随团队打包一同恢复。
   // agentsRoot: resolve(appDirectory, "build/agents"),
   skillsRoot: resolve(appDirectory, fromSource ? "packages/skills" : "build/skills"),
-  // ACT: 构建产物按应用版本同步内置插件，补齐旧数据目录缺少的新内置工具；同版本重复构建不会再次同步，需要时改用构建哈希。
+  // 构建产物按应用版本同步内置插件，内置节点同时核对构建内容。
   pluginRevision: fromSource ? undefined : appVersion,
 });
 const { initializeMcpRuntime } = await import("./utils/mcp/runtime");
 const { startAutomations, stopAutomations } = await import("./agent/runtime/automations");
 const { startMobileLinkRuntime } = await import("./utils/mobileLink");
-const multiTenant = app.locals.multiTenant as { enabled: boolean; port: number; close?: () => Promise<void> };
+const multiTenant = app.locals.multiTenant as { enabled: boolean; port: number; restarting?: boolean; close?: () => Promise<void>; stopUpdate?: () => Promise<void> };
 const listenPort = multiTenant.enabled ? multiTenant.port : realPort;
 const host = process.env.TOONFLOW_SERVER_LOOPBACK === "1" ? "127.0.0.1" : site?.host;
 const server = app.listen({ port: listenPort, host }, async (error?: Error) => {
   if (error) throw error;
+  if (multiTenant.enabled) await runtime?.markStarted();
   // 多租户进程只提供网址访问：不启动 MCP 运行时、设备互联和后台自动化任务。
   if (!multiTenant.enabled) {
     await initializeMcpRuntime(app, `http://127.0.0.1:${listenPort}`, resolve(appDirectory, fromSource ? "packages/mcp/src/stdio.ts" : "build/mcp/stdio.js"));
@@ -46,13 +52,31 @@ const server = app.listen({ port: listenPort, host }, async (error?: Error) => {
   console.log(`[启动耗时]: ${(Date.now() - startTime).toFixed(2)}ms`);
 });
 
+if (runtime && multiTenant.enabled) {
+  app.locals.siteRuntime = runtime;
+  app.locals.restartSite = async (launch: () => Promise<void>) => {
+    // 已停止接收写入并确认没有在途任务，关闭还在等待事件的只读长连接。
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+    await multiTenant.close?.();
+    await launch();
+  };
+}
+
+let stopping = false;
 async function shutdown() {
+  if (stopping) return;
+  stopping = true;
   if (multiTenant.close) {
+    multiTenant.restarting = true;
+    await multiTenant.stopUpdate?.();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await multiTenant.close();
   } else server.close();
   await stopAutomations();
   process.exit(0);
 }
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

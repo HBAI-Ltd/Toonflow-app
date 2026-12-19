@@ -1,6 +1,7 @@
 import type { Connection, GraphNode, useVueFlow } from "@vue-flow/core";
 import { isTypeCompatible, validateConnection, type NodeHandle } from "@toonflow/nodes-scaffold/connection";
 import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
+import { canConnectNode } from "./useDeferredNodes";
 
 export function getSelectionConnections(
   sources: GraphNode[],
@@ -8,14 +9,14 @@ export function getSelectionConnections(
   flow: ReturnType<typeof useVueFlow>,
   targetHandleId?: string,
 ): Connection[] | undefined {
-  if (!sources.length || flow.findNode(target.id) !== target || target.connectable === false) return;
+  if (!sources.length || flow.findNode(target.id) !== target || !canConnectNode(target)) return;
   const targets = (target.data.handles as NodeHandle[] | undefined)
     ?.filter(handle => handle.type === "target" && (targetHandleId === undefined || handle.id === targetHandleId)) ?? [];
   if (!targets.length) return;
   const existingBySource = Map.groupBy(useNodeInputs(flow).getTargetEdges(target.id), edge => edge.source);
   const choices: { source: GraphNode; candidates: Connection[] }[] = [];
   for (const source of new Set(sources)) {
-    if (flow.findNode(source.id) !== source || source.id === target.id || source.connectable === false) return;
+    if (flow.findNode(source.id) !== source || source.id === target.id || !canConnectNode(source)) return;
     const candidates = ((source.data.handles as NodeHandle[] | undefined) ?? [])
       .filter(handle => handle.type === "source")
       .flatMap(handle => targets.filter(targetHandle => isTypeCompatible(handle.dataType, targetHandle.dataType))

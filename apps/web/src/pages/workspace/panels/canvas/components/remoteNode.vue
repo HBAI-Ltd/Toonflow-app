@@ -22,11 +22,12 @@
 </template>
 
 <script setup lang="ts">
-import { inject, onErrorCaptured, ref, watch, type Component } from "vue";
+import { inject, onErrorCaptured, onScopeDispose, ref, shallowRef, watch, type Component } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElCard } from "element-plus";
 import { IconRefresh, IconTrash } from "@tabler/icons-vue";
 import { nodeSkeleton, type NodeData } from "@toonflow/nodes-scaffold/runtime";
+import { nodeMounts } from "../useDeferredNodes";
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{ component?: Component | string; error?: string; loading?: boolean }>();
@@ -35,7 +36,12 @@ const { removeNodes } = useVueFlow();
 const reload = inject<((type: string) => Promise<void>)>("reloadRemoteNode");
 const runtimeError = ref("");
 const reloading = ref(false);
-const preparing = ref(false);
+const preparing = shallowRef<Promise<void>>();
+nodeMounts.set(node, {
+  get ready() { return !!props.component && !props.loading && !preparing.value && !props.error && !runtimeError.value; },
+  get pending() { return preparing.value; },
+});
+onScopeDispose(() => nodeMounts.delete(node));
 
 onErrorCaptured(error => {
   runtimeError.value = error instanceof Error ? error.message : String(error);
@@ -44,17 +50,18 @@ onErrorCaptured(error => {
 });
 // ACT: 插件可在组件上声明 load()，首次渲染该类型节点时才加载主体（白模预演解包约 2.5 秒同步阻塞）；
 // 返回 Promise 时先显示加载态，失败按运行错误显示，可点刷新重新加载插件。
-watch(() => props.component, component => {
+watch(() => props.component, async component => {
   runtimeError.value = "";
-  const pending = (component as { load?: () => Promise<void> | void } | undefined)?.load?.();
-  preparing.value = !!pending;
-  pending?.then(() => {
-    if (props.component === component) preparing.value = false;
-  }, error => {
-    if (props.component !== component) return;
-    preparing.value = false;
-    runtimeError.value = error instanceof Error ? error.message : String(error);
-  });
+  try {
+    const pending = (component as { load?: () => Promise<void> | void } | undefined)?.load?.();
+    if (!pending) return;
+    preparing.value = pending;
+    await pending;
+  } catch (error) {
+    if (props.component === component) runtimeError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (props.component === component) preparing.value = undefined;
+  }
 }, { immediate: true });
 
 async function retry() {

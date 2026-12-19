@@ -78,9 +78,11 @@ import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFu
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
 import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
+import { mobileConnection } from "@/lib/mobile";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
 import { findRemainingCanvas } from "../canvasFiles";
+import { lockCanvas, renameWithCanvasLocks } from "../canvasLocks";
 import providerBalances from "@/components/providerBalances.vue";
 import panelSwitcher from "@/pages/workspace/components/panelSwitcher.vue";
 // 余额有标题栏时显示在标题栏，没有标题栏（手机端）时才显示在画布右上角。
@@ -93,11 +95,11 @@ const props = defineProps<{
   preferredCanvasId?: string;
   activateCanvas?: (id: string, signal?: AbortSignal) => Promise<void>;
   flushSave: (action?: () => Promise<void>) => Promise<void>;
-  getSnapshot: () => FlowExportObject;
   /** 画布内容读到后、放入画布前等待；画布用它等第一批节点类型登记完。 */
   beforeApply?: () => Promise<void>;
-  /** 打开画布时给出读到的磁盘版本（内容摘要），在画布 id 更新前调用；保存时带上它，磁盘被别处改过就先合并再写。 */
-  setRevision?: (revision: string | undefined) => void;
+  /** 画布 id 更新后设置磁盘版本，恢复草稿时还要给出原文件内容。 */
+  setRevision: (revision: string, restoredFrom?: string) => void;
+  getDraft: () => { revision: string; text: string; writingText?: string } | undefined;
 }>();
 const workspaceStore = useWorkspaceStore();
 const workspaceProject = useWorkspaceProject();
@@ -114,8 +116,9 @@ function saveProjectName(event: Event) {
   projectNameDraft.value = workspaceName.value;
 }
 
-type Canvas = { id: string; name: string; flow?: Pick<FlowExportObject, "nodes" | "edges" | "viewport"> };
+type Canvas = { id: string; name: string };
 const canvases = inject<ShallowRef<Canvas[]>>("canvasList", shallowRef<Canvas[]>([]));
+const openCanvasIds = inject<ShallowRef<string[]>>("openCanvasIds", shallowRef<string[]>([]));
 const getRetainedNodes = inject<(id: string) => { id: string; data?: unknown }[]>("canvasAssetNodes", () => []);
 const performFileAction = inject<(directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType?: "canvas" | "directory") => Promise<void>>("performWorkspaceFileAction");
 const boundCanvas = shallowRef<Canvas>();
@@ -134,6 +137,43 @@ const nameInput = ref<InputInstance>();
 const canvasName = ref("");
 const renameError = ref("");
 const { setNodes, setEdges, setViewport, viewport } = useVueFlow();
+const draftOwner = currentUser.value?.id;
+const draftHost = mobileConnection.value.mode === "remote" ? mobileConnection.value.url : "local";
+function draftKey(directory: string, id: string) {
+  return JSON.stringify(["toonflow.canvasDraft", draftHost, draftOwner, directory, id]);
+}
+
+// 刷新时网络请求可能中断。只暂存本标签页尚未落盘的画布，独立正文和超出临时存储容量的内容由离开提示保护。
+function storeDraft() {
+  if (!props.directory || !activeCanvasId.value) return;
+  const draft = props.getDraft();
+  if (!draft) return;
+  try { sessionStorage.setItem(draftKey(props.directory, activeCanvasId.value), JSON.stringify(draft)); }
+  catch { /* 浏览器禁用临时存储或容量不足。 */ }
+}
+window.addEventListener("pagehide", storeDraft);
+
+function parseCanvas(text: string) {
+  const data = JSON.parse(text) as Partial<FlowExportObject> & { toonflowCanvas?: boolean } | null;
+  if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
+    || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
+  return { nodes: data.nodes, edges: data.edges, viewport: data.viewport };
+}
+
+function readDraft(key: string, snapshot: { revision: string; text: string }) {
+  let raw: string | null;
+  try { raw = sessionStorage.getItem(key); } catch { return; }
+  if (!raw) return;
+  try {
+    const draft = JSON.parse(raw) as ReturnType<typeof props.getDraft>;
+    if (!draft || typeof draft.text !== "string") return;
+    if (draft.text === snapshot.text) return sessionStorage.removeItem(key);
+    // 刷新时在途的上一笔保存也可能已经成功。除此之外，磁盘变化时不能拿草稿直接覆盖。
+    if (draft.revision === snapshot.revision || draft.writingText === snapshot.text) return parseCanvas(draft.text);
+    ElMessage.warning("画布已在其他窗口或设备上修改，未自动恢复刷新前的内容");
+  } catch { ElMessage.warning("画布草稿无法读取，已打开保存的版本"); }
+}
+
 function viewportKey(directory: string, id: string) {
   return JSON.stringify(["toonflow.canvasViewport", currentUser.value?.id, directory, id]);
 }
@@ -208,7 +248,12 @@ watch(canvasListVisible, opened => {
     if (!axios.isCancel(error) && !(error instanceof Error && error.name === "AbortError")) renameError.value = errorMessage(error, "读取文件夹失败");
   });
 });
-onBeforeUnmount(() => treeController.abort());
+let releaseCanvas: (() => void) | undefined;
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", storeDraft);
+  treeController.abort();
+  releaseCanvas?.();
+});
 
 function treeChildren(path: string): CanvasEntry[] {
   let entries = treeEntries.value;
@@ -221,10 +266,13 @@ function treeChildren(path: string): CanvasEntry[] {
   return entries;
 }
 
-function mergeCanvases(loaded: Canvas[]) {
-  const known = new Set(canvases.value.map(canvas => canvas.id));
+function mergeCanvases(loaded: Canvas[], scanned?: (id: string) => boolean) {
+  // 其他窗口可能刚改过名。只移除本次扫描范围内已消失的列表项，正在使用的画布不能随列表刷新卸载。
+  const present = new Set(loaded.map(canvas => canvas.id));
+  const retained = scanned ? canvases.value.filter(canvas => present.has(canvas.id) || !scanned(canvas.id) || openCanvasIds.value.includes(canvas.id) || canvas === boundCanvas.value) : canvases.value;
+  const known = new Set(retained.map(canvas => canvas.id));
   const added = loaded.filter(canvas => !known.has(canvas.id));
-  if (added.length) canvases.value = [...canvases.value, ...added];
+  if (added.length || retained.length !== canvases.value.length) canvases.value = [...retained, ...added];
 }
 
 async function loadDirectory(path: string) {
@@ -242,7 +290,7 @@ async function loadDirectory(path: string) {
     loadedDirectories.value = [...loadedDirectories.value.filter(value => !removed.some(folder => value === folder || value.startsWith(`${folder}/`))), path];
     folders.value = [...folders.value.filter(folder => parentPath(folder.path) !== path && !removed.some(value => folder.path.startsWith(`${value}/`)))
       .map(folder => folder.path === path ? { ...folder, empty: loaded.empty } : folder), ...loaded.folders];
-    mergeCanvases(loaded.canvases);
+    mergeCanvases(loaded.canvases, id => parentPath(id) === path || removed.some(folder => id.startsWith(`${folder}/`)));
   })();
   pendingDirectories.set(path, task);
   try { await task; }
@@ -325,6 +373,8 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
   if (props.initialCanvasId === undefined) { folders.value = []; loadedDirectories.value = []; }
   folderDraft.value = null;
   searchQuery.value = "";
+  releaseCanvas?.();
+  releaseCanvas = undefined;
   boundCanvas.value = undefined;
   activeCanvasId.value = "";
   try {
@@ -334,7 +384,7 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
     renameError.value = "";
     if (!directory) return;
     if (props.initialCanvasId) {
-      await applyCanvas(props.initialCanvasId, directory);
+      await applyCanvas(props.initialCanvasId, directory, controller.signal);
       return;
     }
     await loadDirectory("");
@@ -395,7 +445,7 @@ async function getCanvases(signal?: AbortSignal) {
   checkCanvasDirectory(directory, callSignal);
   loadedDirectories.value = ["", ...loaded.folders.map(folder => folder.path)];
   folders.value = loaded.folders;
-  mergeCanvases(loaded.canvases);
+  mergeCanvases(loaded.canvases, () => true);
   return loaded.canvases.map(({ id, name }) => ({ id, name }));
 }
 
@@ -422,36 +472,54 @@ async function applyCanvas(canvasId: string, directory: string, signal?: AbortSi
     checkCanvasDirectory(directory, signal);
     return;
   }
-  // 从缓存打开（刚新建的画布、同一实例切回原画布）时没有版本，第一次保存先读磁盘合并再写。
-  let revision: string | undefined;
-  if (!nextCanvas.flow) {
-    const snapshot = await useWorkspaceFiles(directory).readTextSnapshot(nextCanvas.id);
+  const lifetime = treeController.signal;
+  const release = await lockCanvas(directory, canvasId);
+  // 读取或等待插件期间项目就可能关闭，此时占用尚未交给当前画布。
+  lifetime.addEventListener("abort", release, { once: true });
+  try {
+    lifetime.throwIfAborted();
     checkCanvasDirectory(directory, signal);
-    const data = JSON.parse(snapshot.text) as Partial<NonNullable<Canvas["flow"]>> & { toonflowCanvas?: boolean } | null;
-    revision = snapshot.revision;
-    if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
-      || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
-    // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
-    for (const node of data.nodes) if (node.type === "remote-videoNode" && node.data) delete node.data.exportProgress;
-    nextCanvas.flow = { nodes: data.nodes, edges: data.edges, viewport: data.viewport };
+    await loadCanvas(nextCanvas, directory, lifetime, signal);
+    lifetime.throwIfAborted();
+    releaseCanvas?.();
+    releaseCanvas = release;
+    loadError.value = "";
+  } catch (error) {
+    release();
+    throw error;
+  } finally {
+    lifetime.removeEventListener("abort", release);
   }
-  await props.beforeApply?.();
-  await props.flushSave();
+  signal?.throwIfAborted();
+}
+
+async function loadCanvas(nextCanvas: Canvas, directory: string, lifetime: AbortSignal, signal?: AbortSignal) {
+  // 新建文件到确认名称之间，其他窗口也可能已保存。取得占用后再读内容和对应的版本。
+  const snapshot = await useWorkspaceFiles(directory).readTextSnapshot(nextCanvas.id, { signal: lifetime });
+  lifetime.throwIfAborted();
   checkCanvasDirectory(directory, signal);
-  if (currentCanvas) currentCanvas.flow = props.getSnapshot();
+  const key = draftKey(directory, nextCanvas.id);
+  const draft = readDraft(key, snapshot);
+  const data = draft ?? parseCanvas(snapshot.text);
+  // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
+  for (const node of data.nodes) if (node.type === "remote-videoNode" && node.data) delete node.data.exportProgress;
+  await props.beforeApply?.();
+  lifetime.throwIfAborted();
+  await props.flushSave();
+  lifetime.throwIfAborted();
+  checkCanvasDirectory(directory, signal);
   // 应用画布数据时暂时清空文件名，避免初始化触发自动保存。
   activeCanvasId.value = "";
-  setNodes(nextCanvas.flow.nodes);
+  setNodes(data.nodes);
   // 命中宽度由画布统一配置，不使用旧文件中的覆盖值。
-  setEdges(nextCanvas.flow.edges.map(({ interactionWidth, ...edge }) => edge));
-  const view = revision ? restoredViewport(directory, nextCanvas.id) : undefined;
-  await setViewport(view ?? nextCanvas.flow.viewport);
+  setEdges(data.edges.map(({ interactionWidth, ...edge }) => edge));
+  await setViewport(restoredViewport(directory, nextCanvas.id) ?? data.viewport);
   await nextTick();
-  checkCanvasDirectory(directory);
+  checkCanvasDirectory(directory, lifetime);
   boundCanvas.value = nextCanvas;
-  props.setRevision?.(revision);
   activeCanvasId.value = nextCanvas.id;
-  signal?.throwIfAborted();
+  props.setRevision(snapshot.revision, draft ? snapshot.text : undefined);
+  if (draft) try { sessionStorage.removeItem(key); } catch { /* 临时存储不可用。 */ }
 }
 
 async function switchCanvas(canvasId: string, signal?: AbortSignal) {
@@ -547,7 +615,7 @@ async function createCanvasFile(directory: string, name?: string, signal?: Abort
     const id = `${canvasName}.json`;
     try {
       await files.writeJson(id, { toonflowCanvas: true, ...flow }, true);
-      return { id, name: canvasName, flow };
+      return { id, name: canvasName };
     } catch (err) {
       if (name !== undefined || !axios.isAxiosError<{ data?: { code?: string } }>(err) || err.response?.status !== 409 || err.response.data.data?.code !== "EEXIST") throw err;
     }
@@ -795,7 +863,7 @@ async function renameCanvasFile(id: string, name: string, directory: string, sig
   }
   await props.flushSave(async () => {
     checkCanvasDirectory(directory, signal);
-    await useWorkspaceFiles(directory).rename(id, target);
+    await renameWithCanvasLocks(directory, id, target, () => useWorkspaceFiles(directory).rename(id, target));
     checkCanvasDirectory(directory);
     // 文件已改名时先更新保存路径，再响应取消，避免自动保存重新创建旧文件。
     if (activeCanvasId.value === id) activeCanvasId.value = target;
@@ -850,16 +918,7 @@ async function saveCanvas(event?: Event) {
   }
 }
 
-function syncDocumentNode(canvasId: string, nodeId: string, handleId: string, text: string, inline: boolean) {
-  const node = canvases.value.find(canvas => canvas.id === canvasId)?.flow?.nodes.find(node => node.id === nodeId);
-  if (!node) return;
-  const data = node.data ??= {};
-  const output = data.outputs?.[handleId];
-  if (output?.dataType === "STRING") output.value = text;
-  else if (inline) (data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
-}
-
-defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, renameCanvas, syncCanvasPath, syncDocumentNode, loadError });
+defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, renameCanvas, syncCanvasPath, loadError });
 </script>
 
 <style lang="scss" scoped>

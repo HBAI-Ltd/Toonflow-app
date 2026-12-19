@@ -14,6 +14,7 @@ export { isEnabled, projectsRoot } from "./mode";
 export { isReady } from "./ready";
 export { currentIdentity, requestIdentity } from "./context";
 export { requireAdmin } from "./control";
+export { systemUpdate, checkSystemUpdate, applySystemUpdate } from "./systemUpdate";
 export { createCaptcha, webAccountFields } from "./accounts";
 export { accountSettings, userSettings } from "./settings";
 export { readHost, previewHost, enableHost, disableHost, hostPreviewSchema, hostEnableSchema, advanceHostSetup } from "./host";

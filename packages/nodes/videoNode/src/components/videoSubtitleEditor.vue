@@ -16,9 +16,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, inject, ref, shallowRef, watch } from "vue";
 import { ElButton, ElButtonGroup } from "element-plus";
 import { useNodeFfmpeg, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import type { MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
@@ -29,6 +31,7 @@ import subtitleCuePicker from "./subtitleCuePicker.vue";
 
 const props = defineProps<{ src: string; attachments: MediaToolAttachment[] }>();
 const emit = defineEmits<{ ready: [value: boolean] }>();
+const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const files = useNodeFiles(), loadFfmpeg = useNodeFfmpeg();
 const video = shallowRef<HTMLVideoElement>();
 const playable = ref(false), loading = ref(false), failure = ref(""), subtitle = ref("");
@@ -53,6 +56,7 @@ watch(attachment, async (item, _, cleanup) => {
   loading.value = !!item;
   if (!item) return;
   const folder = `assets/${crypto.randomUUID()}`;
+  const directory = getDirectory();
   const workspace = files.getWorkspaceFiles();
   let created = false;
   try {
@@ -70,14 +74,17 @@ watch(attachment, async (item, _, cleanup) => {
       }
     }
     if (name !== "captions.vtt" && previewText === undefined) {
-      const ffmpeg = await loadFfmpeg(controller.signal);
+      const ffmpeg = getPlatformName() ? undefined : await loadFfmpeg(controller.signal);
       controller.signal.throwIfAborted();
       await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
       await workspace.mkdir(folder);
       created = true;
       await workspace.write(`${folder}/${name}`, bytes, true);
       const target = folder + "/preview.vtt";
-      await runCommand(ffmpeg(`${folder}/${name}`).outputOptions("-map", "0:s:0", "-c:s", "webvtt").output(target), controller.signal);
+      if (!ffmpeg) {
+        await runMediaJob("/api/workspaces/processMedia", { directory, source: `${folder}/${name}`, output: target,
+          options: { action: "subtitle" } }, controller.signal);
+      } else await runCommand(ffmpeg(`${folder}/${name}`).outputOptions("-map", "0:s:0", "-c:s", "webvtt").output(target), controller.signal);
       bytes = await workspace.read(target);
     }
     controller.signal.throwIfAborted();

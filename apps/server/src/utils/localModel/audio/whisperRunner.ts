@@ -6,9 +6,10 @@ import { unzipSync } from "fflate";
 import { pcmToWav } from "@toonflow/node-shared/pcmPreview";
 import type { ModelRunner } from "@/types/localModels";
 import { resolveInstalledModel } from "@/utils/localModel";
-import { runAudioCommand } from "@/utils/localModel/audio/command";
+import { readAudioResult, runAudioCommand } from "@/utils/localModel/audio/command";
 
 export const sampleRate = 16000;
+export const subtitleLimit = 2 * 1024 * 1024;
 let activeRuns = 0;
 
 async function whisperCommand(directory: string) {
@@ -40,7 +41,7 @@ export const runWhisper: ModelRunner = async (request, signal) => {
     const wave = pcmToWav(Uint8Array.from(pcm).buffer, { sampleRate, channels: 1, format: "s16le" });
     await writeFile(join(dir, "audio.wav"), new Uint8Array(await wave.arrayBuffer()), { flag: "wx" });
     await runAudioCommand(command, ["-m", model.path, "-l", selected, "-f", "audio.wav", "-osrt", "-of", "subtitles", "-np"], dir, signal);
-    const text = await readFile(join(dir, "subtitles.srt"));
+    const text = await readAudioResult(join(dir, "subtitles.srt"), subtitleLimit);
     return { provider: "whisper.cpp", outputs: { srt: { type: "uint8", dims: [text.length], data: text.toString("base64") } } };
   } finally {
     activeRuns--;

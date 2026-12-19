@@ -1,5 +1,5 @@
 import { packLocalTensor, type LocalModelClient } from "@toonflow/plugin-server/localModelClient";
-import { detectSubtitleLines, floats, pixelRect, type PercentRect, type PixelRect } from "./videoTextDetection";
+import { bilinear, detectSubtitleLines, floats, pixelRect, type PercentRect, type PixelRect } from "./videoTextDetection";
 
 // 判断文字是否静止时，向前或向后各看半秒内的帧。
 export function subtitleReach(frameRate: number) {
@@ -1068,14 +1068,6 @@ async function inpaintMask(frame: Uint8Array, width: number, height: number, reg
     }
   }
   return result;
-}
-
-// 按 offset + y * row + x * column 读取的双线性取样，越界坐标贴边。
-function bilinear(data: ArrayLike<number>, offset: number, row: number, column: number, x: number, y: number, w: number, h: number) {
-  x = Math.max(0, Math.min(w - 1, x)); y = Math.max(0, Math.min(h - 1, y));
-  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
-  const a = offset + y0 * row + x0 * column, b = x0 + 1 < w ? column : 0, d = y0 + 1 < h ? row : 0;
-  return (data[a]! * (1 - fx) + data[a + b]! * fx) * (1 - fy) + (data[a + d]! * (1 - fx) + data[a + d + b]! * fx) * fy;
 }
 
 // Catmull-Rom 三次插值，取样方式同 bilinear；比双线性清楚，用于从无字画面取真实像素。

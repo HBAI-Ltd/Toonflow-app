@@ -1,10 +1,9 @@
-import { IconAdjustments, IconArrowsJoin, IconPlayerTrackPrev, IconChartBar, IconEar, IconFilter, IconGauge, IconMicrophone, IconMusic, IconRepeat, IconScissors, IconVolume, IconWaveSine } from "@tabler/icons-vue";
 import type { BrowserFfmpegFactory } from "@toonflow/ffmpeg/browser";
-import { markMessages } from "@toonflow/i18n/vue";
+import { markMessages } from "@toonflow/i18n";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
-import type { MediaTool, ToolField } from "@toonflow/node-shared/mediaTools";
+import type { MediaTool, MediaProcessingContext, MediaToolResult, ToolField } from "@toonflow/node-shared/mediaToolTypes";
 import type { PcmOptions } from "@toonflow/node-shared/pcmPreview";
-import { audioDuration, audioInputOptions, normalizePath, probeAudio, tempoFilter } from "./audioProcessing";
+import { audioDuration, audioInputOptions, maxAudioCuts, normalizePath, probeAudio, processAudio, readAudioCuts, splitAudio, tempoFilter, type AudioSegment } from "./audioProcessing";
 
 function control(key: string, label: string, value: number, min: number, max: number, step = 1): ToolField {
   return { key, label, value, min, max, step, type: "number" };
@@ -12,44 +11,78 @@ function control(key: string, label: string, value: number, min: number, max: nu
 
 export const audioGroups = markMessages({ timeline: "音频剪辑", voice: "人声与字幕", repair: "降噪", mix: "音量与配乐", tone: "变声与音效" });
 const { timeline, voice, repair, mix, tone } = audioGroups;
-export const clipTool: MediaTool = { id: "audioClip", label: "剪辑音频", group: timeline, icon: IconScissors,
+export const clipTool: MediaTool = { id: "audioClip", label: "剪辑音频", group: timeline,
   fields: [{ type: "text", key: "segments", label: "保留片段", value: "" }] };
-export const splitTool: MediaTool = { id: "audioSplit", label: "拆分音频", group: timeline, icon: IconScissors,
+export const splitTool: MediaTool = { id: "audioSplit", label: "拆分音频", group: timeline,
   fields: [{ type: "text", key: "cuts", label: "切点", value: "[]" }] };
-export const speedTool: MediaTool = { id: "audioSpeed", label: "调整播放速度", group: timeline, icon: IconGauge,
+export const speedTool: MediaTool = { id: "audioSpeed", label: "调整播放速度", group: timeline,
   fields: [control("speed", "播放速度（倍）", 1.25, 0.1, 4, 0.05)] };
 export const audioEffects = markMessages<MediaTool[]>([
   splitTool,
-  { id: "audioMerge", label: "拼接音频", group: timeline, icon: IconArrowsJoin, accept: "audio/*", multiple: true, attachmentLabel: "拼接顺序" },
-  { id: "audioLoop", label: "循环播放", group: timeline, icon: IconRepeat, fields: [control("count", "总播放次数", 2, 2, 20)] },
-  { id: "audioReverse", label: "倒放音频", group: timeline, icon: IconPlayerTrackPrev },
-  { id: "replaceDialogue", label: "替换一段对白", group: voice, icon: IconMicrophone, accept: "audio/*", attachmentLabel: "选择补录音频",
+  { id: "audioMerge", label: "拼接音频", group: timeline, accept: "audio/*", multiple: true, attachmentLabel: "拼接顺序" },
+  { id: "audioLoop", label: "循环播放", group: timeline, fields: [control("count", "总播放次数", 2, 2, 20)] },
+  { id: "audioReverse", label: "倒放音频", group: timeline },
+  { id: "replaceDialogue", label: "替换一段对白", group: voice, accept: "audio/*", attachmentLabel: "选择补录音频",
     fields: [control("start", "替换起点（秒）", 0, 0, 86400, 0.01), control("end", "替换终点（秒）", 1, 0.01, 86400, 0.01)] },
-  { id: "audioDenoise", label: "减轻背景噪声", group: repair, icon: IconEar, fields: [control("reduction", "降噪强度（dB）", 12, 1, 40)] },
-  { id: "audioFilter", label: "减轻嗡嗡声和嘶嘶声", group: repair, icon: IconFilter, fields: [
+  { id: "audioDenoise", label: "减轻背景噪声", group: repair, fields: [control("reduction", "降噪强度（dB）", 12, 1, 40)] },
+  { id: "audioFilter", label: "减轻嗡嗡声和嘶嘶声", group: repair, fields: [
     control("low", "低于此频率逐渐衰减（Hz）", 120, 20, 1000, 5), control("high", "高于此频率逐渐衰减（Hz）", 6500, 1500, 20000, 100),
   ] },
-  { id: "audioGain", label: "调整音量", group: mix, icon: IconVolume, fields: [control("gain", "音量增益（dB）", 3, -36, 18, 0.5)] },
-  { id: "audioNormalize", label: "统一整段音量", group: mix, icon: IconChartBar, fields: [
+  { id: "audioGain", label: "调整音量", group: mix, fields: [control("gain", "音量增益（dB）", 3, -36, 18, 0.5)] },
+  { id: "audioNormalize", label: "统一整段音量", group: mix, fields: [
     control("loudness", "目标响度（LUFS）", -16, -30, -9, 0.5), control("peak", "真峰值上限（dBTP）", -1.5, -6, 0, 0.1),
   ] },
-  { id: "audioCompress", label: "压低过响的声音", group: mix, icon: IconWaveSine, fields: [
+  { id: "audioCompress", label: "压低过响的声音", group: mix, fields: [
     control("threshold", "压缩起点（dB）", -18, -48, -3), control("ratio", "压缩比（比 1）", 3, 1, 12, 0.5),
   ] },
-  { id: "audioFade", label: "声音淡入淡出", group: mix, icon: IconVolume, fields: [
+  { id: "audioFade", label: "声音淡入淡出", group: mix, fields: [
     control("fadeIn", "淡入时长（秒）", 0.2, 0, 15, 0.05), control("fadeOut", "淡出时长（秒）", 0.5, 0, 15, 0.05),
   ] },
-  { id: "duckMusic", label: "说话时压低配乐", group: mix, icon: IconMusic, accept: "audio/*", attachmentLabel: "选择背景音乐",
+  { id: "duckMusic", label: "说话时压低配乐", group: mix, accept: "audio/*", attachmentLabel: "选择背景音乐",
     fields: [control("bed", "背景音乐音量（dB）", -10, -36, 0, 1), control("threshold", "对白触发阈值（dB）", -25, -48, -6, 1),
       control("release", "对白间隙恢复时间（毫秒）", 500, 100, 2000, 50)] },
-  { id: "audioEqualize", label: "调节低中高音", group: tone, icon: IconAdjustments, fields: [
+  { id: "audioEqualize", label: "调节低中高音", group: tone, fields: [
     control("bass", "低音（dB）", 0, -12, 12, 0.5), control("mid", "中音（dB）", 2, -12, 12, 0.5), control("treble", "高音（dB）", 0, -12, 12, 0.5),
   ] },
-  { id: "audioPitch", label: "升调或降调", group: tone, icon: IconMicrophone, fields: [control("pitch", "音高变化（半音）", 2, -12, 12)] },
-  { id: "audioReverb", label: "添加空间回响", group: tone, icon: IconMusic, fields: [
+  { id: "audioPitch", label: "升调或降调", group: tone, fields: [control("pitch", "音高变化（半音）", 2, -12, 12)] },
+  { id: "audioReverb", label: "添加空间回响", group: tone, fields: [
     control("room", "房间反射延时（毫秒）", 35, 10, 100), control("wet", "混响量（%）", 25, 0, 70),
   ] },
 ]);
+
+// 服务端只注入受限的文件名和 FFmpeg 工厂。单机直接传节点上下文，拆分时按实测时长提前显示各片段。
+export async function runAudioTool(id: string, context: MediaProcessingContext & {
+  pcm?: PcmOptions; previewStart?: number; restricted: boolean;
+}): Promise<MediaToolResult[]> {
+  const { source: { url: source }, outputDirectory, attachments, values, signal, pcm, previewStart, reportProgress, restricted } = context;
+  signal.throwIfAborted();
+  const tool = id === clipTool.id ? clipTool : id === speedTool.id ? speedTool : audioEffects.find(item => item.id === id);
+  if (!tool) throw new Error("未知的音频效果");
+  const preview = previewStart !== undefined;
+  if (preview && (!Number.isFinite(previewStart) || previewStart < 0 || ["audioClip", "audioSplit", "audioMerge"].includes(id))) {
+    throw new Error("试听参数无效");
+  }
+  if (Object.keys(values).some(key => !tool.fields?.some(field => field.key === key))) throw new Error("音频处理参数无效");
+  if (attachments.length > (tool.multiple ? 63 : tool.accept ? 1 : 0)) throw new Error("音频附件数量超出限制");
+  const ffmpeg = await context.ffmpeg();
+  if (id === "audioSplit") return splitAudio(ffmpeg, source, outputDirectory, readAudioCuts(values.cuts), signal, pcm, context.reportOutputs);
+  if (!preview && (id === "audioClip" || id === "audioSpeed")) {
+    const outputPath = `${outputDirectory}/audio.mp3`;
+    if (id === "audioClip") {
+      let segments: AudioSegment[];
+      try { segments = JSON.parse(String(values.segments)); }
+      catch { throw new Error("音频剪辑片段无效"); }
+      if (restricted && Array.isArray(segments) && segments.length > maxAudioCuts + 1) throw new Error("每次最多剪辑 64 段音频");
+      await processAudio(ffmpeg, source, { action: id, outputPath, pcm, segments }, signal);
+    } else {
+      await processAudio(ffmpeg, source, { action: id, outputPath, pcm, speed: Number(values.speed) }, signal);
+    }
+    return [{ path: outputPath, mimeType: "audio/mpeg" }];
+  }
+  const target = `${outputDirectory}/${preview ? "sample" : "audio"}.wav`;
+  await renderAudioEffect(ffmpeg, { tool, source, target, values, attachments, pcm, previewStart, signal, reportProgress, restricted });
+  return [{ path: target, mimeType: "audio/wav" }];
+}
 
 type RenderOptions = {
   tool: MediaTool;
@@ -59,6 +92,7 @@ type RenderOptions = {
   pcm?: PcmOptions;
   attachments?: string[];
   previewStart?: number;
+  restricted: boolean;
   signal: AbortSignal;
   reportProgress?: (completed: number, total: number) => void;
 };
@@ -70,7 +104,7 @@ export async function renderAudioEffect(ffmpeg: BrowserFfmpegFactory, options: R
   for (const field of tool.fields ?? []) {
     const raw = values[field.key] ?? field.value;
     const value = Number(raw);
-    if (raw === "" || !Number.isFinite(value) || value < field.min! || value > field.max! || (field.step === 1 && !Number.isInteger(value))) {
+    if (String(raw).trim() === "" || !Number.isFinite(value) || value < field.min! || value > field.max! || (field.step === 1 && !Number.isInteger(value))) {
       throw new Error(`请检查「${field.label}」的数值`);
     }
     params[field.key] = value;
@@ -166,7 +200,18 @@ export async function renderAudioEffect(ffmpeg: BrowserFfmpegFactory, options: R
       command.inputOptions("-stream_loop", String(params.count - 1));
       outputDuration = duration * params.count;
       break;
-    case "audioReverse": filters = ["areverse"]; break;
+    case "audioReverse": {
+      if (options.restricted) {
+        // areverse 缓存整段。先统一到输出采样格式，再限制实际送入的采样数，不能只信容器声明的时长。
+        const channels = Number(probe.streams.find(stream => stream.codec_type === "audio")?.channels);
+        if (!Number.isSafeInteger(channels) || channels < 1 || channels > 32) throw new Error("无法读取有效的音频声道数");
+        const samples = Math.floor(100 * 1024 * 1024 / (2 * channels));
+        if (duration * 48000 > samples) throw new Error("倒放音频解码后超过 100 MB，请先剪短音频");
+        filters.push("aresample=48000:osf=s16", `atrim=end_sample=${samples}`, "asetnsamples=n=4096:p=0");
+      }
+      filters.push("areverse");
+      break;
+    }
     case "audioMerge": {
       const more = options.attachments ?? [];
       if (!more.length || more.length > 63) throw new Error("请添加 1 至 63 条后续音频");

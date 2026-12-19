@@ -10,13 +10,16 @@ import * as mediaProvider from "@/utils/media/provider";
 import * as builtinProvider from "@/utils/media/builtin";
 import * as mediaBilling from "@/utils/media/billing";
 import * as mediaPreview from "@/utils/media/preview";
+import { processWorkspaceMedia } from "@/utils/media/processing";
+import { editWorkspaceVideo } from "@/utils/media/video";
 import * as mediaThumbnail from "@/utils/media/thumbnail";
 import * as ffmpeg from "@/utils/ffmpeg";
 import * as localModels from "@/utils/localModel";
 import * as localModelInference from "@/utils/localModel/inference";
 import { processWorkspaceAudio } from "@/utils/localModel/audio/separation";
 import { processWorkspaceImage } from "@/utils/localModel/image/upscale";
-import { previewSubtitleFrame, processWorkspaceVideo } from "@/utils/localModel/video/processing";
+import { withModelFile } from "@/utils/localModel/workspace";
+import { previewSourceFrame, previewSubtitleFrame, processWorkspaceVideo } from "@/utils/localModel/video/processing";
 import * as pluginInstall from "@/utils/plugins/install";
 import * as pluginDevelopment from "@/utils/plugins/development";
 import conf, { cleanNodeMenuSettings, removeLegacySettings, settingsRevision } from "@/utils/conf";
@@ -64,6 +67,8 @@ export default {
   builtinProvider,
   mediaBilling,
   mediaPreview,
+  editWorkspaceVideo,
+  processWorkspaceMedia,
   mediaThumbnail,
   ffmpeg,
   localModels,
@@ -71,6 +76,8 @@ export default {
   processWorkspaceAudio,
   processWorkspaceImage,
   processWorkspaceVideo,
+  withModelFile,
+  previewSourceFrame,
   previewSubtitleFrame,
   pluginInstall,
   pluginDevelopment,

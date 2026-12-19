@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { build, createFfmpeg, downloadSources, executeFfmpegInWorker, getToolStatus, installFfmpeg, target } from "@toonflow/ffmpeg";
 import type { BrowserFfmpegRequest, DownloadState, FfmpegMode, FfmpegRemoteEvent, SourceId } from "@toonflow/ffmpeg";
 import conf from "@/utils/conf";
+import { isEnabled } from "@/utils/multiTenant/mode";
 import { getRuntimePlatform } from "@/lib/platform";
 
 const directory = join(dirname(conf.path), "ffmpeg", target);
@@ -32,11 +33,16 @@ export function onRequired(listener: () => void) {
   return () => { requiredListeners.delete(listener); };
 }
 
+export function mediaEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT"));
+}
+
 export async function prepareWorkspaceFfmpeg(signal?: AbortSignal) {
   signal?.throwIfAborted();
   const { tools } = await getStatus();
   signal?.throwIfAborted();
   if (!tools.ffmpeg.path || tools.ffmpeg.error || !tools.ffprobe.path || tools.ffprobe.error) {
+    if (isEnabled()) throw Object.assign(new Error("站点的 FFmpeg 或 FFprobe 不可用，请联系管理员"), { status: 424, code: "FFMPEG_REQUIRED" });
     for (const listener of requiredListeners) listener();
     throw Object.assign(new Error("当前操作需要 FFmpeg，请在插件市场下载安装或配置可用版本后重试。"), {
       name: "FfmpegRequiredError", code: "FFMPEG_REQUIRED", status: 424,

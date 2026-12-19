@@ -60,7 +60,7 @@
             <span v-else-if="sourceDuration < 4">{{ sourceDuration ? '原视频不足 4 秒，无法重拍' : '等待原视频时长' }}</span>
             <template v-else>
               <div ref="track" class="retakeTrack" tabindex="0" role="group" aria-label="重拍轨道，拖动空白处添加片段，或按回车添加" @keydown.enter.self.prevent="addClip" @pointerdown.self="beginTrackDrag($event)" @pointermove="updateTrackDrag" @pointerup="finishTrackDrag" @pointercancel="cancelTrackDrag" @lostpointercapture.self="cancelTrackDrag">
-                <videoFilmstrip class="trackFrames" :src="sourceUrl" :duration="sourceDuration" />
+                <videoFilmstrip class="trackFrames" :src="trackUrl" :duration="sourceDuration" />
                 <i v-for="time in sceneCuts" :key="time" class="sceneCut" :style="{ left: `${100 * time / sourceDuration}%` }" aria-hidden="true" />
                 <div v-for="item in trackClips" :key="item.saved?.start ?? 'active'" class="trackClip" :class="{ savedClip: item.saved }" :style="clipStyle(item)" :title="`${clipTime(item.start)}–${clipTime(item.start + item.length)}`"
                   tabindex="0" role="group" :aria-label="`${clipTime(item.start)}，${tenth(item.length)} 秒`" @pointerdown.self="beginTrackDrag($event, item)" @keydown.enter.self.prevent="item.saved && selectClip(item.saved)"
@@ -137,7 +137,13 @@
               @update:ratio="rememberSettings"
               @update:generateAudio="rememberSettings"
               @update:other="rememberSettings" />
-            <div class="generationActions">
+            <div v-if="pendingApply" class="generationActions">
+              <el-button text :disabled="cancelling || deleting || uploading || actions?.processing"
+                @click="generationState.cancel().catch(error => showNodeError(error, '放弃拼接失败'))">放弃拼接</el-button>
+              <el-button :disabled="cancelling || deleting || uploading || actions?.processing"
+                @click="generationState.resume().catch(error => showNodeError(error, '视频拼接失败'))">重试拼接</el-button>
+            </div>
+            <div v-else class="generationActions">
               <mediaPrice v-if="priceInput" :quote="mediaQuote" />
               <el-button
                 class="sendButton"
@@ -152,7 +158,7 @@
       </el-card>
     </template>
   </nodeSkeleton>
-  <video v-if="sourceUrl" :key="sourceUrl" hidden preload="metadata" :src="sourceUrl" @loadedmetadata="readSourceDuration" />
+  <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
   <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading" />
   <generationInfo v-if="infoPath" v-model="infoVisible" :path="infoPath" />
 </template>
@@ -160,11 +166,12 @@
 <script setup lang="ts">
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
-import { computed, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
+import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { computed, inject, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconInfoCircle, IconSparkles, IconArrowUp, IconPlayerStopFilled, IconPlayerPlay, IconPlayerPause, IconTrash, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMagnet, IconMagnetOff } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
+import { getPlatformName, groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import { getVideoRatios } from "@toonflow/providers";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import modelSelect from "@toonflow/node-shared/modelSelect";
@@ -183,6 +190,7 @@ import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
 import videoActions from "@toonflow/node-video/videoActions";
 import referenceItem from "@toonflow/node-shared/referenceItem";
 import mediaHistory from "@toonflow/node-shared/mediaHistory";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import mediaPrice from "@toonflow/node-shared/mediaPrice";
 import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
 import generationSettings from "./components/generationSettings.vue";
@@ -244,16 +252,19 @@ const sourceFile = computed(() => {
   return source?.dataType === "VIDEO" ? source.value : undefined;
 });
 const sourceUrl = files.useFileUrl(sourceFile, error => showNodeError(error, "原视频读取失败"));
+const trackPreview = useMediaPreview(sourceUrl, "video");
+const trackUrl = trackPreview.src;
 const sourceDuration = ref(0);
 const sourceAspect = ref(0);
 watch(sourceUrl, () => { sourceDuration.value = 0; sourceAspect.value = 0; }, { flush: "sync" });
 function readSourceDuration(event: Event) {
   const video = event.currentTarget as HTMLVideoElement;
-  if (video.getAttribute("src") !== sourceUrl.value) return;
+  if (!trackPreview.handleLoaded(event)) return;
   if (Number.isFinite(video.duration)) sourceDuration.value = video.duration;
   if (video.videoWidth && video.videoHeight) sourceAspect.value = video.videoWidth / video.videoHeight;
 }
-// 选中重拍节点时用逐帧拉片的本地检测识别原视频分镜；结果只留在内存，不进节点数据和撤销记录，重新打开画布后再识别。
+const getDirectory = inject<() => string>("workspaceDirectory", () => "");
+// 选中重拍节点时复用逐帧拉片的分镜检测；结果只留在内存，不进节点数据和撤销记录。
 const scenes = shallowRef<{ source: string; cuts?: number[] }>();
 const sceneCuts = computed(() => scenes.value?.cuts);
 const detectingScenes = computed(() => !!scenes.value && !scenes.value.cuts);
@@ -270,9 +281,11 @@ watch([() => node.selected, () => sourceFile.value?.url], ([selected, source]) =
   const current = scenes.value = { source };
   sceneDetection = (async () => {
     const workspace = files.getWorkspaceFiles();
-    const engine = await ffmpeg(controller.signal);
-    for (const path of ["assets", `assets/${id}`]) {
-      await workspace.mkdir(path).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+    const engine = getPlatformName() ? { directory: getDirectory() } : await ffmpeg(controller.signal);
+    if (typeof engine === "function") {
+      for (const path of ["assets", `assets/${id}`]) {
+        await workspace.mkdir(path).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+      }
     }
     const cuts = await detectSceneCuts({ ffmpeg: engine, workspace, source, directory: `assets/${id}/scenes${crypto.randomUUID()}`, signal: controller.signal });
     if (scenes.value === current) scenes.value = { source, cuts };
@@ -308,6 +321,7 @@ const clipStart = computed(() => Math.max(clipBounds.value.left, Math.min(clipBo
 const clipEnd = computed(() => milli(clipStart.value + clipLength.value));
 const clipReady = computed(() => !data.value.noRetakeClips && !!sourceFile.value && clipLength.value >= 4 && clipLength.value <= 30 && clipEnd.value <= clipBounds.value.right);
 type TrackClip = { start: number; length: number; saved?: RetakeClip };
+const maxRetakeClips = 5;
 const track = ref<HTMLElement>();
 const trackClips = computed<(TrackClip & { id: string })[]>(() => !data.value.retake || data.value.noRetakeClips ? [] : [
   ...otherClips.value.map(saved => ({ id: saved.id, start: saved.start, length: saved.length, saved })),
@@ -373,7 +387,7 @@ function addClip() {
   if (gap) insertClip(gap.left, 4);
 }
 function insertClip(start: number, length: number) {
-  if (trackClips.value.length < 5 && gaps.value.some(gap => start >= gap.left && start + length <= gap.right + 0.000001)) selectClip({ id: crypto.randomUUID(), start, length, prompt: "", promptModel: [] });
+  if (trackClips.value.length < maxRetakeClips && gaps.value.some(gap => start >= gap.left && start + length <= gap.right + 0.000001)) selectClip({ id: crypto.randomUUID(), start, length, prompt: "", promptModel: [] });
 }
 function removeClip(saved?: RetakeClip) {
   if (generating.value || deleting.value) return;
@@ -403,7 +417,7 @@ function beginTrackDrag(event: PointerEvent, item?: TrackClip) {
   const anchor = (event.clientX - rect.left) / rect.width * sourceDuration.value;
   if (item?.saved) selectClip(item.saved);
   const bounds = item ? clipBounds.value : gaps.value.find(gap => gap.left <= anchor && anchor <= gap.right);
-  if (!bounds || (!item && trackClips.value.length >= 5)) return;
+  if (!bounds || (!item && trackClips.value.length >= maxRetakeClips)) return;
   drag = { id: event.pointerId, x: event.clientX, anchor, ...bounds, moving: item?.start };
   track.value.setPointerCapture(event.pointerId);
 }
@@ -521,10 +535,10 @@ const mediaCounts = computed(() => ({
 }));
 const matchingModes = computed(() => getMatchingModes(selectedModel.value));
 
-function getMatchingModes(choice?: NodeMediaModel) {
+function getMatchingModes(choice?: NodeMediaModel, counts = mediaCounts.value) {
   return (choice?.mode ?? []).filter((mode) => {
-    const { image, video, audio } = mediaCounts.value;
-    if (Array.isArray(mode)) return image + video + audio > 0 && Object.entries(mediaCounts.value).every(([type, count]) =>
+    const { image, video, audio } = counts;
+    if (Array.isArray(mode)) return image + video + audio > 0 && Object.entries(counts).every(([type, count]) =>
       count <= Number(mode.find((item) => item.startsWith(`${type}Reference:`))?.split(":")[1] ?? 0)
     );
     if (mode === "text") return image + video + audio === 0;
@@ -536,7 +550,9 @@ function getMatchingModes(choice?: NodeMediaModel) {
 }
 
 function getDurations(choice: NodeMediaModel) {
-  return [...new Set((choice.durationResolutionMap ?? []).flatMap((item) => item.duration))].filter(duration => !data.value.retake || (duration >= 4 && duration <= 30)).sort((a, b) => a - b);
+  return [...new Set((choice.durationResolutionMap ?? []).flatMap((item) => item.duration))]
+    .filter(duration => !data.value.retake || (duration >= 4 && duration <= 30 && (choice.providerId !== "multiTenant" || Number.isInteger(duration))))
+    .sort((a, b) => a - b);
 }
 
 // 片段按 0.1 秒选取，每段独立四舍五入到整秒提交和报价：截取时拉伸到整秒，取回后再拉伸回选区时长拼接。
@@ -568,6 +584,14 @@ function sourceRatio(ratios: string[]) {
   return ratios.filter(ratio => Number.isFinite(distance(ratio))).sort((left, right) => distance(left) - distance(right))[0];
 }
 
+function getOutputSettings(choice: NodeMediaModel, duration?: number) {
+  const resolutions = getResolutions(choice, duration);
+  const resolution = resolutions.includes(data.value.resolution) ? data.value.resolution : resolutions[0] ?? "";
+  const ratios = getVideoRatios(choice.durationResolutionMap, duration, resolution);
+  const ratio = (data.value.retake && sourceRatio(ratios)) || selectRatio(ratios, data.value.ratio);
+  return { resolution, ratio };
+}
+
 // ACT: 引用改变时只替换不适用的模式；普通媒体优先作为参考，避免自动变成首尾帧。
 watch([selectedModel, matchingModes, () => data.value.mode], ([choice, matches]) => {
   if (!choice || matches.some((item) => JSON.stringify(item) === data.value.mode)) return;
@@ -584,9 +608,9 @@ watch([selectedModel, () => data.value.duration, () => data.value.resolution, ()
   // 重拍的时长跟随当前片段，只用来筛选可选的分辨率和比例。
   if (data.value.retake) data.value.duration = requestDuration(clipLength.value, choice) ?? durations[0];
   else if (!durations.includes(data.value.duration!)) data.value.duration = durations[0];
-  const resolutions = getResolutions(choice, data.value.duration);
-  if (!resolutions.includes(data.value.resolution)) data.value.resolution = resolutions[0] ?? "";
-  data.value.ratio = (data.value.retake && sourceRatio(ratioOptions.value)) || selectRatio(ratioOptions.value, data.value.ratio);
+  const { resolution, ratio } = getOutputSettings(choice, data.value.duration);
+  data.value.resolution = resolution;
+  data.value.ratio = ratio;
   if (choice.audio !== "optional") data.value.generateAudio = choice.audio === true;
 }, { flush: "sync" });
 const modelGroups = computed(() => groupNodeModels(models.value));
@@ -623,18 +647,21 @@ const retakeInputs = computed(() => trackClips.value.map((clip, index) => {
 }));
 // 提交时原片换成拉伸到整秒的片段：报价按各段四舍五入后的时长计算参考视频，合计为各段之和。
 const priceInput = computed(() => !data.value.retake ? generationInput.value
-  : retakeInputs.value.length && retakeInputs.value.every(Boolean)
+  : trackClips.value.length <= maxRetakeClips && retakeInputs.value.length && retakeInputs.value.every(Boolean)
     ? retakeInputs.value.map(input => ({ ...input!, videoDurations: input!.videos?.map(() => input!.duration!) })) : undefined);
 const mediaQuote = useMediaPrice(ai, "video", () => priceInput.value, selectedModel);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), {
   ai, models, quote: mediaQuote,
+  retryApply: data.value.retake && getPlatformName()
+    ? task => task.providerId === "multiTenant" && typeof (task.recoveryData as RetakeRecovery | undefined)?.source === "string"
+    : undefined,
   recover(results, tasks, signal) {
     const clips = tasks.map(task => task.recoveryData as RetakeRecovery | undefined);
     // 旧版单段重拍任务没有恢复信息，沿用生成片段作为输出。
-    return clips.every(clip => typeof clip?.source === "string") ? applyRetake(results, clips as RetakeRecovery[], signal) : Promise.resolve(results[0] ?? []);
+    return clips.every(clip => typeof clip?.source === "string") ? applyRetake(tasks[0]!.directory, results, clips as RetakeRecovery[], signal) : Promise.resolve(results[0] ?? []);
   },
 });
-const { generating, running, costBlocked, pendingRecovery, cancelling, progress } = generationState;
+const { generating, running, costBlocked, pendingRecovery, pendingApply, cancelling, progress } = generationState;
 // 生成遮罩显示“生成中(14s)”，秒数从提交算起；其他成员的任务没有进度，只显示“生成中”。
 const now = ref(Date.now());
 watch(() => !!progress.value, (active, _previous, onCleanup) => {
@@ -680,13 +707,15 @@ function getGenerationInput(prompt: string, duration = data.value.duration): Omi
   });
   const firstFrame = frameMode.value && (selectedMode.value !== "startFrameOptional" || images.length > 1) ? images[0] : undefined;
   const lastFrame = frameMode.value ? images[selectedMode.value === "startFrameOptional" && images.length === 1 ? 0 : 1] : undefined;
+  // 平台模型可能按时长提供不同的分辨率和比例，各段报价和提交共用对应的参数。
+  const { resolution, ratio } = data.value.retake && choice.providerId === "multiTenant" ? getOutputSettings(choice, duration) : data.value;
   return {
     ...getNodeModelIdentity(choice),
     prompt: getGenerationPrompt(prompt, references),
     mode: selectedMode.value,
     duration,
-    resolution: data.value.resolution || undefined,
-    ratio: data.value.ratio || undefined,
+    resolution: resolution || undefined,
+    ratio: ratio || undefined,
     generateAudio: choice.audio === "optional" ? data.value.generateAudio : choice.audio,
     other: Object.keys(data.value.other).length ? { ...data.value.other } : undefined,
     outputDirectory: `assets/${id}`,
@@ -830,10 +859,19 @@ function loadModels() {
       modelsRefreshPending = true;
       return;
     }
-    models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "toonflow" && item.modelId === "Seedance 2.5")));
+    const platform = !!getPlatformName();
+    models.value = items.filter(item => {
+      if (item.type !== "video") return false;
+      if (!data.value.retake) return true;
+      if (!platform) return item.providerId.toLowerCase() === "toonflow" && item.modelId === "Seedance 2.5";
+      // 平台对外名称可改，重拍需要已发布的路由明确支持视频参考。未声明时长时由网关按计价方式校验。
+      return item.providerId === "multiTenant" && !!item.routeId
+        && getMatchingModes(item, { image: 0, video: 1, audio: 0 }).length > 0
+        && (!item.durationResolutionMap?.some(row => row.duration.length) || getDurations(item).length > 0);
+    });
     modelsLoaded.value = true;
     // ACT: 只给空配置选默认模型（优先上次手动选择的模型和参数），保留暂时不可用的旧选择及其参数。
-    if (!data.value.model || (data.value.retake && !findNodeModel(models.value, data.value.model))) modelMemory.apply(models.value, modelGroups.value[0]?.models[0]);
+    if (!data.value.model || (!platform && data.value.retake && !findNodeModel(models.value, data.value.model))) modelMemory.apply(models.value, modelGroups.value[0]?.models[0]);
   }).finally(() => {
     modelsLoading.value = false;
     modelsRequest = undefined;
@@ -863,6 +901,12 @@ async function startGeneration() {
   }
   const choice = selectedModel.value;
   if (!choice) throw new Error("请先选择视频模型");
+  if (data.value.retake && choice.providerId === "multiTenant") {
+    if (trackClips.value.length > maxRetakeClips) throw new Error(`一次最多重拍 ${maxRetakeClips} 个片段`);
+    if (trackClips.value.some((clip, index, clips) => index > 0 && clip.start < clips[index - 1]!.start + clips[index - 1]!.length - 0.000001)) {
+      throw new Error("重拍片段不能互相重叠，请调整选区");
+    }
+  }
   if (data.value.retake && !retakeReady.value) throw new Error("请连接一个原视频，选择不超出原片的 4–30 秒片段，并为每个片段填写提示词");
   const unsupported = data.value.retake ? trackClips.value.find(clip => requestDuration(clip.length, choice) === undefined) : undefined;
   if (unsupported) throw new Error(`当前模型不支持 ${tenth(unsupported.length)} 秒片段四舍五入后的 ${Math.round(unsupported.length)} 秒，请调整片段时长`);
@@ -889,21 +933,29 @@ async function startGeneration() {
     }
     // 每个片段截取后单独提交；全部完成后再替换回原片对应区间。
     retakeStage.value = `正在截取 ${retake.clips.length} 个片段…`;
-    const workspace = files.getWorkspaceFiles();
-    const engine = await ffmpeg(controller.signal);
-    for (const path of ["assets", `assets/${id}`]) {
-      await workspace.mkdir(path).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+    const workspace = getPlatformName() ? undefined : files.getWorkspaceFiles();
+    const engine = workspace ? await ffmpeg(controller.signal) : undefined;
+    if (workspace) {
+      for (const path of ["assets", `assets/${id}`]) {
+        await workspace.mkdir(path).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+      }
     }
     const items: { input: NodeVideoRequest; recoveryData: RetakeRecovery }[] = [];
     for (const [index, clip] of retake.clips.entries()) {
       const videoPath = `assets/${id}/retake${crypto.randomUUID()}.mp4`;
       const duration = inputs[index]!.duration!;
-      await processVideo(engine, retake.source, { action: "trim", videoPath, ...clip, stretchTo: duration }, controller.signal);
+      if (engine) {
+        await processVideo(engine, retake.source, { action: "trim", videoPath, ...clip, stretchTo: duration }, controller.signal);
+      } else {
+        await runMediaJob<void>("/api/workspaces/processMedia", {
+          directory, source: retake.source, output: videoPath, options: { action: "retake", ...clip, stretchTo: duration },
+        }, controller.signal);
+      }
       items.push({ input: { ...inputs[index]!, videos: [{ path: videoPath, mimeType: "video/mp4" }], directory }, recoveryData: { source: retake.source, ...clip, duration } });
     }
     retakeStage.value = `正在生成 ${items.length} 个片段…`;
     const results = await generationState.generateBatch("video", items, controller.signal);
-    const [result] = await applyRetake(results, items.map(item => item.recoveryData), controller.signal);
+    const [result] = await applyRetake(directory, results, items.map(item => item.recoveryData), controller.signal);
     controller.signal.throwIfAborted();
     outputs.value.video = { dataType: "VIDEO", value: { url: result!.path, mimeType: result!.mimeType } };
   })
@@ -915,14 +967,22 @@ async function startGeneration() {
 }
 
 /** 各片段任务结果按原选区拼回原视频；生成恢复时也走这里。 */
-async function applyRetake(results: NodeMediaResult[][], clips: RetakeRecovery[], signal: AbortSignal): Promise<NodeMediaResult[]> {
+async function applyRetake(directory: string, results: NodeMediaResult[][], clips: RetakeRecovery[], signal: AbortSignal): Promise<NodeMediaResult[]> {
+  const source = clips[0]!.source;
   const replacements = results.map(([result], index) => {
     if (result?.mediaType !== "video") throw new Error("供应商未返回视频");
-    return { ...clips[index]!, path: result.path };
+    const { start, end, duration } = clips[index]!;
+    return { start, end, duration, path: result.path };
   });
   const videoPath = `assets/${id}/retake${crypto.randomUUID()}.mp4`;
   retakeStage.value = "正在拼接视频…";
-  await spliceVideo(await ffmpeg(signal), clips[0]!.source, replacements, videoPath, signal);
+  if (getPlatformName()) {
+    await runMediaJob<void>("/api/workspaces/processMedia", {
+      directory, source, output: videoPath, options: { action: "splice", replacements },
+    }, signal);
+  } else {
+    await spliceVideo(await ffmpeg(signal), source, replacements, videoPath, signal);
+  }
   return [{ mediaType: "video", path: videoPath, mimeType: "video/mp4" }];
 }
 

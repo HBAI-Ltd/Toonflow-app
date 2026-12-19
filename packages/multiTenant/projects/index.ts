@@ -155,8 +155,10 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
         },
       };
     },
-    async verifyWrite(transaction: unknown, userId: string, projectId: string) {
-      await accessProject(userId, projectId, transaction);
+    async verifyWrite(transaction: unknown, userId: string, projectId: string, directory?: string) {
+      const project = await accessProject(userId, projectId, transaction);
+      // 转码期间项目可能已改名，原目录也可能已分配给另一个项目。
+      if (directory && location(project) !== directory) fail("项目已变更，请重新打开", 409);
     },
     /** 克隆用：先建好文件夹（名称被占用时自动加编号），写完文件再 register。 */
     prepareFolder,

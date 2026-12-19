@@ -83,6 +83,8 @@ import { useNode, useVueFlow, type Node } from "@vue-flow/core";
 import { ElButton, ElDialog, ElMessage, ElProgress } from "element-plus";
 import { useNodeFiles, useNodeFfmpeg, useNodeEvent, type WorkspaceFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import { processVideo } from "../videoProcessing";
 import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
 import type { MediaToolSelection } from "@toonflow/node-shared/mediaTools";
@@ -92,6 +94,7 @@ const props = defineProps<{ file?: NodeMediaValue; src: string; disabled?: boole
 const { node } = useNode();
 const { addNodes, addEdges, removeNodes, findNode, getNodes, nodeTypes, removeSelectedElements, addSelectedNodes, nodesSelectionActive, fitView, setCenter } = useVueFlow();
 const files = useNodeFiles();
+const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const loadFfmpeg = useNodeFfmpeg();
 const nodeEvent = useNodeEvent();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
@@ -336,24 +339,28 @@ async function process() {
   let workspace: WorkspaceFiles | undefined;
   let committed = false;
   try {
-    workspace = files.getWorkspaceFiles();
-    const ffmpeg = await loadFfmpeg(current.signal);
-    current.signal.throwIfAborted();
-    await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
-    for (const output of outputs) {
+    const audio = outputs.find(output => output.audio);
+    const video = outputs.find(output => !output.audio);
+    let media: { width?: number; height?: number };
+    if (getPlatformName()) {
+      const options = { action: operation, audioId: audio?.id, videoId: video?.id,
+        ...(operation === "trim" && { start: clipStart, end: clipEnd }) };
+      media = await runMediaJob("/api/workspaces/processVideo", { directory: getDirectory(), source, options }, current.signal);
+    } else {
+      workspace = files.getWorkspaceFiles();
+      const ffmpeg = await loadFfmpeg(current.signal);
       current.signal.throwIfAborted();
-      const directory = `assets/${output.id}`;
-      await workspace.mkdir(directory);
-      createdDirectories.push(directory);
+      await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+      for (const output of outputs) {
+        current.signal.throwIfAborted();
+        const directory = `assets/${output.id}`;
+        await workspace.mkdir(directory);
+        createdDirectories.push(directory);
+      }
+      media = await processVideo(ffmpeg, source, {
+        action: operation, audioPath: audio?.path, videoPath: video?.path, start: clipStart, end: clipEnd,
+      }, current.signal);
     }
-    current.signal.throwIfAborted();
-    const media = await processVideo(ffmpeg, source, {
-      action: operation,
-      audioPath: outputs.find(output => output.audio)?.path,
-      videoPath: outputs.find(output => !output.audio)?.path,
-      start: clipStart,
-      end: clipEnd,
-    }, current.signal);
     current.signal.throwIfAborted();
     const width = Math.max(320, media.width && media.height ? 240 * media.width / media.height + 18 : 320);
     const x = node.computedPosition.x + node.dimensions.width + 80;
