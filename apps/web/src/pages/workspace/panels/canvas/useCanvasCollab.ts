@@ -3,6 +3,7 @@ import { throttle } from "lodash-es";
 import { isNode, type Edge, type Node, type useVueFlow } from "@vue-flow/core";
 import type { NodeCollabContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import type { CollabEvent, CollabPayload, CollabRoom } from "@/lib/collab";
+import { pageStream, pageStreamError } from "@/lib/pageEvents";
 
 type Change = { nodes: Node[]; edges: Edge[]; removedNodes: string[]; removedEdges: string[] };
 type CanvasElements = { nodes: Node[]; edges: Edge[] };
@@ -13,6 +14,7 @@ type CollabOptions = {
   isPersistent: (element: Node | Edge) => boolean;
   rebase: (nodes: Node[], edges: Edge[], removedNodes: string[], removedEdges: string[]) => void;
   save: () => void;
+  reconnect: (signal: AbortSignal) => Promise<void>;
 };
 
 const nodeRuntimeFields = new Set(["computedPosition", "handleBounds", "selected", "dimensions", "isParent", "resizing", "dragging", "events", "initialized"]);
@@ -68,14 +70,31 @@ export function useCanvasCollab(options: CollabOptions) {
   const echo = new Map<string, string>();
   const removedEcho = new Set<string>();
   const dirty = new Set<string>();
+  // 消息发出到确认落盘之间也可能断线，重连时这些本地修改仍要保留。
+  const unsaved = new Set<string>();
   // 无人在线时的本地修改，重新连上后合并到对方快照之上再广播。
   const unsynced = new Set<string>();
   let awaiting: ReturnType<typeof setTimeout> | undefined;
+  let syncing: Promise<void> | undefined;
   const online = () => !!room?.client.value && room.peers.size > 0;
   // 节点存在画布 JSON 之外的内容（如文本正文）单独收发，由节点自己保存和应用。
   const nodeListeners = new Map<string, Set<(payload: unknown) => void>>();
   if (room) provide("nodeCollab", {
     peer: () => room.peer.value,
+    onReconnect(listener) {
+      // 等加入房间后再补存，成功时才能把独立文件的新版本通知其他人。
+      let disconnected = pageStreamError.value;
+      let lostPeers = false;
+      return watch([() => pageStream.value?.collab ? room.client.value : pageStream.value?.stream, () => room.peers.size > 0], ([client, peers], [, previousPeers]) => {
+        if (previousPeers && !peers) lostPeers = true;
+        if (!client) disconnected = true;
+        else if (disconnected || (lostPeers && peers)) {
+          disconnected = false;
+          if (peers) lostPeers = false;
+          listener();
+        }
+      });
+    },
     send(nodeId, payload) {
       const id = canvasId();
       if (id && online()) room.send({ type: "node", canvas: id, node: nodeId, payload });
@@ -114,7 +133,8 @@ export function useCanvasCollab(options: CollabOptions) {
 
   function mark(key: string) {
     if (!room) return;
-    if (!online()) {
+    unsaved.add(key);
+    if (!online() || awaiting) {
       unsynced.add(key);
       return;
     }
@@ -172,16 +192,32 @@ export function useCanvasCollab(options: CollabOptions) {
     options.rebase(nodes, edges, removedNodes, removedEdges);
   }
 
-  // 和磁盘上的画布三方合并，三份都是画布文件里的节点和连线：base 是上次读到或写入的画布，local 是本页现在的画布，remote 是磁盘上别处保存的画布。
-  // 本页没改过的节点和连线换成磁盘上的（包括对方新增和删除的），本页改过的保留；返回双方都改过、保留了本页版本的个数。
-  // ACT: 以整个节点或连线为单位，双方改了同一个节点时保留本页的，对方对这个节点的修改不再合并；要逐字段合并时改这里。
-  function merge(base: CanvasElements, local: CanvasElements, remote: CanvasElements) {
-    const index = ({ nodes, edges }: CanvasElements) => new Map<string, string>([
+  function indexElements({ nodes, edges }: CanvasElements) {
+    return new Map<string, string>([
       ...nodes.map(node => [`n${node.id}`, canonical(node, nodeRuntimeFields)] as const),
       ...edges.map(edge => [`e${edge.id}`, canonical(edge, edgeRuntimeFields)] as const),
     ]);
-    const [before, now, disk] = [index(base), index(local), index(remote)];
-    const take = (key: string) => now.get(key) === before.get(key) && now.get(key) !== disk.get(key);
+  }
+
+  // 重连时先保留刷新前尚未保存的增删改，其余元素照常采用在线成员的快照。
+  function restoreChanges(base: CanvasElements, draft: CanvasElements) {
+    const before = indexElements(base);
+    const now = indexElements(draft);
+    for (const key of new Set([...before.keys(), ...now.keys()])) {
+      if (before.get(key) === now.get(key)) continue;
+      unsynced.add(key);
+      unsaved.add(key);
+    }
+  }
+
+  // 和磁盘上的画布三方合并，三份都是画布文件里的节点和连线：base 是上次读到或写入的画布，local 是本页现在的画布，remote 是磁盘上别处保存的画布。
+  // 本页没改过的节点和连线换成磁盘上的（包括对方新增和删除的），本页改过的保留；返回双方都改过、保留了本页版本的个数。
+  // ACT: 以整个节点或连线为单位，双方改了同一个节点时保留本页的，对方对这个节点的修改不再合并；要逐字段合并时改这里。
+  function merge(base: CanvasElements, local: CanvasElements, remote: CanvasElements, reconnecting = false) {
+    const [before, now, disk] = [indexElements(base), indexElements(local), indexElements(remote)];
+    // 断线前收到过的协作修改也可能与上次读盘不同，重连时只保留本人尚未保存的元素。
+    const edited = (key: string) => reconnecting ? unsaved.has(key) : now.get(key) !== before.get(key);
+    const take = (key: string) => !edited(key) && now.get(key) !== disk.get(key);
     apply({
       nodes: remote.nodes.filter(node => take(`n${node.id}`)),
       edges: remote.edges.filter(edge => take(`e${edge.id}`)),
@@ -191,7 +227,7 @@ export function useCanvasCollab(options: CollabOptions) {
     let conflicts = 0;
     for (const key of new Set([...now.keys(), ...disk.keys(), ...before.keys()])) {
       const value = now.get(key);
-      if (value !== before.get(key) && disk.get(key) !== before.get(key) && value !== disk.get(key)) conflicts++;
+      if (edited(key) && disk.get(key) !== before.get(key) && value !== disk.get(key)) conflicts++;
     }
     return conflicts;
   }
@@ -208,8 +244,7 @@ export function useCanvasCollab(options: CollabOptions) {
   }
 
   function request() {
-    if (!canvasId() || !options.ready() || !online()) return;
-    clearTimeout(awaiting);
+    if (awaiting || !canvasId() || !options.ready() || !online()) return;
     // ACT: 对方没有打开这个画布时收不到快照，5 秒后直接补发本地修改。
     awaiting = setTimeout(release, 5000);
     room!.send({ type: "open", canvas: canvasId() });
@@ -219,31 +254,49 @@ export function useCanvasCollab(options: CollabOptions) {
     const keep = (key: string) => unsynced.has(key) || dirty.has(key);
     const nodeIds = new Set(change.nodes.map(node => node.id));
     const edgeIds = new Set(change.edges.map(edge => edge.id));
+    // 重连收到的是整张画布。相同的元素不算对方的改动，否则会把本人的撤销记录也覆盖掉。
     apply({
-      nodes: change.nodes.filter(node => !keep(`n${node.id}`)),
-      edges: change.edges.filter(edge => !keep(`e${edge.id}`)),
+      nodes: change.nodes.filter(node => {
+        const live = flow.findNode(node.id);
+        return !keep(`n${node.id}`) && (!live || canonical(live, nodeRuntimeFields) !== canonical(node, nodeRuntimeFields));
+      }),
+      edges: change.edges.filter(edge => {
+        const live = flow.findEdge(edge.id);
+        return !keep(`e${edge.id}`) && (!live || canonical(live, edgeRuntimeFields) !== canonical(edge, edgeRuntimeFields));
+      }),
       removedNodes: flow.nodes.value.filter(node => isPersistent(node) && !nodeIds.has(node.id) && !keep(`n${node.id}`)).map(node => node.id),
       removedEdges: flow.edges.value.filter(edge => isPersistent(edge) && !edgeIds.has(edge.id) && !keep(`e${edge.id}`)).map(edge => edge.id),
     });
     release();
   }
 
-  function handle(event: CollabEvent) {
+  async function handle(event: CollabEvent) {
     const id = canvasId();
     if (event.type === "join") {
-      // 对方房间更早时向它要快照；本人更早时由对方来要，离线修改已在本人画布里。
+      // 局域网同时重连时，两边按运行时长估算都可能认为自己更早。无需请求快照的一方也主动补发离线修改。
       if (event.older) request();
-      else unsynced.clear();
+      else if (!awaiting && unsynced.size) release();
       return;
     }
     if (event.type !== "message" || !id || event.payload.canvas !== id) return;
     const { payload } = event;
     if (payload.type === "change") {
       const change = readChange(payload);
-      if (change) apply(change);
+      if (!change) return;
+      if (awaiting && unsynced.size) {
+        change.nodes = change.nodes.filter(node => !unsynced.has(`n${node.id}`));
+        change.edges = change.edges.filter(edge => !unsynced.has(`e${edge.id}`));
+        change.removedNodes = change.removedNodes.filter(id => !unsynced.has(`n${id}`));
+        change.removedEdges = change.removedEdges.filter(id => !unsynced.has(`e${id}`));
+      }
+      apply(change);
     } else if (payload.type === "node" && typeof payload.node === "string") {
       for (const listener of nodeListeners.get(payload.node) ?? []) listener(payload.payload);
     } else if (payload.type === "open" && options.ready()) {
+      // 本页刚恢复连接时先补读磁盘，避免把断线前的旧画面发给后来者。
+      const client = room!.client.value;
+      if (syncing) await syncing;
+      if (!client || client !== room!.client.value || id !== canvasId() || !options.ready()) return;
       const nodes = flow.nodes.value.filter(isPersistent).map(node => JSON.parse(serialize(node)));
       const edges = flow.edges.value.filter(isPersistent).map(edge => JSON.parse(serialize(edge)));
       room!.send({ type: "snapshot", canvas: id, to: event.client, nodes, edges });
@@ -253,13 +306,29 @@ export function useCanvasCollab(options: CollabOptions) {
     }
   }
 
+  watch(pageStreamError, (disconnected, _, onCleanup) => {
+    if (disconnected) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    syncing = options.reconnect(controller.signal).finally(() => {
+      if (!controller.signal.aborted) syncing = undefined;
+    });
+  });
   if (room) {
     onScopeDispose(room.on(handle));
-    watch(() => !!canvasId() && options.ready() && !!room.client.value, ready => { if (ready) request(); });
+    // 画布晚于房间打开时才主动请求。重连的 hello 和 join 可能同批到达，不能因 client 变化再反向请求。
+    watch(() => !!canvasId() && options.ready(), ready => { if (ready) request(); });
+    watch(room.client, client => {
+      if (client) return;
+      clearTimeout(awaiting);
+      awaiting = undefined;
+      for (const key of unsaved) unsynced.add(key);
+      broadcast.flush();
+    }, { flush: "sync" });
   }
   onScopeDispose(() => {
     clearTimeout(awaiting);
     broadcast.flush();
   });
-  return { room, changed, added: changed, removed, merge };
+  return { room, changed, added: changed, removed, merge, restoreChanges, saved: () => unsaved.clear() };
 }

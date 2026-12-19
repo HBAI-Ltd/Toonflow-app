@@ -4,15 +4,18 @@
 
 <script setup lang="ts">
 import { computed, provide, ref } from "vue";
+import { IconAdjustments, IconArrowsJoin, IconPlayerTrackPrev, IconChartBar, IconEar, IconFilter, IconGauge, IconMicrophone, IconMusic, IconRepeat, IconScissors, IconVolume, IconWaveSine } from "@tabler/icons-vue";
 import { t } from "@toonflow/i18n/vue";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import type { MediaTool, MediaToolRunner, MediaToolSelection } from "@toonflow/node-shared/mediaTools";
+import type { MediaTool, MediaToolResult, MediaToolRunner, MediaToolSelection } from "@toonflow/node-shared/mediaTools";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
 import { getPcmOptions, isPcmMimeType, pcmToWav, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
 import { audioSourceTools, runAudioSourceTool } from "@toonflow/node-video/soundTools";
-import { audioEffects, audioGroups, clipTool, renderAudioEffect, speedTool, splitTool } from "../audioEffects";
+import { audioEffects, audioGroups, clipTool, runAudioTool, speedTool, splitTool } from "../audioEffects";
 import { audioPresets } from "../audioPresets";
-import { processAudio, splitAudio, type AudioSegment } from "../audioProcessing";
+import { readAudioCuts } from "../audioProcessing";
 import { processSpeechTool, separateAudio, separationTool, speechTools } from "../audioSeparation";
 import audioEffectEditor from "./audioEffectEditor.vue";
 import waveformVideoEditor from "./waveformVideoEditor.vue";
@@ -23,9 +26,16 @@ provide("audioEffectPcm", pcmOptions);
 const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
 const processing = computed(() => !!toolDialog.value?.busy);
 const emit = defineEmits<{ pause: [] }>();
+const icons: Record<string, MediaTool["icon"]> = {
+  audioClip: IconScissors, audioSplit: IconScissors, audioSpeed: IconGauge, audioMerge: IconArrowsJoin,
+  audioLoop: IconRepeat, audioReverse: IconPlayerTrackPrev, replaceDialogue: IconMicrophone, audioDenoise: IconEar,
+  audioFilter: IconFilter, audioGain: IconVolume, audioNormalize: IconChartBar, audioCompress: IconWaveSine,
+  audioFade: IconVolume, duckMusic: IconMusic, audioEqualize: IconAdjustments, audioPitch: IconMicrophone,
+  audioReverb: IconMusic,
+};
 function withAudioEditor(tool: MediaTool): MediaTool {
   const presets = tool.presets ?? audioPresets[tool.id]?.map(([label, values]) => ({ label, values }));
-  return { ...tool, presets, editor: audioEffectEditor };
+  return { ...tool, icon: icons[tool.id], presets, editor: audioEffectEditor };
 }
 const tools = computed<MediaTool[]>(() => [
   ...audioEffects.map(withAudioEditor),
@@ -47,21 +57,22 @@ const runTool: MediaToolRunner = async (id, context) => {
     await context.workspace.write(url, pcmToWav(bytes, pcm), true);
     return runAudioSourceTool(id, { ...context, source: { url, mimeType: "audio/wav" } });
   }
-  const ffmpeg = await context.ffmpeg();
-  if (id === splitTool.id) return splitAudio(ffmpeg, context, pcm);
-  if (id === "audioClip" || id === "audioSpeed") {
-    const path = `${context.outputDirectory}/audio.mp3`;
-    const options = id === "audioClip" ? { action: id, segments: JSON.parse(String(context.values.segments)) as AudioSegment[] } as const
-      : { action: id, speed: Number(context.values.speed) } as const;
-    await processAudio(ffmpeg, context.source.url, { ...options, outputPath: path, pcm }, context.signal);
-    return [{ path, mimeType: "audio/mpeg", label: options.action === "audioSpeed" ? t`调整播放速度 · ${options.speed}×` : clipTool.label }];
+  const { directory, source, outputDirectory, attachments, values, signal, reportProgress } = context;
+  let results: MediaToolResult[];
+  if (getPlatformName()) {
+    if (id === splitTool.id) {
+      const cuts = readAudioCuts(values.cuts);
+      context.reportOutputs?.(Array.from({ length: cuts.length + 1 }, () => ({ mimeType: "audio/wav" })));
+    }
+    results = await runMediaJob<MediaToolResult[]>("/api/workspaces/processMedia", {
+      directory, source: source.url, output: outputDirectory, options: { action: "audio", id, attachments, values, pcm },
+    }, signal, reportProgress);
+  } else {
+    results = await runAudioTool(id, { ...context, pcm, restricted: false });
   }
-  const tool = audioEffects.find(tool => tool.id === id);
-  if (!tool) throw new Error("未知的音频效果");
-  const target = `${context.outputDirectory}/audio.wav`;
-  await renderAudioEffect(ffmpeg, { tool, source: context.source.url, values: context.values, target, pcm,
-    attachments: context.attachments, reportProgress: context.reportProgress, signal: context.signal });
-  return [{ path: target, mimeType: "audio/wav" }];
+  if (id === "audioSpeed") results[0]!.label = t`调整播放速度 · ${Number(values.speed)}×`;
+  if (id === "audioClip") results[0]!.label = clipTool.label;
+  return results;
 };
 
 function openTool(choice: MediaToolSelection) {

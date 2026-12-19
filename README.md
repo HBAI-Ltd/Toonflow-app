@@ -428,7 +428,7 @@ sudo spctl --master-disable
 
 ### 5.2 Docker 安装
 
-先安装 Git、[Docker Engine](https://docs.docker.com/engine/install/) 和 Docker Compose；Windows / macOS 可使用 Docker Desktop 的 Linux 容器模式。仓库提供 [Dockerfile](./Dockerfile)、[Compose 配置](./compose.yaml) 和 [构建排除规则](./.dockerignore)，基于 Bun 1.4.5 构建，镜像内包含 FFmpeg。
+先安装 Git、[Docker Engine](https://docs.docker.com/engine/install/) 和 Docker Compose；Windows / macOS 可使用 Docker Desktop 的 Linux 容器模式。仓库提供 [Dockerfile](./Dockerfile)、[Compose 配置](./compose.yaml) 和 [构建排除规则](./.dockerignore)，基于 Bun 1.4.5 构建，单机与多租户 Docker 镜像均内置 FFmpeg 和 `whisper-cli`。语音转字幕所需的 Whisper 模型权重仍在「本地模型」中下载或导入，多租户由管理员配置。
 
 <details>
 <summary><strong>展开 Docker 安装步骤</strong></summary>

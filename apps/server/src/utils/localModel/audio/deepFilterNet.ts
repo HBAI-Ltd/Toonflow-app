@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "@toonflow/file";
 import { packLocalTensor, unpackLocalTensor, type LocalModelRunRequest, type LocalModelRunResult } from "@toonflow/plugin-server/localModelClient";
 import { pcmToWav } from "@toonflow/node-shared/pcmPreview";
 import { resolveInstalledModel } from "@/utils/localModel";
-import { runAudioCommand } from "@/utils/localModel/audio/command";
+import { readAudioResult, runAudioCommand } from "@/utils/localModel/audio/command";
 
 let active = 0;
 export async function runDeepFilterNet(request: LocalModelRunRequest, signal?: AbortSignal): Promise<LocalModelRunResult> {
@@ -35,7 +35,7 @@ export async function runDeepFilterNet(request: LocalModelRunRequest, signal?: A
     await writeFile(join(temporary, "input.wav"), new Uint8Array(await wav.arrayBuffer()), { flag: "wx" });
     await runAudioCommand(executable, ["-D", "-o", "out", "input.wav"], temporary, signal, 180000);
     signal?.throwIfAborted();
-    const result = await readFile(join(temporary, "out", "input.wav"));
+    const result = await readAudioResult(join(temporary, "out", "input.wav"), padded.byteLength + 65536);
     const length = frames * channels * 2;
     if (result.toString("ascii", 0, 4) === "RIFF" && result.toString("ascii", 8, 12) === "WAVE") {
       for (let offset = 12; offset + 8 <= result.length;) {

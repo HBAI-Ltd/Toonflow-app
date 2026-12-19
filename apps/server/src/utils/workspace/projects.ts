@@ -9,7 +9,7 @@ import { commitFile, prepareOperation, type WriteOperation } from "./writeStore"
 // 归属与位置由当前请求绑定的工作区模块提供。
 export type ProjectRegistry = {
   /** 文件正式提交前在同一个事务中锁定项目登记，核对当前归属、共享权限和项目状态。 */
-  verifyWrite(transaction: unknown, userId: string, projectId: string): Promise<void>;
+  verifyWrite(transaction: unknown, userId: string, projectId: string, directory?: string): Promise<void>;
   /** 只枚举此账号已登记且未删除的项目目录，供独立的用量策略调用。 */
   directories(userId: string): Promise<string[]>;
   /** 新建或克隆项目前调用：确认请求来自已登录账号的应用页面。 */
@@ -87,12 +87,12 @@ export async function withProjectMutation(project: string | undefined, write: ()
     success = await commitFile(id, finish, write, trx => projectRegistry().verifyWrite(trx, id, project));
   } finally { await finish(success); }
 }
-export async function withWorkspaceWrite(change: WriteChange, write: () => Promise<void>, userId?: string, operation?: WriteOperation) {
+export async function withWorkspaceWrite(change: WriteChange & { directory?: string }, write: () => Promise<void>, userId?: string, operation?: WriteOperation) {
   if (!isEnabled()) return write();
   const id = writeActor(userId);
   const project = operation?.project ?? change.project ?? projectForFile(change.target ?? change.replace)?.id;
   if (!project) throw Object.assign(new Error("无法确认项目归属，请重新打开项目"), { status: 409 });
-  const verify = (trx: unknown) => projectRegistry().verifyWrite(trx, id, project);
+  const verify = (trx: unknown) => projectRegistry().verifyWrite(trx, id, project, change.directory);
   if (operation && await prepareOperation(id, operation, verify)) return;
   const finish = await beginWorkspaceWrite({ ...change, target: change.target ?? operation?.path, project }, id);
   let success = false;

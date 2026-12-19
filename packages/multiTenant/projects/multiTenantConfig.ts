@@ -28,7 +28,7 @@ export default [
   }, import.meta.url),
   createMultiTenantConfig({
     name: "workspace",
-    version: "1.3.0",
+    version: "1.3.1",
     dataVersion: { writeVersion: 3, readRange: "3" },
     displayName: "成员工作区",
     description: "项目登记、所有权校验和成员项目操作。",

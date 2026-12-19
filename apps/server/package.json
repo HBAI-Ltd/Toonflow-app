@@ -49,6 +49,7 @@
     "@toonflow/mcp": "workspace:*",
     "@toonflow/multi-tenant-scaffold": "workspace:*",
     "@toonflow/node-audio": "workspace:*",
+    "@toonflow/node-frame-analysis": "workspace:*",
     "@toonflow/node-image": "workspace:*",
     "@toonflow/node-shared": "workspace:*",
     "@toonflow/node-video": "workspace:*",

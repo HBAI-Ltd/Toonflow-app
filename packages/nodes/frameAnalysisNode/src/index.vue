@@ -97,15 +97,15 @@ import { IconMovie, IconPhoto, IconUpload, IconLibraryPhoto, IconWaveSine, IconS
 import { ElMessage, ElSelect, ElOption, ElOptionGroup, ElButton, ElCard, ElCheckbox, ElPopover, ElInputNumber, ElSwitch, ElProgress } from "element-plus";
 import {
   findNodeModel, getNodeModelKey, isNodeOutput, nodeSkeleton, useNode, useNodeInputs, useNodeModelSelection, uploadNodeFile,
-  type NodeHandle, type NodeMediaValue, type WorkspaceFiles, type NodeAiModel, type BrowserFfmpegFactory,
+  type NodeHandle, type NodeMediaValue, type WorkspaceFiles, type NodeAiModel,
 } from "@toonflow/nodes-scaffold/runtime";
-import { analyzeVideo, type AnalysisResult } from "./videoAnalysis";
+import { analyzeVideo, type AnalysisEngine, type AnalysisResult } from "./videoAnalysis";
 import { useResultNodes } from "./resultNodes";
 import { analyzeSceneDescriptions } from "./aiAnalysis";
 import analysisReport from "./analysisReport.vue";
 import videoPlayer from "@toonflow/node-video/videoPlayer";
 import promptInput from "@toonflow/node-shared/promptInput";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
+import { getPlatformName, groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import modelSelect from "@toonflow/node-shared/modelSelect";
 
@@ -338,8 +338,8 @@ function runAi() {
   job = processAi();
 }
 
-async function enhanceResult(result: AnalysisResult, workspace: WorkspaceFiles, ffmpeg: BrowserFfmpegFactory, signal: AbortSignal, model: NodeAiModel, focus: string) {
-  const { directory: workspaceDirectory } = await workspace.list();
+async function enhanceResult(result: AnalysisResult, workspace: WorkspaceFiles, ffmpeg: AnalysisEngine, signal: AbortSignal, model: NodeAiModel, focus: string) {
+  const workspaceDirectory = typeof ffmpeg === "function" ? (await workspace.list()).directory : ffmpeg.directory;
   signal.throwIfAborted();
   const annotated = await analyzeSceneDescriptions({
     ai, model, ffmpeg, workspace, workspaceDirectory, source: source.value!.url, result, focus, signal,
@@ -376,7 +376,7 @@ async function processAi() {
   errorMessage.value = "";
   try {
     const workspace = files.getWorkspaceFiles();
-    const ffmpeg = await loadFfmpeg(current.signal);
+    const ffmpeg = getPlatformName() ? { directory: getDirectory?.() ?? "" } : await loadFfmpeg(current.signal);
     await enhanceResult(result, workspace, ffmpeg, current.signal, model, focus);
     progress.value = 100;
     if (lastResult.value?.ai?.overviewError) ElMessage.warning("镜头分析已保存，可重试全片总结");
@@ -426,7 +426,7 @@ async function processVideo() {
   try {
     resultNodes.verify(options);
     workspace = files.getWorkspaceFiles();
-    const ffmpeg = await loadFfmpeg(current.signal);
+    const ffmpeg = getPlatformName() ? { directory: getDirectory?.() ?? "" } : await loadFfmpeg(current.signal);
     current.signal.throwIfAborted();
     for (const parent of ["assets", `assets/${id}`]) {
       await workspace.mkdir(parent).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });

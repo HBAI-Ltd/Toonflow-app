@@ -173,7 +173,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 \
-            zenity ffmpeg dpkg
+            zenity ffmpeg dpkg cmake g++ make curl
       - name: 准备 Electrobun SDK
         if: matrix.target != 'androidArm64'
         run: bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare

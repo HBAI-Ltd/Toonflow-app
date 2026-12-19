@@ -3,7 +3,8 @@
     <section aria-label="本地模型">
       <header class="panelHeader">
         <h3>本地模型</h3>
-        <p>按需下载或导入，在本机处理图片、视频和音频。</p>
+        <p v-if="publicWeb">在当前服务器下载或导入模型及其依赖，供全站成员使用。</p>
+        <p v-else>按需下载或导入，在本机处理图片、视频和音频。</p>
         <el-button :icon="IconRefresh" :loading="checking" :disabled="busy" @click="refresh">重新检测</el-button>
       </header>
       <el-alert v-if="statusError" :title="statusError" type="error" :closable="false" showIcon />
@@ -62,6 +63,7 @@ import { computed, reactive, ref } from "vue";
 import { IconDownload, IconRefresh, IconUpload } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
 import type { LocalModelItem } from "@toonflow/contracts/localModels";
+import { publicWeb } from "@/stores/multiTenant";
 import { formatModelSize, getModelSource, installModelAsset, installPhaseLabel, modelTitle, useModelCatalog } from "./modelInstallation";
 import modelInstallProgress from "./modelInstallProgress.vue";
 
@@ -76,6 +78,7 @@ function missingDependencies(item: LocalModelItem) {
   return (item.requiredAssetIds ?? []).flatMap(id => {
     const asset = status.value?.items.find(option => option.id === id);
     if (asset?.installed || asset?.remoteAvailable) return [];
+    if (publicWeb.value && id === "whisperRuntime" && !asset) return [translate("请在服务器安装 whisper-cli 并加入 PATH")];
     return [asset ? modelTitle(asset) : id];
   });
 }

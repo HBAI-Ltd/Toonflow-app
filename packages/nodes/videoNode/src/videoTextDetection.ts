@@ -8,17 +8,34 @@ export function pixelRect(width: number, height: number, area: PercentRect): Pix
     h: Math.max(1, Math.min(height - y, Math.round(height * area.height / 100))) };
 }
 
+// 按 offset + y * row + x * column 读取的双线性取样，越界坐标贴边。
+export function bilinear(data: ArrayLike<number>, offset: number, row: number, column: number, x: number, y: number, w: number, h: number) {
+  x = Math.max(0, Math.min(w - 1, x)); y = Math.max(0, Math.min(h - 1, y));
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const a = offset + y0 * row + x0 * column, b = x0 + 1 < w ? column : 0, d = y0 + 1 < h ? row : 0;
+  return (data[a]! * (1 - fx) + data[a + b]! * fx) * (1 - fy) + (data[a + d]! * (1 - fx) + data[a + d + b]! * fx) * fy;
+}
+
 export function imageTensor(frame: Uint8Array | Uint8ClampedArray, width: number, height: number, rect: PixelRect, w: number, h: number,
   normalize: "imagenet" | "symmetric", channels = 3, paddedWidth = w) {
   const plane = paddedWidth * h, values = new Float32Array(3 * plane);
   const means = [0.485, 0.456, 0.406], deviations = [0.229, 0.224, 0.225];
   for (let y = 0; y < h; y++) {
-    const sy = rect.y + Math.min(rect.h - 1, Math.floor((y + 0.5) * rect.h / h));
+    const v = (y + 0.5) * rect.h / h;
+    const sy = rect.y + Math.floor(v);
     for (let x = 0; x < w; x++) {
-      const sx = rect.x + Math.min(rect.w - 1, Math.floor((x + 0.5) * rect.w / w));
+      const u = (x + 0.5) * rect.w / w;
+      const sx = rect.x + Math.floor(u);
       for (let c = 0; c < 3; c++) {
-        const bgr = sx < 0 || sx >= width || sy < 0 || sy >= height ? 0 : frame[(sy * width + sx) * channels + 2 - c]! / 255;
-        values[c * plane + y * paddedWidth + x] = normalize === "imagenet" ? (bgr - means[c]!) / deviations[c]! : bgr * 2 - 1;
+        const index = c * plane + y * paddedWidth + x;
+        if (normalize === "symmetric") {
+          // 识别时把小字行缩放到 48 像素，双线性采样保留细笔画。
+          const offset = (rect.y * width + rect.x) * channels + 2 - c;
+          values[index] = bilinear(frame, offset, width * channels, channels, u - 0.5, v - 0.5, rect.w, rect.h) / 127.5 - 1;
+        } else {
+          const bgr = sx < 0 || sx >= width || sy < 0 || sy >= height ? 0 : frame[(sy * width + sx) * channels + 2 - c]! / 255;
+          values[index] = (bgr - means[c]!) / deviations[c]!;
+        }
       }
     }
   }

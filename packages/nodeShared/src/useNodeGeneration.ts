@@ -31,6 +31,8 @@ type GenerationOptions = {
   quote?: ReturnType<typeof useMediaPrice>;
   /** 恢复时按任务顺序传入各任务结果，返回最终应用到输出的结果。 */
   recover?: (results: NodeMediaResult[][], tasks: NodeGenerationTask[], signal: AbortSignal) => Promise<NodeMediaResult[]>;
+  /** 全部生成成功后，允许按原任务重试未完成的结果处理。 */
+  retryApply?: (task: NodeGenerationTask) => boolean;
 };
 type MediaType = NodeGenerationTask["mediaType"];
 type GenerationRequest = NodeImageRequest | NodeVideoRequest | NodeAudioRequest;
@@ -67,17 +69,25 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const running = computed(() => status.value === "running" || remoteRunning.value);
   const generating = computed(() => status.value === "preparing" || running.value);
   const pendingRecovery = computed(() => !generating.value && needsRecovery());
+  const canRetryApply = computed(() => {
+    const tasks = savedTasks();
+    return tasks.length > 0 && tasks.every(task => task.state === "succeeded" && !task.applied && options?.retryApply?.(task));
+  });
+  const pendingApply = computed(() => pendingRecovery.value && canRetryApply.value);
   const costBlocked = computed(() => status.value === "preparing" || (!generating.value && !pendingRecovery.value && options?.quote?.blocked.value === true));
   const taskStatus = (task: NodeGenerationTask) => ({ taskId: task.taskId, state: task.state, resumable: task.resumable });
   const getStatus = () => {
     const tasks = savedTasks();
     return { status: generating.value ? "running" : status.value, outputs: outputs.value, ...(error.value ? { error: error.value } : {}),
+      ...(pendingApply.value ? { pendingApply: true } : {}),
       ...(tasks.length === 1 ? { task: taskStatus(tasks[0]!) } : tasks.length ? { tasks: tasks.map(taskStatus) } : {}) };
   };
 
   nodeTools.register({
     name: "getGenerationStatus",
-    description: "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。生成或恢复失败即结束任务，可直接重新生成；仅画布关闭时中断的任务会在重新打开后自动复查",
+    description: options?.retryApply
+      ? "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。pendingApply 为 true 时再次生成仅重试原任务的结果处理，未完成的任务重新打开画布后自动复查"
+      : "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。生成或恢复失败即结束任务，可直接重新生成；仅画布关闭时中断的任务会在重新打开后自动复查",
     parameters: z.strictObject({}),
     execute: getStatus,
   });
@@ -107,8 +117,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       && ["image", "video", "audio"].includes(task.mediaType);
   }
 
-  // ACT: 失败即终态，节点回到可发送状态；卸载或画布已关闭时保留任务，重新打开后按 ID 复查。批量中其余未完成任务一并结束。
+  // ACT: 允许重试结果处理的节点保留整批已成功的任务，避免再次付费。其余失败即终态，卸载或画布已关闭时保留任务。
   async function release() {
+    if (canRetryApply.value) return;
     const tasks = savedTasks().filter(isPending);
     const context = getPersistence?.();
     if (!options || !tasks.length || !context || lifetime.signal.aborted || findNode(id) !== node) return;
@@ -326,7 +337,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       if (options && tasks.length && needsRecovery()) {
         if (!context) throw new Error("工作区已变化，无法取消此节点任务");
         // ACT: 项目移动后的旧任务仅在当前节点放弃，不请求原目录的后台任务。
-        await Promise.all(tasks.filter(task => task.directory === context.directory && !foreign(task)).map(task => options.ai.cancelMedia(task.directory, task.taskId)));
+        if (!canRetryApply.value) {
+          await Promise.all(tasks.filter(task => task.directory === context.directory && !foreign(task)).map(task => options.ai.cancelMedia(task.directory, task.taskId)));
+        }
         const current = getPersistence?.();
         if (savedTasks()[0]?.taskId === tasks[0]!.taskId && current?.directory === context.directory && findNode(id) === node) {
           const states = tasks.map(({ state, resumable }) => ({ state, resumable }));
@@ -363,5 +376,5 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   }, { deep: true, flush: "sync" });
   onScopeDispose(() => lifetime.abort());
 
-  return { generating, running, costBlocked, pendingRecovery, cancelling, progress, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, costBlocked, pendingRecovery, pendingApply, cancelling, progress, run, generate, generateBatch, resume, cancel: cancelGeneration };
 }

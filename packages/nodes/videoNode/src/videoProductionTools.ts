@@ -1,11 +1,7 @@
-import { markMessages } from "@toonflow/i18n/vue";
-import { IconClockEdit, IconEraser, IconFocus2, IconMovie, IconRepeat, IconSubtitles, IconWand } from "@tabler/icons-vue";
-import type { MediaTool } from "@toonflow/node-shared/mediaTools";
+import { markMessages } from "@toonflow/i18n";
+import type { MediaTool } from "@toonflow/node-shared/mediaToolTypes";
 import { maskRegion, patchFeather, subtitleRegion } from "./videoRegion";
-import { numeric, tool, type VideoJob } from "./videoToolJob";
-import videoRegionEditor from "./components/videoRegionEditor.vue";
-import productionTimeEditor from "./components/productionTimeEditor.vue";
-import subtitleAlignEditor from "./components/subtitleAlignEditor.vue";
+import { numeric, tool, videoFrameRate, type VideoJob } from "./videoToolJob";
 import { readSubtitleCues, timestamp } from "./videoSubtitleTiming";
 
 const area = (x: number, y: number, w: number, h: number) => [numeric("x", "左边界", x, 0, 99.99, .01), numeric("y", "上边界", y, 0, 99.99, .01),
@@ -15,21 +11,21 @@ const at = (key: string, label: string, value: number) => numeric(key, label, va
 const reference = at("referenceTime", "干净参考帧", -1);
 const vtt = [{ mimeType: "text/vtt", label: "可编辑字幕" }];
 export const productionModelTools: MediaTool[] = markMessages([
-  tool("字幕", "restoreSubtitles", "擦除字幕", subtitleArea, { icon: IconEraser, modelId: "ppOcrV5Det", additionalModelIds: ["bigLama", "sttn", "raft"], editor: videoRegionEditor }),
-  tool("字幕", "readSubtitles", "提取字幕", subtitleArea, { icon: IconSubtitles, modelId: "ppOcrV5Rec", editor: videoRegionEditor, outputs: vtt }),
-  tool("打码与修复", "trackTarget", "跟踪打码", targetArea, { icon: IconFocus2, modelId: "vitTrack", editor: videoRegionEditor }),
-  tool("打码与修复", "eraseObject", "擦除物体", targetArea, { icon: IconEraser, modelId: "vitTrack", additionalModelIds: ["ormbg", "bigLama"], editor: videoRegionEditor }),
-  tool("打码与修复", "repairBadFrame", "修复一帧坏画面", [at("time", "损坏画面", -1)], { icon: IconMovie, modelId: "rife", editor: productionTimeEditor }),
+  tool("字幕", "restoreSubtitles", "擦除字幕", subtitleArea, { modelId: "ppOcrV5Det", additionalModelIds: ["bigLama", "sttn", "raft"] }),
+  tool("字幕", "readSubtitles", "提取字幕", subtitleArea, { modelId: "ppOcrV5Rec", outputs: vtt }),
+  tool("打码与修复", "trackTarget", "跟踪打码", targetArea, { modelId: "vitTrack" }),
+  tool("打码与修复", "eraseObject", "擦除物体", targetArea, { modelId: "vitTrack", additionalModelIds: ["ormbg", "bigLama"] }),
+  tool("打码与修复", "repairBadFrame", "修复一帧坏画面", [at("time", "损坏画面", -1)], { modelId: "rife" }),
 ]);
 
 export const productionVideoTools: MediaTool[] = markMessages([
-  tool("字幕", "cleanPlate", "用背景盖住字幕", [...subtitleArea, reference], { editor: videoRegionEditor, icon: IconEraser }),
-  tool("打码与修复", "patchGoodFrame", "用另一帧修补画面", [...targetArea, reference, at("start", "修补起点", 0), at("end", "修补终点", 1)], { editor: videoRegionEditor, icon: IconWand }),
-  tool("变速与循环", "blendLoop", "让首尾循环更自然", [numeric("seconds", "接缝过渡时长", .4, .05, 5, .01)], { editor: productionTimeEditor, icon: IconRepeat }),
-  tool("人物与背景", "cleanBackground", "提取固定镜头背景图", [], { icon: IconFocus2, outputs: [{ mimeType: "image/png", label: "干净背景" }] }),
-  tool("画质与调色", "deflicker", "减少画面闪烁", [numeric("frames", "减少闪烁的力度", 5, 2, 31)], { editor: productionTimeEditor, icon: IconWand }),
+  tool("字幕", "cleanPlate", "用背景盖住字幕", [...subtitleArea, reference]),
+  tool("打码与修复", "patchGoodFrame", "用另一帧修补画面", [...targetArea, reference, at("start", "修补起点", 0), at("end", "修补终点", 1)]),
+  tool("变速与循环", "blendLoop", "让首尾循环更自然", [numeric("seconds", "接缝过渡时长", .4, .05, 5, .01)]),
+  tool("人物与背景", "cleanBackground", "提取固定镜头背景图", [], { outputs: [{ mimeType: "image/png", label: "干净背景" }] }),
+  tool("画质与调色", "deflicker", "减少画面闪烁", [numeric("frames", "减少闪烁的力度", 5, 2, 31)]),
   tool("字幕", "alignSubtitleTiming", "对齐字幕时间", [at("sourceA", "字幕锚点一", -1), at("targetA", "视频锚点一", -1),
-    at("sourceB", "字幕锚点二", -1), at("targetB", "视频锚点二", -1)], { editor: subtitleAlignEditor, icon: IconClockEdit, outputs: vtt,
+    at("sourceB", "字幕锚点二", -1), at("targetB", "视频锚点二", -1)], { outputs: vtt,
     accept: ".srt,.vtt", attachmentLabel: "选择字幕文件（SRT 或 VTT）" }),
 ]);
 
@@ -40,6 +36,7 @@ export async function runProductionTool(id: string, job: VideoJob) {
     return job.output(cmd, "background.png", "image/png");
   }
   if (id === "alignSubtitleTiming") {
+    if (!job.workspace) throw new Error("请在画布上对齐字幕时间");
     const bytes = await job.workspace.read(job.attachments[0]!);
     if (bytes.byteLength > 8 * 1024 * 1024) throw new Error("字幕文件不能超过 8 MB");
     const cues = readSubtitleCues(new TextDecoder().decode(bytes));
@@ -59,10 +56,15 @@ export async function runProductionTool(id: string, job: VideoJob) {
   if (id === "blendLoop") {
     const k = job.n("seconds"), d = job.duration;
     if (2 * k >= d) throw new Error("过渡时长必须小于片段时长的一半");
-    const graph = [`[0:v]trim=start=${d-k},setpts=PTS-STARTPTS[tail]`, `[0:v]trim=end=${k},setpts=PTS-STARTPTS[head]`,
-      `[tail][head]xfade=duration=${k}:offset=0[seam]`, `[0:v]trim=start=${k}:end=${d-k},setpts=PTS-STARTPTS[body]`, "[seam][body]concat=n=2:v=1:a=0[v]"];
-    if (job.audio) graph.push(`[0:a]atrim=start=${d-k},asetpts=PTS-STARTPTS[at]`, `[0:a]atrim=end=${k},asetpts=PTS-STARTPTS[ah]`,
-      `[at][ah]acrossfade=d=${k}[as]`, `[0:a]atrim=start=${k}:end=${d-k},asetpts=PTS-STARTPTS[ab]`, "[as][ab]concat=n=2:v=0:a=1[a]");
+    // FFmpeg 7 的 setpts 会清掉帧率，xfade 要求两端均为相同的固定帧率。
+    const timing = `setpts=PTS-STARTPTS,fps=${videoFrameRate(job.video)?.expression ?? "30"}`;
+    const graph = [`[0:v]trim=start=${d-k},${timing}[tail]`, `[0:v]trim=end=${k},${timing}[head]`,
+      `[tail][head]xfade=duration=${k}:offset=0[seam]`, `[0:v]trim=start=${k}:end=${d-k},${timing}[body]`, "[seam][body]concat=n=2:v=1:a=0[v]"];
+    // 两个片段都恰好等于过渡时长时，acrossfade 可能输出空音轨。分别淡入淡出再混合，短音轨先补齐。
+    if (job.audio) graph.push(`[0:a]apad=whole_dur=${d},asplit=3[early][middle][late]`,
+      `[late]atrim=start=${d-k}:end=${d},asetpts=PTS-STARTPTS,afade=t=out:d=${k}[at]`,
+      `[early]atrim=end=${k},asetpts=PTS-STARTPTS,afade=t=in:d=${k}[ah]`,
+      "[at][ah]amix=inputs=2:normalize=0[as]", `[middle]atrim=start=${k}:end=${d-k},asetpts=PTS-STARTPTS[ab]`, "[as][ab]concat=n=2:v=0:a=1[a]");
     return job.mp4(job.command(), graph, job.audio ? "[a]" : "");
   }
   const time = job.n("referenceTime"), start = id === "patchGoodFrame" ? job.n("start") : 0, end = id === "patchGoodFrame" ? job.n("end") : job.duration;

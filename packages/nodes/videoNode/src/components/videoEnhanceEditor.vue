@@ -23,10 +23,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, inject, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import { requestMediaModel, runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import type { MediaTool } from "@toonflow/node-shared/mediaTools";
@@ -35,11 +37,13 @@ import imageUpscaleEditor from "@toonflow/node-image/imageUpscaleEditor";
 import videoPlayer from "./videoPlayer.vue";
 import videoScaleOptions, { interpolationFactors } from "./videoScaleOptions.vue";
 import { videoFrameRate } from "../videoToolJob";
+import { fitsVideoModelSize, videoModelFrameRateLimit } from "../videoProcessing";
 
 const props = defineProps<{ tool: MediaTool; src: string; source: NodeMediaValue; values: Record<string, string | number> }>();
 const emit = defineEmits<{ updateValues: [values: Record<string, string | number>]; ready: [value: boolean] }>();
 const ffmpeg = useNodeFfmpeg();
 const files = useNodeFiles();
+const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const interpolate = computed(() => props.tool.id === "rifeInterpolation");
 const scaleLabel = computed(() => interpolate.value ? translate("每秒画面数") : translate("放大倍数"));
 const scales = computed(() => interpolate.value ? interpolationFactors : upscaleScales);
@@ -47,11 +51,12 @@ const key = computed(() => interpolate.value ? "factor" : "scale");
 const factor = computed(() => Number(props.values[key.value]));
 const width = ref(0), height = ref(0), fps = ref(0), readError = ref("");
 function scaleDisabled(option: number) {
-  return !interpolate.value && !!width.value && !fitsUpscaleSize(width.value, height.value, option);
+  return !interpolate.value && !!width.value && (!fitsUpscaleSize(width.value, height.value, option)
+    || !!getPlatformName() && !fitsVideoModelSize(width.value, height.value, option));
 }
 const outputWidth = computed(() => Math.ceil(width.value * factor.value / 2) * 2);
 const outputHeight = computed(() => Math.ceil(height.value * factor.value / 2) * 2);
-const oversized = computed(() => !interpolate.value && !fitsUpscaleSize(width.value, height.value, factor.value));
+const oversized = computed(() => scaleDisabled(factor.value));
 const displayRate = (value: number) => Number(value.toFixed(2));
 const video = shallowRef<HTMLVideoElement>();
 const playable = ref(false), seeking = ref(false), frameUrl = ref(""), frameError = ref(""), frameTime = ref(0);
@@ -76,6 +81,14 @@ watch(video, (el, _, cleanup) => {
 
 // 兼容预览已转码，非方形像素也可能被浏览器缩放。这两种情况直接从源文件读取选中帧。
 async function decodeSourceFrame(time: number, signal: AbortSignal) {
+  if (getPlatformName()) {
+    const response = await requestMediaModel("/api/localModels/previewSubtitles", {
+      directory: getDirectory(), source: props.source.url, operation: "sourceFrame", time,
+    }, signal);
+    const image = await response.blob();
+    if (image.type !== "image/png" || !image.size) throw new Error("视频帧读取失败");
+    return image;
+  }
   const workspace = files.getWorkspaceFiles();
   const path = `assets/${crypto.randomUUID()}.png`;
   await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
@@ -125,13 +138,21 @@ watch(() => props.source.url, async (path, _, cleanup) => {
   width.value = height.value = fps.value = 0;
   readError.value = "";
   try {
-    const media = await probeMedia(await ffmpeg(controller.signal), path, controller.signal);
+    const platform = !!getPlatformName();
+    const media = platform
+      ? await runMediaJob<Awaited<ReturnType<typeof probeMedia>>>("/api/workspaces/processMedia", {
+        directory: getDirectory(), source: path, output: "", options: { action: "probe" },
+      }, controller.signal)
+      : await probeMedia(await ffmpeg(controller.signal), path, controller.signal);
     controller.signal.throwIfAborted();
     const stream = media.streams.find(item => item.codec_type === "video" && !item.disposition?.attached_pic);
     if (!stream?.width || !stream.height) throw new Error("无法读取视频画面尺寸");
     const swap = Math.abs(Number(stream.side_data_list?.find((item: { rotation?: number }) => item.rotation !== undefined)?.rotation ?? stream.tags?.rotate ?? 0) % 180) === 90;
     const rate = videoFrameRate(stream)?.fps;
-    if (interpolate.value && !rate) throw new Error("无法读取视频帧率");
+    if ((interpolate.value || platform) && !rate) throw new Error("无法读取视频帧率");
+    if (platform && (!fitsVideoModelSize(stream.width, stream.height) || (rate ?? 0) > videoModelFrameRateLimit)) {
+      throw new Error("视频尺寸或帧率过高，请缩小画面或降低帧率后重试");
+    }
     fps.value = rate ?? 0;
     width.value = swap ? stream.height : stream.width;
     height.value = swap ? stream.width : stream.height;

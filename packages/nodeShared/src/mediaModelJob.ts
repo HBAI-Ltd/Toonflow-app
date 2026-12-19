@@ -19,13 +19,17 @@ export async function requestMediaModel(endpoint: string, input: object, signal?
   return response;
 }
 
-export async function runMediaModelJob(kind: keyof typeof endpoints, input: {
+export function runMediaModelJob(kind: keyof typeof endpoints, input: {
   directory: string; source: string; output: string; options: object;
 }, signal: AbortSignal, reportProgress?: (completed: number, total: number) => void) {
+  return runMediaJob<void>(endpoints[kind], input, signal, reportProgress);
+}
+
+export async function runMediaJob<T>(endpoint: string, input: object, signal: AbortSignal, reportProgress?: (completed: number, total: number) => void): Promise<T> {
   signal.throwIfAborted();
   const requestId = crypto.randomUUID();
   const transport = new AbortController();
-  const request = (cancel: boolean) => requestMediaModel(endpoints[kind], { ...input, requestId, cancel }, cancel ? undefined : transport.signal);
+  const request = (cancel: boolean) => requestMediaModel(endpoint, { ...input, requestId, cancel }, cancel ? undefined : transport.signal);
 
   // 收到任务注册的回执后才允许取消，等服务端释放临时文件，再由节点清理结果目录。
   const response = await request(false);
@@ -45,7 +49,7 @@ export async function runMediaModelJob(kind: keyof typeof endpoints, input: {
         signal.throwIfAborted();
         if (done) throw new Error("素材处理连接已断开");
         const event = JSON.parse(value.data);
-        if (value.event === "done") return;
+        if (value.event === "done") return event;
         if (value.event === "error") throw new Error(event.message || "素材处理失败");
         if (value.event === "progress") reportProgress?.(event.completed, event.total);
       }

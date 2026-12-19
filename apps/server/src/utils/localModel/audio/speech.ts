@@ -5,14 +5,8 @@ import type { AudioModelOptions } from "@/routes/localModels/processAudio";
 import { runLocalModel } from "@/utils/localModel/inference";
 import { runAudioCommand } from "@/utils/localModel/audio/command";
 
-const audioFormats = "aac,ac3,eac3,mp3,wav,aiff,flac,ogg,ape,wv,amr,au,caf,tta,dsf,dsdiff,asf,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpeg,mpegts,mxf,rm,nut";
-export function audioFormatArgs(pcm?: { format: string; sampleRate: number; channels: number }) {
-  const format = pcm ? ["-f", pcm.format, "-sample_rate", String(pcm.sampleRate), "-channels", String(pcm.channels)] : [];
-  return ["-protocol_whitelist", "file", "-format_whitelist", pcm?.format ?? audioFormats, ...format];
-}
-
 type AudioFile = Awaited<ReturnType<typeof open>>;
-async function readSamples(file: AudioFile, offset: number, size: number) {
+export async function readSamples(file: AudioFile, offset: number, size: number) {
   const bytes = new Uint8Array(size);
   let written = 0;
   while (written < size) {
@@ -41,15 +35,17 @@ async function enhance(file: AudioFile, target: AudioFile, signal: AbortSignal, 
   }
 }
 
-async function tighten(file: AudioFile, voice: AudioFile, target: AudioFile, pauseMs: number, signal: AbortSignal, progress: Progress) {
-  const sampleCount = (await voice.stat()).size / 4, stereoBytes = (await file.stat()).size;
+// 返回原音轨中各段对白的起止采样点（16 kHz 单声道），不改变时间轴。
+export async function speechRanges(voice: AudioFile, format: "s16le" | "f32le", pauseMs: number, signal: AbortSignal, progress?: Progress) {
+  const stride = format === "s16le" ? 2 : 4;
+  const sampleCount = (await voice.stat()).size / stride;
   const frames = Math.ceil(sampleCount / 512);
   const ranges: [number, number][] = [];
   let previous = new Float32Array(64);
   let hidden = packLocalTensor("float32", [1, 1, 128], new Float32Array(128)), cell = hidden;
   let start = -1, quiet = -1;
   function closeSpeech(end: number) {
-    if (end - start >= 5) ranges.push([Math.max(0, start - 3), Math.min(frames, end + 3)]);
+    if (end - start >= 5) ranges.push([Math.max(0, start - 3) * 512, Math.min(sampleCount, (end + 3) * 512)]);
     start = quiet = -1;
   }
   function state(tensor: LocalModelTensor | undefined) {
@@ -59,8 +55,8 @@ async function tighten(file: AudioFile, voice: AudioFile, target: AudioFile, pau
   for (let first = 0; first < frames; first += 512) {
     signal.throwIfAborted();
     const count = Math.min(512, frames - first), offset = first * 512;
-    const bytes = await readSamples(voice, offset * 4, Math.min(sampleCount - offset, count * 512) * 4);
-    const samples = new Float32Array(bytes.buffer);
+    const bytes = await readSamples(voice, offset * stride, Math.min(sampleCount - offset, count * 512) * stride);
+    const samples = format === "s16le" ? Float32Array.from(new Int16Array(bytes.buffer), value => value / 32768) : new Float32Array(bytes.buffer);
     const block = new Float32Array(count * 576);
     for (let index = 0; index < count; index++) {
       const pos = index * 576;
@@ -84,25 +80,28 @@ async function tighten(file: AudioFile, voice: AudioFile, target: AudioFile, pau
         if ((pos - quiet + 1) * 32 >= pauseMs) closeSpeech(quiet);
       }
     }
-    progress(first + count, frames);
+    progress?.(first + count, frames);
   }
   if (start >= 0) closeSpeech(quiet < 0 ? frames : quiet);
+  return ranges;
+}
+
+async function tighten(file: AudioFile, voice: AudioFile, target: AudioFile, pauseMs: number, signal: AbortSignal, progress: Progress) {
+  const ranges = await speechRanges(voice, "f32le", pauseMs, signal, progress);
   if (!ranges.length) throw new Error("未检测到可保留的对白");
+  const stereoBytes = (await file.stat()).size;
   for (const [from, to] of ranges) {
-    // 16 kHz / 512 点的时间戳映射回 48 kHz 原声立体声采样，避免对检测用单声道进行剪辑。
-    const end = Math.min(stereoBytes, to * 1536 * 4);
-    for (let offset = from * 1536 * 4; offset < end; offset += 1024 * 1024) {
+    // 16 kHz 单声道的采样点映射回 48 kHz 原声立体声采样，避免对检测用单声道进行剪辑。
+    const end = Math.min(stereoBytes, to * 3 * 4);
+    for (let offset = from * 3 * 4; offset < end; offset += 1024 * 1024) {
       signal.throwIfAborted();
       await target.writeFile(await readSamples(file, offset, Math.min(1024 * 1024, end - offset)));
     }
   }
 }
 
-export async function processSpeech(ffmpeg: string, source: string, temporary: string,
+export async function processSpeech(ffmpeg: string, temporary: string,
   options: Extract<AudioModelOptions, { operation: "denoiseSpeech" | "tightenSpeech" }>, progress: Progress, signal: AbortSignal) {
-  const command = (args: string[]) => runAudioCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", ...args], temporary, signal);
-  const mono = options.operation === "tightenSpeech" ? ["-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "f32le", "voice.pcm"] : [];
-  await command([...audioFormatArgs(options.pcm), "-i", source, ...mono, "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "s16le", "source.pcm"]);
   const sourceFile = await open(join(temporary, "source.pcm"), "r");
   try {
     const target = await open(join(temporary, "result.pcm"), "wx");
@@ -115,6 +114,7 @@ export async function processSpeech(ffmpeg: string, source: string, temporary: s
       }
     } finally { await target.close(); }
   } finally { await sourceFile.close(); }
-  await command(["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "result.pcm", "-c:a", "copy", "-rf64", "auto", "result.wav"]);
+  await runAudioCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-protocol_whitelist", "file", "-format_whitelist", "s16le",
+    "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "result.pcm", "-c:a", "copy", "-rf64", "auto", "result.wav"], temporary, signal);
   return [join(temporary, "result.wav")];
 }

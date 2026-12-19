@@ -21,14 +21,7 @@ export function useMediaToolResults(flow: ReturnType<typeof useVueFlow>) {
     return isNode(raw) ? !pending.has(raw.id) : !pending.has(raw.source) && !pending.has(raw.target);
   };
 
-  function getSnapshot() {
-    const snapshot = flow.toObject();
-    snapshot.nodes = snapshot.nodes.filter(isPersistent);
-    snapshot.edges = snapshot.edges.filter(isPersistent);
-    return snapshot;
-  }
-
-  // 画布文件的文本，和 getSnapshot 的结果按缩进写成 JSON 一样。自动保存只要文本：直接从原始对象序列化一次，
+  // 自动保存只要文本：直接从原始对象序列化一次，
   // 不用 toObject 先序列化再解析出一份副本（几千个节点时多花约 50 毫秒，这份副本随后还要回收）。
   function serialize() {
     const nodes = toRaw(flow.nodes.value).filter(isPersistent).map(node => persistentFields(node, nodeRuntimeFields));
@@ -76,5 +69,5 @@ export function useMediaToolResults(flow: ReturnType<typeof useVueFlow>) {
     for (const state of new Set(pending.values())) state.cancel();
     results.discard([...pending.keys()]);
   }
-  return { pending, isPersistent, getSnapshot, serialize, cancelAll };
+  return { pending, isPersistent, serialize, cancelAll };
 }

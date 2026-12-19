@@ -1,11 +1,11 @@
-import { findNodeModel, getNodeModelIdentity, type BrowserFfmpegFactory, type NodeAiModel, type NodeAiRequest, type NodeAiResult, type WorkspaceFiles } from "@toonflow/nodes-scaffold/runtime";
-import { analysisPath, runFfmpeg } from "./videoAnalysis";
-import type { AnalysisResult, AnalysisScene } from "./videoAnalysis";
+import { findNodeModel, getNodeModelIdentity, z, type NodeAiModel, type NodeAiRequest, type NodeAiResult, type WorkspaceFiles } from "@toonflow/nodes-scaffold/runtime";
+import { analysisPath, saveSceneAsset } from "./videoAnalysis";
+import type { AnalysisEngine, AnalysisResult, AnalysisScene } from "./videoAnalysis";
 
 export type AiAnalysisOptions = {
   ai: { generate(input: NodeAiRequest): Promise<NodeAiResult> };
   model: Pick<NodeAiModel, "providerId" | "modelId" | "routeId" | "contextWindow" | "maxOutputTokens">;
-  ffmpeg: BrowserFfmpegFactory;
+  ffmpeg: AnalysisEngine;
   workspace: WorkspaceFiles;
   workspaceDirectory: string;
   source: string;
@@ -43,7 +43,8 @@ export async function analyzeSceneDescriptions(options: AiAnalysisOptions): Prom
   const previousManifest = analysisPath(result.manifest);
   const separator = previousManifest.lastIndexOf("/");
   const directory = separator > 0 ? previousManifest.slice(0, separator) : "";
-  if (!directory || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(workspaceDirectory)) throw new Error("请先选择有效工作区并完成本地分析");
+  const validWorkspace = typeof ffmpeg === "function" ? /^(?:[a-z]:[\\/]|\/|\\\\)/i.test(workspaceDirectory) : z.uuid().safeParse(workspaceDirectory).success;
+  if (!directory || !validWorkspace) throw new Error("请先选择有效工作区并完成本地分析");
   if (!model.providerId || !model.modelId) throw new Error("请先选择支持图片输入的 AI 模型");
   if (!Number.isFinite(result.duration) || result.duration <= 0 || !result.scenes.length) throw new Error("没有可供 AI 分析的分镜");
   if (typeof options.focus !== "undefined" && typeof options.focus !== "string") throw new Error("分析重点必须是文字");
@@ -93,10 +94,7 @@ export async function analyzeSceneDescriptions(options: AiAnalysisOptions): Prom
         for (let sample = 0; sample < times.length; sample++) {
           onProgress(index / result.scenes.length * 80, `抽取 AI 参考画面 · ${index + 1}/${result.scenes.length}`);
           const path = `${temporary}/scene${index + 1}Frame${sample + 1}.jpg`;
-          const command = ffmpeg(source).seekInput(Math.max(0, offset + times[sample] - 0.000001))
-            .outputOptions("-map", `0:${streamIndex}`);
-          await runFfmpeg(command.noAudio().videoFilters("scale=640:640:force_original_aspect_ratio=decrease")
-            .outputOptions("-q:v", "4").frames(1).output(path), signal);
+          await saveSceneAsset(ffmpeg, source, path, { action: "sceneSample", time: offset + times[sample] }, signal, streamIndex);
           signal.throwIfAborted();
           const image = new Uint8Array(await workspace.read(path));
           if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8) throw new Error(`第 ${index + 1} 个镜头的 AI 参考画面生成失败`);

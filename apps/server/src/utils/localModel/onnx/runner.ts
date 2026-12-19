@@ -53,6 +53,8 @@ export async function runOnnxModel(request: LocalModelRunRequest, signal?: Abort
     if (!model.fileName.toLowerCase().endsWith(".onnx")) throw Object.assign(new Error("此运行器支持单文件 ONNX 模型"), { status: 400 });
     const runtime = await resolveInstalledModel("onnxRuntime");
     let device = request.device;
+    // ACT: Core ML 运行 PP-OCRv5 时可能正常返回错位的文字框或乱码，自动模式下检测和识别都用 CPU。
+    if (process.platform === "darwin" && (model.id === "ppOcrV5Det" || model.id === "ppOcrV5Rec") && device !== "gpu") device = "cpu";
     if (process.platform === "win32" && device !== "cpu") {
       try { await resolveInstalledModel("directMl"); }
       catch (cause) {

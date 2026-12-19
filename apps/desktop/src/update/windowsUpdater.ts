@@ -31,7 +31,7 @@ export function confirmWindowsUpdateStartup(resourcesDirectory: string, failed =
 }
 
 // ACT: 单人桌面单进程使用一个下载任务；保留现有发布协议和 bspatch，不修改 SDK 缓存。
-export default function createWindowsUpdater(resourcesDirectory: string, lifecycle: updateLifecycle) {
+export default function createWindowsUpdater(resourcesDirectory: string, lifecycle: updateLifecycle, multiTenant: boolean) {
   const installDirectory = realpathSync(resolve(resourcesDirectory, "../.."));
   const extractionDirectory = join(installDirectory, "self-extraction");
   const preparedPath = join(extractionDirectory, "preparedUpdate.json");
@@ -339,10 +339,9 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
         if (Date.now() >= deadline) throw new Error(t`更新助手未就绪，已取消本次更新`);
         await Bun.sleep(100);
       }
-      // 退出已获批准，留出 HTTP 响应时间后消费同一次批准。
       applyingTransaction = transactionId;
       pendingQuitApproval = approval;
-      setTimeout(() => {
+      const quit = () => {
         if (applyingTransaction !== transactionId) return;
         try {
           // ACT: .ready 可能早于助手超时；退出前重读本次结果，不依赖状态轮询是否已消费它。
@@ -359,7 +358,10 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
           applyingTransaction = "";
           state.error = error instanceof Error ? error.message : String(error);
         }
-      }, 300);
+      };
+      // 后台已返回安装受理结果，立即复核，使交接失败能在本次调用中解除全站写入限制。
+      if (multiTenant) quit();
+      else setTimeout(quit, 300);
     } catch (error) {
       if (approval) lifecycle.cancelQuitApproval(approval);
       busy = false;

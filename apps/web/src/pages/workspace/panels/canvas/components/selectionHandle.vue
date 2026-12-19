@@ -5,7 +5,7 @@
     </svg>
   </teleport>
   <button
-    v-if="(nodes !== undefined || (nodesSelectionActive && !userSelectionActive && getSelectedNodes.length) || dragNodes.length) && connectionNodes.length"
+    v-if="dragNodes.length || ((nodes !== undefined || (nodesSelectionActive && !userSelectionActive && getSelectedNodes.length)) && canConnect)"
     class="selectionHandle nodrag nopan"
     :style="{ transform: `translate(${anchor.x}px, ${anchor.y}px) translate(-50%, -50%)` }"
     type="button"
@@ -29,6 +29,7 @@ import type { NodeConnectionFeedback, NodeHandle } from "@toonflow/nodes-scaffol
 import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
 import { getSelectionConnections } from "../selectionConnections";
 import { getSelectionTree } from "../selectionNodes";
+import { canConnectNode } from "../useDeferredNodes";
 
 const props = defineProps<{ nodes?: GraphNode[] }>();
 const emit = defineEmits<{
@@ -46,6 +47,7 @@ const connectionNodes = computed(() => getSelectionTree(
   dragNodes.value.length ? dragNodes.value : sourceNodes.value,
   flow.getNodes.value,
 ).filter(node => node.type !== "canvasGroup"));
+const canConnect = computed(() => flow.nodesConnectable.value && connectionNodes.value.length > 0 && connectionNodes.value.every(canConnectNode));
 const sourceIds = computed(() => new Set(connectionNodes.value.map(node => node.id)));
 const pointer = ref<{ x: number; y: number }>();
 const target = shallowRef<{ node: GraphNode; handleId?: string; handleType?: NodeHandle["type"] }>();
@@ -107,7 +109,7 @@ function clear() {
 }
 
 function startConnection(event: PointerEvent) {
-  if (event.button !== 0 || !flow.nodesConnectable.value || !connectionNodes.value.length) return;
+  if (event.button !== 0 || !canConnect.value) return;
   emit("start");
   dragNodes.value = [...sourceNodes.value];
   selectionLinkVisible.value = true;
@@ -161,6 +163,7 @@ function finishConnection(event: PointerEvent) {
   updateConnection(event);
   clearFeedback();
   (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+  if (!canConnect.value) return clear();
   const confirmed = resolveConnections();
   if (confirmed) {
     flow.addEdges(confirmed);

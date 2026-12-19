@@ -1,6 +1,6 @@
 import { computed, defineComponent, h, watch } from "vue";
 import { createRouter, createWebHashHistory } from "vue-router";
-import { IconPackages } from "@tabler/icons-vue";
+import { IconPackages, IconRefresh } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
 import type { AdminModule } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { currentUser } from "@/stores/multiTenant";
@@ -9,7 +9,10 @@ import { adminModules, tenantWeb } from "./modules";
 // 管理页由宿主持有，不依赖任一可停用的业务槽位。
 const moduleControl: AdminModule = {
   name: "moduleControl",
-  groups: [{ group: "extensions", title: () => translate("扩展管理"), shortTitle: () => translate("扩展"), order: 80 }],
+  groups: [
+    { group: "extensions", title: () => translate("扩展管理"), shortTitle: () => translate("扩展"), order: 80 },
+    { group: "settings", title: () => translate("系统设置"), shortTitle: () => translate("系统"), order: 100 },
+  ],
   menu: [{
     group: "extensions", order: 10, name: "multiTenantModules", label: () => translate("模块管理"), icon: IconPackages,
     searchLinks: () => [
@@ -18,8 +21,14 @@ const moduleControl: AdminModule = {
       { label: translate("基础服务"), query: { section: "system" } },
       { label: translate("事件链"), query: { section: "events" }, keywords: [translate("监听模块")] },
     ],
+  }, {
+    group: "settings", order: 40, name: "multiTenantUpdate", label: () => translate("系统更新"), icon: IconRefresh,
+    searchLinks: () => [{ label: translate("检查更新"), query: {}, keywords: [translate("一键更新"), translate("版本")] }],
   }],
-  routes: [{ path: "modules", name: "multiTenantModules", meta: { hostPage: true }, component: () => import("./moduleControl.vue") }],
+  routes: [
+    { path: "modules", name: "multiTenantModules", meta: { hostPage: true }, component: () => import("./moduleControl.vue") },
+    { path: "update", name: "multiTenantUpdate", meta: { hostPage: true }, component: () => import("./systemUpdate.vue") },
+  ],
 };
 
 // 同一份登记驱动路由和菜单。一个有冲突的可选包不能替换别的包的登录后路由。

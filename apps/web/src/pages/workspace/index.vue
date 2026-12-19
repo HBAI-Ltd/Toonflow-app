@@ -68,7 +68,7 @@
       不用 visibility：它会传给每个子元素，对话很长时每次切换项目都要把两边的整段记录重算样式。opacity 藏起面板自己的底色和边框，后台时带 inert，不挡点击。 -->
     <floatingAgent v-if="agentAvailable" ref="agentPanel" v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible || !active" :style="active ? undefined : { contentVisibility: 'hidden', opacity: 0 }" @resize="agentWidth = $event" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
-    <modelInstallDialog ref="modelInstaller" />
+    <modelInstallDialog v-if="!publicWeb" ref="modelInstaller" />
   </main>
 </template>
 

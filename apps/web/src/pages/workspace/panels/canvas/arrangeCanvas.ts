@@ -1,16 +1,41 @@
 import { nextTick } from "vue";
-import type { useVueFlow } from "@vue-flow/core";
+import type { GraphNode, useVueFlow } from "@vue-flow/core";
 import { graphlib, layout } from "@dagrejs/dagre";
+import { mountPendingNodes } from "@toonflow/nodes-scaffold/nodeEvent";
 import { getSelectionTree } from "./selectionNodes";
+import { nodeMounts } from "./useDeferredNodes";
+
+export async function measureNodes(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal, selection?: GraphNode[]) {
+  signal?.throwIfAborted();
+  await nextTick();
+  signal?.throwIfAborted();
+  const subset = selection && selection.length < flow.getNodes.value.length ? selection : undefined;
+  if (subset) await Promise.all(subset.map(node => mountPendingNodes(flow, node.id)).filter(Boolean));
+  else await mountPendingNodes(flow);
+  signal?.throwIfAborted();
+  const pending = (selection ?? flow.getNodes.value).map(node => nodeMounts.get(node)?.pending).filter(Boolean);
+  if (pending.length) {
+    await Promise.all(pending);
+    await nextTick();
+    signal?.throwIfAborted();
+  }
+
+  // 刚替换占位的骨架还没有可沿用的尺寸。整图测量期间临时恢复布局，选中的节点始终参与布局。
+  const hidden = selection ? [] : Array.from(flow.vueFlowRef.value?.querySelectorAll<HTMLElement>(".nodeSkeleton") ?? [])
+    .filter(element => element.style.contentVisibility === "hidden");
+  try {
+    for (const element of hidden) element.style.contentVisibility = "";
+    flow.updateNodeInternals(subset?.map(node => node.id));
+  } finally {
+    for (const element of hidden) element.style.contentVisibility = "hidden";
+  }
+  await nextTick();
+  signal?.throwIfAborted();
+  if (selection?.some(node => flow.findNode(node.id) !== node)) throw new Error("节点已变化，请重新操作");
+}
 
 export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal, getNodes = () => flow.getNodes.value) {
-  signal?.throwIfAborted();
-  await nextTick();
-  signal?.throwIfAborted();
-  flow.updateNodeInternals(getNodes().map((node) => node.id));
-  await nextTick();
-  signal?.throwIfAborted();
-
+  await measureNodes(flow, signal);
   const allNodes = getNodes();
   const nodes = allNodes.filter((node) => !node.parentNode);
   const snapshot = nodes.map((node) => ({ id: node.id, position: { ...node.position } }));

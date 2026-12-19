@@ -77,9 +77,10 @@ import {
   IconCopyPlus, IconFolderPlus, IconFolderOff, IconTrash,
   IconLayoutGrid, IconLayoutColumns, IconLayoutRows,
 } from "@tabler/icons-vue";
-import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 import { finishGroupDrag, getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { measureNodes } from "../arrangeCanvas";
 import { arrangeSelection, type ArrangeSelectionMode } from "../arrangeSelection";
+import { copyNodeData, isNodeReady } from "../useDeferredNodes";
 import { remapNodeReferences } from "../canvasFiles";
 
 const props = defineProps<{
@@ -165,7 +166,7 @@ async function duplicateNodes(selection: GraphNode[], signal: AbortSignal, withE
   const savedNodes = new Map(snapshot.nodes.map(node => [node.id, node]));
   const incomingEdges = withEdges ? snapshot.edges.filter(edge => ids.has(edge.target)) : [];
   const copies = await Promise.all(nodes.map(async node => {
-    const patch = await useNodeEvent(node.id, flow).emit("copy");
+    const patch = await copyNodeData(flow, node);
     signal.throwIfAborted();
     const saved = savedNodes.get(node.id)!;
     const copy = JSON.parse(JSON.stringify({ ...saved, data: { ...saved.data, ...patch } })) as Node;
@@ -179,7 +180,7 @@ async function duplicateNodes(selection: GraphNode[], signal: AbortSignal, withE
     return copy;
   }));
   signal.throwIfAborted();
-  if (nodes.some(node => flow.findNode(node.id) !== node)) throw new Error("节点已变化，请重新创建副本");
+  if (nodes.some(node => flow.findNode(node.id) !== node || !isNodeReady(node))) throw new Error("节点已变化，请重新创建副本");
   const edges = incomingEdges.filter(edge => ids.has(edge.source) || flow.findNode(edge.source)).map(edge => ({
     ...JSON.parse(JSON.stringify(edge)),
     id: crypto.randomUUID(),
@@ -366,13 +367,16 @@ async function operate(command: "duplicate" | "group" | "ungroup" | "mergeGroup"
   try {
     await props.batchHistory(async () => {
       signal.throwIfAborted();
+      if ((command === "duplicate" || command === "group") && selection.some(node => !isNodeReady(node))) {
+        await measureNodes(flow, signal, selection);
+      }
       if (command === "duplicate" || command === "group" || command === "ungroup" || command === "mergeGroup") {
         const ids = command === "duplicate" ? (await duplicateNodes(selection, signal)).rootIds
           : command === "group" ? groupNodes(selection)
           : command === "mergeGroup" ? mergeGroups(selection) : ungroupNodes(selection);
         await selectNodes(ids, signal);
       } else {
-        arrangeSelection(flow, selection, command);
+        await arrangeSelection(flow, selection, command, signal);
       }
     });
   } catch (error) {

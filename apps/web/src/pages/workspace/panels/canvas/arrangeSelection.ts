@@ -1,16 +1,17 @@
 import type { GraphNode, useVueFlow } from "@vue-flow/core";
+import { measureNodes } from "./arrangeCanvas";
 import { fitGroupBounds, getSelectionRoots } from "./selectionNodes";
 
 export type ArrangeSelectionMode = "horizontal" | "vertical" | "grid";
 
-export function arrangeSelection(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[], mode: ArrangeSelectionMode) {
-  const nodes = flow.getNodes.value;
-  const roots = getSelectionRoots(selection, nodes);
+export async function arrangeSelection(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[], mode: ArrangeSelectionMode, signal?: AbortSignal) {
+  const roots = getSelectionRoots(selection, flow.getNodes.value);
   if (roots.length < 2) return;
+  await measureNodes(flow, signal, roots);
+  const nodes = flow.getNodes.value;
   const byId = new Map(nodes.map(node => [node.id, node]));
   const affected = new Set<GraphNode>();
   const items = roots.map(node => {
-    if (byId.get(node.id) !== node) throw new Error("节点已变化，请重新选择后整理");
     if (node.draggable === false) throw new Error(`节点 ${node.id} 不允许移动`);
     const { width, height } = node.dimensions;
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {

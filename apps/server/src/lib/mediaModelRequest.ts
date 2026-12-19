@@ -1,31 +1,43 @@
 import { Router } from "express";
+import type { Request } from "express";
 import { z } from "zod";
 import { validateFields } from "@/lib/middleware";
 import { errorFromCause, success } from "@/lib/responseFormat";
+import { trackRouteWrite } from "@/utils/multiTenant/transfer";
 import u from "@/utils";
 
-const fields = {
+export const mediaJobFields = {
   directory: z.string().min(1).max(4096),
   requestId: z.uuid(),
   source: z.string().min(1).max(4096),
-  output: z.string().min(1).max(4096),
   cancel: z.boolean().optional(),
 };
+type Progress = (completed: number, total: number) => void;
 type Processor<T> = (root: string, source: string, output: string, options: T,
-  onProgress: (completed: number, total: number) => void, signal: AbortSignal) => Promise<void>;
+  onProgress: Progress, signal: AbortSignal) => Promise<void>;
 
 export function mediaModelRoute<T>(optionsSchema: z.ZodType<T> | undefined, processMedia: Processor<T>) {
+  const fields = { ...mediaJobFields, output: z.string().min(1).max(4096) };
+  return mediaJobRoute(z.object(optionsSchema ? { ...fields, options: optionsSchema } : fields), (req, root, progress, signal) =>
+    u.withModelFile(req, root, signal, (directory, source, active) =>
+      processMedia(directory, source, req.body.output, req.body.options, progress, active), req.body.output));
+}
+
+type MediaJobSchema = z.ZodObject<{ directory: z.ZodType<string>; requestId: z.ZodType<string>; cancel: z.ZodType<boolean | undefined> }>;
+
+export function mediaJobRoute(schema: MediaJobSchema, run: (req: Request, root: string, progress: Progress, signal: AbortSignal) => Promise<object | void>) {
   const requests = new Map<string, { controller: AbortController; finished: Promise<void> }>();
-  return Router().post("/", validateFields(optionsSchema ? { ...fields, options: optionsSchema } : fields), async (req, res) => {
+  return Router().post("/", validateFields(schema.shape), trackRouteWrite(async (req, res) => {
     u.mcpControl.assertAppRequest(req);
-    const { directory, requestId, source, output, cancel } = req.body;
+    const { directory, requestId, cancel } = schema.parse(req.body);
     const root = await u.workspace.resolveWorkspace(req, directory);
-    const key = root + "\0" + requestId;
+    const key = [u.multiTenant.requestIdentity(req)?.id, u.multiTenant.isEnabled() ? directory : root, requestId].join("\0");
     const active = requests.get(key);
     if (cancel) {
       active?.controller.abort();
       await active?.finished;
-      return res.json(success());
+      res.json(success());
+      return;
     }
     if (active) throw Object.assign(new Error("请求已在执行"), { status: 409 });
     const controller = new AbortController();
@@ -46,7 +58,7 @@ export function mediaModelRoute<T>(optionsSchema: z.ZodType<T> | undefined, proc
       heartbeat = setInterval(() => { if (!res.destroyed && !res.writableNeedDrain) res.write(": keepalive\n\n"); }, 10000);
       let previous = -1;
       let lastSent = 0;
-      await processMedia(root, source, output, req.body.options, (completed, total) => {
+      const result = await run(req, root, (completed, total) => {
         if (!total) return;
         const percent = Math.min(99, Math.floor(completed * 100 / total));
         const now = performance.now();
@@ -55,7 +67,7 @@ export function mediaModelRoute<T>(optionsSchema: z.ZodType<T> | undefined, proc
         lastSent = now;
         send("progress", { completed, total });
       }, controller.signal);
-      send("done", {});
+      send("done", result ?? {});
     } catch (error) {
       if (!res.headersSent) throw error;
       send("error", { message: errorFromCause(error).message });
@@ -68,5 +80,5 @@ export function mediaModelRoute<T>(optionsSchema: z.ZodType<T> | undefined, proc
       finished.resolve();
       if (res.headersSent && !res.writableEnded) res.end();
     }
-  });
+  }));
 }

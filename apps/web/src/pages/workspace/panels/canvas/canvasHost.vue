@@ -39,6 +39,7 @@ import { providePluginUpload } from "@/components/settings/panels/pluginMarket/m
 import { createCanvasMention, mentionNodeOutputs, mentionOutputValue, queryMentionNodes, type MentionCanvasSource } from "@toonflow/contracts/agent/mentionSources";
 import type { NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { copyCanvasFiles, findRemainingCanvas, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
+import { renameWithCanvasLocks } from "./canvasLocks";
 
 // preferredCanvasId：首个实例优先打开的画布（丢弃修改后重新载入时回到原来的画布），其余实例都指定了文件，不用它。
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean; preferredCanvasId?: string }>(), { active: true, settingsVisible: false });
@@ -64,6 +65,7 @@ const pendingUpload = providePluginUpload();
 const canvases = shallowRef<{ id: string; name: string }[]>([]);
 let fileActionBusy = false;
 provide("canvasList", canvases);
+provide("openCanvasIds", canvasIds);
 provide("canvasFolders", shallowRef([]));
 provide("canvasLoadedDirectories", shallowRef<string[]>([]));
 provide("canvasAssetNodes", (id: string) => [...instances.values()].find(panel => panel.canvasId === id)?.getRetainedNodes() ?? []);
@@ -402,7 +404,10 @@ async function performFileAction(directory: string, action: "copy" | "rename" | 
         checkDirectory(directory);
         if (copies.length) canvases.value = [...canvases.value, ...copies];
       } else if (action === "rename" || action === "move") {
-        await files.rename(path, target!);
+        await renameWithCanvasLocks(directory, path, target!, () => {
+          checkDirectory(directory);
+          return files.rename(path, target!);
+        });
         checkDirectory(directory);
         for (const canvas of affected) {
           const previous = canvas.id;

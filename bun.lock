@@ -57,6 +57,7 @@
         "@toonflow/mcp": "workspace:*",
         "@toonflow/multi-tenant-scaffold": "workspace:*",
         "@toonflow/node-audio": "workspace:*",
+        "@toonflow/node-frame-analysis": "workspace:*",
         "@toonflow/node-image": "workspace:*",
         "@toonflow/node-shared": "workspace:*",
         "@toonflow/node-video": "workspace:*",
@@ -565,7 +566,7 @@
     },
     "packages/multiTenant/plugins": {
       "name": "@toonflow/multi-tenant-plugins",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "@toonflow/i18n": "workspace:*",

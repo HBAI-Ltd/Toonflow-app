@@ -6,7 +6,10 @@ import { getDeploymentModelRunner } from "@/utils/localModel/runners";
 import { runOnnxModel } from "@/utils/localModel/onnx/runner";
 import { runWhisper } from "@/utils/localModel/audio/whisperRunner";
 import { runDeepFilterNet } from "@/utils/localModel/audio/deepFilterNet";
-import { requireDirectModelAccess } from "@/utils/ai/platformModels";
+import { requireMediaModelAccess, withModelJob } from "@/utils/localModel/access";
+import { validateImageInference } from "@/utils/localModel/image/inputs";
+import { validateVideoInference } from "@/utils/localModel/video/inputs";
+import { isEnabled } from "@/utils/multiTenant/mode";
 
 const name = z.string().min(1).max(1024).refine(value => !value.includes("\0") && !["__proto__", "constructor", "prototype"].includes(value));
 const tensor = z.strictObject({
@@ -35,24 +38,41 @@ function tensorError(values: Record<string, LocalModelTensor>) {
   }
 }
 
-export async function runLocalModel(request: LocalModelRunRequest, signal?: AbortSignal): Promise<LocalModelRunResult> {
-  requireDirectModelAccess();
-  signal?.throwIfAborted();
+function validateRequest(request: LocalModelRunRequest) {
   const parsed = runSchema.safeParse(request);
   if (!parsed.success) throw Object.assign(new Error("本地模型调用参数无效"), { status: 400 });
   const inputError = tensorError(parsed.data.inputs);
   if (inputError) throw Object.assign(new Error(inputError), { status: 400 });
+  return parsed.data;
+}
 
-  const model = await getRegisteredModel(parsed.data.id);
-  const run = getDeploymentModelRunner(model) ?? (model.id === "whisper" ? runWhisper : model.id === "deepFilterNet" ? runDeepFilterNet : runOnnxModel);
-  requireDirectModelAccess();
+// 成员直传的图片和单帧预览只能使用工具实际需要的模型、输入尺寸和输出。
+export function runClientModel(input: LocalModelRunRequest, signal: AbortSignal) {
+  const request = validateRequest(input);
+  if (isEnabled()) {
+    if (request.id === "ppOcrV5Det" || request.id === "rvmMobileNet") validateVideoInference(request);
+    else validateImageInference(request);
+  }
+  return withModelJob(signal, active => runValidatedModel(request, active));
+}
+
+export async function runLocalModel(request: LocalModelRunRequest, signal?: AbortSignal): Promise<LocalModelRunResult> {
+  requireMediaModelAccess();
   signal?.throwIfAborted();
-  const result = await run(parsed.data, signal);
+  return runValidatedModel(validateRequest(request), signal);
+}
+
+async function runValidatedModel(request: LocalModelRunRequest, signal?: AbortSignal): Promise<LocalModelRunResult> {
+  const model = await getRegisteredModel(request.id);
+  const run = getDeploymentModelRunner(model) ?? (model.id === "whisper" ? runWhisper : model.id === "deepFilterNet" ? runDeepFilterNet : runOnnxModel);
+  requireMediaModelAccess();
+  signal?.throwIfAborted();
+  const result = await run(request, signal);
   signal?.throwIfAborted();
   const checked = resultSchema.safeParse(result);
   if (checked.success && !tensorError(checked.data.outputs)) {
     const keys = Object.keys(checked.data.outputs);
-    const selected = parsed.data.outputs;
+    const selected = request.outputs;
     if (keys.length && (!selected || (keys.length === selected.length && selected.every(key => Object.hasOwn(checked.data.outputs, key))))) return checked.data;
   }
   throw Object.assign(new Error("本地模型响应无效"), { status: 502 });

@@ -53,7 +53,8 @@ import { IconLayoutColumns, IconLayoutRows } from "@tabler/icons-vue";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import type { MediaTool, MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
-import { drawOverlayText, layerOffset } from "../videoOverlay";
+import { drawOverlayText } from "../videoText";
+import { layerOffset } from "../videoOverlay";
 import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
 import videoPlayer from "./videoPlayer.vue";
 

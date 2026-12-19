@@ -225,14 +225,23 @@ async function reloadText() {
 function receiveText(payload: unknown) {
   const { text, revision, base } = (payload ?? {}) as Record<string, unknown>;
   if (typeof text !== "string" || typeof revision !== "string" || typeof base !== "string") return;
+  syncText({ text, revision, base });
+}
+function syncText(update?: { text: string; revision: string; base: string }) {
+  if (documentState.dirty) {
+    // 本地写入可能已落盘、响应还没到。等它成功后再核对对方的版本，失败的写入仍由保存事件重试。
+    void textSaving.then(() => { if (!documentState.dirty) syncText(update); }, () => {});
+    return;
+  }
   textSaving = textSaving.catch(() => {}).then(async () => {
     await textLoading;
     // 出错时保留本地内容供复制；生成中由生成结束时的保存校验版本。
-    if (!textReady.value || generating.value || documentState.error || !textSnapshot || textSnapshot.revision === revision) return;
+    if (!textReady.value || generating.value || documentState.error || !textSnapshot || textSnapshot.revision === update?.revision) return;
     // 版本接不上（漏收或本人已写过）时以磁盘为准。
-    const next = textSnapshot.revision === base ? { text, revision } : await textFiles.readTextSnapshot(textPath);
+    const snapshot = textSnapshot;
+    const next = update && snapshot.revision === update.base ? update : await textFiles.readTextSnapshot(textPath);
     // 本地有未保存的修改时不覆盖，交给本人保存时的版本校验提示冲突。
-    if (!textSnapshot || outputs.value.text.value !== textSnapshot.text || next.revision === textSnapshot.revision) return;
+    if (textSnapshot !== snapshot || !textReady.value || generating.value || documentState.dirty || outputs.value.text.value !== snapshot.text || next.revision === snapshot.revision) return;
     textSnapshot.text = next.text;
     textSnapshot.revision = next.revision;
     applyingRemote = true;
@@ -242,7 +251,18 @@ function receiveText(payload: unknown) {
     // 读取磁盘失败时保留本地内容；之后本人保存仍按版本校验，不会覆盖对方。
   });
 }
-if (collab) onScopeDispose(collab.on(node.id, receiveText));
+if (collab) {
+  onScopeDispose(collab.on(node.id, receiveText));
+  onScopeDispose(collab.onReconnect(() => {
+    if (generating.value || task.value) return;
+    if (!textReady.value && !textReloading.value && !documentState.dirty) {
+      textLoading = loadText();
+      return;
+    }
+    if (!documentState.dirty) return syncText();
+    void nodeEvent.emit("save").catch(error => ElMessage.error(error instanceof Error ? error.message : "文本保存失败"));
+  }));
+}
 
 watch(() => outputs.value.text.value, async (value) => {
   if (!textReady.value || applyingRemote) return;
@@ -251,7 +271,8 @@ watch(() => outputs.value.text.value, async (value) => {
   try { await saveText(value); }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : "文本保存失败"); }
 }, { flush: "sync" });
-nodeEvent.on("copy", () => {
+nodeEvent.on("copy", async () => {
+  await textLoading;
   if (!textReady.value) throw new Error("文本尚未加载");
   return { textPath: undefined, textSnapshot: outputs.value.text.value };
 });

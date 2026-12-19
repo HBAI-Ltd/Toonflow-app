@@ -1,37 +1,25 @@
-import { markMessages } from "@toonflow/i18n/vue";
-import { IconArrowsExchange, IconMicrophone, IconMusicPlus, IconVolume, IconVolumeOff, IconWaveSine } from "@tabler/icons-vue";
-import type { MediaToolRunner } from "@toonflow/node-shared/mediaTools";
-import { choice, field, imageAttachment, numeric, prepareJob, tempo, tool, type VideoJob } from "./videoToolJob";
-import videoSyncEditor from "./components/videoSyncEditor.vue";
+import { markMessages } from "@toonflow/i18n";
+import { choice, field, imageAttachment, numeric, tempo, tool, type VideoJob } from "./videoToolJob";
 
 const audioVideo = { sourceMimeTypes: ["video/*", "audio/*"] };
 export const soundTools = markMessages([
-  tool("声音", "change-volume", "调整音量", [numeric("volume", "音量（%，0 为静音）", 120, 0, 500)], { icon: IconVolume, presets: [
+  tool("声音", "change-volume", "调整音量", [numeric("volume", "音量（%，0 为静音）", 120, 0, 500)], { presets: [
     { label: "调大", values: { volume: 120 } }, { label: "调小", values: { volume: 70 } }, { label: "静音", values: { volume: 0 } },
   ] }),
   tool("声音", "add-audio-to-video", "添加配音或配乐", [choice("mode", "声音", { mix: "与原声混合", replace: "替换原声" }),
-    numeric("volume", "添加音轨音量（%）", 100, 0, 300)], { icon: IconMusicPlus, menuField: "mode", accept: "audio/*", attachmentLabel: "选择音乐或配音", presets: [
+    numeric("volume", "添加音轨音量（%）", 100, 0, 300)], { menuField: "mode", accept: "audio/*", attachmentLabel: "选择音乐或配音", presets: [
     { label: "正常音量", values: { volume: 100 } }, { label: "轻声配乐", values: { volume: 25 } },
   ] }),
-  tool("声音", "audio-video-sync", "对齐声音和画面", [numeric("delay", "声音偏移（秒）", 0.25, -120, 120, 0.01)], { icon: IconArrowsExchange, editor: videoSyncEditor }),
-  tool("声音", "video-voice-changer", "改变声音高低", [numeric("pitch", "音高变化（半音）", 3, -12, 12)], { icon: IconMicrophone, presets: [
+  tool("声音", "audio-video-sync", "对齐声音和画面", [numeric("delay", "声音偏移（秒）", 0.25, -120, 120, 0.01)]),
+  tool("声音", "video-voice-changer", "改变声音高低", [numeric("pitch", "音高变化（半音）", 3, -12, 12)], { presets: [
     { label: "声音高一点", values: { pitch: 3 } }, { label: "声音低一点", values: { pitch: -3 } }, { label: "声音更低", values: { pitch: -6 } },
   ] }),
-  tool("剪辑", "remove-silence", "剪掉无声片段", [numeric("db", "静音阈值（dB）", -36, -90, -5), numeric("seconds", "最短静音时长（秒）", 0.5, 0.05, 60, 0.05)], { icon: IconVolumeOff, ...audioVideo, presets: [
+  tool("剪辑", "remove-silence", "剪掉无声片段", [numeric("db", "静音阈值（dB）", -36, -90, -5), numeric("seconds", "最短静音时长（秒）", 0.5, 0.05, 60, 0.05)], { ...audioVideo, presets: [
     { label: "剪常见停顿", values: { db: -36, seconds: 0.5 } }, { label: "只剪长停顿", values: { db: -48, seconds: 1.2 } }, { label: "连短停顿也剪", values: { db: -36, seconds: 0.25 } },
   ] }),
   tool("生成视频", "audio-waveform-video", "生成音频波形视频", [field("color", "波形颜色", "#76debf", "color")],
-    { icon: IconWaveSine, ...imageAttachment, sourceMimeTypes: ["audio/*"], outputs: [{ mimeType: "video/mp4" }], attachmentsRequired: false, attachmentLabel: "选择背景图片（可选）" }),
+    { ...imageAttachment, sourceMimeTypes: ["audio/*"], outputs: [{ mimeType: "video/mp4" }], attachmentsRequired: false, attachmentLabel: "选择背景图片（可选）" }),
 ]);
-
-export const audioSourceTools = soundTools.filter(tool => tool.sourceMimeTypes?.includes("audio/*"));
-
-export const runAudioSourceTool: MediaToolRunner = async (id, context) => {
-  const selected = audioSourceTools.find(tool => tool.id === id);
-  if (!selected) throw new Error("未知的音频处理工具");
-  if (!context.source.mimeType.startsWith("audio/")) throw new Error("请选择音频素材");
-  return runSound(id, await prepareJob(selected, context));
-};
 
 async function removeSilence(job: VideoJob) {
   const { command, duration, audio, video, n } = job;
@@ -58,6 +46,7 @@ async function removeSilence(job: VideoJob) {
     cursor = Math.max(cursor, gap.end);
   }
   if (duration - cursor > 0.001) keep.push({ start: cursor, end: duration });
+  if (!job.workspace && keep.length > 100) throw new Error("剪掉无声片段后超过 100 段，请先分段或增加最短静音时长");
   if (!keep.length) throw new Error("整段素材都低于静音阈值，请降低阈值");
   const graph: string[] = [], maps: string[] = [];
   for (const [i, range] of keep.entries()) {

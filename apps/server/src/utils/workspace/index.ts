@@ -65,12 +65,13 @@ function isLocalPageRead(req: Request) {
 
 // ACT: 云端文件存储分阶段接入，适配完一项才加一项（路径用小写）。没有列出的会碰项目文件的能力在适配前明确拒绝，
 // 避免把文件写到这台主机的本地磁盘。
-const cloudReadyRoutes = new Set([...["check", "clone", "files/list", "files/read", "files/write", "files/mkdir", "files/rename", "files/remove", "files/copy",
+const cloudReadyRoutes = new Set([...["check", "clone", "processvideo", "processmedia", "files/list", "files/read", "files/write", "files/mkdir", "files/rename", "files/remove", "files/copy",
   "files/export", "files/importimage"].map(name => `/api/workspaces/${name}`),
   ...["generate", "media/generate", "media/price", "media/tasks/status", "media/tasks/cancel"].map(name => `/api/ai/${name}`),
   // 对话：会话记录经 agent/runtime/sessionStore.ts 写进存储；定时任务不在此列。
   // ffmpeg：@toonflow/ffmpeg 经本机临时目录执行再写回存储。
   "/api/ffmpeg/execute",
+  ...(isEnabled() ? ["processaudio", "processimage", "processvideo", "previewsubtitles"].map(name => `/api/localmodels/${name}`) : []),
   "/api/agent", ...["answer", "branch", "canvasresult", "command", "create", "get", "list", "mentionsource", "message", "queue", "queue/steer", "rename", "skills", "stop"]
     .map(name => `/api/agent/${name}`)]);
 export function assertStorageReady(req: Request) {

@@ -2,8 +2,7 @@
   <div class="pluginMarket" :class="{ adminPlugins }">
     <div class="marketToolbar">
       <div class="marketHeader">
-        <p v-if="adminPlugins" class="scopeHint">{{ translate("在这里安装和管理站点插件。启用状态会影响本站成员。") }}</p>
-        <nav v-else class="marketNav" aria-label="插件列表">
+        <nav class="marketNav" aria-label="插件列表">
           <button v-for="(label, key) in visibleTabs" :key class="navButton" type="button" :aria-pressed="activeTab === key" @click="activeTab = key">
             {{ label }}
           </button>
@@ -17,6 +16,7 @@
           </el-button>
         </div>
       </div>
+      <p v-if="adminPlugins && activeTab === 'installed'" class="scopeHint">{{ translate("在这里安装和管理站点插件。启用状态会影响本站成员。") }}</p>
       <div v-if="isMarketTab || activeTab === 'installed'" class="marketControls">
         <form v-if="!adminPlugins || installedPlugins.length || hasFilters" class="marketSearch" role="search" @submit.prevent="applySearch">
           <el-input v-model="searchQuery" :size="adminPlugins ? 'default' : 'small'" :placeholder="adminPlugins ? translate('搜索插件名称、作者或说明') : translate('搜索插件')" aria-label="搜索插件" clearable @clear="applySearch" />
@@ -412,12 +412,11 @@ const tabs = {
   ffmpeg: "FFmpeg",
   get localModels() { return translate("本地模型"); },
 } as const;
-// 多租户下这里只管理装在主机上的插件：不提供插件市场（成员看不到，插件由管理员安装），MCP、FFmpeg、本地模型尚未纳入多租户，这些标签页不显示。
-const visibleTabs = computed(() => !publicWeb.value ? tabs : { installed: tabs.installed });
+const adminPlugins = computed(() => publicWeb.value && currentUser.value?.role === "admin");
+const visibleTabs = computed(() => !publicWeb.value ? tabs : adminPlugins.value
+  ? { installed: tabs.installed, localModels: tabs.localModels } : { installed: tabs.installed });
 const activeTab = ref<keyof typeof tabs>(publicWeb.value ? "installed" : "discover");
 const accountToken = computed(() => toonflowAccountToken.value);
-// 多租户下插件由管理员安装，成员只能浏览、投稿和收藏。
-const adminPlugins = computed(() => publicWeb.value && currentUser.value?.role === "admin");
 const canInstall = computed(() => !publicWeb.value || currentUser.value?.role === "admin");
 const isMarketTab = computed(() => activeTab.value === "discover");
 const marketPage = ref(1);

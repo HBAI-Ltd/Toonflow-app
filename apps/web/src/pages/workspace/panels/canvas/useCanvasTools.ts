@@ -12,6 +12,7 @@ import { openPluginUploadKey } from "@/components/settings/panels/pluginMarket/m
 import { useWorkspaceProject } from "@/stores/workspace";
 import { agentNodeToolPermissions } from "@/stores/settings";
 import { arrangeCanvas } from "./arrangeCanvas";
+import { canConnectNode, mountRemoteNode } from "./useDeferredNodes";
 import { canvasEdgeSummary, canvasNodeSummary, createCanvasQueries, isCanvasRead } from "./canvasQueries";
 
 export function useCanvasTools(options: {
@@ -234,10 +235,7 @@ export function useCanvasTools(options: {
         if (!type) throw new Error("节点类型未启用或尚未加载，请先查询 getCanvas");
         const id = crypto.randomUUID();
         flow.addNodes({ id, type: type.type, position: nodePosition(args.position), data: { label: args.label ?? type.label } });
-        await nextTick();
-        // 首次使用时组件主体可能仍在加载（见 remoteNode 的 load），等加载完再返回，节点函数此时才注册。
-        await (flow.nodeTypes?.value?.[type.type] as { load?: () => Promise<void> | void } | undefined)?.load?.();
-        await nextTick();
+        await mountRemoteNode(flow, flow.findNode(id));
         signal.throwIfAborted();
         return nodeInfo(id);
       }
@@ -282,7 +280,7 @@ export function useCanvasTools(options: {
         const entries = connections.map(connection => {
           const sourceNode = findNode(connection.source);
           const targetNode = findNode(connection.target);
-          if (!flow.nodesConnectable.value || sourceNode.connectable === false || targetNode.connectable === false) {
+          if (!flow.nodesConnectable.value || !canConnectNode(sourceNode) || !canConnectNode(targetNode)) {
             throw new Error(`节点不允许连接：${connection.source} -> ${connection.target}`);
           }
           const existing = edges.find(edge => edge.source === connection.source && edge.target === connection.target

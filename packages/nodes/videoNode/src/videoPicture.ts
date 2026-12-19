@@ -1,14 +1,7 @@
-import { markMessages } from "@toonflow/i18n/vue";
-import videoRegionEditor from "./components/videoRegionEditor.vue";
-import videoColorEditor from "./components/videoColorEditor.vue";
-import videoChromaEditor from "./components/videoChromaEditor.vue";
-import videoTransformEditor from "./components/videoTransformEditor.vue";
-import videoOverlayEditor from "./components/videoOverlayEditor.vue";
-import videoSubtitleEditor from "./components/videoSubtitleEditor.vue";
-import { IconArrowsDiagonal, IconBlur, IconCameraCheck, IconColorFilter, IconColorPicker, IconCrop, IconEraser, IconLayoutColumns, IconPhotoPlus, IconPictureInPicture, IconRotateClockwise2, IconSubtitles, IconTypography } from "@tabler/icons-vue";
-import { choice, field, fitSize, imageAttachment, numeric, tool, videoAttachment, type VideoJob } from "./videoToolJob";
+import { markMessages } from "@toonflow/i18n";
+import { choice, field, fitSize, imageAttachment, numeric, tool, videoAttachment, videoFrameRate, type VideoJob } from "./videoToolJob";
 import { cropSize, maskRegion } from "./videoRegion";
-import { drawOverlayText, overlayPosition, subtitleFileName } from "./videoOverlay";
+import { overlayPosition, subtitleFileName } from "./videoOverlay";
 
 const placement = [
   choice("position", "位置", { bottomRight: "右下", bottomLeft: "左下", topRight: "右上", topLeft: "左上", center: "居中", custom: "自由位置" }),
@@ -20,10 +13,10 @@ const region = [numeric("x", "左边距（%）", 10, 0, 99, 0.01), numeric("y", 
 const ratios = markMessages({ "16/9": "16:9 横屏", "9/16": "9:16 竖屏", "1/1": "1:1 方形", "4/3": "4:3 标准" });
 
 export const pictureTools = markMessages([
-  tool("打码与修复", "pixelate-video", "局部打码", [choice("effect", "遮挡方式", { mosaic: "马赛克", blur: "模糊" }), ...region, numeric("strength", "遮挡强度（像素）", 12, 2, 96)], { editor: videoRegionEditor, icon: IconBlur, menuField: "effect" }),
-  tool("画质与调色", "video-stabilizer", "视频防抖", [choice("range", "抖动幅度", { normal: "标准", large: "较大" })], { icon: IconCameraCheck, menuField: "range" }),
+  tool("打码与修复", "pixelate-video", "局部打码", [choice("effect", "遮挡方式", { mosaic: "马赛克", blur: "模糊" }), ...region, numeric("strength", "遮挡强度（像素）", 12, 2, 96)], { menuField: "effect" }),
+  tool("画质与调色", "video-stabilizer", "视频防抖", [choice("range", "抖动幅度", { normal: "标准", large: "较大" })], { menuField: "range" }),
   tool("裁剪与尺寸", "rotate-video", "旋转与翻转", [choice("angle", "旋转角度", { right: "顺时针 90°", none: "保持原角度", left: "逆时针 90°", half: "180°" }),
-    choice("axis", "旋转后翻转", { none: "不翻转", h: "水平", v: "垂直", both: "水平和垂直" })], { editor: videoTransformEditor, icon: IconRotateClockwise2, menuPresets: [
+    choice("axis", "旋转后翻转", { none: "不翻转", h: "水平", v: "垂直", both: "水平和垂直" })], { menuPresets: [
     { label: "顺时针 90°", values: { angle: "right", axis: "none" } },
     { label: "逆时针 90°", values: { angle: "left", axis: "none" } },
     { label: "旋转 180°", values: { angle: "half", axis: "none" } },
@@ -31,60 +24,63 @@ export const pictureTools = markMessages([
     { label: "垂直翻转", values: { angle: "none", axis: "v" } },
     { label: "手动调整", values: {} },
   ] }),
-  tool("裁剪与尺寸", "resize-video", "调整画面尺寸", [numeric("width", "输出宽度（像素）", 1280, 2, 8192), numeric("height", "输出高度（像素）", 720, 2, 8192)], { editor: videoTransformEditor, icon: IconArrowsDiagonal }),
+  tool("裁剪与尺寸", "resize-video", "调整画面尺寸", [numeric("width", "输出宽度（像素）", 1280, 2, 8192), numeric("height", "输出高度（像素）", 720, 2, 8192)]),
   tool("画质与调色", "adjust-video", "画面调色", [numeric("brightness", "亮度", 0, -1, 1, 0.05), numeric("contrast", "对比度", 1, 0, 3, 0.05),
-    numeric("saturation", "饱和度", 1, 0, 3, 0.05), numeric("temperature", "冷暖", 0, -1, 1, 0.05), numeric("sharpness", "锐化", 0, 0, 3, 0.1)], { editor: videoColorEditor, icon: IconColorFilter }),
+    numeric("saturation", "饱和度", 1, 0, 3, 0.05), numeric("temperature", "冷暖", 0, -1, 1, 0.05), numeric("sharpness", "锐化", 0, 0, 3, 0.1)]),
   tool("裁剪与尺寸", "crop-video", "裁剪画面", [choice("ratio", "裁剪比例", ratios), numeric("x", "水平对齐（%）", 50, 0, 100, 0.01), numeric("y", "垂直对齐（%）", 50, 0, 100, 0.01),
-    numeric("scale", "裁剪范围（%）", 100, 1, 100, 0.01)], { editor: videoRegionEditor, icon: IconCrop, menuField: "ratio" }),
+    numeric("scale", "裁剪范围（%）", 100, 1, 100, 0.01)], { menuField: "ratio" }),
   tool("人物与背景", "green-screen-editor", "绿幕换背景", [field("key", "要去掉的颜色", "#00ff00", "color"), numeric("similarity", "去除相近颜色的范围", 0.16, 0.01, 1, 0.01),
-    field("background", "背景颜色", "#222222", "color"), numeric("despill", "减轻边缘绿光", 0, 0, 1, .01)], { editor: videoChromaEditor, icon: IconColorPicker, ...imageAttachment, attachmentsRequired: false, attachmentLabel: "选择背景图（可选）" }),
-  tool("打码与修复", "remove-video-watermark", "擦除固定水印", region, { editor: videoRegionEditor, icon: IconEraser }),
-  tool("文字与画面叠加", "split-screen-video", "两个视频同屏播放", [choice("layout", "排列方向", { horizontal: "左右", vertical: "上下" })], { editor: videoOverlayEditor, icon: IconLayoutColumns, ...videoAttachment, menuField: "layout" }),
-  tool("字幕", "add-subtitles", "添加字幕", [], { editor: videoSubtitleEditor, icon: IconSubtitles, accept: ".srt,.vtt,.ass,.ssa", attachmentLabel: "选择字幕文件" }),
+    field("background", "背景颜色", "#222222", "color"), numeric("despill", "减轻边缘绿光", 0, 0, 1, .01)], { ...imageAttachment, attachmentsRequired: false, attachmentLabel: "选择背景图（可选）" }),
+  tool("打码与修复", "remove-video-watermark", "擦除固定水印", region),
+  tool("文字与画面叠加", "split-screen-video", "两个视频同屏播放", [choice("layout", "排列方向", { horizontal: "左右", vertical: "上下" })], { ...videoAttachment, menuField: "layout" }),
+  tool("字幕", "add-subtitles", "添加字幕", [], { accept: ".srt,.vtt,.ass,.ssa", attachmentLabel: "选择字幕文件" }),
   tool("文字与画面叠加", "add-text-to-video", "添加文字", [field("text", "文字内容", "", "textarea"), numeric("size", "字号（像素）", 48, 8, 300),
-    field("color", "文字颜色", "#ffffff", "color"), ...placement], { editor: videoOverlayEditor, icon: IconTypography }),
-  tool("文字与画面叠加", "add-photo-to-video", "添加图片", [scale, ...placement], { editor: videoOverlayEditor, icon: IconPhotoPlus, ...imageAttachment }),
-  tool("文字与画面叠加", "picture-in-picture", "制作画中画", [scale, ...placement, choice("audio", "声音", { source: "原视频", mix: "混合两路声音" })], { editor: videoOverlayEditor, icon: IconPictureInPicture, ...videoAttachment }),
+    field("color", "文字颜色", "#ffffff", "color"), ...placement]),
+  tool("文字与画面叠加", "add-photo-to-video", "添加图片", [scale, ...placement], { ...imageAttachment }),
+  tool("文字与画面叠加", "picture-in-picture", "制作画中画", [scale, ...placement, choice("audio", "声音", { source: "原视频", mix: "混合两路声音" })], { ...videoAttachment }),
 ]);
-
-async function renderText(job: VideoJob) {
-  const text = job.s("text");
-  if (!text) throw new Error("请输入要叠加的文字");
-  const canvas = document.createElement("canvas");
-  drawOverlayText(canvas, text, job.n("size"), job.s("color"), job.width, job.height);
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法生成文字图层"))));
-  const path = job.file("text.png");
-  await job.workspace.write(path, blob, true);
-  return path;
-}
 
 async function combine(id: string, job: VideoJob) {
   const { command, attachments, n, s, width, height, audio } = job;
   const pip = id === "picture-in-picture", split = id === "split-screen-video", text = id === "add-text-to-video";
-  const path = text ? await renderText(job) : attachments[0];
+  const path = attachments[0];
   const cmd = command().input(path);
+  let duration = job.duration;
+  let audioMap = "0:a:0?";
   let graph: string[];
   if (split) {
+    const other = await job.probe(path);
+    const otherVideo = other.streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
+    const otherAudio = other.streams.some(stream => stream.codec_type === "audio");
+    // 混合帧率时按较短画面限时，不能拿较长音轨的时长补帧。
+    for (const length of [Number(job.video?.duration), Number(otherVideo?.duration) || Number(other.format.duration)]) {
+      if (length > 0) duration = Math.min(duration, length);
+    }
     const fit = fitSize(Math.max(2, width - width % 2), Math.max(2, height - height % 2));
     graph = [`[0:v:0]${fit},setpts=PTS-STARTPTS[left]`, `[1:v:0]${fit},setpts=PTS-STARTPTS[right]`,
       `[left][right]${s("layout") === "horizontal" ? "hstack" : "vstack"}=shortest=1[v]`];
-    cmd.outputOptions("-shortest");
+    // FFmpeg 7 的堆叠滤镜可能丢失末帧时长，按主视频帧率输出完整帧。
+    cmd.outputOptions("-shortest", "-fps_mode", "cfr", "-r", videoFrameRate(job.video)?.expression ?? "30");
+    if (audio || otherAudio) {
+      // 音轨提前结束时补静音，避免 -shortest 截掉尾帧。
+      const sound = audio && otherAudio ? "[0:a:0][1:a:0]amix=inputs=2:duration=longest," : `[${audio ? 0 : 1}:a:0]`;
+      graph.push(`${sound}apad[sound]`);
+      audioMap = "[sound]";
+    }
   } else {
     const scale = text ? "" : `scale=${Math.max(2, 2 * Math.floor(width * n("scale") / 200))}:-2,`;
     graph = [`[1:v:0]${scale}format=rgba[layer]`,
       `[0:v:0][layer]overlay=${overlayPosition(s("position"), n("positionX"), n("positionY"))}:eof_action=${pip ? "pass" : "repeat"}[v]`];
   }
-  let audioMap = "0:a:0?";
-  if (split || (pip && s("audio") === "mix")) {
-    const otherAudio = (await job.probe(path)).streams.some(s => s.codec_type === "audio");
-    if (otherAudio && audio) {
-      graph.push(`[0:a:0][1:a:0]amix=inputs=2:duration=${split ? "shortest" : "first"}[sound]`);
+  if (pip && s("audio") === "mix" && (await job.probe(path)).streams.some(stream => stream.codec_type === "audio")) {
+    if (audio) {
+      graph.push("[0:a:0][1:a:0]amix=inputs=2:duration=first[sound]");
       audioMap = "[sound]";
-    } else if (otherAudio) audioMap = "1:a:0";
+    } else audioMap = "1:a:0";
   }
-  cmd.duration(job.duration);
+  cmd.duration(duration);
   const result = await job.mp4(cmd, graph, audioMap);
-  if (text) await job.workspace.remove(path);
+  if (text && job.workspace) await job.workspace.remove(path);
   return result;
 }
 
@@ -139,6 +135,7 @@ export async function runPicture(id: string, job: VideoJob) {
     }
     case "add-subtitles": {
       const path = job.attachments[0], name = subtitleFileName(path);
+      if (!job.workspace) return filter(`subtitles=${name}`);
       await job.workspace.write(job.file(name), await job.workspace.read(path), true);
       const result = await filter(`subtitles=${name}`);
       await job.workspace.remove(job.file(name));

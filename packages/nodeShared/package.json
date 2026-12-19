@@ -16,6 +16,7 @@
     "./promptText": "./src/promptText.ts",
     "./referenceItem": "./src/components/referenceItem.vue",
     "./mediaHistory": "./src/components/mediaHistory.vue",
+    "./mediaToolTypes": "./src/mediaToolTypes.ts",
     "./mediaTools": "./src/mediaTools.ts",
     "./useMediaToolAttachment": "./src/useMediaToolAttachment.ts",
     "./mediaToolMenu": "./src/components/mediaToolMenu.vue",

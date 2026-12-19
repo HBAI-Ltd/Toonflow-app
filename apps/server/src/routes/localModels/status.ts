@@ -6,6 +6,12 @@ import u from "@/utils";
 export default Router().get("/", async (req, res) => {
   u.mcpControl.assertAppRequest(req);
   res.vary("Accept");
+  if (u.multiTenant.isEnabled() && u.multiTenant.requestIdentity(req)?.role !== "admin") {
+    const { items } = await u.localModels.getStatus();
+    res.set("Cache-Control", "no-store").json(success({ items: items.map(({ id, canRun, installed, installing, requiredAssetIds }) =>
+      ({ id, canRun, installed, installing, requiredAssetIds })) }));
+    return;
+  }
   if (req.get("Accept") !== "text/event-stream") {
     res.set("Cache-Control", "no-store").json(success(await u.localModels.getStatus()));
     return;

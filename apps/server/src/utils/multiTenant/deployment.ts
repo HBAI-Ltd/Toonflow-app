@@ -61,6 +61,9 @@ const location = (directory: string) => createHash("sha256").update(JSON.stringi
 let deployment: ReturnType<typeof coordinator> | undefined;
 export function deploymentReady() { return deployment?.ready() ?? true; }
 export function deploymentPaused() { return deployment?.paused() ?? false; }
+export async function hasOtherInstances() {
+  return deployment ? deployment.hasPeers() : false;
+}
 export async function admitWrite(site: string) {
   if (!deployment) return;
   const revision = await deployment.admit(site);
@@ -301,7 +304,13 @@ function coordinator(directory: string, db: Kysely<Tables>, revision: string, pr
       };
     } catch (error) { await cancel(); throw error; }
   }
-  return { tick, poll, ready, paused, stop, admit, begin, finishStartup };
+  async function hasPeers() {
+    const row = await db.selectFrom("multiTenantDeployment").select(["state", sql<number>`unix_timestamp(current_timestamp(3)) * 1000`.as("now")])
+      .where("id", "=", 1).executeTakeFirstOrThrow();
+    const state: State = JSON.parse(row.state);
+    return Object.entries(state.members).some(([id, member]) => id !== node && member.until > Number(row.now));
+  }
+  return { tick, poll, ready, paused, stop, admit, begin, finishStartup, hasPeers };
 }
 
 // 返回 true 时启动文件已更新。先关闭原连接，再解析新配置，绝不让旧节点先同步插件或启动模块。

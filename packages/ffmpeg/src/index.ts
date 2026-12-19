@@ -11,6 +11,9 @@ import { builds, downloadSources } from "./catalog";
 import { readVersionInWorker } from "./workerClient";
 
 export { createFfmpeg } from "./runtime";
+export { editVideo, mediaInputOptions } from "./video";
+export { withMediaFiles, type MediaFiles } from "./media";
+export { decodeSceneFrames } from "./scenes";
 export { executeRemoteFfmpeg } from "./remote";
 export { executeFfmpegInWorker, readVersionInWorker } from "./workerClient";
 export type { BrowserFfmpegRequest, FfmpegRemoteEvent } from "./browserTypes";

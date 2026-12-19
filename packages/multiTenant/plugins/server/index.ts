@@ -5,6 +5,7 @@ export default {
   access: { public: [], shared: [], user: [], unaudited: [] },
   hostAccess: {
     admin: ["/api/nodes/*", "/api/tools/*", "/api/ext/*", "/api/skills/*", "/api/plugins/export",
+      "GET /api/localModels/status", "POST /api/localModels/download", "POST /api/localModels/importFile",
       ...["get", "read", "install", "save", "setEnabled", "uninstall"].map(name => `/api/agents/${name}`)],
   },
   prepare: async () => {},

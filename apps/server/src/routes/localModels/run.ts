@@ -17,6 +17,6 @@ export default Router().post("/", validateFields(u.localModelInference.runSchema
   const cancel = () => controller.abort();
   res.once("close", cancel);
   try {
-    res.json(success(await u.localModelInference.runLocalModel(req.body, controller.signal)));
+    res.json(success(await u.localModelInference.runClientModel(req.body, controller.signal)));
   } finally { res.off("close", cancel); }
 });

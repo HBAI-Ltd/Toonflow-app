@@ -38,6 +38,7 @@ import type { MediaTool, MediaToolSelection } from "../mediaTools";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { useNodeModel, type LocalModelItem } from "@toonflow/nodes-scaffold/nodeModel";
 import { getMediaMimeType } from "../mediaTypes";
+import { getPlatformName } from "../groupNodeModels";
 import { showNodeError } from "../showNodeError";
 
 const props = defineProps<{
@@ -106,6 +107,7 @@ function modelActionState(id: string): Pick<CascadeMenuItem, "disabled" | "note"
   if (!modelItems.value) return { disabled: true, note: translate("检测中") };
   const item = modelItems.value.get(id);
   if (item?.canRun) return {};
+  if (getPlatformName()) return { disabled: true, note: item?.installing ? translate("正在安装") : translate("请联系管理员安装") };
   if (!item || !openModelInstaller || (!item.fileName && !item.remoteAvailable) || (item.installed && item.requiredAssetIds?.length === 0)) {
     return { disabled: true, note: translate("不可用") };
   }
@@ -239,6 +241,7 @@ async function select(id: string) {
     const item = modelItems.value?.get(modelId);
     if (!item) return;
     if (!item.canRun) {
+      if (getPlatformName()) return;
       const sourceUrl = props.source?.url;
       close();
       const ready = await openModelInstaller?.(item.id);

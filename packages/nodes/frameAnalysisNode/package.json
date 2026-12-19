@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./scenes": "./src/scenes.ts",
     "./videoAnalysis": "./src/videoAnalysis.ts"
   },
   "scripts": {

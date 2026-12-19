@@ -324,7 +324,7 @@ async function start() {
     const lifecycle = Utils as unknown as Parameters<typeof createWindowsUpdater>[1];
     const usesSystemInstaller = process.platform === "darwin";
     const updater = usesSystemInstaller ? createMacPkgUpdater(PATHS.RESOURCES_FOLDER)
-      : process.platform === "win32" ? createWindowsUpdater(PATHS.RESOURCES_FOLDER, lifecycle)
+      : process.platform === "win32" ? createWindowsUpdater(PATHS.RESOURCES_FOLDER, lifecycle, connection.multiTenant)
       : process.platform === "linux" && process.env.TOONFLOW_INSTALL_METHOD === "deb"
         ? createLinuxDebUpdater(PATHS.RESOURCES_FOLDER, dataDirectory, lifecycle) : Updater;
     app.locals.desktop = {
@@ -423,7 +423,8 @@ async function start() {
         usesSystemInstaller,
         applyUpdate: async () => {
           if (usesSystemInstaller) return updater.applyUpdate();
-          if (!await confirmQuit()) throw new Error(t`更新重启已取消`);
+          // 多租户由管理员在后台确认全站重启，主机前可能无人值守。
+          if (!connection.multiTenant && !await confirmQuit()) throw new Error(t`更新重启已取消`);
           // ACT: 只批准这次更新调用链中的退出；普通关闭仍需确认，更新失败后不会留下全局放行状态。
           await quitApproval.run(true, () => updater.applyUpdate());
         },

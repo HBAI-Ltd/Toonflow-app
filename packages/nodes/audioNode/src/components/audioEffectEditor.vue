@@ -58,7 +58,9 @@ import { ElButton, ElInputNumber, ElSlider } from "element-plus";
 import { IconHeadphones } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
 import { useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import type { MediaTool, MediaToolAttachment, ToolField } from "@toonflow/node-shared/mediaTools";
+import type { MediaTool, MediaToolAttachment, MediaToolResult, ToolField } from "@toonflow/node-shared/mediaTools";
+import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
 import { getPcmOptions, isPcmMimeType, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
@@ -73,6 +75,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ updateValues: [changes: Record<string, string | number>]; ready: [value: boolean] }>();
 const pcmOptions = inject<Ref<Partial<PcmOptions>>>("audioEffectPcm", ref({}));
 const files = useNodeFiles();
+const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const loadFfmpeg = useNodeFfmpeg();
 const original = ref<InstanceType<typeof audioPlayer>>();
 const clipEditor = ref<InstanceType<typeof audioClipEditor>>();
@@ -187,8 +190,13 @@ async function audition() {
   const folder = `assets/${crypto.randomUUID()}`;
   let scratch: ReturnType<typeof files.getWorkspaceFiles> | undefined;
   try {
+    const directory = getDirectory();
     const workspace = files.getWorkspaceFiles();
-    const ffmpeg = await loadFfmpeg(current.signal);
+    const source = props.source.url;
+    const tool = props.tool;
+    const values = { ...props.values };
+    const pcm = isPcmMimeType(props.source.mimeType) ? getPcmOptions(pcmOptions.value) : undefined;
+    const ffmpeg = getPlatformName() ? undefined : await loadFfmpeg(current.signal);
     current.signal.throwIfAborted();
     await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
     await workspace.mkdir(folder);
@@ -202,8 +210,13 @@ async function audition() {
       await workspace.write(path, item, true);
       attachments.push(path);
     }
-    await renderAudioEffect(ffmpeg, { tool: props.tool, source: props.source.url, values: { ...props.values }, target,
-      pcm: isPcmMimeType(props.source.mimeType) ? getPcmOptions(pcmOptions.value) : undefined, attachments, signal: current.signal, previewStart: start });
+    if (ffmpeg) {
+      await renderAudioEffect(ffmpeg, { tool, source, values, target, pcm, attachments, signal: current.signal, previewStart: start, restricted: false });
+    } else {
+      await runMediaJob<MediaToolResult[]>("/api/workspaces/processMedia", {
+        directory, source, output: folder, options: { action: "audio", id: tool.id, attachments, values, pcm, previewStart: start },
+      }, current.signal);
+    }
     const audio = await workspace.read(target);
     current.signal.throwIfAborted();
     sampleStart = start;

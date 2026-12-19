@@ -62,7 +62,7 @@ async function dispatch(req: Request, res: Response, next: NextFunction, path: s
   // 同时接受 GET 和 POST 的公开回调也可能提交数据。开始迁移到重启之前一并暂停。
   const callback = req.method === "GET" && initial.access.isPublic(request) && initial.access.isPublic({ path, method: "POST" });
   if (callback || !read) {
-    const blocked = databaseWriteBlock() ?? storageWriteBlock();
+    const blocked = req.app.locals.multiTenant.restarting ? "站点正在更新，请稍后再操作" : databaseWriteBlock() ?? storageWriteBlock();
     if (blocked) throw Object.assign(new Error(blocked), { status: 503 });
     const adminSession = res.locals.adminPath && (path === "/api/multitenant/login" || path === "/api/multitenant/logout");
     let revision: string | undefined;
