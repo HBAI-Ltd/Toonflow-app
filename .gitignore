@@ -31,3 +31,7 @@ Thumbs.db
 *.keychain-db
 .tmp/
 .claude
+packaging/arch/pkg/
+packaging/arch/src/
+packaging/arch/*.tar.zst
+packaging/arch/*.pkg.tar.zst
