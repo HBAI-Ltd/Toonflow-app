@@ -10,23 +10,41 @@
     :closeOnClickModal="false">
     <div class="singleAgentBody" :class="{ withAside: !!slots.aside }">
       <div class="conversationColumn">
-        <div ref="messageList" class="messageList" role="region" aria-label="对话消息" tabindex="0" @scroll="updateFollowing">
-          <article v-for="message in msgList" :key="message.id" class="messageItem" :class="{ userMessage: message.role === 'user' }" :aria-label="message.role === 'user' ? '我的消息' : '助手回复'">
-            <div v-if="message.role === 'user'" class="userContent">{{ message.content }}</div>
-            <messageMarkdown v-else-if="!message.parts?.length && message.content" :content="message.content" :streaming="!!message.streaming" :directory="sessionDirectory" />
-            <template v-for="part in message.parts" :key="part.id">
-              <details v-if="part.type === 'thinking' && part.content" class="thinkingContent">
-                <summary><icon-chevron-right class="thinkingChevron" :size="14" aria-hidden="true" />思考<span v-if="part.duration !== undefined"> · {{ part.duration.toFixed(1) }} 秒</span></summary>
-                <messageMarkdown :content="part.content" :streaming="!!message.streaming" :directory="sessionDirectory" />
-              </details>
-              <slot v-else-if="part.type === 'tool'" name="tool" :tool="part.tool" :sessionId="sessionId" :status="status" :pause="pause" :resume="resume">
-                <toolMessage v-model:collapsed="part.collapsed" :tool="part.tool" :directory="sessionDirectory" :toolSessionId="sessionId || undefined" @copy="copyMessage" />
-              </slot>
-              <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!message.streaming" :directory="sessionDirectory" />
-            </template>
-            <span v-if="message.streaming && !message.parts?.length && !message.content" class="replyPending" role="status">正在处理…</span>
-            <div v-if="message.error" class="messageError" role="alert">{{ message.error }}</div>
-          </article>
+        <div class="messageViewport">
+          <div ref="messageList" class="messageList" role="region" aria-label="对话消息" tabindex="0">
+            <div class="messageSpace" :style="{ height: `${messageVirtualizer.getTotalSize()}px` }" @vue:updated="handleMessageUpdated">
+              <div
+                v-for="{ item: message, row } in visibleMessages"
+                :key="message.id"
+                :ref="measureMessage"
+                :data-index="row.index"
+                :data-live-message="message.streaming || undefined"
+                class="messageRow"
+                :style="{ transform: `translateY(${row.start}px)` }">
+                <article class="messageItem" :class="{ userMessage: message.role === 'user' }" :aria-label="message.role === 'user' ? '我的消息' : '助手回复'">
+                  <div v-if="message.role === 'user'" class="userContent">{{ message.content }}</div>
+                  <messageMarkdown v-else-if="!message.parts?.length && message.content" :content="message.content" :streaming="!!message.streaming" :paused="isScrolling" :directory="sessionDirectory" />
+                  <template v-for="part in message.parts" :key="part.id">
+                    <details
+                      v-if="part.type === 'thinking' && part.content"
+                      class="thinkingContent"
+                      :open="expandedThinking.has(part)"
+                      @toggle="($event.target as HTMLDetailsElement).open ? expandedThinking.add(part) : expandedThinking.delete(part)">
+                      <summary><icon-chevron-right class="thinkingChevron" :size="14" aria-hidden="true" />思考<span v-if="part.duration !== undefined"> · {{ part.duration.toFixed(1) }} 秒</span></summary>
+                      <messageMarkdown v-if="expandedThinking.has(part)" :content="part.content" :streaming="!!message.streaming" :paused="isScrolling" :directory="sessionDirectory" />
+                    </details>
+                    <slot v-else-if="part.type === 'tool'" name="tool" :part="part" :tool="part.tool" :sessionId="sessionId" :status="status" :pause="pause" :resume="resume">
+                      <toolMessage v-model:collapsed="part.collapsed" :tool="part.tool" :directory="sessionDirectory" :toolSessionId="sessionId || undefined" @copy="copyMessage" />
+                    </slot>
+                    <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!message.streaming" :paused="isScrolling" :directory="sessionDirectory" />
+                  </template>
+                  <span v-if="message.streaming && !message.parts?.length && !message.content" class="replyPending" role="status">正在处理…</span>
+                  <div v-if="message.error" class="messageError" role="alert">{{ message.error }}</div>
+                </article>
+              </div>
+            </div>
+          </div>
+          <el-button v-if="msgList.length && !atLatestMessage" class="scrollBottom" circle aria-label="回到最新消息" title="回到最新消息" @click="messageVirtualizer.scrollToEnd()"><icon-arrow-down :size="18" /></el-button>
         </div>
         <div class="composerArea">
           <div v-if="formError" class="formError" role="alert">{{ formError }}</div>
@@ -55,7 +73,7 @@
 
 <script lang="ts">
 import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@toonflow/contracts/singleAgent/types";
-import type { AgentMessage } from "./agent/types";
+import type { AgentMessage, AgentMessagePart } from "./agent/types";
 
 export type SingleAgentTool = SingleAgentToolReference | (SingleAgentToolDescriptor & {
   execute(id: string, args: Record<string, unknown>, signal: AbortSignal, onUpdate: (result: SingleAgentToolResult) => void): SingleAgentToolResult | Promise<SingleAgentToolResult>;
@@ -68,7 +86,7 @@ import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useSlots, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { IconArrowUp, IconChevronRight, IconPlayerPause, IconPlayerPlay, IconPlayerStopFilled } from "@tabler/icons-vue";
+import { IconArrowDown, IconArrowUp, IconChevronRight, IconPlayerPause, IconPlayerPlay, IconPlayerStopFilled } from "@tabler/icons-vue";
 import type { SingleAgentEvent } from "@toonflow/contracts/singleAgent/types";
 import type { ThinkingLevel } from "@toonflow/contracts/modelReasoning";
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
@@ -77,6 +95,7 @@ import modelPopover from "@/components/modelPopover.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import toolMessage from "./agent/toolMessage.vue";
 import { createReplyStream, readAgentEvents } from "./agent/replyStream";
+import { useMessageVirtualizer } from "./agent/useMessageVirtualizer";
 import { missingModelHint, modelChoices, refreshModelChoices } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
 import { showNotification } from "@/lib/notification";
@@ -89,6 +108,8 @@ const props = withDefaults(defineProps<{
   directory?: string;
   title?: string;
   placeholder?: string;
+  onComplete?: (result: SingleAgentDialogResult) => void;
+  onCompleteOnce?: (result: SingleAgentDialogResult) => void;
 }>(), { tools: () => [], systemPrompt: "", initialMessage: "", placeholder: "输入消息" });
 const visible = defineModel<boolean>({ default: false });
 const msgList = defineModel<AgentMessage[]>("msgList", { default: () => [] });
@@ -108,7 +129,16 @@ const sessionId = ref("");
 const sessionDirectory = ref<string>();
 const status = ref<"idle" | "running" | "pausing" | "paused">("idle");
 const busy = ref(false);
-const messageList = ref<HTMLElement>();
+// 单助手默认折叠，由用户控制展开，避免回复流自动切换 part.collapsed 时挂载隐藏内容。
+const expandedThinking = reactive(new WeakSet<AgentMessagePart>());
+const { messageList, messageVirtualizer, visibleMessages, atLatestMessage, isScrolling, measureMessage } = useMessageVirtualizer(
+  msgList,
+  () => visible.value,
+  item => item.parts?.some(part => part.type === "tool" && (part.tool.status === "running" || !!part.tool.question?.callId)) ?? false,
+);
+function handleMessageUpdated() {
+  if (!isScrolling.value) messageVirtualizer.value._willUpdate();
+}
 const tools = computed<ToolCall[]>(() => msgList.value.flatMap(message => message.parts?.flatMap(part => part.type === "tool" ? [part.tool] : []) ?? []));
 const reasoningEffort = computed({ get: () => thinkingLevel.value ?? "", set: (value: string) => { thinkingLevel.value = value ? value as ThinkingLevel : undefined; } });
 const statusLabels = { idle: "", running: "执行中", pausing: "等待当前操作结束…", paused: "已暂停，可人工操作" };
@@ -119,7 +149,6 @@ let turnId: string | undefined;
 let stopping: Promise<void> | undefined;
 let preparing: Promise<string> | undefined;
 let activeTools: SingleAgentTool[] = [];
-let following = true;
 
 function changeStatus(value: typeof status.value) {
   if (status.value === value) return;
@@ -224,13 +253,15 @@ async function send(content = draft.value) {
     if (!currentModel) throw new Error(publicWeb.value ? missingModelHint.value : "请选择已配置的文本模型");
     signal.throwIfAborted();
     changeStatus("running");
-    following = true;
     msgList.value = [...msgList.value, { id: crypto.randomUUID(), role: "user", content: prompt }, reply];
+    void nextTick(() => { if (visible.value && lifecycle === owner) messageVirtualizer.value.scrollToEnd(); });
     draft.value = "";
     accepted = true;
+    // 逐次工具事件始终保留，只有订阅完成事件的调用方需要汇总结果和消息快照。
+    const includeToolResults = !!(props.onComplete || props.onCompleteOnce);
     const response = await fetch("/api/singleAgent/run", {
       method: "POST", headers: { ...requestHeaders, "Content-Type": "application/json" }, signal,
-      body: JSON.stringify({ sessionId: id, runId: reply.id, prompt, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: thinkingLevel.value }),
+      body: JSON.stringify({ sessionId: id, runId: reply.id, prompt, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: thinkingLevel.value, includeToolResults }),
     });
     for await (const event of readAgentEvents<SingleAgentEvent>(response, signal)) {
       if (lifecycle !== owner) break;
@@ -250,7 +281,7 @@ async function send(content = draft.value) {
           void showNotification({ title: brandName.value, body: translate("Agent 已完成回复") })
             .catch(error => console.warn("系统通知发送失败", error));
         }
-        emit("complete", { text: event.text, toolResults: event.toolResults, messages: JSON.parse(JSON.stringify(msgList.value)) });
+        if (includeToolResults) emit("complete", { text: event.text, toolResults: event.toolResults, messages: JSON.parse(JSON.stringify(msgList.value)) });
       }
     }
   } catch (error) {
@@ -301,11 +332,6 @@ async function copyMessage(content: string) {
   catch { ElMessage.error("复制失败"); }
 }
 
-function updateFollowing() {
-  const element = messageList.value;
-  following = !element || element.scrollHeight - element.scrollTop - element.clientHeight < 48;
-}
-
 function handleInputKeydown(event: Event | KeyboardEvent) {
   if (!(event instanceof KeyboardEvent) || event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
@@ -328,17 +354,11 @@ function reset() {
   draft.value = props.initialMessage;
   formError.value = "";
   busy.value = false;
-  following = true;
   changeStatus("idle");
 }
 
-const slotContext = computed(() => ({ sessionId: sessionId.value, directory: sessionDirectory.value, messages: msgList.value, tools: tools.value, status: status.value, busy: busy.value, send, pause, resume, stop }));
+const slotContext = computed(() => ({ sessionId: sessionId.value, directory: sessionDirectory.value, messages: msgList.value, tools: tools.value, status: status.value, busy: busy.value, isScrolling: isScrolling.value, send, pause, resume, stop }));
 watch(visible, () => { reset(); }, { immediate: true });
-watch(msgList, async () => {
-  if (!following) return;
-  await nextTick();
-  messageList.value?.scrollTo({ top: messageList.value.scrollHeight });
-}, { deep: true });
 onBeforeUnmount(reset);
 defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
 </script>
@@ -369,47 +389,70 @@ defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
       flex-direction: column;
       overflow: hidden;
 
-      .messageList {
+      .messageViewport {
+        position: relative;
         flex: 1;
         min-height: 0;
-        overflow: auto;
-        overscroll-behavior: contain;
-        padding: 8px 4px 20px;
-        font-size: 13px;
-        line-height: 1.6;
-        &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
 
-        .messageItem {
-          margin-bottom: 16px;
-          overflow-wrap: anywhere;
-          &:last-child { margin-bottom: 0; }
-          &.userMessage { display: flex; flex-direction: column; align-items: flex-end; }
+        .messageList {
+          height: 100%;
+          overflow: auto;
+          overflow-anchor: none;
+          scrollbar-gutter: stable;
+          overscroll-behavior: contain;
+          font-size: 13px;
+          line-height: 1.6;
+          &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
 
-          .userContent {
-            max-width: 80%;
-            padding: 6px 10px;
-            border-radius: var(--el-border-radius-base);
-            background: color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color));
-            white-space: pre-wrap;
-          }
-          .thinkingContent {
-            margin: 10px 0;
-            summary {
-              display: flex;
-              align-items: center;
-              gap: 6px;
-              width: fit-content;
-              color: var(--el-text-color-secondary);
-              font-size: 12px;
-              cursor: pointer;
-              &::-webkit-details-marker { display: none; }
-              .thinkingChevron { flex-shrink: 0; }
+          .messageSpace {
+            position: relative;
+
+            .messageRow {
+              position: absolute;
+              top: 0;
+              left: 0;
+              width: 100%;
+              box-sizing: border-box;
+              padding: 0 4px 16px;
+
+              .messageItem {
+                overflow-wrap: anywhere;
+                &.userMessage { display: flex; flex-direction: column; align-items: flex-end; }
+
+                .userContent {
+                  max-width: 80%;
+                  padding: 6px 10px;
+                  border-radius: var(--el-border-radius-base);
+                  background: color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color));
+                  white-space: pre-wrap;
+                }
+                .thinkingContent {
+                  margin: 10px 0;
+                  summary {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    width: fit-content;
+                    color: var(--el-text-color-secondary);
+                    font-size: 12px;
+                    cursor: pointer;
+                    &::-webkit-details-marker { display: none; }
+                    .thinkingChevron { flex-shrink: 0; }
+                  }
+                  &[open] summary { margin-bottom: 8px; }
+                  &[open] .thinkingChevron { transform: rotate(90deg); }
+                }
+                .replyPending { color: var(--el-text-color-secondary); }
+                .messageError { margin-top: 8px; color: var(--el-color-danger); }
+              }
             }
-            &[open] summary { margin-bottom: 8px; }
-            &[open] .thinkingChevron { transform: rotate(90deg); }
           }
-          .replyPending { color: var(--el-text-color-secondary); }
-          .messageError { margin-top: 8px; color: var(--el-color-danger); }
+        }
+
+        .scrollBottom {
+          position: absolute;
+          right: 16px;
+          bottom: 12px;
         }
       }
 

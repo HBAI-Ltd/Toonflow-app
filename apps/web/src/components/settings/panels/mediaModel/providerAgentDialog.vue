@@ -7,7 +7,7 @@
     :systemPrompt="agentPrompt"
     :title="editingProvider ? 'AI 修改媒体供应商' : 'AI 生成媒体供应商'"
     :placeholder="editingProvider ? '描述需要修改的功能，可补充接口文档链接或请求示例' : '发送接口文档链接、请求示例，或告诉助手需要接入的平台'">
-    <template #tool="{ tool, sessionId }">
+    <template #tool="{ part, tool, sessionId }">
       <div v-if="tool.name === 'submitProvider'" class="submissionStatus" role="status">
         <el-text :type="tool.status === 'error' ? 'danger' : 'info'">{{ tool.status === 'running' ? '正在检查供应商文件…' : tool.status === 'success' ? '供应商文件格式检查通过，可在右侧预览' : tool.result || '文件提交已中断' }}</el-text>
       </div>
@@ -16,15 +16,15 @@
         <span>浏览器</span>
         <span class="activityState">{{ tool.status === 'running' ? '正在浏览…' : tool.status === 'success' ? '操作完成' : tool.status === 'error' ? '操作失败' : '已中断' }}</span>
       </div>
-      <toolMessage v-else :tool="tool" :toolSessionId="sessionId || undefined" @copy="copyText" />
+      <toolMessage v-else v-model:collapsed="part.collapsed" :tool="tool" :toolSessionId="sessionId || undefined" @copy="copyText" />
     </template>
-    <template #aside="{ sessionId, tools, status, busy, send }">
+    <template #aside="{ sessionId, tools, status, busy, isScrolling, send }">
       <el-tabs v-model="activePane" class="generationPreview">
         <el-tab-pane label="浏览器" name="browser">
           <div class="browserPreview">
             <template v-if="tools.some(isBrowserTool)">
               <div class="previewNotice"><icon-info-circle :size="16" aria-hidden="true" /><span>{{ browserHint(tools, status, busy) }}</span></div>
-              <browserPanel :tools="tools.filter(isBrowserTool)" :toolSessionId="sessionId || undefined" :active="visible && activePane === 'browser'" :live="true" :interactive="canOperateBrowser(tools, status, busy)" />
+              <browserPanel :tools="tools.filter(isBrowserTool)" :toolSessionId="sessionId || undefined" :active="visible && activePane === 'browser'" :live="true" :interactive="canOperateBrowser(tools, status, busy)" :suspendFrame="isScrolling" />
             </template>
             <div v-else class="previewEmpty">
               <icon-browser :size="36" stroke="1.5" aria-hidden="true" />
