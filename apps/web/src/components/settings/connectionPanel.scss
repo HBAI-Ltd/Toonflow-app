@@ -1,0 +1,124 @@
+@mixin primaryAction {
+  &:not(:disabled) {
+    color: var(--el-bg-color);
+    border-color: transparent;
+    background: var(--el-text-color-primary);
+
+    &:hover { background: var(--el-text-color-regular); }
+  }
+}
+
+@mixin layout {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+
+  h3, p { margin: 0; }
+
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  p {
+    color: var(--el-text-color-regular);
+    font-size: 13px;
+    line-height: 1.65;
+  }
+
+  .el-button {
+    margin: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: 34px;
+    white-space: normal;
+    line-height: 1.4;
+
+    :deep(> span) { min-width: 0; }
+  }
+
+  .primaryAction { @include primaryAction; }
+
+  .overview {
+    overflow: hidden;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--ui-radius-large);
+    background: var(--canvasGridBackground);
+
+    .intro {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 10px 24px;
+
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle, var(--el-border-color-darker) 1px, transparent 1px) center / 16px 16px;
+        mask-image: linear-gradient(to left, #000, #000 28%, transparent 62%);
+      }
+
+      .introCopy {
+        position: relative;
+        padding-block: 16px;
+
+        h3 { font-size: 22px; }
+        p { margin-top: 8px; max-width: 27em; font-size: 14px; text-wrap: balance; }
+
+        .connectionState {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 4px 10px;
+          margin-top: 16px;
+          font-size: 13px;
+
+          .connectionCount {
+            padding-inline-start: 12px;
+            border-inline-start: 1px solid var(--el-border-color);
+            color: var(--el-text-color-regular);
+
+            @container (max-width: 320px) {
+              order: 1;
+              width: 100%;
+              padding: 0;
+              border: 0;
+            }
+          }
+
+          .el-button { color: var(--el-text-color-regular); }
+        }
+      }
+
+      .connectionMap {
+        position: relative;
+        flex: none;
+        width: min(316px, 43%);
+        aspect-ratio: 316 / 168;
+        color: var(--el-text-color-placeholder);
+      }
+
+      @container (max-width: 650px) {
+        padding-inline: 18px;
+        .introCopy h3 { font-size: 19px; }
+      }
+
+      @container (max-width: 510px) {
+        flex-direction: column-reverse;
+        align-items: stretch;
+        gap: 0;
+        padding-block: 12px 0;
+
+        &::before { mask-image: linear-gradient(#000, transparent 60%); }
+        .connectionMap { align-self: center; width: min(260px, 100%); }
+      }
+    }
+  }
+}

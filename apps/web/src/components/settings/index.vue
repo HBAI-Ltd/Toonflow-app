@@ -11,7 +11,7 @@
             :title="item.label"
             :aria-label="item.id === 'about' && hasDesktopUpdate ? `${item.label}，有新版本可用` : item.label"
             :aria-pressed="activePanel.id === item.id"
-            @click="activePanel = item">
+            @click="openPanel(item.id)">
             <el-badge class="panelIcon" isDot :hidden="item.id !== 'about' || !hasDesktopUpdate">
               <component :is="item.icon" :size="18" aria-hidden="true" />
             </el-badge>
@@ -22,7 +22,7 @@
       <section class="content" :aria-label="activePanel.label" tabindex="0">
         <h2 class="panelTitle">{{ activePanel.label }}</h2>
         <div ref="panelContent" class="panelContent">
-          <keep-alive :include="publicWeb ? [] : 'personalization'">
+          <keep-alive :include="publicWeb ? [] : 'personalization,multiTenant'">
             <component :is="userAccount" v-if="publicWeb && activePanel.id === 'account'" :request="http" :modules="memberModules" :userName="currentUser?.userName ?? ''" :role="currentUser?.role" :visible="visible" @loggedOut="loggedOut">
               <template #actions>
                 <providerCostSettings v-if="balanceFeature && catalogFeature" providerId="multiTenant" :providerLabel="brandName" />
@@ -49,6 +49,7 @@ import { memberModules, tenantWeb } from "@/pages/multiTenant/modules";
 import { useTenantFeature, useTenantItems } from "@/pages/multiTenant/tenantUi";
 import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
 import providerCostSettings from "./panels/mediaModel/providerCostSettings.vue";
+import multiTenant from "./panels/multiTenant/index.vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 import { brandName, currentUser, publicWeb } from "@/stores/multiTenant";
 import http from "@/lib/http";
@@ -105,7 +106,7 @@ const allSettingsPanels: SettingsPanel[] = [
   },
   { id: "developer", label: "开发者选项", icon: IconCode, component: defineAsyncComponent(() => import("./panels/developer/index.vue")) },
   { id: "storage", get label() { return translate("文件存储"); }, icon: IconDatabase, component: defineAsyncComponent(() => import("./panels/storage/index.vue")) },
-  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: defineAsyncComponent(() => import("./panels/multiTenant/index.vue")) },
+  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: multiTenant },
   { id: "about", label: "关于", icon: IconInfoCircle, component: defineAsyncComponent(() => import("./panels/about/index.vue")) },
 ];
 // 设置分类用独立的文案，不和登录框、表格里表示用户名的“账号”共用词条。
