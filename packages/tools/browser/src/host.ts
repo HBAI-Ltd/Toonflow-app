@@ -10,7 +10,7 @@ type ToolResult = Awaited<ReturnType<ToolDefinition["execute"]>>;
 type ToolUpdate = Parameters<ToolDefinition["execute"]>[3];
 type FrameEvent = Extract<BrowserStreamEvent, { type: "frame" }>;
 type Tab = { id: string; page: Page; navigationVersion: number; inputVersion: number; inputKeys: Set<KeyInput>; inputButtons: Set<"left" | "right" | "middle"> };
-type Subscriber = { listener: (event: BrowserStreamEvent) => void; frame?: FrameEvent; scheduled: boolean };
+type Subscriber = { listener: (event: BrowserStreamEvent) => void; frame?: FrameEvent; frameTimer?: ReturnType<typeof setTimeout>; lastFrameAt: number };
 type BrowserSession = {
   cwd: string;
   ownerKey: string;
@@ -120,23 +120,31 @@ export function createBrowserRuntime() {
     for (const child of processes) if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
   });
 
+  function clearPendingFrame(subscriber: Subscriber) {
+    clearTimeout(subscriber.frameTimer);
+    subscriber.frameTimer = undefined;
+    subscriber.frame = undefined;
+  }
+
   function emit(session: BrowserSession, event: BrowserStreamEvent) {
     for (const subscriber of session.subscribers) {
       if (event.type !== "frame") {
+        if (event.type !== "state" || session.closed || subscriber.frame?.tabId !== event.session.tabId) clearPendingFrame(subscriber);
         try { subscriber.listener(event); } catch { session.subscribers.delete(subscriber); }
         continue;
       }
-      // ACT: 每个订阅者只保留最新一帧；HTTP 写入背压由宿主流接口继续合并。
+      // 和预览端同频，在 HTTP 序列化前合并帧。保留尾帧，静止页面不必等下一帧才能显示。
       subscriber.frame = event;
-      if (subscriber.scheduled) continue;
-      subscriber.scheduled = true;
-      queueMicrotask(() => {
-        subscriber.scheduled = false;
+      if (subscriber.frameTimer) continue;
+      const delay = Math.max(0, 50 - (performance.now() - subscriber.lastFrameAt));
+      subscriber.frameTimer = setTimeout(() => {
+        subscriber.frameTimer = undefined;
         const frame = subscriber.frame;
         subscriber.frame = undefined;
         if (!frame || session.closed || !session.subscribers.has(subscriber) || frame.tabId !== session.state.tabId) return;
+        subscriber.lastFrameAt = performance.now();
         try { subscriber.listener(frame); } catch { session.subscribers.delete(subscriber); }
-      });
+      }, delay);
     }
   }
 
@@ -691,14 +699,14 @@ export function createBrowserRuntime() {
     subscribe(cwd: string, browserSessionId: string, listener: (event: BrowserStreamEvent) => void) {
       const session = sessions.get(browserSessionId);
       if (!session || session.cwd !== resolve(cwd) || session.closed) throw new Error("浏览器会话不存在或已关闭");
-      const subscriber: Subscriber = { listener, scheduled: false };
+      const subscriber: Subscriber = { listener, lastFrameAt: 0 };
       session.subscribers.add(subscriber);
       listener({ type: "state", session: { ...session.state } });
       if (session.frame) emit(session, session.frame);
       refreshStream(session);
       return () => {
         session.subscribers.delete(subscriber);
-        subscriber.frame = undefined;
+        clearPendingFrame(subscriber);
         if (!session.subscribers.size) for (const tab of session.tabs.values()) queueInputRelease(session, tab);
         refreshStream(session);
       };
