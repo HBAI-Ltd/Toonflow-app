@@ -50,7 +50,7 @@ import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
 import type { BrowserInput, BrowserSessionState, BrowserStreamEvent } from "./protocol";
 
 type PanelSession = Pick<BrowserSessionState, "browserSessionId"> & Partial<Omit<BrowserSessionState, "browserSessionId">>;
-const props = withDefaults(defineProps<{ tools: ToolCall[]; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean }>(), { interactive: true });
+const props = withDefaults(defineProps<{ tools: ToolCall[]; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean; suspendFrame?: boolean }>(), { interactive: true, suspendFrame: false });
 type BrowserScope = { directory: string } | { toolSessionId: string };
 const browserScope = computed<BrowserScope | undefined>(() => props.toolSessionId ? { toolSessionId: props.toolSessionId } : props.directory ? { directory: props.directory } : undefined);
 const latestTool = computed(() => props.tools.at(-1));
@@ -81,6 +81,9 @@ let moveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingMove: BrowserInput | undefined;
 let wheelTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingWheel: Extract<BrowserInput, { type: "wheel" }> | undefined;
+let pendingFrame: { data: string; width: number; height: number } | undefined;
+let frameTimer: ReturnType<typeof setTimeout> | undefined;
+let lastFrameAt = 0;
 const status = ref<"waiting" | "connecting" | "live" | "paused" | "ended" | "error">("waiting");
 const connectionMessage = ref("");
 const browserAddress = computed(() => {
@@ -199,15 +202,40 @@ function resetInput() {
 
 watch(expanded, resetInput);
 watch(() => props.interactive, interactive => { if (!interactive) resetInput(); }, { flush: "sync" });
+watch([() => props.suspendFrame, expanded], () => scheduleFrameRender());
+
+function clearFrameQueue() {
+  pendingFrame = undefined;
+  clearTimeout(frameTimer);
+  frameTimer = undefined;
+}
+
+function scheduleFrameRender() {
+  if (frameTimer || !pendingFrame || !props.active || props.live === false || (props.suspendFrame && !expanded.value)) return;
+  const delay = Math.max(0, 50 - (performance.now() - lastFrameAt));
+  frameTimer = setTimeout(() => {
+    frameTimer = undefined;
+    if (!props.active || props.live === false || (props.suspendFrame && !expanded.value)) return;
+    const next = pendingFrame;
+    pendingFrame = undefined;
+    if (!next) return;
+    frameViewport.value = { width: next.width, height: next.height };
+    frame.value = `data:image/jpeg;base64,${next.data}`;
+    lastFrameAt = performance.now();
+    scheduleFrameRender();
+  }, delay);
+}
 
 function stopStream() {
   resetInput();
+  clearFrameQueue();
   streamController?.abort();
   streamController = undefined;
 }
 
 function endSession(message = "该浏览器会话已结束，无法继续观看") {
   resetInput();
+  clearFrameQueue();
   sessionEnded = true;
   status.value = "ended";
   connectionMessage.value = message;
@@ -220,6 +248,7 @@ watch([() => props.active, browserScope, () => session.value?.browserSessionId, 
     sessionIdentity = identity;
     sessionEnded = false;
     frame.value = "";
+    clearFrameQueue();
     connectionMessage.value = "";
   }
   if (!active) { expanded.value = false; status.value = "paused"; return; }
@@ -234,11 +263,12 @@ watch([() => props.active, browserScope, () => session.value?.browserSessionId, 
   void connect(scope, sessionId, controller);
 }, { immediate: true });
 
-function receiveEvent(event: BrowserStreamEvent, sessionId: string) {
+function receiveEvent(event: BrowserStreamEvent, sessionId: string, controller?: AbortController) {
+  if (controller && (streamController !== controller || controller.signal.aborted)) return false;
   if (event.type === "state") {
     const state = event.session;
     if (!state || state.browserSessionId !== sessionId || typeof state.tabId !== "string" || typeof state.url !== "string" || typeof state.title !== "string" || !["running", "closed"].includes(state.status)) throw new Error("浏览器状态无效");
-    if (state.tabId !== session.value?.tabId) { frame.value = ""; resetInput(); }
+    if (state.tabId !== session.value?.tabId) { frame.value = ""; clearFrameQueue(); resetInput(); }
     session.value = state;
     if (state.status === "closed") { endSession(); return false; }
     status.value = frame.value ? "live" : "waiting";
@@ -246,8 +276,8 @@ function receiveEvent(event: BrowserStreamEvent, sessionId: string) {
   if (event.type === "frame") {
     if (event.sessionId !== sessionId || event.tabId !== session.value?.tabId) return true;
     if (event.mimeType !== "image/jpeg" || typeof event.data !== "string" || !event.data) throw new Error("浏览器画面无效");
-    frameViewport.value = { width: event.width, height: event.height };
-    frame.value = `data:image/jpeg;base64,${event.data}`;
+    pendingFrame = { data: event.data, width: event.width, height: event.height };
+    scheduleFrameRender();
     connectionMessage.value = "";
     status.value = "live";
   }
@@ -282,7 +312,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
         if (!line.trim()) continue;
         const event: unknown = JSON.parse(line);
         if (!event || typeof event !== "object" || !("type" in event)) throw new Error("浏览器画面事件无效");
-        if (!receiveEvent(event as BrowserStreamEvent, sessionId)) return;
+        if (!receiveEvent(event as BrowserStreamEvent, sessionId, controller)) return;
       }
       if (done) throw new Error("浏览器画面连接已中断");
     }

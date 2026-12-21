@@ -53,10 +53,10 @@
                         <span v-if="part.duration !== undefined" class="thinkingDuration">{{ part.duration.toFixed(1) }} 秒</span>
                       </span>
                     </template>
-                    <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="!!item.streaming" :directory="directory" />
+                    <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="!!item.streaming" :paused="isScrolling" :directory="directory" />
                   </chat-reasoning>
                   <toolMessage v-else-if="part.type === 'tool' && !isBrowserTool(part.tool)" v-model:collapsed="part.collapsed" :tool="part.tool" :directory="directory" @copy="emit('copy', $event)" />
-                  <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!item.streaming" :directory="directory" />
+                  <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!item.streaming" :paused="isScrolling" :directory="directory" />
                 </template>
                 <attachmentList v-if="item.attachments?.length" :attachments="item.attachments" :directory="directory" />
                 <div v-if="item.role === 'user'" class="messageText"><mentionContent :content="item.content" :mentions="item.mentions" :directory="directory" /></div>
@@ -79,7 +79,7 @@
               <el-button v-if="!item.report && !item.agentMessage" class="messageAction" text circle :loading="deletingId === item.id" :disabled="locked || remoteRunning" aria-label="删除消息" title="删除消息" @click="emit('delete', item)"><icon-trash v-if="deletingId !== item.id" :size="14" /></el-button>
             </template>
           </div>
-          <browserPanel v-if="browserMessages.tools.has(item.id)" class="browserPreview" :tools="browserMessages.tools.get(item.id)!" :directory="directory" :active="active" :live="item.id === browserMessages.liveMessageId" />
+          <browserPanel v-if="browserMessages.tools.has(item.id)" class="browserPreview" :tools="browserMessages.tools.get(item.id)!" :directory="directory" :active="active" :live="item.id === browserMessages.liveMessageId" :suspendFrame="isScrolling" />
         </div>
       </div>
     </div>
@@ -88,8 +88,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onUpdated, ref, watch, type ComponentPublicInstance } from "vue";
-import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
+import { computed, onUpdated, ref } from "vue";
+import { useMessageVirtualizer } from "../useMessageVirtualizer";
 import { IconArrowDown, IconArrowFork, IconArrowUpRight, IconAtom, IconCalendarClock, IconChevronDown, IconChevronRight, IconCopy, IconCornerDownRight, IconMovie, IconPencil, IconPhoto, IconRefresh, IconTrash, IconUsersGroup, IconVector, IconX } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import browserPanel from "@toonflow/tool-browser/panel";
@@ -143,45 +143,12 @@ const browserMessages = computed(() => {
 // 同轮浏览器调用共用该轮首条浏览器消息底部的画面，原始工具记录仍完整保留。
 const displayedMessages = computed(() => props.messages.filter(message => browserMessages.value.tools.has(message.id) || message.role === "user" || message.error || message.report || message.agentMessage || message.attachments?.length ||
   !message.parts?.length || message.parts.some(part => part.type !== "tool" || !isBrowserTool(part.tool))));
-const messageList = ref<HTMLDivElement>();
 const resultMessageId = ref<string>();
-const atLatestMessage = ref(true);
-let messageListInitialized = false;
-let messageScrollOffset = 0;
-const messageKeys = computed(() => displayedMessages.value.map(item => item.id));
-// ACT: 只常驻当前轮的实时画面，历史浏览器消息仍按需挂载，避免长对话累积连接和 DOM。
-const retainedMessages = computed(() => displayedMessages.value.flatMap((item, index) => item.streaming || item.id === resultMessageId.value || item.id === props.editingId || item.id === browserMessages.value.liveMessageId ? [index] : []));
-const messageVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>(computed(() => {
-  const keys = messageKeys.value;
-  const retained = retainedMessages.value;
-  return {
-    count: keys.length,
-    getScrollElement: () => messageList.value ?? null,
-    getItemKey: (index: number) => keys[index]!,
-    estimateSize: () => 240,
-    overscan: 3,
-    paddingStart: 12,
-    anchorTo: "end" as const,
-    followOnAppend: true,
-    scrollEndThreshold: 48,
-    measureElement: (element, _entry, instance) => {
-      const height = props.active ? element.offsetHeight : 0;
-      if (height) return height;
-      // active 先于祖先 v-show 恢复；隐藏时不能把零高度写入缓存。
-      const index = instance.indexFromElement(element);
-      return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index);
-    },
-    // ACT: v-show 隐藏时保留视口与行高，避免零尺寸清空正在输入的工具表单。
-    observeElementRect: (instance, onChange) => observeElementRect(instance, rect => { if (rect.height) onChange(rect); }),
-    rangeExtractor: range => [...new Set([...defaultRangeExtractor(range), ...retained])].sort((left, right) => left - right),
-    onChange(instance) {
-      if (!messageListInitialized || !props.active || !messageList.value?.clientHeight) return;
-      atLatestMessage.value = instance.isAtEnd();
-      messageScrollOffset = instance.scrollOffset ?? 0;
-    },
-  };
-}));
-const visibleMessages = computed(() => messageVirtualizer.value.getVirtualItems().map(row => ({ row, item: displayedMessages.value[row.index]! })));
+const { messageList, messageVirtualizer, visibleMessages, atLatestMessage, isScrolling, measureMessage } = useMessageVirtualizer(
+  displayedMessages,
+  () => props.active,
+  item => item.id === resultMessageId.value || item.id === props.editingId || item.id === browserMessages.value.liveMessageId,
+);
 async function revealAutomationResult(runId: string) {
   const rows = displayedMessages.value;
   const source = rows.findIndex(item => item.automation?.runId === runId);
@@ -199,37 +166,7 @@ async function revealAutomationResult(runId: string) {
 }
 defineExpose({ revealAutomationResult });
 // Vue 适配层未在尺寸更新后调用此钩子；占位高度提交后补偿被浏览器截断的滚动。
-onUpdated(() => messageVirtualizer.value._willUpdate());
-let messageMeasurePending = false;
-
-function measureMessage(element: Element | ComponentPublicInstance | null) {
-  const instance = messageVirtualizer.value;
-  if (!(element instanceof HTMLDivElement) || !props.active || !element.offsetHeight || !atLatestMessage.value || !element.dataset.liveMessage) {
-    instance.measureElement(element instanceof HTMLDivElement ? element : null);
-    return;
-  }
-  const index = instance.indexFromElement(element);
-  const height = element.offsetHeight;
-  const changed = instance.itemSizeCache.get(instance.options.getItemKey(index)) !== height;
-  instance.measureElement(element);
-  // 滚动期间库可能跳过同步测量；在本次 DOM 提交内校正，避免画面随换行先下移再被拉回。
-  instance.resizeItem(index, height);
-  if (!changed || messageMeasurePending) return;
-  messageMeasurePending = true;
-  void nextTick(() => {
-    messageMeasurePending = false;
-    if (props.active && atLatestMessage.value) instance.scrollToEnd();
-  });
-}
-
-watch([() => props.active, messageList], async ([active, element]) => {
-  if (!active || !element) return;
-  await nextTick();
-  if (!props.active) return;
-  if (!messageListInitialized || atLatestMessage.value) messageVirtualizer.value.scrollToEnd();
-  else messageVirtualizer.value.scrollToOffset(messageScrollOffset);
-  messageListInitialized = true;
-}, { immediate: true, flush: "post" });
+onUpdated(() => { if (!isScrolling.value) messageVirtualizer.value._willUpdate(); });
 const welcomeSuggestions = [
   { label: "搭建创作画布", description: "把创意串成清晰的节点流程", icon: IconVector, prompt: "帮我搭建一个创作画布，先和我确认需要的节点与流程。" },
   { label: "梳理故事分镜", description: "拆解故事，安排画面与镜头", icon: IconMovie, prompt: "帮我把故事整理成分镜，先和我确认故事内容、时长和画面风格。" },
