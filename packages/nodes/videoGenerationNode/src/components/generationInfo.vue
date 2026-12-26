@@ -1,8 +1,8 @@
 <template>
-  <el-dialog v-model="visible" title="生成信息" width="min(640px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
+  <el-dialog v-model="visible" title="视频详细信息" width="min(640px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
     <div class="generationInfo nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
-      <p v-if="!log" class="infoMessage" :role="loadError ? 'alert' : 'status'">{{ loadError || "正在读取…" }}</p>
-      <template v-else>
+      <p v-if="loading || loadError" class="infoMessage" :role="loadError ? 'alert' : 'status'">{{ loadError || "正在读取生成信息…" }}</p>
+      <template v-if="log">
         <div class="infoSummary">
           <div class="totalBlock">
             <span class="totalValue">{{ (total / unit.size).toFixed(1) }}</span>
@@ -33,6 +33,12 @@
           </div>
           <p class="axisCaption">耗时（{{ unit.label }}）</p>
         </div>
+      </template>
+      <section class="infoSection">
+        <h3 v-if="log">文件信息</h3>
+        <mediaFileInfo mediaType="video" :file="file" :src="src" />
+      </section>
+      <template v-if="log">
         <section class="infoSection">
           <h3>任务</h3>
           <dl class="infoGrid">
@@ -75,12 +81,15 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { ElAlert, ElDialog, ElTag } from "element-plus";
 import { IconChevronRight } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
+import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
+import mediaFileInfo from "@toonflow/node-shared/mediaFileInfo";
 import { formatDuration, type GenerationLog, type GenerationLogEntry } from "../generationLog";
 
-const props = defineProps<{ path: string }>();
+const props = defineProps<{ path: string; file: NodeMediaValue; src: string }>();
 const visible = defineModel<boolean>({ required: true });
 const files = useNodeFiles();
 const log = shallowRef<GenerationLog>();
+const loading = ref(false);
 const loadError = ref("");
 const requestsOpen = ref(false);
 const hover = shallowRef<{ index: number; x: number; time: number }>();
@@ -137,6 +146,9 @@ watch(() => visible.value && props.path, async (path, _previous, onCleanup) => {
   onCleanup(() => { cancelled = true; });
   log.value = undefined;
   loadError.value = "";
+  loading.value = !!path;
+  requestsOpen.value = false;
+  hover.value = undefined;
   if (!path) return;
   try {
     const value = await files.getWorkspaceFiles().readJson<GenerationLog>(path);
@@ -145,8 +157,11 @@ watch(() => visible.value && props.path, async (path, _previous, onCleanup) => {
     log.value = value;
   } catch (error) {
     if (cancelled) return;
-    const code = (error as { response?: { data?: { data?: { code?: string } } } })?.response?.data?.data?.code;
-    loadError.value = code === "ENOENT" ? "这个结果没有生成记录" : error instanceof Error ? error.message : "生成记录读取失败";
+    const response = (error as { response?: { status?: number; data?: { data?: { code?: string } } } })?.response;
+    if (response?.status === 404 || response?.data?.data?.code === "ENOENT") return;
+    loadError.value = error instanceof Error ? error.message : "生成记录读取失败";
+  } finally {
+    if (!cancelled) loading.value = false;
   }
 }, { immediate: true });
 
@@ -179,10 +194,15 @@ function getPath(url: string) {
 .generationInfo {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--el-text-color-regular);
   font-size: 13px;
   line-height: 1.6;
+
+  > * { flex-shrink: 0; }
 
   .prepare { --stageColor: #93c0b4; }
   .submit { --stageColor: #d9bd8f; }
@@ -262,7 +282,7 @@ function getPath(url: string) {
   }
 
   .stageChart {
-    margin-top: 12px;
+    margin-top: 4px;
 
     .stageTrack {
       position: relative;
@@ -351,7 +371,7 @@ function getPath(url: string) {
 
   .infoSection {
     h3 {
-      margin: 0 0 10px;
+      margin: 0 0 8px;
       color: var(--el-text-color-primary);
       font-size: 13px;
       font-weight: 600;
@@ -361,7 +381,7 @@ function getPath(url: string) {
   .infoGrid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 20px;
+    gap: 8px 20px;
     margin: 0;
     padding: 14px 16px;
     border-radius: 8px;

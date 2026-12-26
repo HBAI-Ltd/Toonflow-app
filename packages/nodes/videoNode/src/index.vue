@@ -11,6 +11,9 @@
     @pointerover="hovered = $event.pointerType !== 'touch' && !($event.target as Element).closest('.floatingSlot')"
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
+    <template #titleActions>
+      <mediaDetails v-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" />
+    </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
       <el-button :icon="IconMusic" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
@@ -80,6 +83,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, provide, ref, watch } from "vue";
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { IconVideo, IconUpload, IconLibraryPhoto, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconCameraAi, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";

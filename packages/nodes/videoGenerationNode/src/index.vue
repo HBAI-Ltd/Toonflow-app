@@ -12,7 +12,8 @@
     :bottomWidth="660"
     :mediaAspect="displayFile ? videoAspect : 0">
     <template #titleActions>
-      <el-button v-if="logPath" :icon="IconInfoCircle" text title="生成信息" aria-label="生成信息" @click.stop="openGenerationInfo" />
+      <el-button v-if="logPath" :icon="IconInfoCircle" text title="视频详细信息" aria-label="视频详细信息" @click.stop="infoVisible = true" />
+      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || generating || deleting || uploading || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
@@ -160,10 +161,11 @@
   </nodeSkeleton>
   <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
   <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading" />
-  <generationInfo v-if="infoPath" v-model="infoVisible" :path="infoPath" />
+  <generationInfo v-if="infoVisible && outputFile && logPath" v-model="infoVisible" :path="logPath" :file="outputFile" :src="previewUrl" />
 </template>
 
 <script setup lang="ts">
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
@@ -729,15 +731,9 @@ function getGenerationInput(prompt: string, duration = data.value.duration): Omi
   };
 }
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
-// 当前结果是生成任务得到的视频时，标题栏悬停多一个“生成信息”按钮，查看节点文件夹里这次生成的日志。
 const logPath = computed(() => outputFile.value && getGenerationLogPath(outputFile.value.url));
-const infoPath = ref("");
 const infoVisible = ref(false);
-
-function openGenerationInfo() {
-  infoPath.value = logPath.value ?? "";
-  infoVisible.value = true;
-}
+watch(logPath, () => { infoVisible.value = false; });
 
 const previewUrl = files.useFileUrl(
   outputFile,
