@@ -2,8 +2,10 @@ import { computed, nextTick, onScopeDispose, ref, shallowRef, toRaw, watch } fro
 import { debounce, isEqual } from "lodash-es";
 import { useVueFlow, type Node, type Edge } from "@vue-flow/core";
 import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
+import type { NodeMediaValue, NodeOutputs } from "@toonflow/nodes-scaffold/runtime";
 
-type CanvasSnapshot = { nodes: Node[]; edges: Edge[]; key: string };
+type ImageChange = { nodeId: string; before: NodeMediaValue; after: NodeMediaValue };
+type CanvasSnapshot = { nodes: Node[]; edges: Edge[]; key: string; imageChange?: ImageChange };
 
 export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersistent: (element: Node | Edge) => boolean, binding: () => string) {
   const snapshots = shallowRef<CanvasSnapshot[]>([]);
@@ -100,11 +102,11 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
       const edges = merge(snapshot.edges, remoteEdges).filter(edge => ids.has(edge.source) && ids.has(edge.target));
       const key = JSON.stringify({ nodes, edges });
       // 本人改动被他人撤掉后，这一步与上一步相同，合并掉，避免撤销时按下却没有变化。
-      if (key === merged.at(-1)?.key) {
+      if (!snapshot.imageChange && key === merged.at(-1)?.key) {
         if (index <= cursor.value) next--;
         return;
       }
-      merged.push({ ...JSON.parse(key), key });
+      merged.push({ ...JSON.parse(key), key, imageChange: snapshot.imageChange });
     });
     snapshots.value = merged;
     cursor.value = next;
@@ -112,13 +114,13 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
     remoteEdges.clear();
   }
 
-  function commit() {
+  function commit(imageChange?: ImageChange) {
     if (!binding() || applying.value || grouping.value) return;
     applyRebase();
     const key = captureKey();
-    if (key === snapshots.value[cursor.value]?.key) return;
+    if (!imageChange && key === snapshots.value[cursor.value]?.key) return;
     // ACT: 最多保存 100 步画布结构；节点内部内容、生成结果和外部文件不属于撤销历史。
-    snapshots.value = [...snapshots.value.slice(0, cursor.value + 1), capture(key)].slice(-101);
+    snapshots.value = [...snapshots.value.slice(0, cursor.value + 1), { ...capture(key), imageChange }].slice(-101);
     cursor.value = snapshots.value.length - 1;
     const nodeIds = new Set(snapshots.value.flatMap(item => item.nodes.map(node => node.id)));
     const edgeIds = new Set(snapshots.value.flatMap(item => item.edges.map(edge => edge.id)));
@@ -126,7 +128,7 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
     for (const id of edgeReferences.keys()) if (!edgeIds.has(id)) edgeReferences.delete(id);
   }
 
-  const record = debounce(commit, 0);
+  const record = debounce(() => commit(), 0);
 
   function restoreFields(element: Node | Edge, snapshot: Node | Edge, runtimeFields: Set<string>) {
     // 值为 undefined 的字段序列化后本来就不在快照里（如 Vue Flow 给每个节点放的 parentNode），不删：删了会让所有节点重新渲染，Vue Flow 随后又会加回来。
@@ -148,6 +150,8 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
     if (!target) return;
     const snapshot = JSON.parse(JSON.stringify(target)) as CanvasSnapshot;
     const currentRevision = revision;
+    const undoing = index < cursor.value;
+    const imageChange = (undoing ? snapshots.value[cursor.value] : target)?.imageChange;
     const before = captureKey();
     const nodeIds = new Set(snapshot.nodes.map(node => node.id));
     const removedNodes = flow.getNodes.value.filter(node => isPersistent(node) && !nodeIds.has(node.id));
@@ -187,9 +191,19 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
         }
         return { ...saved, data: JSON.parse(JSON.stringify(edgeReferences.get(saved.id)?.data ?? saved.data ?? {})) };
       }));
+      if (imageChange) {
+        const outputs = flow.findNode(imageChange.nodeId)?.data?.outputs as NodeOutputs | undefined;
+        const current = outputs?.image;
+        const from = undoing ? imageChange.after : imageChange.before;
+        const to = undoing ? imageChange.before : imageChange.after;
+        // Later generation or replacement may already have changed this output.
+        if (outputs && current?.dataType === "IMAGE" && current.value.url === from.url && current.value.mimeType === from.mimeType) {
+          outputs.image = { dataType: "IMAGE", value: { ...to } };
+        }
+      }
       await nextTick();
       if (currentRevision !== revision) return;
-      snapshots.value[index] = capture();
+      snapshots.value[index] = { ...capture(), imageChange: target.imageChange };
       cursor.value = index;
     } finally {
       if (currentRevision === revision) {
@@ -212,20 +226,22 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
     if (canRedo.value) await restore(cursor.value + 1);
   }
 
-  async function batch(action: () => Promise<void>) {
+  async function batch(action: () => Promise<void>, imageChange?: ImageChange) {
     if (!binding() || applying.value) throw new Error("画布尚未就绪");
     record.cancel();
     commit();
     const currentRevision = revision;
     grouping.value++;
+    let completed = false;
     try {
       await action();
+      completed = true;
     } finally {
       await nextTick();
       if (currentRevision === revision) {
         grouping.value--;
         record.cancel();
-        commit();
+        commit(completed ? imageChange : undefined);
       }
     }
   }
@@ -264,6 +280,11 @@ export function useCanvasHistory(flow: ReturnType<typeof useVueFlow>, isPersiste
   }, { immediate: true, flush: "sync" });
   onScopeDispose(() => { revision++; record.cancel(); });
 
-  const getRetainedNodes = () => [...nodeReferences.values(), ...flow.getNodes.value.filter(isPersistent)];
+  const getRetainedNodes = () => [
+    ...nodeReferences.values(), ...flow.getNodes.value.filter(isPersistent),
+    ...snapshots.value.flatMap(({ imageChange }) => imageChange ? [{ id: imageChange.nodeId, data: { outputs: {
+      before: { dataType: "IMAGE", value: imageChange.before }, after: { dataType: "IMAGE", value: imageChange.after },
+    } } }] : []),
+  ];
   return { canUndo, canRedo, record, commit, undo, redo, batch, rebase, getRetainedNodes };
 }

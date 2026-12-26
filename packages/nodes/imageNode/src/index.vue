@@ -30,6 +30,7 @@
       <mediaToolMenu ref="toolMenu" :tools="imageFormat && editor?.previewError ? [] : imageTools" :source="outputFile" sourceKind="image" :importSource="setImageFile" :disabled="toolsDisabled || toolDialog?.busy || (!!imageFormat && editor?.preparingPreview)" @select="openTool($event)" />
     </template>
     <template #topRightActions>
+      <imageCrop v-if="outputFile" :source="outputFile" :src="previewUrl" :disabled="toolsDisabled || toolDialog?.busy || uploading" @apply="outputs.image = { dataType: 'IMAGE', value: $event }" />
       <el-button :icon="IconPencil" :disabled="toolDialog?.busy || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="标记" aria-label="标记" @click.stop="startEditor('mark')" />
     </template>
     <mediaNodePreview :src="previewUrl" class="imageContent nopan" :class="{ empty: !previewFile }" :inert="!!task" @size="rememberSize">
@@ -103,6 +104,7 @@ import { fallbackImageFormat } from "./imageCanvas";
 import imageGridSplit from "./components/imageGridSplit.vue";
 import imageResultComparison from "./components/imageResultComparison.vue";
 import imageEditor from "./components/imageEditor.vue";
+import imageCrop from "./components/imageCrop.vue";
 import imageInpaintPrompt from "./components/imageInpaintPrompt.vue";
 import imageLighting from "./components/imageLighting.vue";
 import imagePanorama from "./components/imagePanorama.vue";
