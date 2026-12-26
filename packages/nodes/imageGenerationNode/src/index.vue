@@ -12,6 +12,9 @@
     :bottomWidth="660"
     :mediaAspect="displayFile ? imageAspect : 0">
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
+    <template #titleActions>
+      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" />
+    </template>
     <template #topActions>
       <el-button class="panoramaButton" :icon="IconPanoramaHorizontal" :disabled="toolDialog?.busy || generating || deleting || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || panorama?.busy || !previewUrl" text title="全景图" aria-label="全景图" @click.stop="panorama?.open($event)">全景图<icon-chevron-down class="menuChevron" :size="14" /></el-button>
       <el-button :icon="IconBrush" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="涂抹重画" aria-label="涂抹重画" @click.stop="startEditor('inpaint')">涂抹重画</el-button>
@@ -130,6 +133,7 @@
 </template>
 
 <script setup lang="ts">
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
