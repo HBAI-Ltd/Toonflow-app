@@ -205,6 +205,7 @@
       "version": "1.0.0",
       "dependencies": {
         "@toonflow/ext-scaffold": "workspace:*",
+        "@toonflow/i18n": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -304,6 +305,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@toonflow/file": "workspace:*",
+        "@toonflow/i18n": "workspace:*",
         "@toonflow/plugin-server": "workspace:*",
         "@vitejs/plugin-vue": "^6.0.8",
         "vite": "^8.2.2",
@@ -1092,6 +1094,7 @@
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "@toonflow/file": "workspace:*",
+        "@toonflow/i18n": "workspace:*",
         "puppeteer-core": "25.12.0",
         "zod": "^4.6.2",
       },

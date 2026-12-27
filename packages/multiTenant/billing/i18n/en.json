@@ -204,5 +204,7 @@
   "自定义参数": "Custom parameters",
   "最近 20 笔账目": "Last 20 transactions",
   "作废": "Void",
-  "作废所选": "Void selected"
+  "作废所选": "Void selected",
+  "仅看已启用且未定价的模型": "Show enabled unpriced models only",
+  "暂无已启用且未定价的模型": "No enabled unpriced models"
 }

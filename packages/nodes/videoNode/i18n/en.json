@@ -472,5 +472,17 @@
   "字幕校时预览": "Subtitles Preview",
   "字色": "Font color",
   "自定义播放次数": "Custom number of playbacks",
-  "最短静音时长（秒）": "Minimum duration of silence (seconds)"
+  "最短静音时长（秒）": "Minimum duration of silence (seconds)",
+  "拆分后存在没有画面的片段，请减少段数或增加每段时长": "Splitting produced a clip with no video frames. Reduce the number of segments or increase clip duration.",
+  "当前步骤仅支持读取媒体信息": "This step only supports reading media metadata",
+  "倒放需要缓存画面，请先截取较短的片段": "Reversing requires frame caching. Trim a shorter clip first.",
+  "剪掉无声片段后超过 100 段，请先分段或增加最短静音时长": "Removing silence resulted in more than 100 segments. Split the video first or increase minimum silence duration.",
+  "请先选择工作目录": "Please select a workspace directory first",
+  "请在画布上对齐字幕时间": "Align subtitle timing on the canvas",
+  "请在画布上绘制文字图层": "Draw the text layer on the canvas",
+  "生成视频": "Generate video",
+  "视频尺寸或帧率过高，请缩小画面或降低帧率后重试": "Video resolution or frame rate is too high. Downscale or reduce FPS and try again.",
+  "视频处理参数无效": "Invalid video processing parameters",
+  "输出画面尺寸过大": "Output frame dimensions are too large",
+  "一次最多拆分 100 个视频片段": "You can split a video into at most 100 clips at once"
 }
