@@ -124,7 +124,7 @@ async function readImageSize(path: string, src: string, signal: AbortSignal) {
   try {
     const result = await getWorkspaceFiles().imageSize?.(path);
     if (signal.aborted) return;
-    if (result) {
+    if (result && result.width > 0 && result.height > 0) {
       dimensions.value = result;
       return;
     }
@@ -136,13 +136,19 @@ async function readImageSize(path: string, src: string, signal: AbortSignal) {
     return;
   }
   const image = new Image();
-  signal.addEventListener("abort", () => image.removeAttribute("src"), { once: true });
+  const clearImage = () => image.removeAttribute("src");
+  signal.addEventListener("abort", clearImage, { once: true });
   image.src = src;
   try {
     await image.decode();
-    if (!signal.aborted) dimensions.value = { width: image.naturalWidth, height: image.naturalHeight };
+    if (!signal.aborted) dimensions.value = image.naturalWidth > 0 && image.naturalHeight > 0
+      ? { width: image.naturalWidth, height: image.naturalHeight }
+      : null;
   } catch {
     if (!signal.aborted) dimensions.value = null;
+  } finally {
+    signal.removeEventListener("abort", clearImage);
+    if (!signal.aborted) clearImage();
   }
 }
 
@@ -162,7 +168,7 @@ function aspectRatio(width: number, height: number) {
     const horizontal = portrait ? short : long;
     const vertical = portrait ? long : short;
     const difference = Math.abs(width * vertical - height * horizontal);
-    if (difference && difference <= height * horizontal * 0.005) return `${exact}（约 ${horizontal}:${vertical}）`;
+    if (exact !== `${horizontal}:${vertical}` && difference <= height * horizontal * 0.005) return `${exact}（约 ${horizontal}:${vertical}）`;
   }
   return exact;
 }

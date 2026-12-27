@@ -131,7 +131,7 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
 /** 节点记住的当前文件的像素尺寸（见 useMediaSize），记的不是这个文件或没有记时为 undefined。 */
 export function savedMediaSize(data: unknown, path: string | undefined) {
   const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown } }).mediaSize;
-  return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && saved.width > 0 && saved.height > 0
+  return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && Number.isSafeInteger(saved.width) && Number.isSafeInteger(saved.height) && saved.width > 0 && saved.height > 0
     ? { width: saved.width, height: saved.height } : undefined;
 }
 

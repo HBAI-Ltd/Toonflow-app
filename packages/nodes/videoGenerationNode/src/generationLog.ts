@@ -1,7 +1,7 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
 
 // 日期格式化只接受有效的毫秒时间戳。旧任务可能没有结束时间或请求记录。
-const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
+const timestamp = z.number().int().positive().max(8_640_000_000_000_000);
 const logEntry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stage"), at: timestamp, stage: z.string() }),
   z.object({

@@ -45,7 +45,7 @@
             <div><dt>模型</dt><dd>{{ log.modelId }}</dd></div>
             <div><dt>供应商</dt><dd>{{ log.providerId }}</dd></div>
             <div><dt>开始</dt><dd>{{ formatDate(log.startedAt) }}</dd></div>
-            <div><dt>结束</dt><dd>{{ log.endedAt ? formatDate(log.endedAt) : "进行中" }}</dd></div>
+            <div><dt>结束</dt><dd>{{ log.endedAt === undefined ? "进行中" : formatDate(log.endedAt) }}</dd></div>
             <div class="wide"><dt>Toonflow 任务</dt><dd class="code">{{ log.taskId }}</dd></div>
             <div v-if="log.providerTaskId" class="wide"><dt>供应商任务</dt><dd class="code">{{ log.providerTaskId }}</dd></div>
           </dl>
@@ -106,7 +106,7 @@ const units = [
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-const end = computed(() => log.value?.endedAt ?? Date.now());
+const end = computed(() => log.value?.endedAt === undefined ? Date.now() : log.value.endedAt);
 const total = computed(() => log.value ? Math.max(0, end.value - log.value.startedAt) : 0);
 const unit = computed(() => units.find(item => total.value < item.below) ?? units[units.length - 1]);
 /** 轨道上的格子：任务建好到开始执行的等待画成空格，其余每段阶段一格；start 是相对任务开始的毫秒数。 */

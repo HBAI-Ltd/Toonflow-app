@@ -12,7 +12,7 @@
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
     <template #titleActions>
-      <mediaDetails v-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="player?.previewSrc === previewUrl ? player.duration : undefined" />
+      <mediaDetails v-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="player?.sourceSrc() === previewUrl ? player.duration : undefined" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
