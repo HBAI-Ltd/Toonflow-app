@@ -1687,6 +1687,7 @@
   "默认扩展": "Default extension",
   "默认由模型决定": "Use model default",
   "目标 Agent 没有可用的模型配置，请先在其会话中选择模型": "No model configuration available for target Agent, please select a model in its session first",
+  "工具调用结果未知，请先核实操作是否已执行再重试": "Tool call outcome unknown. Check whether the operation completed before retrying.",
   "目标服务未提供 MCP 工具": "Target service does not provide MCP tools",
   "目标画布已切换，请重新查询画布": "The target canvas has been switched, please query the canvas again",
   "目标画布已切换，请重新获取 getAppState": "The target canvas has been switched, please obtain getAppState again",
