@@ -4,25 +4,32 @@
     <div><dt>格式</dt><dd>{{ format }}</dd></div>
     <div><dt>文件大小</dt><dd>{{ size == null ? readState(size) : formatSize(size) }}</dd></div>
     <div><dt>像素尺寸</dt><dd>{{ metadata ? `${metadata.width} × ${metadata.height}` : readState(metadata) }}</dd></div>
-    <div><dt>分辨率</dt><dd>{{ resolutionLabel }}</dd></div>
+    <div v-if="resolutionLabel"><dt>分辨率</dt><dd>{{ resolutionLabel }}</dd></div>
     <div><dt>宽高比</dt><dd>{{ metadata ? aspectRatio(metadata.width, metadata.height) : readState(metadata) }}</dd></div>
     <div v-if="mediaType === 'image'">
       <dt>总像素</dt><dd>{{ metadata ? `${(metadata.width * metadata.height).toLocaleString('zh-CN')} 像素` : readState(metadata) }}</dd>
     </div>
     <div v-else>
-      <dt>时长</dt><dd>{{ metadata?.duration === undefined ? readState(metadata) : `${Number(metadata.duration.toFixed(2))} 秒` }}</dd>
+      <dt>时长</dt><dd>{{ duration == null ? readState(duration) : `${Number(duration.toFixed(2))} 秒` }}</dd>
     </div>
   </dl>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
+import { useNode } from "@vue-flow/core";
+import { useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
+import { acquireMediaLoad, savedMediaSize } from "../mediaThumbnail";
 import { getMediaMimeType, mediaMimeTypes } from "../mediaTypes";
 
-const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string }>();
+const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; playerDuration?: number }>();
+const { node } = useNode();
+const { getWorkspaceFiles } = useNodeFiles();
 const size = ref<number | null>();
-const metadata = ref<{ width: number; height: number; duration?: number } | null>();
+const duration = ref<number | null>();
+const dimensions = ref<{ width: number; height: number } | null>();
+const metadata = computed(() => savedMediaSize(node.data, props.file.url) ?? dimensions.value);
 const fileName = computed(() => props.file.url.split(/[\\/]/).at(-1) ?? "");
 // 扩展名与文件名末尾一起换行。
 const suffix = computed(() => fileName.value.match(/.{1,6}\.[a-z\d]{1,8}$/iu)?.[0] ?? "");
@@ -31,53 +38,113 @@ const format = computed(() => {
   const mime = getMediaMimeType({ name: fileName.value, type: props.file.mimeType });
   return (extension && mediaMimeTypes[extension] === mime ? extension : mime?.split("/")[1])?.toUpperCase() || "无法读取";
 });
-const resolutionTiers = [
-  [426, "240p"], [640, "360p"], [854, "480p"], [1280, "720p"], [1920, "1080p"],
-  [2048, "2K"], [2560, "2K"], [3840, "4K"], [4096, "4K"], [7680, "8K"], [8192, "8K"],
-] as const;
+const resolutionTiers: Record<string, string> = {
+  "426x240": "240p", "640x360": "360p", "854x480": "480p", "1280x720": "720p", "1920x1080": "1080p",
+  "2048x1080": "2K", "2560x1440": "1440p", "3840x2160": "4K", "4096x2160": "4K", "7680x4320": "8K", "8192x4320": "8K",
+};
 const resolutionLabel = computed(() => {
-  if (!metadata.value) return readState(metadata.value);
+  if (!metadata.value) return;
   const { width, height } = metadata.value;
-  // 按长边估算档位，横竖互换不影响结果；实际尺寸仍单独展示。
-  const longSide = Math.max(width, height);
-  const [pixels, label] = resolutionTiers.reduce((closest, tier) => Math.abs(tier[0] - longSide) < Math.abs(closest[0] - longSide) ? tier : closest);
-  return longSide === pixels ? label : `约 ${label}`;
+  return resolutionTiers[`${Math.max(width, height)}x${Math.min(width, height)}`];
 });
 
-watch([() => props.file.url, () => props.src], ([_url, src], _previous, onCleanup) => {
-  size.value = src ? undefined : null;
-  metadata.value = src ? undefined : null;
+watch(() => props.src, async (src, previous, onCleanup) => {
+  size.value = null;
   if (!src) return;
   const controller = new AbortController();
-  const { signal } = controller;
-  // 原文件已经在本地对象 URL 中；优先从响应头取大小，无需复制视频内容。
-  void fetch(src, { signal }).then(async response => {
-    if (!response.ok) throw new Error("文件读取失败");
+  onCleanup(() => controller.abort());
+  size.value = undefined;
+  try {
+    // blob 地址只支持 GET，读取长度后立即取消本地流。工作区地址只请求响应头。
+    const method = src.startsWith("blob:") ? "GET" : "HEAD";
+    const response = await nodeFetch(src, { method, signal: controller.signal });
     const length = response.headers.get("content-length");
-    const bytes = length === null ? (await response.blob()).size : Number(length);
-    if (length !== null) await response.body?.cancel();
-    if (!signal.aborted) size.value = Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
-  }).catch(() => { if (!signal.aborted) size.value = null; });
-
-  // ACT: 只读取浏览器可解码的尺寸与时长，解码失败仍展示文件名、格式和大小。
-  const media = props.mediaType === "image" ? new Image() : document.createElement("video");
-  function release() {
-    if (!media.hasAttribute("src")) return;
-    media.removeAttribute("src");
-    if (media instanceof HTMLVideoElement) media.load();
+    await response.body?.cancel();
+    if (controller.signal.aborted) return;
+    const bytes = Number(length);
+    size.value = response.ok && length?.trim() && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+  } catch {
+    if (!controller.signal.aborted) size.value = null;
   }
-  onCleanup(() => { controller.abort(); release(); });
-  if (media instanceof HTMLVideoElement) media.preload = "metadata";
-  media.addEventListener(media instanceof HTMLVideoElement ? "loadedmetadata" : "load", () => {
-    const { width, height, duration } = media instanceof HTMLVideoElement
-      ? { width: media.videoWidth, height: media.videoHeight, duration: media.duration }
-      : { width: media.naturalWidth, height: media.naturalHeight, duration: undefined };
-    metadata.value = width && height ? { width, height, duration: Number.isFinite(duration) ? duration : undefined } : null;
-    release();
-  }, { once: true, signal });
-  media.addEventListener("error", () => { metadata.value = null; release(); }, { once: true, signal });
-  media.src = src;
 }, { immediate: true });
+
+watch([() => props.file.url, () => props.src, () => props.playerDuration], ([path, src, knownDuration], previous, onCleanup) => {
+  const saved = savedMediaSize(node.data, path);
+  dimensions.value = saved;
+  duration.value = knownDuration && knownDuration > 0 && Number.isFinite(knownDuration) ? knownDuration : undefined;
+  const controller = new AbortController();
+  const { signal } = controller;
+  onCleanup(() => controller.abort());
+
+  if (props.mediaType === "image") {
+    if (saved) return;
+    void readImageSize(path, src, signal);
+    return;
+  }
+  if (saved && duration.value) return;
+  if (!src) {
+    dimensions.value ??= null;
+    duration.value ??= null;
+    return;
+  }
+  const slot = acquireMediaLoad();
+  const video = document.createElement("video");
+  let timer: ReturnType<typeof setTimeout>;
+  function release() {
+    clearTimeout(timer);
+    slot.release();
+    if (video.hasAttribute("src")) {
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
+  signal.addEventListener("abort", release, { once: true });
+  function finish() {
+    dimensions.value ??= null;
+    duration.value ??= null;
+    controller.abort();
+  }
+  function readVideo() {
+    if (video.videoWidth && video.videoHeight) dimensions.value = { width: video.videoWidth, height: video.videoHeight };
+    if (Number.isFinite(video.duration) && video.duration > 0) duration.value = video.duration;
+    if (dimensions.value && duration.value) finish();
+  }
+  void slot.granted.then(() => {
+    if (signal.aborted) return;
+    timer = setTimeout(finish, 15000);
+    video.preload = "metadata";
+    video.addEventListener("loadedmetadata", readVideo, { signal });
+    video.addEventListener("durationchange", readVideo, { signal });
+    video.addEventListener("error", finish, { signal });
+    video.src = src;
+  });
+}, { immediate: true });
+
+async function readImageSize(path: string, src: string, signal: AbortSignal) {
+  try {
+    const result = await getWorkspaceFiles().imageSize?.(path);
+    if (signal.aborted) return;
+    if (result) {
+      dimensions.value = result;
+      return;
+    }
+  } catch {
+    if (signal.aborted) return;
+  }
+  if (!src.startsWith("blob:")) {
+    dimensions.value = null;
+    return;
+  }
+  const image = new Image();
+  signal.addEventListener("abort", () => image.removeAttribute("src"), { once: true });
+  image.src = src;
+  try {
+    await image.decode();
+    if (!signal.aborted) dimensions.value = { width: image.naturalWidth, height: image.naturalHeight };
+  } catch {
+    if (!signal.aborted) dimensions.value = null;
+  }
+}
 
 function readState(value: unknown) {
   return value === undefined ? "读取中…" : "无法读取";
@@ -86,20 +153,18 @@ function readState(value: unknown) {
 const commonRatios = [[1, 1], [5, 4], [4, 3], [3, 2], [16, 10], [16, 9], [2, 1], [21, 9], [3, 1], [32, 9], [4, 1]] as const;
 
 function aspectRatio(width: number, height: number) {
+  let divisor = width;
+  let remainder = height;
+  while (remainder) [divisor, remainder] = [remainder, divisor % remainder];
+  const exact = `${width / divisor}:${height / divisor}`;
   const portrait = width < height;
-  const ratio = portrait ? height / width : width / height;
-  let closest: (typeof commonRatios)[number] = commonRatios[0];
-  let distance = Infinity;
-  for (const candidate of commonRatios) {
-    const difference = Math.abs(Math.log(ratio / (candidate[0] / candidate[1])));
-    if (difference < distance) {
-      closest = candidate;
-      distance = difference;
-    }
+  for (const [long, short] of commonRatios) {
+    const horizontal = portrait ? short : long;
+    const vertical = portrait ? long : short;
+    const difference = Math.abs(width * vertical - height * horizontal);
+    if (difference && difference <= height * horizontal * 0.005) return `${exact}（约 ${horizontal}:${vertical}）`;
   }
-  const [horizontal, vertical] = portrait ? [closest[1], closest[0]] : closest;
-  const prefix = width * vertical === height * horizontal ? "" : "约 ";
-  return `${prefix}${horizontal}:${vertical}`;
+  return exact;
 }
 
 function formatSize(bytes: number) {

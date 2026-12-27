@@ -36,7 +36,7 @@
       </template>
       <section class="infoSection">
         <h3 v-if="log">文件信息</h3>
-        <mediaFileInfo mediaType="video" :file="file" :src="src" />
+        <mediaFileInfo mediaType="video" :file="file" :src="src" :playerDuration="playerDuration" />
       </section>
       <template v-if="log">
         <section class="infoSection">
@@ -83,9 +83,9 @@ import { IconChevronRight } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaFileInfo from "@toonflow/node-shared/mediaFileInfo";
-import { formatDuration, type GenerationLog, type GenerationLogEntry } from "../generationLog";
+import { formatDuration, generationLogSchema, type GenerationLog, type GenerationLogEntry } from "../generationLog";
 
-const props = defineProps<{ path: string; file: NodeMediaValue; src: string }>();
+const props = defineProps<{ path: string; file: NodeMediaValue; src: string; playerDuration?: number }>();
 const visible = defineModel<boolean>({ required: true });
 const files = useNodeFiles();
 const log = shallowRef<GenerationLog>();
@@ -151,15 +151,16 @@ watch(() => visible.value && props.path, async (path, _previous, onCleanup) => {
   hover.value = undefined;
   if (!path) return;
   try {
-    const value = await files.getWorkspaceFiles().readJson<GenerationLog>(path);
+    const value = await files.getWorkspaceFiles().readJson<unknown>(path);
     if (cancelled) return;
-    if (value?.toonflowTaskLog !== true || !Array.isArray(value.entries)) throw new Error("生成记录格式无效");
-    log.value = value;
+    const result = generationLogSchema.safeParse(value);
+    if (result.success) log.value = result.data;
+    else loadError.value = "生成记录异常";
   } catch (error) {
     if (cancelled) return;
     const response = (error as { response?: { status?: number; data?: { data?: { code?: string } } } })?.response;
     if (response?.status === 404 || response?.data?.data?.code === "ENOENT") return;
-    loadError.value = error instanceof Error ? error.message : "生成记录读取失败";
+    loadError.value = error instanceof SyntaxError ? "生成记录异常" : "生成记录读取失败";
   } finally {
     if (!cancelled) loading.value = false;
   }

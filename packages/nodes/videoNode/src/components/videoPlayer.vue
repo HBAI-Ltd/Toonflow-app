@@ -253,7 +253,7 @@ function readFullscreen() {
 watch(fullscreenPlayer, player => (player?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }));
 
 // getCurrentTime 直接读取视频元素，供外部逐帧跟随进度；currentTime 只在 timeupdate 时更新，间隔较粗。
-defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), previewSrc: playbackSrc, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
+defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), previewSrc: playbackSrc, duration, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
 
 function constrainSeek() {
   const source = video.value;
