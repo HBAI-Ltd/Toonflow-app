@@ -11,6 +11,7 @@ import { getRuntimePlatform } from "@/lib/platform";
 import initializePlugins from "@/utils/plugins/initialize";
 import { languageRequest, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
+import { canvasPrompt } from "@toonflow/tool-canvas/runtime";
 import type { ResolveModelRunner } from "@/types/localModels";
 import { configureModelRunners } from "@/utils/localModel/runners";
 import { prepareProjectsRoot, readStartup } from "@/utils/multiTenant/mode";
@@ -163,7 +164,7 @@ export async function createApp({
     import("@/utils/mcp/control"),
     import("@/utils/mcp/resources"),
   ]);
-  app.use("/mcp", createMcpRouter({ getTools: getMcpTools, authorize: authorizeMcp, resources: skillResources,
+  app.use("/mcp", createMcpRouter({ getTools: getMcpTools, instructions: canvasPrompt, authorize: authorizeMcp, resources: skillResources,
     runInRequest: runInMcpRequest,
     translate: translateMessage,
     translateError,

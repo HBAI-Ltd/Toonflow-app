@@ -6,7 +6,7 @@ import { realpath, stat, mkdir, readdir, readFile } from "@toonflow/file";
 import { z } from "zod";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CanvasContext } from "@toonflow/tools-scaffold/runtime";
-import { canvasOperations } from "@toonflow/tool-canvas/runtime";
+import { canvasOperations, canvasPrompt, canvasPromptGuidelines } from "@toonflow/tool-canvas/runtime";
 import type { McpTool } from "@toonflow/mcp";
 import { createAgentTools } from "@/agent/tools";
 import { run as runAgent } from "@/agent";
@@ -87,12 +87,26 @@ async function refreshResources(details: Record<string, unknown>, signal: AbortS
   return refreshErrors.length ? { refreshErrors } : {};
 }
 
+const targetJsonSchema = (() => {
+  const schema = z.toJSONSchema(targetSchema) as { $schema?: string; properties?: { connectionId?: { pattern?: string } } };
+  delete schema.$schema;
+  // 运行时仍由 requestSchema 中的 z.uuid() 校验 UUID，移除冗长正则以减小每个工具的 schema 体积。
+  delete schema.properties?.connectionId?.pattern;
+  return schema;
+})();
+
+const canvasStub: CanvasContext = { id: "mcp", tools: [], async call() { throw new Error("尚未绑定画布"); } };
+
+// 共享画布说明已在初始化时发送，内置 Agent 的重复说明也包含占位画布 ID。其他规则随 tools/list 刷新。
+const canvasBoilerplate = new Set([canvasPrompt, ...canvasPromptGuidelines(canvasStub.id)]);
+
 function wrapTool(name: string, description: string, schema: object, execute: (args: Record<string, unknown>, target: z.infer<typeof targetSchema>, signal: AbortSignal) => Promise<unknown>): McpTool {
   // 插件 JSON Schema 的根引用在包裹后仍指向原来的参数对象。
-  const argsSchema = JSON.parse(JSON.stringify(schema).replace(/"\$ref":"#(?=\/|")/g, '"$ref":"#/properties/args'));
+  const argsSchema = JSON.parse(JSON.stringify(schema).replace(/"\$ref":"#(?=\/|")/g, '"$ref":"#/properties/args')) as Record<string, unknown>;
+  delete argsSchema.$schema;
   return {
     name, description,
-    inputSchema: { type: "object", properties: { target: z.toJSONSchema(targetSchema), args: argsSchema }, required: ["args"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { target: targetJsonSchema, args: argsSchema }, required: ["args"], additionalProperties: false },
     async execute(input, signal) {
       const { args, target = {} } = requestSchema.parse(input);
       return execute(args, target, signal);
@@ -177,7 +191,6 @@ export async function getMcpTools(): Promise<McpTool[]> {
       return name === "getSettings" || name === "updateSettings" ? redactSecrets(result) : result;
     }));
   }
-  const canvasStub: CanvasContext = { id: "mcp", tools: [], async call() { throw new Error("尚未绑定画布"); } };
   // ACT: 插件损坏时仍保留应用管理工具，允许读取错误并修复插件。
   const definitions = await createAgentTools(dirname(conf.path), canvasStub, undefined, false).catch(error => {
     pluginError = error instanceof Error ? error.message : String(error);
@@ -186,14 +199,15 @@ export async function getMcpTools(): Promise<McpTool[]> {
   for (const definition of definitions) {
     if (definition.name === "searchPluginMarket" || definition.name === "installMarketPlugin") continue;
     if (tools.some(tool => tool.name === definition.name)) throw new Error(t`MCP 工具名称重复：${definition.name}`);
-    tools.push(wrapTool(definition.name, [definition.description, ...(definition.promptGuidelines ?? [])].join("\n"), definition.parameters, async (args, target, signal) => {
+    const canvasOperation = canvasOperations.some(operation => operation.name === definition.name);
+    const guidelines = (definition.promptGuidelines ?? []).filter(text => !canvasOperation || !canvasBoilerplate.has(text));
+    tools.push(wrapTool(definition.name, [definition.description, ...guidelines].join("\n"), definition.parameters, async (args, target, signal) => {
       if (definition.name === "developPlugin" && localMcpRequest.getStore() && !target.connectionId && !target.canvasId
         && (args.action === "guide" || (args.action === "build" && target.directory))) {
         const directory = target.directory ? await resolveDirectory(target.directory) : "";
         const details = await runPluginDevelopment(directory, args, signal);
         return { content: [{ type: "text", text: JSON.stringify(details ?? null) }], details };
       }
-      const canvasOperation = canvasOperations.some(operation => operation.name === definition.name);
       const { connection, directory } = await resolveTarget(target, true, canvasOperation);
       if (canvasOperation && definition.name !== "switchCanvas" && target.canvasId && typeof args.canvasId === "string" && target.canvasId !== args.canvasId) throw new Error("target.canvasId 与 args.canvasId 必须指向同一画布");
       if (["write", "edit"].includes(definition.name) && typeof args.path === "string") await assertFileNotOpen(directory!, args.path);
