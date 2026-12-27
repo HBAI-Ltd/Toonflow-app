@@ -1,3 +1,4 @@
+import type { CodexSession, CodexEvent } from "@/utils/ai/cli/codex";
 import { createHash, randomUUID } from "node:crypto";
 import { delimiter, dirname, join } from "node:path";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type Context, type Model, type SimpleStreamOptions, type Tool } from "@earendil-works/pi-ai";
@@ -8,7 +9,7 @@ import { getRuntimePlatform } from "@/lib/platform";
 import conf from "@/utils/conf";
 import { stopProcessTree } from "@/utils/media/provider";
 import { isEnabled } from "@/utils/multiTenant/mode";
-import { cliAdapters, type CliAdapter, type CliAdapterId, type SessionUpdate } from "@/utils/ai/cli/adapters";
+import { cliAdapters, type AcpAdapter, type CliAdapter, type CliAdapterId, type CliLaunch, type PromptBlock, type SessionUpdate } from "@/utils/ai/cli/adapters";
 
 type WirePart = {
   type: string; text?: string; id?: string; name?: string; input?: unknown;
@@ -16,9 +17,9 @@ type WirePart = {
   tool_use_id?: string; is_error?: boolean; content?: WirePart[];
 };
 type WireBody = { system?: string; messages: { role: string; content: WirePart[] | string }[] };
-type PromptBlock = { type: "text"; text: string } | { type: "image"; mimeType: string; data: string };
 type CliProcess = {
   adapter: CliAdapter;
+  native?: CodexSession;
   workspace: string;
   images: boolean;
   /** CLI 支持删除会话时，用完即删，不在用户自己的 CLI 历史里留下 Toonflow 的每一步对话。 */
@@ -75,6 +76,7 @@ function signedOut(adapter: CliAdapter) {
 
 // 关闭会话；CLI 支持时一并删除会话记录。
 function endSession(cli: CliProcess, sessionId: string) {
+  if (cli.native) return cli.native.close(sessionId);
   void cli.request("session/close", { sessionId }).catch(() => undefined)
     .then(() => cli.deletable ? cli.request("session/delete", { sessionId }).catch(() => undefined) : undefined);
 }
@@ -92,7 +94,7 @@ function findAdapter(id: string): CliAdapter {
 const flatChoices = (choices: ConfigChoice[] = []): ConfigChoice[] => choices.flatMap(item => item.options ? flatChoices(item.options) : [item]);
 
 // CLI 公布的推理强度选项转成模型的档位声明；对应不上 Toonflow 档位的选项（如“由供应商决定”）不显示，没有可选档位时为不支持。
-function reasoningEfforts(adapter: CliAdapter, options: ConfigOption[]): ReasoningEfforts {
+function reasoningEfforts(adapter: AcpAdapter, options: ConfigOption[]): ReasoningEfforts {
   const efforts: Partial<Record<ThinkingLevel, string>> = {};
   for (const { value } of flatChoices(options.find(item => item.category === "thought_level")?.options)) {
     if (!value) continue;
@@ -231,9 +233,9 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
   const version = (await output(["--version"])).trim();
   if (!version) fail(t`无法读取 ${adapter.command} 版本，请确认 ${adapter.label} 已正确安装`);
   adapter.checkVersion(version);
-  const launch = await adapter.prepare({ directory, key, model });
+  const launch: CliLaunch = adapter.connect ? { args: adapter.args } : await adapter.prepare({ directory, key, model });
   const env = launch.env ? { ...(baseEnv ?? process.env), ...launch.env } : baseEnv;
-  await adapter.audit(launch, args => output(args, env));
+  if (!adapter.connect) await adapter.audit(launch, args => output(args, env));
   const child = Bun.spawn([command, ...launch.args], {
     cwd: workspace, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, detached: process.platform !== "win32",
   });
@@ -265,11 +267,31 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
     const reason = adapter.exitReason(diagnostics);
     for (const request of pending.values()) request.reject(failure ?? Object.assign(new Error("CLI 进程已退出"), { detail: reason }));
     pending.clear();
+    cli.native?.stop(failure ?? new Error("CLI 进程已退出"));
   };
   void (async () => {
     const decoder = new TextDecoder();
     for await (const chunk of child.stderr) diagnostics = (diagnostics + decoder.decode(chunk, { stream: true })).slice(-4096);
   })().catch(() => undefined);
+  const cli: CliProcess = {
+    adapter, workspace, images: false, deletable: false, session: launch.session, updates,
+    get active() { return active; },
+    get signedOut() { return unauthenticated; },
+    request: (method, params) => new Promise((resolve, reject) => {
+      if (closed) return reject(new Error("CLI 进程已退出"));
+      const id = nextId++;
+      pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      send({ id, method, params });
+    }),
+    notify(method, params) { if (!closed) send({ method, params }); },
+    hold() { active++; clearTimeout(idle); },
+    release() {
+      if (--active > 0 || closed) return;
+      idle = setTimeout(stop, idleTimeout);
+      idle.unref();
+    },
+    stop,
+  };
   void (async () => {
     const decoder = new TextDecoder();
     let buffer = "";
@@ -281,13 +303,15 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
         if (!line) continue;
         let message: {
           id?: number; method?: string; result?: unknown; error?: { code?: number; message?: string; data?: unknown };
-          params?: { state?: string; sessionId?: string; update?: SessionUpdate; toolCall?: { toolCallId?: string }; options?: { optionId?: string; kind?: string }[] };
+          params?: CodexEvent & { state?: string; sessionId?: string; update?: SessionUpdate; toolCall?: { toolCallId?: string }; options?: { optionId?: string; kind?: string }[] };
         };
         try { message = JSON.parse(line); } catch { continue; }
-        if (message.method === "session/update") {
+        if (message.method && cli.native) {
+          cli.native.receive(message.method, message.id, message.params ?? {});
+        } else if (message.method === "session/update") {
           const update = message.params?.update ?? {};
           // CLI 自带工具可能不经权限请求就执行；一旦出现 Toonflow 以外的工具调用就立即结束整个进程，不让后续步骤继续。
-          if (update.sessionUpdate === "tool_call" && adapter.toonflowTool(update) === undefined) {
+          if (update.sessionUpdate === "tool_call" && (adapter.connect || adapter.toonflowTool(update) === undefined)) {
             stop(foreignTool(update.title ?? ""));
             return;
           }
@@ -308,7 +332,7 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
           const request = pending.get(message.id);
           pending.delete(message.id);
           // 报错正文常常只有“Internal error”，真正的原因在 data 里；细节原样保留，由调用方按当前语言组织文案。
-          if (message.error?.code === -32000) request?.reject(signedOut(adapter));
+          if (!cli.native && message.error?.code === -32000) request?.reject(signedOut(adapter));
           else if (message.error) {
             const detail = [message.error.message, message.error.data === undefined ? "" : JSON.stringify(message.error.data).slice(0, 500)].filter(Boolean).join("：");
             request?.reject(Object.assign(new Error("CLI 请求失败"), { detail }));
@@ -317,31 +341,21 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
       }
     }
   })().catch(() => undefined).finally(stop);
-  const cli: CliProcess = {
-    adapter, workspace, images: false, deletable: false, session: launch.session, updates,
-    get active() { return active; },
-    get signedOut() { return unauthenticated; },
-    request: (method, params) => new Promise((resolve, reject) => {
-      if (closed) return reject(new Error("CLI 进程已退出"));
-      const id = nextId++;
-      pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      send({ id, method, params });
-    }),
-    notify(method, params) { if (!closed) send({ method, params }); },
-    hold() { active++; clearTimeout(idle); },
-    release() {
-      if (--active > 0 || closed) return;
-      idle = setTimeout(stop, idleTimeout);
-      idle.unref();
-    },
-    stop,
-  };
   const startup = setTimeout(stop, 60000);
   try {
+    if (adapter.connect) {
+      cli.native = adapter.connect({ request: cli.request, send }, workspace, model);
+      await cli.native.initialize();
+      cli.images = true;
+      return cli;
+    }
     const result = await cli.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean }; sessionCapabilities?: { delete?: unknown } } }>(
       "initialize", { protocolVersion: 1, clientCapabilities: {} });
     cli.images = result.agentCapabilities?.promptCapabilities?.image === true;
     cli.deletable = !!result.agentCapabilities?.sessionCapabilities?.delete;
+  } catch (cause) {
+    stop();
+    throw cause;
   } finally { clearTimeout(startup); }
   return cli;
 }
@@ -373,7 +387,11 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
     let sessionId: string | undefined;
     let quiet: ReturnType<typeof setTimeout> | undefined;
     let closeBlock = () => {};
-    const cancel = () => { if (cli && sessionId) cli.notify("session/cancel", { sessionId }); };
+    const cancel = () => {
+      if (!cli || !sessionId) return;
+      if (cli.native) cli.native.cancel(sessionId);
+      else cli.notify("session/cancel", { sessionId });
+    };
     try {
       assertLocal();
       const adapter = findAdapter(model.baseUrl.replace(/^cli:\/\//, ""));
@@ -399,17 +417,17 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       const bridged: string[] = [];
       const announcedTools = new Map<string, string>();
       const token = randomUUID();
-      if (tools.length) {
-        runs.set(runId, { token, tools, call(name, input) {
-          bridged.push(name);
-          if (settled) return;
-          toolCalls.push({ name, input });
-          // ACT: CLI 逐个执行同一步里的工具调用，也不通知“这一步发完了”；它收到占位结果后会立刻发出下一个，
-          // 因此 300 毫秒内没有新调用就视为收齐。窗口过短会漏掉后面的调用（模型下一轮会重新发起），过长则多耗一段已经开始的下一步请求。
-          clearTimeout(quiet);
-          quiet = setTimeout(collect, 300);
-        } });
-      }
+      const call: BridgeRun["call"] = (name, input) => {
+        if (adapter.connect) announced = true;
+        else bridged.push(name);
+        if (settled) return;
+        toolCalls.push({ name, input });
+        // ACT: CLI 逐个执行同一步里的工具调用，也不通知“这一步发完了”；它收到占位结果后会立刻发出下一个，
+        // 因此 300 毫秒内没有新调用就视为收齐。窗口过短会漏掉后面的调用（模型下一轮会重新发起），过长则多耗一段已经开始的下一步请求。
+        clearTimeout(quiet);
+        quiet = setTimeout(collect, 300);
+      };
+      if (tools.length && !cli.native) runs.set(runId, { token, tools, call });
       const open = (target: CliProcess) => target.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", {
         ...target.session,
         cwd: target.workspace,
@@ -417,7 +435,7 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       });
       // ACT: CLI 进程偶尔会进入“创建带工具的会话必定失败”的状态，重启后恢复；这里重启并重试一次，仍失败则如实上报。
       // 只有本请求独占进程时才重启，否则（如并行的子 Agent）直接上报，避免确定性错误反复冷启动并打断其他请求。
-      const created = await open(cli).catch(async (cause: unknown) => {
+      const created: { sessionId: string; configOptions?: ConfigOption[] } = cli.native ? await cli.native.open(tools, call) : await open(cli).catch(async (cause: unknown) => {
         signal?.throwIfAborted();
         if (cli!.active > 1) throw cause;
         cli!.release();
@@ -461,7 +479,7 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       owner.updates.set(sessionId, update => {
         // 适配器只凭 CLI 的报告认定 Toonflow 工具；每个执行完成的调用都要按工具名对上一次 MCP 桥实际收到的调用，
         // 对不上说明有别的工具冒用了名字，立即结束进程。
-        if (update.sessionUpdate === "tool_call" && update.toolCallId) announcedTools.set(update.toolCallId, owner.adapter.toonflowTool(update) ?? "");
+        if (!owner.adapter.connect && update.sessionUpdate === "tool_call" && update.toolCallId) announcedTools.set(update.toolCallId, owner.adapter.toonflowTool(update) ?? "");
         if (update.sessionUpdate === "tool_call_update" && update.status === "completed" && announcedTools.has(update.toolCallId ?? "")) {
           const name = announcedTools.get(update.toolCallId!)!;
           announcedTools.delete(update.toolCallId!);
@@ -483,7 +501,9 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       });
       signal?.addEventListener("abort", cancel, { once: true });
       if (signal?.aborted) cancel();
-      const prompting = cli.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: blocks });
+      const prompting = cli.native
+        ? cli.native.prompt(sessionId, blocks, effort || undefined, owner.updates.get(sessionId)!)
+        : cli.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: blocks });
       const outcome = await Promise.race([prompting, toolsCollected]);
       settled = true;
       closeBlock();
@@ -543,6 +563,7 @@ export async function listCliModels(adapterId: string, ids: string[] = []) {
     cli = await getProcess(adapter, adapter.catalogModel);
     cli.hold();
     const owner = cli;
+    if (adapter.connect) return await owner.native!.models(ids);
     const created = await owner.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { ...owner.session, cwd: owner.workspace, mcpServers: [] });
     sessionId = created.sessionId;
     if (owner.signedOut) throw signedOut(adapter);
