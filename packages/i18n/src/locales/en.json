@@ -843,6 +843,7 @@
   "服务端未能确认入队消息，请刷新对话后重试": "The server failed to confirm the queue message. Please refresh the conversation and try again.",
   "服务端未确认接收，请重试": "The server did not confirm receipt. Please try again.",
   "服务端未确认重发，请重新打开对话后重试": "The server did not confirm the resend, please reopen the conversation and try again.",
+  "服务器错误": "Server error. Please try again later.",
   "服务器部署只能使用 data/workspaces 内的工作区": "Server deployment can only use workspaces within data/workspaces",
   "服务器部署只能使用服务器工作区": "Server deployment can only use server workspace",
   "服务器地址": "Server address",
