@@ -14,6 +14,8 @@
       '--canvasEdgeGlowSize': generalSettings.canvasEdgeGlowSize + 'px',
       '--edgeFlowDuration': 200 / (generalSettings.canvasEdgeFlowSpeed * generalSettings.canvasEdgeDensity) + 's',
       '--canvasDimUnrelatedOpacity': generalSettings.canvasDimUnrelatedOpacity / 100,
+      '--selectionWidth': selectionWidth,
+      '--selectionPadding': selectionPadding + 'px',
     }"
     @dblclick="openNodeMenu"
     @mousedown.capture="trackClick"
@@ -255,7 +257,7 @@ import selectionToolbar from "./components/selectionToolbar.vue";
 import nodeSearch from "./components/nodeSearch.vue";
 import collabOverlay from "./components/collabOverlay.vue";
 import alignmentGuides from "./components/alignmentGuides.vue";
-import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree } from "./selectionNodes";
+import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree, selectionPadding } from "./selectionNodes";
 import { freeColumnPosition, imageNodeSize } from "./imageMerge";
 import { savedMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
@@ -503,6 +505,12 @@ const collabConnecting = computed(() => {
 });
 const getNodeTools = useNodeToolsContext();
 const { addNodes, addEdges, removeEdges, findEdge, findNode, toObject, viewport, screenToFlowCoordinate } = flow;
+// 每 0.25px 更新一次，常用缩放下保持约 1.5 屏幕像素，极小比例下限制外扩。
+const selectionWidth = computed<string>(previous => {
+  if (!flow.getSelectedNodes.value.length) return previous ?? "1.5px";
+  const width = 1.5 / viewport.value.zoom;
+  return Math.min(7, Math.max(0.25, Math.round(width * 4) / 4)) + "px";
+});
 
 function connectPorts(connection: Connection) {
   if (connectionExists(connection, flow.edges.value)) {
@@ -2467,11 +2475,63 @@ const defaultEdgeOptions = markRaw({
     opacity: 1;
   }
 
+  // 卡片默认的阴影过渡会使旧选区在取消后短暂残留。
+  :deep(.vue-flow__node .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard) {
+    transition-property: border-color;
+  }
+
+  // 卡片的 selected 也用于拖线预览，只有真正选中的节点才显示双层描边。
+  :deep(.vue-flow__node.selected .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard) {
+    border-color: var(--el-bg-color);
+    --selectionShadow: 0 0 0 0.5px var(--el-bg-color),
+      0 0 0 calc(0.5px + var(--selectionWidth)) var(--canvasCardSelected, var(--el-color-primary));
+    box-shadow: var(--selectionShadow);
+  }
+
+  :deep(.vue-flow__node:not([data-reference-source]) .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard.selected) {
+    outline: none;
+  }
+
+  :deep(.vue-flow__node.selected .nodeSkeleton > .titleBar > .titleIcon),
+  :deep(.vue-flow__node.selected .nodeSkeleton > .titleBar > .labelText) {
+    color: color-mix(in srgb, var(--canvasCardSelected, var(--el-color-primary)) 65%, var(--el-text-color-primary));
+    font-weight: 500;
+  }
+
+  :deep(.vue-flow__node:not(.selected) .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard.selected) {
+    border: 1px dashed var(--canvasCardSelected, var(--el-color-primary));
+  }
+
+  :deep(.vue-flow__selection) {
+    border: 1px dashed var(--el-color-primary);
+    background: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
+  }
+
   :deep(.vue-flow__nodesselection-rect) {
     box-sizing: content-box;
-    padding: 8px;
-    margin: -8px;
+    border: none;
+    background: color-mix(in srgb, var(--el-color-primary) 3%, transparent);
+    padding: var(--selectionPadding);
+    margin: calc(-1 * var(--selectionPadding));
     border-radius: 4px;
+  }
+
+  // 将虚线画在选区外侧，缩小时仍给节点轮廓留出间隙。每段约 6px，间隔约 4px。
+  :deep(.vue-flow__nodesselection-rect)::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--selectionWidth));
+    pointer-events: none;
+    border-radius: calc(4px + var(--selectionWidth));
+    --dashColor: color-mix(in srgb, var(--el-color-primary) 80%, transparent);
+    --dashPeriod: calc(var(--selectionWidth) * 20 / 3);
+    --horizontalDash: linear-gradient(to right, var(--dashColor) 30%, transparent 30% 70%, var(--dashColor) 70%);
+    --verticalDash: linear-gradient(to bottom, var(--dashColor) 30%, transparent 30% 70%, var(--dashColor) 70%);
+    background:
+      var(--horizontalDash) top / var(--dashPeriod) var(--selectionWidth) round no-repeat,
+      var(--horizontalDash) bottom / var(--dashPeriod) var(--selectionWidth) round no-repeat,
+      var(--verticalDash) left / var(--selectionWidth) var(--dashPeriod) no-repeat round,
+      var(--verticalDash) right / var(--selectionWidth) var(--dashPeriod) no-repeat round;
   }
 
   &.multiSelectionMode :deep(.vue-flow__nodesselection-rect) {
@@ -2528,6 +2588,7 @@ html:root[data-theme-parts~="edge"] .canvas[data-theme-part="canvas"] {
 html:root[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] {
   .vue-flow__node {
     --canvasCardRadius: var(--themeNodeRadius, var(--ui-radius-large));
+    --canvasCardSelected: var(--themeNodeSelected);
 
     .nodeSkeleton:not(.documentNode) {
       > .titleBar { color: var(--themeNodeTitle, inherit); }
@@ -2537,7 +2598,6 @@ html:root[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] {
         > .resizeCorner { --ui-radius-large: var(--canvasCardRadius); }
         > .contentCard {
           --canvasCardBorder: var(--themeNodeBorder);
-          --canvasCardSelected: var(--themeNodeSelected);
         }
       }
     }
@@ -2547,14 +2607,10 @@ html:root[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] {
     > .remoteNodeState {
       --el-card-border-color: var(--themeNodeBorder, var(--el-border-color-light));
       --el-card-border-radius: var(--canvasCardRadius);
-      box-shadow: var(--themeNodeShadow, none);
+      box-shadow: var(--selectionShadow, var(--themeNodeShadow, none));
       -webkit-backdrop-filter: blur(var(--themeNodeBlur));
       backdrop-filter: blur(var(--themeNodeBlur));
     }
   }
-}
-
-html:root.dark[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] .vue-flow__node .cardContainer > .contentCard.selected {
-  border-color: var(--themeNodeSelected, color-mix(in srgb, var(--el-color-primary) 50%, var(--el-border-color-light)));
 }
 </style>

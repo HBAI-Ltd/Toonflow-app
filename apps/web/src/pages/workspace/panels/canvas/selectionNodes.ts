@@ -1,6 +1,9 @@
 import type { GraphNode, Node, useVueFlow } from "@vue-flow/core";
 import { mountPendingNodes, useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 
+// 选区外框与节点之间的画布距离，连线按钮和工具栏共用此基准。
+export const selectionPadding = 12;
+
 // 协作合并和撤销快照都可能只保留分组的子节点。沿旧父链换算到仍存在的最近祖先。
 export function promoteChild(node: Node, findNode: (id: string) => GraphNode | undefined, kept: (id: string) => boolean) {
   const position = { ...node.position };

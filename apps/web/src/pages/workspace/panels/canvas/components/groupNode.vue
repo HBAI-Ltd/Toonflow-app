@@ -210,7 +210,13 @@ watch(
   background: color-mix(in srgb, var(--groupColor, var(--el-fill-color-light)) var(--groupOpacity, 25%), transparent);
 
   &.selected {
-    border-color: color-mix(in srgb, var(--el-color-primary) 50%, var(--el-border-color));
+    border-color: var(--canvasCardSelected, var(--el-color-primary));
+    box-shadow: 0 0 0 max(0px, var(--selectionWidth, 2px) * 0.75 - 1px) var(--canvasCardSelected, var(--el-color-primary));
+
+    .groupLabel {
+      color: color-mix(in srgb, var(--canvasCardSelected, var(--el-color-primary)) 65%, var(--el-text-color-primary));
+      font-weight: 500;
+    }
   }
 
   &:hover,

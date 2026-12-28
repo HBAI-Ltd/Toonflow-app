@@ -32,7 +32,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import type { NodeConnectionFeedback, NodeHandle } from "@toonflow/nodes-scaffold/connection";
 import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
 import { getSelectionConnections } from "../selectionConnections";
-import { getSelectionTree } from "../selectionNodes";
+import { getSelectionTree, selectionPadding } from "../selectionNodes";
 import { canConnectNode } from "../useDeferredNodes";
 
 const props = defineProps<{ nodes?: GraphNode[] }>();
@@ -58,7 +58,8 @@ const target = shallowRef<{ node: GraphNode; handleId?: string; handleType?: Nod
 const dragging = ref(false);
 const anchor = computed(() => {
   const bounds = getRectOfNodes(dragNodes.value.length ? dragNodes.value : sourceNodes.value);
-  return { x: bounds.x + bounds.width + 8, y: bounds.y + bounds.height / 2 };
+  const offset = props.nodes ? 8 : selectionPadding;
+  return { x: bounds.x + bounds.width + offset, y: bounds.y + bounds.height / 2 };
 });
 function resolveConnections() {
   if (!target.value || !flow.nodesConnectable.value) return;
