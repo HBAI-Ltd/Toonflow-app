@@ -7,7 +7,7 @@
       :style="{ '--hintX': `${pointer.x}px`, '--canvasWidth': `${flow.dimensions.value.width}px`, top: `${pointer.y}px`, '--hintOffset': pointer.y < 76 ? '24px' : 'calc(-100% - 18px)' }">{{ connectionHint }}</span>
   </teleport>
   <button
-    v-if="dragNodes.length || ((nodes !== undefined || (nodesSelectionActive && !userSelectionActive && getSelectedNodes.length)) && canConnect)"
+    v-if="visibleAnchor"
     class="selectionHandle nodrag nopan"
     :style="{ transform: `translate(${anchor.x}px, ${anchor.y}px) translate(-50%, -50%)` }"
     type="button"
@@ -35,7 +35,7 @@ import { getSelectionConnections } from "../selectionConnections";
 import { getSelectionTree, selectionPadding } from "../selectionNodes";
 import { canConnectNode } from "../useDeferredNodes";
 
-const props = defineProps<{ nodes?: GraphNode[] }>();
+const props = defineProps<{ nodes?: GraphNode[]; selectionAnchor?: { x: number; y: number } }>();
 const emit = defineEmits<{
   start: [];
   release: [event: PointerEvent, nodes: GraphNode[]];
@@ -61,6 +61,16 @@ const anchor = computed(() => {
   const offset = props.nodes ? 8 : selectionPadding;
   return { x: bounds.x + bounds.width + offset, y: bounds.y + bounds.height / 2 };
 });
+const visibleAnchor = computed(() => {
+  if (dragNodes.value.length) return anchor.value;
+  if (!props.nodes && (!nodesSelectionActive.value || userSelectionActive.value || !getSelectedNodes.value.length)) return;
+  if (!canConnect.value) return;
+  // 两个按钮同在画布坐标系，直径 24px。点击区域重叠时优先连接整个选区。
+  const selection = props.selectionAnchor;
+  if (selection && Math.hypot(anchor.value.x - selection.x, anchor.value.y - selection.y) < 24) return;
+  return anchor.value;
+});
+
 function resolveConnections() {
   if (!target.value || !flow.nodesConnectable.value) return;
   if (target.value.handleType === "source") return { connections: undefined, error: translate("请连接到目标节点的输入端口") };
@@ -194,7 +204,7 @@ function finishConnection(event: PointerEvent) {
 
 flow.onConnectStart(clear);
 onBeforeUnmount(clear);
-defineExpose({ clear });
+defineExpose({ clear, visibleAnchor });
 </script>
 
 <style lang="scss" scoped>

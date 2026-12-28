@@ -10,6 +10,7 @@
       :key="group.id"
       ref="groupHandleRefs"
       :nodes="[group]"
+      :selectionAnchor="selectionHandleRef?.visibleAnchor"
       @start="startSelectionConnection"
       @release="(event, nodes) => openMenu(event, true, [], undefined, nodes)" />
   </div>

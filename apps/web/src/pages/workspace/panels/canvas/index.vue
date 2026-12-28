@@ -16,6 +16,7 @@
       '--canvasDimUnrelatedOpacity': generalSettings.canvasDimUnrelatedOpacity / 100,
       '--selectionWidth': selectionWidth,
       '--selectionPadding': selectionPadding + 'px',
+      '--selectionTopPadding': selectionTopPadding + 'px',
     }"
     @dblclick="openNodeMenu"
     @mousedown.capture="trackClick"
@@ -257,7 +258,7 @@ import selectionToolbar from "./components/selectionToolbar.vue";
 import nodeSearch from "./components/nodeSearch.vue";
 import collabOverlay from "./components/collabOverlay.vue";
 import alignmentGuides from "./components/alignmentGuides.vue";
-import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree, selectionPadding } from "./selectionNodes";
+import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree, selectionPadding, selectionTitleSpace } from "./selectionNodes";
 import { freeColumnPosition, imageNodeSize } from "./imageMerge";
 import { savedMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
@@ -505,6 +506,10 @@ const collabConnecting = computed(() => {
 });
 const getNodeTools = useNodeToolsContext();
 const { addNodes, addEdges, removeEdges, findEdge, findNode, toObject, viewport, screenToFlowCoordinate } = flow;
+const selectionTopPadding = computed(() => {
+  if (!flow.nodesSelectionActive.value) return selectionPadding;
+  return selectionPadding + selectionTitleSpace(flow.getSelectedNodes.value, viewport.value.zoom);
+});
 // 每 0.25px 更新一次，常用缩放下保持约 1.5 屏幕像素，极小比例下限制外扩。
 const selectionWidth = computed<string>(previous => {
   if (!flow.getSelectedNodes.value.length) return previous ?? "1.5px";
@@ -2511,8 +2516,8 @@ const defaultEdgeOptions = markRaw({
     box-sizing: content-box;
     border: none;
     background: color-mix(in srgb, var(--el-color-primary) 3%, transparent);
-    padding: var(--selectionPadding);
-    margin: calc(-1 * var(--selectionPadding));
+    padding: var(--selectionTopPadding) var(--selectionPadding) var(--selectionPadding);
+    margin: calc(-1 * var(--selectionTopPadding)) calc(-1 * var(--selectionPadding)) calc(-1 * var(--selectionPadding));
     border-radius: 4px;
   }
 

@@ -99,7 +99,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { countDownloadFiles, downloadSelection } from "../selectionDownload";
 import { createMergeRequest, type MergeRequest } from "../imageMerge";
 import imageMergeDialog from "./imageMergeDialog.vue";
-import { finishGroupDrag, getSelectionRoots, getSelectionTree, selectionPadding } from "../selectionNodes";
+import { finishGroupDrag, getSelectionRoots, getSelectionTree, selectionPadding, selectionTitleSpace } from "../selectionNodes";
 import { measureNodes } from "../arrangeCanvas";
 import { arrangeSelection, type ArrangeSelectionMode } from "../arrangeSelection";
 import { copyNodeData, isNodeReady } from "../useDeferredNodes";
@@ -231,7 +231,7 @@ const toolbarStyle = computed(() => {
   const top = y + bounds.y * zoom;
   const height = toolbarHeight.value;
   const gap = flow.nodesSelectionActive.value ? 8 + selectionPadding * zoom : 12;
-  let toolbarTop = top - gap - (hasGroup.value ? 30 * zoom : 0) - height;
+  let toolbarTop = top - gap - selectionTitleSpace(flow.getSelectedNodes.value, zoom) * zoom - height;
   // 上方空间不够时优先移到组外。下方还要留出画布控件（窄窗分两排），否则贴着组内上沿。
   if (hasGroup.value && toolbarTop < 64) {
     const below = top + bounds.height * zoom + gap;
