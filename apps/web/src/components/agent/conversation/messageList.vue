@@ -53,7 +53,7 @@
                         <span v-if="part.duration !== undefined" class="thinkingDuration">{{ part.duration.toFixed(1) }} 秒</span>
                       </span>
                     </template>
-                    <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="!!item.streaming" :paused="isScrolling" :directory="directory" />
+                    <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="item.streaming && part.streaming" :paused="isScrolling" :directory="directory" />
                   </chat-reasoning>
                   <div v-else-if="part.type === 'tool' && !isBrowserTool(part.tool)" class="toolBlock"
                     :data-question="part.tool.status === 'running' ? part.tool.question?.callId : undefined"
@@ -61,7 +61,7 @@
                     <toolMessage v-model:collapsed="part.collapsed" :tool="part.tool" :directory="directory"
                       :panelTool="part.tool.name === panelTool?.name ? panelTool : undefined" :panelImages="panelImages(item, part.tool)" @copy="emit('copy', $event)" />
                   </div>
-                  <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!item.streaming" :paused="isScrolling" :directory="directory" />
+                  <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="item.streaming && part.streaming" :paused="isScrolling" :directory="directory" />
                 </template>
                 <attachmentList v-if="item.attachments?.length" :attachments="item.attachments" :directory="directory" />
                 <div v-if="item.role === 'user'" class="messageText"><mentionContent :content="item.content" :mentions="item.mentions" :directory="directory" /></div>

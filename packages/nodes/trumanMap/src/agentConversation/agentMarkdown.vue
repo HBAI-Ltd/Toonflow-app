@@ -1,29 +1,51 @@
 <template>
   <div class="agentMarkdown" :class="{ streaming }">
-    <div class="markdownBody" v-html="html" />
+    <div v-if="dom" ref="body" class="markdownBody" />
+    <p v-else class="plainText">{{ content }}</p>
     <span v-if="streaming" class="streamCaret" aria-hidden="true" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
-import { marked } from "marked";
+import { computed, inject, ref, watch } from "vue";
+import { marked, Renderer } from "marked";
 import DOMPurify from "dompurify";
+import { loadMarkdownImage } from "@toonflow/node-shared/markdownImage";
+import type { WorkspaceFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 
-const props = defineProps<{ content: string; streaming?: boolean }>();
+const props = defineProps<{ content: string; streaming?: boolean; questionMode?: boolean }>();
+const workspace = inject<() => WorkspaceFiles | undefined>("trumanMapFiles", () => undefined)();
+const body = ref<HTMLElement>();
 
-function sanitize(html: string) {
-  if (typeof window === "undefined") return html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\son\w+\s*=\s*"[^"]*"/gi, "");
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
-}
-
-// 宿主 messageMarkdown 使用 vue-stream-markdown；插件侧复用脚手架 external 的 marked + DOMPurify，
-// 渲染结果保持宿主 Agent 回复的排版，而不是把模型输出当成纯文本。
-const html = computed(() => {
-  if (!props.content) return "";
-  const rendered = marked.parse(props.content, { async: false, breaks: true, gfm: true });
-  return sanitize(typeof rendered === "string" ? rendered : "");
+const dom = computed(() => {
+  if (typeof document === "undefined") return;
+  const renderer = new Renderer();
+  if (props.questionMode) {
+    // 问答中模型或用户写出的 HTML 示例按字面显示。
+    renderer.html = ({ text }) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    renderer.checkbox = ({ checked }) => checked ? "[x] " : "[ ] ";
+  }
+  const html = marked.parse(props.content, { async: false, breaks: true, gfm: true, renderer });
+  const result = DOMPurify.sanitize(html, {
+    RETURN_DOM: true, USE_PROFILES: { html: true },
+    ...(props.questionMode && { FORBID_TAGS: ["style", "form", "input"], FORBID_ATTR: ["style", "srcset"] }),
+  });
+  if (!(result instanceof HTMLElement)) return;
+  return result;
 });
+
+watch([body, dom], ([element, content], _previous, onCleanup) => {
+  if (!element || !content) return;
+  const releases: (() => void)[] = [];
+  for (const image of content.querySelectorAll("img")) {
+    const src = image.getAttribute("src");
+    if (!src) continue;
+    if (!props.questionMode && /^(?:[a-z][a-z\d+.-]*:|[\\/]|#)/i.test(src)) continue;
+    releases.push(loadMarkdownImage(image, src.startsWith("//") ? "https:" + src : src, "", workspace));
+  }
+  element.replaceChildren(...content.childNodes);
+  onCleanup(() => releases.forEach(release => release()));
+}, { flush: "post" });
 </script>
 
 <style scoped lang="scss">
@@ -35,6 +57,7 @@ const html = computed(() => {
   overflow-wrap: anywhere;
 
   .markdownBody { min-width: 0; }
+  .plainText { white-space: pre-wrap; }
 
   :deep(p) { margin: 0 0 8px; }
   :deep(p:last-child) { margin-bottom: 0; }

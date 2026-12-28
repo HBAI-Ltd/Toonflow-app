@@ -30,14 +30,14 @@
                       v-if="part.type === 'thinking' && part.content"
                       class="thinkingContent"
                       :open="expandedThinking.has(part)"
-                      @toggle="($event.target as HTMLDetailsElement).open ? expandedThinking.add(part) : expandedThinking.delete(part)">
+                      @toggle="toggleThinking($event, part, message.streaming && part.streaming)">
                       <summary><icon-chevron-right class="thinkingChevron" :size="14" aria-hidden="true" />思考<span v-if="part.duration !== undefined"> · {{ part.duration.toFixed(1) }} 秒</span></summary>
-                      <messageMarkdown v-if="expandedThinking.has(part)" :content="part.content" :streaming="!!message.streaming" :paused="isScrolling" :directory="sessionDirectory" />
+                      <messageMarkdown v-if="expandedThinking.has(part)" :content="part.content" :streaming="message.streaming && part.streaming" :paused="isScrolling" :directory="sessionDirectory" />
                     </details>
                     <slot v-else-if="part.type === 'tool'" name="tool" :part="part" :tool="part.tool" :sessionId="sessionId" :status="status" :pause="pause" :resume="resume">
                       <toolMessage v-model:collapsed="part.collapsed" :tool="part.tool" :directory="sessionDirectory" :toolSessionId="sessionId || undefined" @copy="copyMessage" />
                     </slot>
-                    <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!message.streaming" :paused="isScrolling" :directory="sessionDirectory" />
+                    <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="message.streaming && part.streaming" :paused="isScrolling" :directory="sessionDirectory" />
                   </template>
                   <span v-if="message.streaming && !message.parts?.length && !message.content" class="replyPending" role="status">正在处理…</span>
                   <div v-if="message.error" class="messageError" role="alert">{{ message.error }}</div>
@@ -138,8 +138,25 @@ const expandedThinking = reactive(new WeakSet<AgentMessagePart>());
 const { messageList, messageVirtualizer, visibleMessages, atLatestMessage, isScrolling, measureMessage } = useMessageVirtualizer(
   msgList,
   () => visible.value,
-  item => item.parts?.some(part => part.type === "tool" && (part.tool.status === "running" || !!part.tool.question?.callId)) ?? false,
+  item => item.parts?.some(part => part.type === "tool" && part.tool.status === "running") ?? false,
 );
+
+async function toggleThinking(event: Event, part: AgentMessagePart, streaming?: boolean) {
+  const details = event.currentTarget as HTMLDetailsElement;
+  if (expandedThinking.has(part) === details.open) return;
+  const list = messageList.value;
+  const offset = list?.scrollTop ?? 0;
+  if (details.open) expandedThinking.add(part);
+  else expandedThinking.delete(part);
+  if (streaming || !list) return;
+
+  // 等行高更新后抵消展开时的自动跟随。收起后若列表不足一屏，浏览器不会触发滚动事件。
+  await nextTick();
+  if (!details.isConnected) return;
+  if (details.open) messageVirtualizer.value.scrollToOffset(offset);
+  atLatestMessage.value = list.scrollHeight - list.clientHeight - list.scrollTop <= messageVirtualizer.value.options.scrollEndThreshold;
+}
+
 function handleMessageUpdated() {
   if (!isScrolling.value) messageVirtualizer.value._willUpdate();
 }

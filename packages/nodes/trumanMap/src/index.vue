@@ -13,7 +13,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRaw, watch } from "vue";
 import { ElDialog } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
@@ -121,6 +121,8 @@ const currentDocument = shallowRef<SceneDocument>(createSceneDocument());
 const documentState = useNodeDocumentState(() => JSON.stringify(currentDocument.value));
 const remoteNode = useNodeCollab()?.isRemoteNode?.(id) === true;
 let workspace: WorkspaceFiles | undefined;
+// 对话图片与模型共用打开编辑器时绑定的工作区。
+provide("trumanMapFiles", () => workspace);
 let persistence: NodePersistenceContext | undefined;
 let disposed = false;
 let agentRunning = false;

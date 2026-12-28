@@ -17,6 +17,7 @@ export const toolGlobals = {
   axios: "toonflowToolHost.axios",
   "@form-create/element-ui": "toonflowToolHost.formCreate",
   "toonflow:i18n": "toonflowToolHost.i18n",
+  "toonflow:markdown": "toonflowToolHost.markdown",
 };
 
 export type { ToolMetadata } from "./src/runtime";

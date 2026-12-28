@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance, type Ref } from "vue";
+import { computed, nextTick, ref, watch, type ComponentPublicInstance, type Ref } from "vue";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
 import type { AgentMessage } from "./types";
 
@@ -8,6 +8,7 @@ export function useMessageVirtualizer(messages: Ref<AgentMessage[]>, isActive: (
   const isScrolling = ref(false);
   let messageListInitialized = false;
   let messageScrollOffset = 0;
+  let scrollOrigin: number | undefined;
   let scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
   const messageKeys = computed(() => messages.value.map(item => item.id));
   // 流式消息始终挂载，切到历史记录时保留正在交互的工具表单。
@@ -45,20 +46,43 @@ export function useMessageVirtualizer(messages: Ref<AgentMessage[]>, isActive: (
   const visibleMessages = computed(() => messageVirtualizer.value.getVirtualItems().map(row => ({ row, item: messages.value[row.index]! })));
 
   function clearUserScroll() {
+    scrollOrigin = undefined;
     scrollIdleTimer = undefined;
     isScrolling.value = false;
   }
 
-  function markUserScroll() {
-    isScrolling.value = true;
+  function scheduleScrollEnd() {
     clearTimeout(scrollIdleTimer);
     scrollIdleTimer = setTimeout(clearUserScroll, 140);
   }
 
+  function atBottom(list: HTMLDivElement) {
+    return list.scrollHeight - list.clientHeight - list.scrollTop <= 1;
+  }
+
+  function markUserScroll(event?: Event) {
+    const list = messageList.value;
+    if (!list || isScrolling.value) return;
+    if (event instanceof WheelEvent) {
+      if (event.defaultPrevented || !event.deltaY) return;
+      if (event.deltaY > 0 ? atBottom(list) : list.scrollTop <= 1) return;
+    }
+    scrollOrigin ??= list.scrollTop;
+    scheduleScrollEnd();
+  }
+
   function handleMessageScroll() {
-    if (!isScrolling.value) return;
-    clearTimeout(scrollIdleTimer);
-    scrollIdleTimer = setTimeout(clearUserScroll, 140);
+    const list = messageList.value;
+    if (!list || scrollOrigin === undefined || scrollOrigin === list.scrollTop) return;
+    scrollOrigin = list.scrollTop;
+    // 滚轮可能落在内容增高与自动跟随之间。滚动落到底部时无需暂停或续期。
+    if (atBottom(list)) return;
+    isScrolling.value = true;
+    scheduleScrollEnd();
+  }
+
+  function handlePointerDown(event: PointerEvent) {
+    if (event.target === event.currentTarget) markUserScroll();
   }
 
   function handleMessageKeydown(event: KeyboardEvent) {
@@ -71,19 +95,22 @@ export function useMessageVirtualizer(messages: Ref<AgentMessage[]>, isActive: (
     if (!scrolling) messageVirtualizer.value._willUpdate();
   }, { flush: "post" });
 
-  watch(messageList, (element, previous) => {
-    clearTimeout(scrollIdleTimer);
-    clearUserScroll();
-    previous?.removeEventListener("scroll", handleMessageScroll);
-    previous?.removeEventListener("wheel", markUserScroll);
-    previous?.removeEventListener("touchstart", markUserScroll);
-    previous?.removeEventListener("pointerdown", markUserScroll);
-    previous?.removeEventListener("keydown", handleMessageKeydown);
-    element?.addEventListener("scroll", handleMessageScroll, { passive: true });
-    element?.addEventListener("wheel", markUserScroll, { passive: true });
-    element?.addEventListener("touchstart", markUserScroll, { passive: true });
-    element?.addEventListener("pointerdown", markUserScroll, { passive: true });
-    element?.addEventListener("keydown", handleMessageKeydown);
+  watch(messageList, (element, _previous, onCleanup) => {
+    if (!element) return;
+    element.addEventListener("scroll", handleMessageScroll, { passive: true });
+    element.addEventListener("wheel", markUserScroll, { passive: true });
+    element.addEventListener("touchmove", markUserScroll, { passive: true });
+    element.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    element.addEventListener("keydown", handleMessageKeydown);
+    onCleanup(() => {
+      clearTimeout(scrollIdleTimer);
+      clearUserScroll();
+      element.removeEventListener("scroll", handleMessageScroll);
+      element.removeEventListener("wheel", markUserScroll);
+      element.removeEventListener("touchmove", markUserScroll);
+      element.removeEventListener("pointerdown", handlePointerDown);
+      element.removeEventListener("keydown", handleMessageKeydown);
+    });
   });
 
   let messageMeasurePending = false;
@@ -110,10 +137,15 @@ export function useMessageVirtualizer(messages: Ref<AgentMessage[]>, isActive: (
     });
   }
 
-  watch([isActive, messageList], async ([active, element]) => {
+  watch([isActive, messageList], async ([active, element], [, previousElement]) => {
     if (!element) {
+      if (!previousElement) return;
       messageListInitialized = false;
       atLatestMessage.value = true;
+      // 弹窗销毁滚动容器时释放行引用和历史行高，v-show 隐藏仍保留测量结果。
+      messageVirtualizer.value.measureElement(null);
+      messageVirtualizer.value._willUpdate();
+      messageVirtualizer.value.measure();
       return;
     }
     if (!active) return;
@@ -123,15 +155,6 @@ export function useMessageVirtualizer(messages: Ref<AgentMessage[]>, isActive: (
     else messageVirtualizer.value.scrollToOffset(messageScrollOffset);
     messageListInitialized = true;
   }, { immediate: true, flush: "post" });
-
-  onBeforeUnmount(() => {
-    clearTimeout(scrollIdleTimer);
-    messageList.value?.removeEventListener("scroll", handleMessageScroll);
-    messageList.value?.removeEventListener("wheel", markUserScroll);
-    messageList.value?.removeEventListener("touchstart", markUserScroll);
-    messageList.value?.removeEventListener("pointerdown", markUserScroll);
-    messageList.value?.removeEventListener("keydown", handleMessageKeydown);
-  });
 
   return { messageList, messageVirtualizer, visibleMessages, atLatestMessage, isScrolling, measureMessage };
 }

@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./cascadeMenuItems": "./src/components/cascadeMenuItems.vue",
+    "./markdownImage": "./src/markdownImage.ts",
     "./mediaCommands": "./src/mediaCommands.ts",
     "./mediaModelJob": "./src/mediaModelJob.ts",
     "./mediaPreview": "./src/mediaPreview.ts",

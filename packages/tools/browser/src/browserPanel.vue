@@ -7,7 +7,7 @@
       </header>
     <teleport :to="dialogScreenTarget || 'body'" :disabled="!expanded || !dialogScreenTarget">
       <div class="browserPanelScreen" :class="{ expandedScreen: expanded }" :aria-busy="status === 'connecting' || status === 'waiting'" @pointerdown="capturePointer" @mousedown.prevent="downScreen" @pointermove="moveScreen" @pointerup="upScreen" @mouseup="upScreen" @pointercancel="resetInput" @lostpointercapture="lostPointer" @pointerleave="leaveScreen" @click.prevent @auxclick.prevent @contextmenu.prevent @wheel.prevent="wheelScreen">
-        <img v-if="frame" ref="frameImage" class="browserFrame" :src="frame" :alt="session?.title ? `${session.title}的浏览器画面` : '浏览器实时画面'" draggable="false" @error="frameError" />
+        <img v-if="frame" ref="frameImage" class="browserFrame" :src="frame" :alt="session?.title ? `${session.title}的浏览器画面` : '浏览器实时画面'" draggable="false" @load="frameLoaded" @error="frameError" />
         <div v-if="status !== 'live' && !(status === 'paused' && frame)" class="browserNotice" role="status" aria-live="polite">
           <icon-loader-2 v-if="status === 'connecting' || status === 'waiting'" class="is-loading" :size="22" aria-hidden="true" />
           <icon-alert-circle v-else-if="status === 'error'" :size="22" aria-hidden="true" />
@@ -65,7 +65,9 @@ const inputError = ref("");
 const addressDraft = ref("");
 const addressInput = ref<InstanceType<typeof ElInput>>();
 const navigationPending = ref(false);
-const canInteract = computed(() => props.interactive && props.active && props.live !== false && status.value === "live");
+const frameSuspended = computed(() => props.suspendFrame && !expanded.value);
+const resumingFrame = ref(false);
+const canInteract = computed(() => props.interactive && props.active && props.live !== false && status.value === "live" && !frameSuspended.value && !resumingFrame.value);
 const canNavigate = computed(() => canInteract.value && session.value?.status === "running" && !!session.value.tabId && !!browserScope.value && !navigationPending.value);
 const composing = ref(false);
 type InputTarget = BrowserScope & { sessionId: string; tabId: string };
@@ -81,7 +83,7 @@ let moveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingMove: BrowserInput | undefined;
 let wheelTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingWheel: Extract<BrowserInput, { type: "wheel" }> | undefined;
-let pendingFrame: { data: string; width: number; height: number } | undefined;
+let pendingFrame: Extract<BrowserStreamEvent, { type: "frame" }> | undefined;
 let frameTimer: ReturnType<typeof setTimeout> | undefined;
 let lastFrameAt = 0;
 const status = ref<"waiting" | "connecting" | "live" | "paused" | "ended" | "error">("waiting");
@@ -126,25 +128,29 @@ function readSession(tool: ToolCall): PanelSession | undefined {
   } catch { return; }
 }
 
-watch(() => [latestTool.value?.id, latestTool.value?.result, latestTool.value?.status, latestTool.value?.args?.browserSessionId, props.tools.length] as const, (current, previous) => {
+watch([() => latestTool.value?.id, () => latestTool.value?.result, () => latestTool.value?.args?.browserSessionId, () => props.tools.length], () => {
   const tool = latestTool.value;
   if (!tool) { session.value = undefined; return; }
   let next = readSession(tool);
   const requestedId = tool.args?.browserSessionId;
-  if (!next && typeof requestedId === "string" && requestedId.trim()) {
-    next = session.value?.browserSessionId === requestedId ? session.value : { browserSessionId: requestedId };
+  if (!next) {
+    // 工具还没有结果时，优先使用实时流已确认的标签页。
+    const requested = typeof requestedId === "string" && requestedId.trim() ? requestedId : undefined;
+    if (session.value && (!requested || session.value.browserSessionId === requested)) return;
     for (let index = props.tools.length - 2; index >= 0; index--) {
       const candidate = readSession(props.tools[index]!);
-      if (candidate?.browserSessionId === requestedId) { next = candidate; break; }
+      if (candidate && (!requested || candidate.browserSessionId === requested)) { next = candidate; break; }
     }
+    if (!next && requested) next = { browserSessionId: requested };
   }
-  if (!next && current[0] !== previous?.[0]) {
-    for (let index = props.tools.length - 2; index >= 0; index--) {
-      next = readSession(props.tools[index]!);
-      if (next) break;
-    }
+  if (!next) return;
+  if (next.browserSessionId !== session.value?.browserSessionId) {
+    session.value = next;
+    return;
   }
-  if (next) session.value = next.browserSessionId === session.value?.browserSessionId ? { ...session.value, ...next } : next;
+  // 同一会话的工具快照可能晚于新标签页首帧到达，连接期间以有序的画面流为准。
+  if (next.status !== "closed" && (streamController || sessionEnded)) return;
+  session.value = { ...session.value, ...next };
 }, { immediate: true });
 
 watch(() => session.value?.url, url => {
@@ -202,28 +208,64 @@ function resetInput() {
 
 watch(expanded, resetInput);
 watch(() => props.interactive, interactive => { if (!interactive) resetInput(); }, { flush: "sync" });
-watch([() => props.suspendFrame, expanded], () => scheduleFrameRender());
+watch(frameSuspended, suspended => {
+  if (suspended) {
+    clearTimeout(frameTimer);
+    frameTimer = undefined;
+    resetInput();
+  } else if (pendingFrame) {
+    // 恢复时先提交暂停期间的最新帧，图片加载完成前不能在旧画面上操作。
+    renderFrame(true);
+  }
+});
+
+// 工具结果与实时流都能切页，在接收新页首帧之前同步清掉旧页的画面和输入。
+watch(() => session.value?.tabId, () => {
+  clearFrameQueue();
+  resetInput();
+  frame.value = "";
+  frameViewport.value = { width: 0, height: 0 };
+  lastFrameAt = 0;
+  if (status.value === "live") status.value = "waiting";
+}, { flush: "sync" });
 
 function clearFrameQueue() {
   pendingFrame = undefined;
+  resumingFrame.value = false;
   clearTimeout(frameTimer);
   frameTimer = undefined;
 }
 
 function scheduleFrameRender() {
-  if (frameTimer || !pendingFrame || !props.active || props.live === false || (props.suspendFrame && !expanded.value)) return;
+  if (frameTimer || !pendingFrame || !props.active || props.live === false || frameSuspended.value) return;
   const delay = Math.max(0, 50 - (performance.now() - lastFrameAt));
-  frameTimer = setTimeout(() => {
-    frameTimer = undefined;
-    if (!props.active || props.live === false || (props.suspendFrame && !expanded.value)) return;
-    const next = pendingFrame;
-    pendingFrame = undefined;
-    if (!next) return;
-    frameViewport.value = { width: next.width, height: next.height };
-    frame.value = `data:image/jpeg;base64,${next.data}`;
-    lastFrameAt = performance.now();
-    scheduleFrameRender();
-  }, delay);
+  frameTimer = setTimeout(renderFrame, delay);
+}
+
+function renderFrame(resuming = false) {
+  frameTimer = undefined;
+  if (!props.active || props.live === false || frameSuspended.value) return;
+  const next = pendingFrame;
+  pendingFrame = undefined;
+  if (!next || next.sessionId !== session.value?.browserSessionId || next.tabId !== session.value.tabId) return;
+  if (status.value === "ended" || status.value === "error") return;
+  const src = `data:image/jpeg;base64,${next.data}`;
+  // 新连接和滚动恢复都要等当前帧可用。同图复用时浏览器可能不会再次触发 load。
+  if (resuming || status.value !== "live") resumingFrame.value = !frameReady(src);
+  frameViewport.value = { width: next.width, height: next.height };
+  frame.value = src;
+  connectionMessage.value = "";
+  status.value = "live";
+  lastFrameAt = performance.now();
+}
+
+function frameReady(src: string) {
+  const image = frameImage.value;
+  return image?.complete && image.naturalWidth > 0 && image.src === src;
+}
+
+function frameLoaded() {
+  if (resumingFrame.value && frameReady(frame.value)) resumingFrame.value = false;
 }
 
 function stopStream() {
@@ -264,22 +306,23 @@ watch([() => props.active, browserScope, () => session.value?.browserSessionId, 
 }, { immediate: true });
 
 function receiveEvent(event: BrowserStreamEvent, sessionId: string, controller?: AbortController) {
+  if (sessionId !== session.value?.browserSessionId || sessionEnded) return false;
   if (controller && (streamController !== controller || controller.signal.aborted)) return false;
   if (event.type === "state") {
     const state = event.session;
     if (!state || state.browserSessionId !== sessionId || typeof state.tabId !== "string" || typeof state.url !== "string" || typeof state.title !== "string" || !["running", "closed"].includes(state.status)) throw new Error("浏览器状态无效");
-    if (state.tabId !== session.value?.tabId) { frame.value = ""; clearFrameQueue(); resetInput(); }
     session.value = state;
     if (state.status === "closed") { endSession(); return false; }
-    status.value = frame.value ? "live" : "waiting";
+    // 重连时仍保留上一张图，只有当前连接提交首帧后才能切回实时画面。
+    if (status.value === "connecting") status.value = "waiting";
   }
   if (event.type === "frame") {
     if (event.sessionId !== sessionId || event.tabId !== session.value?.tabId) return true;
     if (event.mimeType !== "image/jpeg" || typeof event.data !== "string" || !event.data) throw new Error("浏览器画面无效");
-    pendingFrame = { data: event.data, width: event.width, height: event.height };
+    // 解码失败已丢弃旧帧，连接仍有效时允许下一张新帧恢复显示。
+    if (status.value === "error" && controller) status.value = "waiting";
+    pendingFrame = event;
     scheduleFrameRender();
-    connectionMessage.value = "";
-    status.value = "live";
   }
   if (event.type === "closed" && event.sessionId === sessionId) { endSession(); return false; }
   if (event.type === "error") throw new Error(typeof event.message === "string" ? event.message : "浏览器画面连接失败");
@@ -318,6 +361,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
     }
   } catch (error) {
     if (controller.signal.aborted || streamController !== controller) return;
+    clearFrameQueue();
     resetInput();
     status.value = "error";
     connectionMessage.value = error instanceof Error ? error.message : "浏览器画面连接失败";
@@ -328,8 +372,16 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
   }
 }
 
-function frameError() {
+function frameError(event: Event) {
+  if (event.target !== frameImage.value || !frame.value) return;
+  frame.value = "";
+  if (status.value !== "live") return;
   resetInput();
+  if (pendingFrame) {
+    status.value = "waiting";
+    scheduleFrameRender();
+    return;
+  }
   status.value = "error";
   connectionMessage.value = "浏览器画面读取失败";
 }
@@ -455,6 +507,8 @@ function leaveScreen(event: PointerEvent) {
 }
 
 function wheelScreen(event: WheelEvent) {
+  // 面板内的滚轮用于滚动远端页面，阻止冒泡到消息列表，避免误触发滚动暂停而冻结画面。
+  event.stopPropagation();
   const point = screenPoint(event);
   if (!point) return;
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? frameViewport.value.height : 1;
