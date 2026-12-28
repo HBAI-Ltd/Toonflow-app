@@ -1,6 +1,6 @@
 <template>
   <article class="adminPage sitePage" :aria-busy="loading">
-    <div v-if="loaded" class="adminTabs" role="group" :aria-label="translate('站点设置')">
+    <div v-if="loaded && !setupStep" class="adminTabs" role="group" :aria-label="translate('站点设置')">
       <button type="button" :aria-pressed="section === 'brand'" @click="selectSection('brand')">{{ translate("站点外观") }}</button>
       <button type="button" :aria-pressed="section === 'general'" @click="selectSection('general')">{{ translate("通用设置") }}</button>
       <button type="button" :aria-pressed="section === 'notice'" @click="selectSection('notice')">{{ translate("成员公告") }}</button>
@@ -10,7 +10,7 @@
     </el-alert>
     <el-skeleton v-if="loading && !loaded" :rows="4" animated />
     <div v-if="loaded" class="siteForm">
-      <el-form v-show="section === 'brand'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
+      <el-form v-if="section === 'brand'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
         <div class="settingRow">
           <div class="settingInfo">
             <label class="rowTitle" for="siteName">{{ translate("站点名称") }}</label>
@@ -55,7 +55,7 @@
         </div>
         <el-alert v-else :title="translate('当前版本未提供通用设置编辑器，已保存的默认值仍会保留。')" type="warning" :closable="false" showIcon />
       </template>
-      <el-form v-show="section === 'notice'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
+      <el-form v-if="section === 'notice'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
         <div class="settingRow stackedRow">
           <div class="settingInfo">
             <label class="rowTitle" for="siteAnnouncement">{{ translate("公告") }}</label>
@@ -64,7 +64,7 @@
           <el-input id="siteAnnouncement" v-model="form.announcement" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :maxlength="500" showWordLimit aria-describedby="siteAnnouncementHint" />
         </div>
       </el-form>
-      <div class="saveBar">
+      <div v-if="!setupStep || dirty || formError" class="saveBar" :class="{ guided: setupStep }">
         <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
         <div class="formActions">
           <span v-if="dirty" role="status">{{ t`${changedSections.join("、")}未保存` }}</span>
@@ -85,7 +85,7 @@ import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { IconPhoto, IconUpload } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElForm, ElInput, ElMessage, ElSkeleton } from "element-plus";
 import { adminShellKey } from "@toonflow/multi-tenant-scaffold/admin/types";
-import type { AdminRequest, SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
+import type { AdminRequest, AdminSetupStatus, SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/form/style/css";
@@ -96,12 +96,13 @@ import "element-plus/es/components/skeleton/style/css";
 type ImageName = "logo" | "loginImage";
 type Image = { type: string; data: string };
 type SiteSnapshot = { settings: { siteName: string; announcement: string; defaults: SiteDefaults }; logoUrl: string; loginImageUrl: string; revision: number };
-const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string }>();
+const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string; setupStep?: string }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
 const shell = inject(adminShellKey);
 const generalPanel = inject(panelKey)?.get("general");
 const router = useRouter();
-const { section, selectSection } = useAdminSection(["brand", "general", "notice"]);
+const { section: selectedSection, selectSection } = useAdminSection(["brand", "general", "notice"]);
+const section = computed(() => props.setupStep ? "brand" : selectedSection.value);
 const limits: Record<ImageName, number> = { logo: 512 * 1024, loginImage: 5 * 1024 * 1024 };
 const form = reactive<SiteSnapshot["settings"]>({ siteName: "", announcement: "", defaults: { ui: {}, general: {} } });
 const snapshot = ref<SiteSnapshot>();
@@ -126,6 +127,12 @@ const saving = ref(false);
 const loadError = ref("");
 const formError = ref("");
 const controller = new AbortController();
+const setupStatus = computed<AdminSetupStatus>(() => ({
+  busy: saving.value || reading.value || loading.value,
+  dirty: dirty.value,
+  message: !loaded.value && !loading.value ? translate("请重新读取站点设置，或先跳过。") : undefined,
+}));
+defineExpose({ setupStatus });
 
 // 两组默认值均为独立的标量选项，重新设置同一个值时不受字段顺序影响。
 function defaultsChanged(current: Record<string, unknown>, saved: Record<string, unknown>) {
@@ -269,6 +276,7 @@ onBeforeUnmount(() => controller.abort());
       gap: 8px;
       padding-block: 12px;
       background: var(--el-bg-color-page);
+      &.guided { background: var(--el-bg-color); }
 
       .formActions {
         display: flex;

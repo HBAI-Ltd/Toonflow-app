@@ -1,7 +1,8 @@
 <template>
-  <div ref="studioRoot" class="sceneStudio" :class="{ splitLayout: timelineVisible, filmPreview, inspectorBeside: !!editorPanel && editorPanel !== 'life' }" :style="{ '--performanceBottom': timelineVisible ? (timelineCollapsed ? '68px' : `${timelineHeight + 24}px`) : '0px', '--chatHeight': `${chatHeight}px` }" tabindex="-1" @keydown.stop="handleKeyDown">
-    <main class="worldCanvas" :class="{ dragOver, trackPicking }" @dragover.prevent.stop @drop.prevent.stop @pointerdown.capture="cancelTrackPick">
-      <canvas ref="canvas" tabindex="0" aria-label="3D 场景，左键拖动框选，中键平移，按住右键环视，WASD 移动，Shift 下降，空格上升，滚轮放大缩小；触屏单指框选，双指拖动环视、捏合推拉" />
+  <div ref="studioRoot" class="sceneStudio" :class="{ splitLayout: timelineVisible, filmPreview, inspectorBeside: !!editorPanel && editorPanel !== 'life' }" :style="{ '--performanceBottom': timelineVisible ? (timelineCollapsed ? '68px' : `${timelineHeight + 24}px`) : '0px', '--chatHeight': `${chatHeight}px` }" tabindex="-1" @keydown.stop="handleKeyDown" @pointerdown.capture="dismissShortcuts" @focusin="dismissShortcuts">
+    <main class="worldCanvas" :class="{ dragOver, trackPicking, walking }" @dragover.prevent.stop @drop.prevent.stop @pointerdown.capture="cancelTrackPick">
+      <canvas ref="canvas" tabindex="0" :aria-label="navigationLabel" :data-navigation="navigationMode" />
+      <icon-target v-if="walking" class="walkAim" :size="18" aria-hidden="true" />
       <div v-if="filmPreview && filmAspectValue < 1" class="filmSafeFrame" aria-hidden="true"><i /></div>
     </main>
 
@@ -15,6 +16,7 @@
       </div>
       <div class="worldActions">
         <span class="saveStatus" role="status">{{ busy || (aiController ? 'AI 正在创作' : statusMessage) }}</span>
+        <button ref="shortcutButton" type="button" class="shortcutButton" :class="{ active: shortcutsOpen }" :aria-expanded="shortcutsOpen" aria-label="操作说明与模式切换" title="操作说明与模式切换" @click="shortcutsOpen = !shortcutsOpen"><icon-keyboard :size="19" /></button>
         <button type="button" :disabled="locked || (performanceDraft ? performanceDraft.points.length < 2 : !history.length)" aria-label="撤销" title="撤销 Ctrl+Z" @click="undo"><icon-arrow-back-up :size="18" /></button>
         <button type="button" class="redoAction" :disabled="locked || !!performanceDraft || !redoHistory.length" aria-label="重做" title="重做 Ctrl+Shift+Z" @click="redo"><icon-arrow-forward-up :size="18" /></button>
         <button v-if="exportCanvas" type="button" :disabled="locked" aria-label="拍照" title="拍照：按当前视角拍一张，存到画布上本节点旁边" @click="takeSnapshot"><icon-photo-scan :size="19" /></button>
@@ -40,6 +42,7 @@
         <button type="button" class="closeStudio" aria-label="关闭场景" title="保存并关闭场景" @click="requestClose"><icon-x :size="19" /></button>
       </div>
     </header>
+    <sceneShortcuts v-if="shortcutsOpen" v-model="navigationMode" @close="closeShortcuts" />
 
     <p v-if="filmPreview && programCaption" class="filmCaption" :class="{ portrait: filmAspectValue < 1 }">{{ programCaption }}</p>
     <transition v-bind="panelTransition">
@@ -47,8 +50,16 @@
     </transition>
 
     <transition v-bind="panelTransition">
-      <div v-if="error || notice" class="studioNotice" role="alert"><span>{{ error || notice }}</span><button type="button" aria-label="关闭提示" @click="notice = ''"><icon-x :size="14" /></button></div>
+      <div v-if="error || notice || snapshotUrl" class="studioNotice" role="alert">
+        <button v-if="snapshotUrl && !error && !notice" type="button" class="snapshotThumb" aria-label="查看刚拍的照片"
+          @pointerenter="pauseSnapshot" @pointerleave="hideSnapshotLater" @focus="pauseSnapshot" @blur="hideSnapshotLater" @click="openSnapshot">
+          <img :src="snapshotUrl" alt="" />
+        </button>
+        <span>{{ error || notice || translate("已拍照，图片节点建在画布上本节点旁边") }}</span>
+        <button type="button" aria-label="关闭提示" @click="notice = ''; clearSnapshot()"><icon-x :size="14" /></button>
+      </div>
     </transition>
+    <el-image-viewer v-if="snapshotOpen && snapshotUrl" :urlList="[snapshotUrl]" @close="clearSnapshot" />
     <transition v-bind="panelTransition">
       <div v-if="exportProgress" class="exportProgress">
         <div class="exportProgressCard floatingPanel" role="progressbar" aria-label="导出进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="exportPercent">
@@ -86,7 +97,8 @@
     <transition v-bind="panelTransition">
       <performancePointEditor v-if="selectedPointEditor" :key="selectedPointEditor.key" class="performancePointCard" :style="pointEditorStyle" :name="selectedPointEditor.name" :color="selectedPointEditor.color" :index="selectedPointEditor.index" :total="selectedPointEditor.total" :arrival="selectedPointEditor.arrival" :dwell="selectedPointEditor.dwell" :speed="selectedPointEditor.speed" :height="selectedPointEditor.height" :eventText="selectedPointEditor.eventText" :inertia="selectedPointEditor.inertia" :teleportNext="selectedPointEditor.teleportNext" :clipRoute="selectedPointEditor.clipRoute" :followLine="selectedPointEditor.followLine" @updateFollowLine="changeFollowLine" :parkour="selectedPointEditor.parkour" @updateParkour="changeParkour" :incomingTeleport="selectedPointEditor.incomingTeleport" :disabled="locked" @updateArrival="changePointArrival" @updateDwell="changePointDwell" @updateSpeed="changePointSpeed" @updateHeight="changePointHeight" @updateEventText="changePointEventText" @updateInertia="changePointInertia" @updateTeleport="changePointTeleport" @remove="removeSelectedPoint" @close="closePointEditor" />
     </transition>
-    <div v-if="objectCarrying" class="drawRouteHint floatingPanel carryHint" role="status"><kbd>滚轮</kbd>/<kbd>R</kbd> 转向 · 按住 <kbd>Shift</kbd> 抬高 · <kbd>Esc</kbd> 放回</div>
+    <div v-if="walking" class="drawRouteHint floatingPanel walkHint" role="status">漫游中 · WASD 移动 · 左键确认 · Esc 返回</div>
+    <div v-else-if="objectCarrying" class="drawRouteHint floatingPanel carryHint" role="status"><kbd>滚轮</kbd>/<kbd>R</kbd> 转向 · 按住 <kbd>Shift</kbd> 抬高 · <kbd>Esc</kbd> 放回</div>
     <div v-else-if="trackPicking" class="drawRouteHint floatingPanel trackPickHint" role="status"><icon-target :size="14" />点要跟踪的那一点（物体上或地面上）· Esc 取消</div>
     <div v-else-if="cameraPathDrawing" class="drawRouteHint floatingPanel trackPickHint" role="status"><icon-route :size="14" />拖出机位轨迹 · 按住 Shift 升降 · Esc 取消</div>
     <div v-else-if="performanceDraft" class="drawRouteHud floatingPanel" role="status">
@@ -110,7 +122,7 @@
         <span class="toolbarDivider" />
         <button type="button" :disabled="locked" aria-label="交给助手" title="交给助手，围绕这个物体继续修改" @click="handToAssistant"><icon-sparkles :size="17" /></button>
         <button type="button" :disabled="locked" :aria-label="selectedObject.visible ? '隐藏物体' : '显示物体'" :aria-pressed="selectedObject.visible" :title="selectedObject.visible ? '隐藏物体（眼睛）' : '显示物体（眼睛）'" @click="toggleObjectVisibility"><component :is="selectedObject.visible ? IconEye : IconEyeOff" :size="17" /></button>
-        <button type="button" :disabled="locked" aria-label="聚焦选中物体" title="聚焦 F" @click="viewport?.focus(subjectId)"><icon-focus-centered :size="17" /></button>
+        <button type="button" :disabled="locked" aria-label="聚焦选中物体" :title="focusTitle" @click="viewport?.focus(subjectId)"><icon-focus-centered :size="17" /></button>
         <button v-if="selectedObject.asset.shape === 'person'" type="button" :disabled="locked" aria-label="换成骨骼人物" title="设为主角：换成骨骼人物，能做肢体动作；位置、朝向、动线和机位跟拍都保留" @click="promoteToRigged"><icon-user-star :size="17" /></button>
         <button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" aria-label="替换素材" title="替换素材：再去素材库点一件，换掉这件；位置、朝向、缩放、动线都保留" @click="beginReplace([subjectId])"><icon-replace :size="17" /></button>
         <button type="button" :disabled="locked" aria-label="复制物体" title="复制 Ctrl+D" @click="duplicateObject"><icon-copy :size="17" /></button>
@@ -118,10 +130,10 @@
       </div>
     </transition>
     <transition v-bind="panelTransition">
-      <div v-if="selectedObjectIds.length > 1 && objectAnchor" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="多选物体操作"><span>已选 {{ selectedObjectIds.length }} 件</span><button v-if="selectedObjectGroup" type="button" :disabled="locked" title="编辑整组演绎动线" @click="editObjectPerformance">动线</button><button type="button" :disabled="locked" title="聚焦 F" @click="viewport?.focusObjects(selectedObjectIds)"><icon-focus-centered :size="16" />聚焦</button><button type="button" :disabled="locked" title="打组 Ctrl+G" @click="groupSelectedObjects"><icon-package :size="16" />打组</button><button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" title="替换素材：再去素材库点一件，所选全部换成它" @click="beginReplace(selectedObjectIds)"><icon-replace :size="16" />替换</button><button type="button" :disabled="locked" title="复制 Ctrl+D" @click="duplicateObjects"><icon-copy :size="16" />复制</button><button type="button" :disabled="locked" title="删除 Delete" @click="removeObjects(selectedObjectIds)"><icon-trash :size="16" />删除</button></div>
+      <div v-if="selectedObjectIds.length > 1 && objectAnchor" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="多选物体操作"><span>已选 {{ selectedObjectIds.length }} 件</span><button v-if="selectedObjectGroup" type="button" :disabled="locked" title="编辑整组演绎动线" @click="editObjectPerformance">动线</button><button type="button" :disabled="locked" :title="focusTitle" @click="viewport?.focusObjects(selectedObjectIds)"><icon-focus-centered :size="16" />聚焦</button><button type="button" :disabled="locked" title="打组 Ctrl+G" @click="groupSelectedObjects"><icon-package :size="16" />打组</button><button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" title="替换素材：再去素材库点一件，所选全部换成它" @click="beginReplace(selectedObjectIds)"><icon-replace :size="16" />替换</button><button type="button" :disabled="locked" title="复制 Ctrl+D" @click="duplicateObjects"><icon-copy :size="16" />复制</button><button type="button" :disabled="locked" title="删除 Delete" @click="removeObjects(selectedObjectIds)"><icon-trash :size="16" />删除</button></div>
       <div v-else-if="selectedTerrainTree !== null && objectAnchor && !(editorPanel === 'terrain' && terrainPainting) && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中森林树木操作">
         <strong>森林树木</strong><span class="toolbarDivider" />
-        <button type="button" :disabled="locked" aria-label="聚焦选中树木" title="聚焦 F" @click="focusTerrainTree"><icon-focus-centered :size="17" /></button>
+        <button type="button" :disabled="locked" aria-label="聚焦选中树木" :title="focusTitle" @click="focusTerrainTree"><icon-focus-centered :size="17" /></button>
         <button type="button" :disabled="locked" aria-label="删除选中树木" title="删除 Delete" @click="removeTerrainTree"><icon-trash :size="17" /></button>
       </div>
     </transition>
@@ -184,7 +196,7 @@
                 <label class="terrainRange"><span>硬度 <output>{{ Math.round(terrainHardness * 100) }}<small>%</small></output></span><el-slider v-model="terrainHardness" :min="0" :max="1" :step="0.05" :disabled="locked" :showTooltip="false" aria-label="地形笔刷硬度" /></label>
                 <label v-if="terrainBrush === 'flatten' || terrainBrush === 'ramp'" class="terrainTargetField"><span>{{ terrainBrush === 'ramp' ? '坡道终点高度' : '目标高度' }}</span><span class="numberWithUnit"><input type="number" :value="terrainTargetHeight" min="-12" max="40" step="any" :disabled="locked" :aria-label="terrainBrush === 'ramp' ? '坡道终点高度' : '定高目标高度'" @change="changeTerrainTargetHeight" /><span>m</span></span></label>
               </div>
-              <p class="terrainHint">{{ terrainPainting ? '左键绘制 · [ ] 调半径 · Esc 取消本笔' : '按住右键环视，选择笔刷继续绘制' }}</p>
+              <p class="terrainHint">{{ terrainPainting ? '左键绘制 · [ ] 调半径 · Esc 取消本笔' : '选择笔刷继续绘制' }}</p>
               <p class="terrainHint">{{ isTerrainWaterBrush ? "流量越低，河道开挖与水域形成越慢。" : "流量越低叠加越慢；停留或反复涂刷逐渐加深。" }}</p>
               <p v-if="terrainBrush === 'auto'" class="terrainHint">向上拖动抬高，向下拖动降低。</p>
               <p v-else-if="terrainBrush === 'ramp'" class="terrainHint">起笔处作为起点，拖出通往目标高度的直线坡道。</p>
@@ -338,9 +350,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCheckbox, ElIcon, ElInputNumber, ElPopover, ElProgress, ElSlider, ElSwitch } from "element-plus";
+import { ElButton, ElCheckbox, ElIcon, ElImageViewer, ElInputNumber, ElPopover, ElProgress, ElSlider, ElSwitch } from "element-plus";
 import { markMessages, t, translate } from "@toonflow/i18n/vue";
-import { IconDownload, IconX, IconSparkles, IconPackage, IconArrowUp, IconArrowBackUp, IconArrowForwardUp, IconPlayerPause, IconCopy, IconTrash, IconLoader2, IconFocusCentered, IconChevronUp, IconChevronDown, IconChevronLeft, IconChevronRight, IconRotate, IconTiltShift, IconArrowsDiagonal, IconArrowBarDown, IconFeather, IconEye, IconEyeOff } from "@tabler/icons-vue";
+import { IconKeyboard, IconDownload, IconX, IconSparkles, IconPackage, IconArrowUp, IconArrowBackUp, IconArrowForwardUp, IconPlayerPause, IconCopy, IconTrash, IconLoader2, IconFocusCentered, IconChevronUp, IconChevronDown, IconChevronLeft, IconChevronRight, IconRotate, IconTiltShift, IconArrowsDiagonal, IconArrowBarDown, IconFeather, IconEye, IconEyeOff } from "@tabler/icons-vue";
 import { IconMountain, IconRipple, IconSun, IconDiamond, IconSnowflake, IconBrush, IconCloud, IconCloudRain, IconMist, IconWind, IconWorld, IconClock, IconBolt, IconRainbow, IconMeteor } from "@tabler/icons-vue";
 import { IconPaperclip, IconPencil, IconCornerDownRight, IconListDetails, IconPlayerStopFilled } from "@tabler/icons-vue";
 import { IconMicrophone, IconCheck, IconHeartbeat, IconRoute, IconMinimize, IconTarget, IconBuildingPavilion, IconBuildingSkyscraper, IconBuildingArch, IconWand, IconUserStar, IconReplace, IconMovie } from "@tabler/icons-vue";
@@ -387,6 +399,8 @@ import worldTimePanel from "./worldTimePanel.vue";
 import { getSceneLife, type LifeStatus, type SceneLife } from "./lifeDocument";
 import { treeBrushAssets, type SceneBrushSettings, type SceneBrushStatus } from "./sceneBrushAssets";
 import { createSceneViewport, type AssetPlacement, type ObjectAnchor, type ObjectTransform } from "./sceneViewport";
+import sceneShortcuts from "./sceneShortcuts.vue";
+import { focusAction, focusKeys, navigationModes, navigationShortcuts, readNavigationMode } from "./sceneNavigation";
 import { createSceneDocument, createSceneObject, defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent, type SceneAsset, type SceneAtmosphere, type SceneDocument, type SceneObject, type EditorTool, type SceneAnchor, type SceneTerrain, type SceneWeather, type SceneLighting, type SceneTime, type Vector3Value } from "./sceneDocument";
 import { getWeatherLighting } from "./worldWeather";
 import { getSceneTime } from "./worldTime";
@@ -572,6 +586,28 @@ const programCaption = computed(() => {
 // ACT: 朗读台词（监看窗标题栏的喇叭，默认关）：播放到带台词的镜头时用浏览器语音合成念出来（去掉“角色：”），听对白节奏；括号动作说明不念。停下或关掉就停。
 // 右上角导出面板（替换原来的保存按钮；保存用 Ctrl+S，关闭时自动保存）。
 const exportMenuOpen = ref(false);
+const shortcutsOpen = ref(false);
+const shortcutButton = ref<HTMLButtonElement>();
+const navigationMode = ref(readNavigationMode());
+const walking = ref(false);
+const focusTitle = computed(() => t`聚焦 ${focusKeys[navigationMode.value]}`);
+const navigationLabel = computed(() => {
+  if (walking.value) return translate("漫游中，移动鼠标环视，WASD 移动，左键或回车确认，右键或 Esc 返回原视角");
+  const selection = navigationMode.value === "ue" ? translate("Ctrl+Alt+左键拖动框选") : translate("左键拖动框选");
+  const keys = navigationShortcuts(navigationMode.value).map(([action, keys]) => translate(action) + " " + keys).join("，");
+  return t`3D 场景，${translate(navigationModes[navigationMode.value])}模式，${selection}，${keys}，触屏单指框选，双指拖动环视、捏合推拉`;
+});
+function dismissShortcuts(event: Event) {
+  if (shortcutsOpen.value && !(event.target as Element).closest(".shortcutButton, .sceneShortcuts")) shortcutsOpen.value = false;
+}
+function closeShortcuts() {
+  shortcutsOpen.value = false;
+  shortcutButton.value?.focus({ preventScroll: true });
+}
+watch(navigationMode, mode => {
+  viewport?.setNavigationMode(mode);
+  try { localStorage.setItem("trumanMap.navigationMode", mode); } catch { /* 存不下时只在本次生效。 */ }
+});
 const videoEdge = ref((() => { try { return localStorage.getItem("trumanMap.videoEdge") === "1920" ? 1920 : 1280; } catch { return 1280; } })());
 function setVideoEdge(value: number) { videoEdge.value = value; try { localStorage.setItem("trumanMap.videoEdge", String(value)); } catch { /* 存不下就只在本次生效 */ } }
 // ACT: 导出面板：勾选要导出的内容（每镜、整场各七样，同一样东西同一个图标），勾选、清晰度和精灵图格数记在本机，下次打开还是这样。
@@ -603,6 +639,26 @@ const exportShotCount = computed(() => Math.min(120, new Set(programCuts.value.m
 // 导出面板的主按钮：画布里建节点，白模预演里存素材库，独立预览只能下载。
 const exportTarget = computed(() => props.exportCanvas ? "canvas" : props.exportAssets ? "assets" : "files");
 function startExport(destination: ExportDestination) { exportMenuOpen.value = false; void runExport(exportItemKeys.filter(key => exportPicks.value[key]), destination, videoEdge.value, spriteGrid.value); }
+const snapshotUrl = ref("");
+const snapshotOpen = ref(false);
+let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+function pauseSnapshot() { clearTimeout(snapshotTimer); }
+function clearSnapshot() {
+  pauseSnapshot();
+  snapshotOpen.value = false;
+  if (snapshotUrl.value) URL.revokeObjectURL(snapshotUrl.value);
+  snapshotUrl.value = "";
+}
+function hideSnapshotLater() {
+  pauseSnapshot();
+  if (!snapshotOpen.value && snapshotUrl.value) snapshotTimer = setTimeout(clearSnapshot, 5000);
+}
+function openSnapshot() {
+  pauseSnapshot();
+  snapshotOpen.value = true;
+}
+watch(notice, value => { if (value && !snapshotOpen.value) clearSnapshot(); });
+onBeforeUnmount(clearSnapshot);
 // ACT: 拍照（导出按钮旁，只在画布里有）：按当前视角、屏幕上的实际像素拍一张（机位、选中框这些编辑用的东西不入画），在画布上本节点旁边建一个图片节点。
 // 全屏预演时拍的是此刻的成片画面（按成片画幅），平时是编辑视角。
 async function takeSnapshot() {
@@ -616,7 +672,11 @@ async function takeSnapshot() {
     const blob = await view.capture(framing, Math.round(Math.max(rect.width, rect.height) * devicePixelRatio), "image/jpeg");
     const date = new Date(), label = `拍照${fileSceneName()}-${exportStamp(date)}${String(date.getSeconds()).padStart(2, "0")}`;
     await target.deliver({ scene: [{ file: new File([blob], `${label}.jpg`, { type: "image/jpeg" }), label }], shots: [] }, operationController.signal);
-    notice.value = translate("已拍照，图片节点建在画布上本节点旁边");
+    if (disposed) return;
+    notice.value = "";
+    clearSnapshot();
+    snapshotUrl.value = URL.createObjectURL(blob);
+    hideSnapshotLater();
   } catch (error) { if (!disposed) fail(error); }
   finally { if (!disposed) busy.value = ""; }
 }
@@ -1359,7 +1419,7 @@ function displayedFraming(camera: SceneCamera): CameraFraming {
   return viewport?.getCameraPose(camera.id) ?? sampleSceneCamera(camera, currentFilmTime(), id => viewport?.getSubjectPosition(id));
 }
 function cancelTrackPick(event: PointerEvent) {
-  if (!trackPicking.value) return;
+  if (!trackPicking.value || walking.value) return;
   // ACT: 挑跟踪对象时直接在场景里拾取，正在演绎、位置已经移动的演员也能点中；右键取消。
   event.preventDefault(); event.stopPropagation();
   if (event.button === 2) { trackPicking.value = false; return; }
@@ -4920,9 +4980,11 @@ function requestClose() {
   emit("close");
 }
 async function handleKeyDown(event: KeyboardEvent) {
-  if (event.isComposing) return;
+  if (event.isComposing || snapshotOpen.value) return;
+  if (shortcutsOpen.value && event.key === "Escape") { event.preventDefault(); closeShortcuts(); return; }
   if ((event.key === "Escape" || (event.ctrlKey || event.metaKey) && ["z", "y"].includes(event.key.toLowerCase())) && viewport?.cancelBoxSelection()) { event.preventDefault(); return; }
   if (timelineSeeking.value) { if (event.key === "Escape") seekTimeline(0, "cancel"); return; }
+  if (viewport?.handleNavigationKey(event)) return;
   if (performanceDraft.value && !locked.value && !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable='true']")) {
     if (event.key === "Escape") { event.preventDefault(); exitPerformanceRoute(); return; }
     if (event.key === "Enter" && !(event.target as HTMLElement).closest("button,a,summary,[role='button']")) { event.preventDefault(); finishPerformanceRoute(); return; }
@@ -4938,7 +5000,7 @@ async function handleKeyDown(event: KeyboardEvent) {
   if (event.key === "Escape" && draggedAsset.value) { event.preventDefault(); cancelAssetPlacement(); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); (event.target as HTMLElement).blur(); await nextTick(); await requestSave(); return; }
   if (event.key === "Escape" && !locked.value) { event.preventDefault(); if (abortObjectHandleDrag() || viewport?.cancelFirstPersonLook() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft()) return; (event.target as HTMLElement).blur(); if (!assetsOpen.value && !editorPanel.value) chatOpen.value = false; assetsOpen.value = false; closeInspector(); return; }
-  // ACT: 有单个物体选中时 E 进入演绎动线，优先于相机按键；输入框内和画线过程中不抢键。
+  // 右键飞行时 E 已用于上升，其余时候单选物体按 E 进入演绎动线。
   {
     const target = event.target as HTMLElement;
     const typing = target.isContentEditable || !!target.closest("input,textarea,select,[role='textbox']");
@@ -4950,7 +5012,6 @@ async function handleKeyDown(event: KeyboardEvent) {
       return;
     }
   }
-  if (viewport?.handleNavigationKey(event)) return;
   if ((event.target as HTMLElement).isContentEditable || (event.target as HTMLElement).closest("input,textarea,select,[role='textbox']") || locked.value) return;
   if (event.key === "Delete" && editorPanel.value === "life" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     const target = event.target as HTMLElement;
@@ -4973,7 +5034,14 @@ async function handleKeyDown(event: KeyboardEvent) {
   // R / Shift+R：选中的物体转45°，和搬动时一样。
   if (event.code === "KeyR" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && selectedObject.value && selectedObjectIds.value.length < 2 && editorPanel.value !== "life") { event.preventDefault(); stepObjectRotation(event.shiftKey ? -45 : 45); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d" && subjectId.value) { event.preventDefault(); if (selectedObjectIds.value.length < 2) duplicateObject(); else duplicateObjects(); return; }
-  if (event.key.toLowerCase() === "f") { if (selectedTerrainTree.value !== null) focusTerrainTree(); else if (selectedObjectIds.value.length > 1) viewport?.focusObjects(selectedObjectIds.value); else viewport?.focus(subjectId.value || undefined); }
+  const focus = focusAction(navigationMode.value, event.code);
+  if (focus && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    if (focus === "all") viewport?.focus();
+    else if (selectedTerrainTree.value !== null) focusTerrainTree();
+    else if (selectedObjectIds.value.length > 1) viewport?.focusObjects(selectedObjectIds.value);
+    else viewport?.focus(subjectId.value || undefined);
+  }
   if (editorPanel.value === "object") {
     if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); removeObject(); }
   }
@@ -4982,6 +5050,7 @@ function mountViewport() {
   if (!canvas.value || disposed) return;
   try {
     viewport = createSceneViewport(canvas.value, { document: viewportDocument(), loadModel: props.loadModel, showHelpers: false, canSelect: () => !locked.value,
+      onWalkChange: active => { walking.value = active; },
       onWorldTimeChange: time => { if (!disposed) worldTime.value = time; },
       onLifeStatus: status => { if (!disposed) lifeStatus.value = status; },
       onCameraSelect: pickCamera, onCameraTransform: transformCamera, onCameraPathDraw: drawCameraPath, onCameraPathEdit: editCameraPath, onCameraAnchorSelect: anchor => { cameraAnchor.value = anchor ?? undefined; }, onCameraAnchorScreen: screen => { cameraAnchorScreen.value = screen; },
@@ -5010,6 +5079,7 @@ function mountViewport() {
       onSceneBrushError: text => { fail(new Error(text)); },
       onSceneBrushStatus: status => { if (!disposed) sceneBrushStatus.value = status; },
     });
+    viewport.setNavigationMode(navigationMode.value);
     viewport.setNavigationEnabled(navigationEnabled.value);
     if (viewfinderCanvas) viewport.setViewfinder(viewfinderCanvas);
     if (monitorCanvas) viewport.setMonitor(monitorCanvas);
@@ -5855,7 +5925,13 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
     .worldActions { gap: 3px; > button { width: 32px; height: 32px; padding: 6px; border-radius: 8px; } .saveStatus { max-width: 180px; padding-inline: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--el-text-color-regular); font-size: 11px; }   .closeStudio { margin-left: 3px; } }
   }
 
-  .studioNotice { position: absolute; z-index: 10; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(540px, calc(100% - 140px)); padding: 9px 12px; border-radius: var(--el-border-radius-base); background: color-mix(in srgb, var(--el-color-warning) 10%, var(--studioGlassBackground)); color: var(--el-text-color-regular); box-shadow: var(--studioShadow); }
+  .studioNotice {
+    position: absolute; z-index: 10; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(540px, calc(100% - 40px)); padding: 9px 12px; border-radius: var(--el-border-radius-base); background: color-mix(in srgb, var(--el-color-warning) 10%, var(--studioGlassBackground)); color: var(--el-text-color-regular); box-shadow: var(--studioShadow);
+    .snapshotThumb {
+      flex: none; padding: 0; cursor: zoom-in;
+      img { width: min(104px, 22vw); height: 62px; object-fit: contain; border-radius: var(--el-border-radius-small); }
+    }
+  }
   // 导出进度卡：盖住整个编辑器（导出期间本来就锁着），中间一张卡：正在导出的画面、百分比、这一步、剩余时间、进度条、停止。
   .exportProgress { position: absolute; z-index: 30; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, #000 40%, transparent); backdrop-filter: blur(6px);
     .exportProgressCard { display: flex; flex-direction: column; gap: 10px; width: min(320px, calc(100% - 32px)); padding: 16px; }
@@ -5869,6 +5945,9 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
   }
   .worldDock { position: absolute; z-index: 5; top: 50%; left: 16px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 60px; max-height: calc(100% - 152px); overflow: auto; padding: 6px; border-radius: 16px; background: var(--studioGlassBackground); box-shadow: var(--studioShadow);
     > button { flex-shrink: 0; flex-direction: column; width: 48px; min-height: 51px; padding: 7px 4px; gap: 3px; border-radius: 11px; color: var(--el-text-color-regular); > span { font-size: 10px; line-height: 1.2; } &.active { color: var(--el-bg-color); background: var(--studioActionBackground); } }
+    @media (prefers-reduced-motion: no-preference) {
+      > button.active :deep(> svg) { animation: iconPop 180ms ease-out; }
+    }
   }
   .selectionToolbar { position: absolute; z-index: 5; transform: translate(-50%, -100%); transform-origin: center bottom; display: flex; align-items: center; gap: 3px; width: max-content; max-width: calc(100% - 24px); padding: 5px 7px; white-space: nowrap;
     &.panelEnterActive { transition-duration: 160ms; }
@@ -6006,6 +6085,12 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
     kbd { color: var(--el-text-color-regular); font-size: 10px; }
   }
   .worldCanvas.trackPicking > canvas { cursor: cell !important; }
+  .worldCanvas.walking {
+    z-index: 12;
+    > canvas { cursor: none !important; }
+    .walkAim { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); color: white; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
+  }
+  .drawRouteHint.walkHint { z-index: 13; }
   .recHint { display: flex; align-items: center; gap: 8px; color: var(--el-text-color-primary) !important; outline: 1.5px solid var(--el-color-danger) !important;
     .recDot { width: 8px; height: 8px; border-radius: 50%; background: var(--el-color-danger); animation: filmRecording 1s ease-in-out infinite; }
   }

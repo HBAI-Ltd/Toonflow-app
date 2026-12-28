@@ -2,6 +2,7 @@ import conf from "conf";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "@toonflow/file";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { getRuntimePlatform } from "@/lib/platform";
 import type { RemoteTeam } from "@/utils/teams";
 import type { A2aSettings } from "@/agent/a2a/settings";
 import type { desktopUpdateAttempt } from "@/types/desktop";
@@ -19,7 +20,8 @@ const config = new conf<{ settings: Record<string, unknown>; pluginInstalledAt: 
   cwd: configDirectory,
   configName: process.env.TOONFLOW_MODE === "multiTenant" ? "multiTenantSettings" : "settings",
   configFileMode: 0o600,
-  watch: true,
+  // ACT: iOS 内嵌 Bun 无法动态加载 FSEvents，单进程内的配置变更仍由 conf 自身通知。
+  watch: getRuntimePlatform().os !== "ios",
 });
 
 // 单机设置的修订号取保存内容的摘要（与多租户修订号同一取值范围）：哪里改了设置都会变，重启后不变，不另存计数。

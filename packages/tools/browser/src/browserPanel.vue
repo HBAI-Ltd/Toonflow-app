@@ -40,6 +40,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { ElButton, ElDialog, ElInput } from "element-plus";
 import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconBrowser, IconLoader2, IconMaximize, IconRefresh, IconX } from "@tabler/icons-vue";
 import "element-plus/es/components/base/style/css";
@@ -50,7 +51,7 @@ import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
 import type { BrowserInput, BrowserSessionState, BrowserStreamEvent } from "./protocol";
 
 type PanelSession = Pick<BrowserSessionState, "browserSessionId"> & Partial<Omit<BrowserSessionState, "browserSessionId">>;
-const props = withDefaults(defineProps<{ tools: ToolCall[]; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean }>(), { interactive: true });
+const props = withDefaults(defineProps<{ tools: ToolCall[]; apiBase?: string; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean }>(), { interactive: true, apiBase: "" });
 type BrowserScope = { directory: string } | { toolSessionId: string };
 const browserScope = computed<BrowserScope | undefined>(() => props.toolSessionId ? { toolSessionId: props.toolSessionId } : props.directory ? { directory: props.directory } : undefined);
 const latestTool = computed(() => props.tools.at(-1));
@@ -93,20 +94,20 @@ const statusLabel = computed(() => ({
 })[status.value]);
 const toolError = computed(() => {
   const tool = latestTool.value;
-  if (tool?.status === "interrupted") return "浏览器操作已中断";
+  if (tool?.status === "interrupted") return translate("浏览器操作已中断");
   if (tool?.status !== "error") return "";
   try {
     const result: unknown = JSON.parse(tool.result ?? "null");
     if (result && typeof result === "object" && "error" in result && typeof result.error === "string") return result.error;
   } catch { /* 工具失败也可能返回普通文本。 */ }
-  return tool.result?.trim() || "浏览器操作失败";
+  return tool.result?.trim() || translate("浏览器操作失败");
 });
 const operationLabel = computed(() => {
   const tool = latestTool.value;
   if (!tool || tool.status === "error" || tool.status === "interrupted") return "";
   const labels: Record<string, string> = { open: "打开网页", navigate: "访问网页", snapshot: "读取页面快照", read: "读取正文", hover: "悬停页面", click: "点击页面", type: "填写内容", pressKey: "发送按键", scroll: "滚动页面", screenshot: "截取画面", tabs: "查看标签页", newTab: "打开标签页", selectTab: "切换标签页", closeTab: "关闭标签页", close: "关闭浏览器" };
   const label = typeof tool.args?.action === "string" ? labels[tool.args.action] : undefined;
-  return label ? `${label}${tool.status === "running" ? "…" : "完成"}` : "";
+  return label ? (tool.status === "running" ? t`${label}…` : t`${label}完成`) : "";
 });
 let streamController: AbortController | undefined;
 let sessionIdentity = "";
@@ -194,7 +195,7 @@ function resetInput() {
   if (keyboardInput.value) keyboardInput.value.value = "";
   keyboardInput.value?.blur();
   // ACT: 释放必须排在已开始的输入之后，不能随观看流一起取消，否则远端会留下按住的键或鼠标。
-  if (target) releasePending = releasePending.then(() => fetch("/api/browser/input", { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input: { type: "release" } }), keepalive: true, signal: AbortSignal.timeout(5000) })).then(() => {}, () => {});
+  if (target) releasePending = releasePending.then(() => fetch(`${props.apiBase}/api/browser/input`, { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input: { type: "release" } }), keepalive: true, signal: AbortSignal.timeout(5000) })).then(() => {}, () => {});
 }
 
 watch(expanded, resetInput);
@@ -206,7 +207,7 @@ function stopStream() {
   streamController = undefined;
 }
 
-function endSession(message = "该浏览器会话已结束，无法继续观看") {
+function endSession(message = translate("该浏览器会话已结束，无法继续观看")) {
   resetInput();
   sessionEnded = true;
   status.value = "ended";
@@ -260,7 +261,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
   let reader: ReadableStreamDefaultReader<string> | undefined;
   try {
     const query = new URLSearchParams({ ...scope, sessionId });
-    const response = await fetch(`/api/browser/stream?${query}`, { headers: { "x-toonflow-workspace": "1" }, signal: controller.signal });
+    const response = await fetch(`${props.apiBase}/api/browser/stream?${query}`, { headers: { "x-toonflow-workspace": "1" }, signal: controller.signal });
     controller.signal.throwIfAborted();
     if (streamController !== controller) return;
     if (response.status === 404) { endSession(); return; }
@@ -290,7 +291,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
     if (controller.signal.aborted || streamController !== controller) return;
     resetInput();
     status.value = "error";
-    connectionMessage.value = error instanceof Error ? error.message : "浏览器画面连接失败";
+    connectionMessage.value = error instanceof Error ? error.message : translate("浏览器画面连接失败");
   } finally {
     await reader?.cancel().catch(() => {});
     reader?.releaseLock();
@@ -301,7 +302,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
 function frameError() {
   resetInput();
   status.value = "error";
-  connectionMessage.value = "浏览器画面读取失败";
+  connectionMessage.value = translate("浏览器画面读取失败");
 }
 
 function focusInput() {
@@ -344,7 +345,7 @@ async function drainInput() {
     await releasePending;
     if (controller.signal.aborted) continue;
     try {
-      const response = await fetch("/api/browser/input", { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input }), signal: controller.signal });
+      const response = await fetch(`${props.apiBase}/api/browser/input`, { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input }), signal: controller.signal });
       const result = await response.json();
       if (controller.signal.aborted) continue;
       if (response.status === 404) { endSession(result.message); continue; }

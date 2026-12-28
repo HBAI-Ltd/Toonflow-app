@@ -223,6 +223,8 @@ installApp:
   StrCpy $installStep "更新内置插件文件"
   IfFileExists "$INSTDIR\app\Resources\app\nodes\*.*" 0 +2
     RMDir /r "$INSTDIR\app\Resources\app\nodes"
+  IfFileExists "$INSTDIR\app\Resources\app\panel\*.*" 0 +2
+    RMDir /r "$INSTDIR\app\Resources\app\panel"
   IfFileExists "$INSTDIR\app\Resources\app\tools\*.*" 0 +2
     RMDir /r "$INSTDIR\app\Resources\app\tools"
   IfFileExists "$INSTDIR\app\Resources\app\skills\*.*" 0 +2

@@ -3,14 +3,21 @@ import { ElNotification } from "element-plus";
 import nodeError from "./components/nodeError.vue";
 import nodeErrorStack from "./components/nodeErrorStack.vue";
 
-export interface NodeErrorItem { id: symbol; title: string; message: string; controller: AbortController }
+export interface NodeErrorItem {
+  id: symbol;
+  title: string;
+  message: string;
+  sourceModelLabel?: string;
+  controller: AbortController;
+  source?: { label: string; locate: () => Promise<void> };
+}
 
 // ACT: 每个节点插件各自打包一份本模块，打开中的错误列表挂在 window 上，所有节点的常驻错误才能叠进同一条通知。
 const sharedWindow = window as Window & { toonflowNodeErrors?: NodeErrorItem[] };
 // 没人动过的错误通知在最后一条错误出现后多久自动关闭。
 const errorLifetime = 10000;
 
-export function showNodeError(error: unknown, title: string) {
+export function showNodeError(error: unknown, title: string, sourceModelLabel?: string, source?: NodeErrorItem["source"]) {
   if (error instanceof Error && error.name === "AbortError") return;
   const failure = error as { code?: unknown; data?: { code?: unknown }; response?: { data?: { message?: unknown; data?: { code?: unknown } } } } | null;
   const response = failure?.response?.data;
@@ -19,14 +26,14 @@ export function showNodeError(error: unknown, title: string) {
   const detail = response?.message;
   const message = typeof detail === "string" && detail.trim() ? detail
     : error instanceof Error ? error.message : typeof error === "string" ? error : title;
-  const item: NodeErrorItem = { id: Symbol(), title, message: message || title, controller: new AbortController() };
+  const item: NodeErrorItem = { id: Symbol(), title, message: message || title, sourceModelLabel, source, controller: new AbortController() };
   if (missingFfmpeg) {
     ElNotification({
       title,
       type: "error",
       duration: 5000,
       customClass: "nodeErrorNotification",
-      message: h(nodeError, { message: item.message, context: title, signal: item.controller.signal }),
+      message: h(nodeError, { message: item.message, context: title, sourceModelLabel, signal: item.controller.signal }),
       onClose: () => item.controller.abort(),
     });
     return;

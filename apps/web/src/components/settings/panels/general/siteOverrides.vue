@@ -17,13 +17,15 @@
 import { computed } from "vue";
 import { IconRestore } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
-import { followSiteDefaults, settings } from "@/stores/settings";
+import { memberDefaults, resetPreferenceFields, settings } from "@/stores/settings";
+import { themeOptions } from "./editor";
 
 const options = {
-  ui: { theme: "外观模式", primaryColor: "主题颜色", language: "语言", fontScale: "字体大小", radius: "界面圆角", mobileScale: "移动端界面缩放" },
+  ui: { language: "语言", ...themeOptions.ui },
   general: {
-    canvasLayoutMode: "画布布局模式", agentNotificationsEnabled: "Agent 通知", canvasCompositingEnabled: "画布合成优化",
-    canvasEdgeAnimationEnabled: "节点连线动画", canvasEdgeColorMode: "节点连线颜色模式", canvasEdgeColor: "节点连线自选颜色",
+    agentNotificationsEnabled: "Agent 通知",
+    canvasCompositingEnabled: "画布合成优化",
+    ...themeOptions.general,
   },
 };
 const overrides = computed(() => (["ui", "general"] as const).flatMap(group => {
@@ -34,7 +36,7 @@ const overrides = computed(() => (["ui", "general"] as const).flatMap(group => {
 }));
 
 function restore(key: string) {
-  followSiteDefaults(overrides.value.filter(field => key === "all" || field.key === key));
+  if (memberDefaults.value) resetPreferenceFields(overrides.value.filter(field => key === "all" || field.key === key));
 }
 </script>
 

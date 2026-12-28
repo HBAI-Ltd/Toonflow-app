@@ -3,7 +3,7 @@ import { getDocumentMimeType, getTextMimeType } from "../documentFormats";
 
 export type MentionNode = { id: string; name: string; outputCount: number; hasOutput: boolean; dataType?: string; thumbnail?: { url: string; mimeType: string } };
 export type MentionOutput = { id: string; name: string; dataType: string; preview: string; available: boolean; thumbnail?: { url: string; mimeType: string } };
-export type MentionAsset = { path: string; name: string; type: "file" | "directory"; dataType?: string; preview?: string };
+export type MentionAsset = { path: string; name: string; type: "file" | "directory"; dataType?: string; preview?: string; ownerName?: string };
 export type MentionPage<T> = { items: T[]; nextCursor?: string };
 export type MentionCanvasNode = { id: string; type?: string; label?: unknown; data?: unknown };
 export type MentionQuery = { query?: string; cursor?: string; limit?: number; signal?: AbortSignal };

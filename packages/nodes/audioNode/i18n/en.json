@@ -195,5 +195,12 @@
   "在游标处添加切点": "Add a cut at the cursor",
   "真峰值上限（dBTP）": "True peak upper limit (dBTP)",
   "中音（dB）": "Middle tone (dB)",
-  "总播放次数": "Total number of views"
+  "总播放次数": "Total number of views",
+  "倒放音频解码后超过 100 MB，请先剪短音频": "Decoded audio for reversal exceeds 100 MB. Trim the audio first.",
+  "每次最多剪辑 64 段音频": "You can cut at most 64 audio segments at a time",
+  "试听参数无效": "Invalid preview playback parameters",
+  "无法读取有效的音频声道数": "Unable to read a valid audio channel count",
+  "音频处理参数无效": "Invalid audio processing parameters",
+  "音频附件数量超出限制": "Audio attachment count exceeds limit",
+  "音频剪辑片段无效": "Invalid audio cut segment"
 }

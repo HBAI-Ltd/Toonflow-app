@@ -17,6 +17,7 @@
     "./imageLighting": "./src/components/imageLighting.vue",
     "./imageMultiAngle": "./src/components/imageMultiAngle.vue",
     "./imageEditor": "./src/components/imageEditor.vue",
+    "./imageEditMenu": "./src/components/imageEditMenu.vue",
     "./imageGridSplit": "./src/components/imageGridSplit.vue",
     "./imageInpaintPrompt": "./src/components/imageInpaintPrompt.vue"
   },

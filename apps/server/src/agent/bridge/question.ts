@@ -3,7 +3,16 @@ import type { QuestionAnswer, QuestionContext, QuestionRequest } from "@toonflow
 import type { AgentEvent } from "@/agent/runtime/types";
 import { currentIdentity } from "@/utils/multiTenant/context";
 
-type PendingQuestion = { cwd: string; userId?: string; request: QuestionRequest & { requiresLocalApproval?: boolean }; cancel(): void; finish(result: QuestionAnswer | Error): void };
+// 只由服务端面板工具标记。普通提问、表单和浏览器回传的 JSON 都不能自行开启认领。
+export const canClaimPanelQuestion = Symbol("canClaimPanelQuestion");
+type PendingQuestion = {
+  cwd: string;
+  userId?: string;
+  request: QuestionRequest & { requiresLocalApproval?: boolean; [canClaimPanelQuestion]?: () => boolean };
+  claimed?: boolean;
+  cancel(): void;
+  finish(result: QuestionAnswer | Error): void;
+};
 
 // ACT: 提问随当前流存活，不设用户答题超时；断开或停止时取消，多进程时需共享通道。
 const pendingQuestions = new Map<string, PendingQuestion>();
@@ -43,9 +52,19 @@ export function createQuestionContext(cwd: string, send: (event: Extract<AgentEv
   };
 }
 
-export function answerQuestion(cwd: string, callId: string, response: { answer?: string; values?: unknown; cancelled?: boolean; skipped?: boolean }, local = false) {
+export function answerQuestion(cwd: string, callId: string, response: { answer?: string; values?: unknown; cancelled?: boolean; skipped?: boolean; claim?: true }, local = false) {
   const pending = pendingQuestions.get(callId);
   if (!pending || pending.cwd !== cwd || pending.userId !== currentIdentity()?.id) throw Object.assign(new Error("提问不存在或已结束"), { status: 404 });
+  if (response.claim) {
+    const canClaim = pending.request[canClaimPanelQuestion];
+    if (!canClaim || response.answer !== undefined || response.values !== undefined || response.cancelled || response.skipped) {
+      throw Object.assign(new Error("只能单独认领待确认的面板操作"), { status: 400 });
+    }
+    if (pending.claimed) throw Object.assign(new Error("此面板操作已认领，请勿重复提交"), { status: 409 });
+    if (!canClaim()) throw Object.assign(new Error("计划模式中不能执行面板工具"), { status: 409 });
+    pending.claimed = true;
+    return { claimed: true };
+  }
   if (response.cancelled) {
     pending.cancel();
     return;

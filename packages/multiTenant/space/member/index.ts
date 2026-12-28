@@ -22,7 +22,7 @@ export default {
       return {
         text: limit ? t`空间已用 ${used} / ${formatBytes(limit)}` : t`空间已用 ${used}（不限制）`,
         warning: limit > 0 && usedBytes >= limit,
-        title: translate("不含回收站里的项目；用量每 30 秒统计一次。"),
+        title: translate("用量包含本人项目和个人素材库，不含回收站里的项目。"),
       };
     },
   },

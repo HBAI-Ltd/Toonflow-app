@@ -1,0 +1,247 @@
+--- a/scripts/build/config.ts
++++ b/scripts/build/config.ts
+@@ -1920,6 +1920,7 @@
+  * without a circular import.
+  */
+ export function bunExeName(cfg: Config): string {
++  if (cfg.ohos) return "libbun.so";
+   if (cfg.debug) return "bun-debug";
+   // Release variants — suffix encodes which features differ from plain release.
+   // First match wins.
+--- a/scripts/build/bun.ts
++++ b/scripts/build/bun.ts
+@@ -414,7 +414,7 @@
+     trimmable: true,
+     // Static scans: the deps' forbidden-symbol checks on the objects going
+     // in, the smoke test on the executable coming out.
+-    validations: [...depChecks, ...postLinkChecks(cfg, exeName)],
++    validations: cfg.ohos ? depChecks : [...depChecks, ...postLinkChecks(cfg, exeName)],
+   });
+ 
+   emitJscPrograms(n, cfg, depsByName, rust, headersReady, builtinTableObjects, aotNativeTestObjects);
+--- a/scripts/build/flags.ts
++++ b/scripts/build/flags.ts
+@@ -1791,7 +1791,7 @@
+       "-Wl,--as-needed",
+       "-Wl,-z,stack-size=8192000",
+       "-Wl,-z,lazy",
+-      "-Wl,-z,norelro",
++      "-Wl,-z,relro",
+       "-Wl,-O2",
+       "-Wl,--sort-section=name",
+       "-Wl,--hash-style=both",
+@@ -1817,14 +1817,14 @@
+     desc: "OHOS release: garbage-collect unused sections",
+   },
+   {
+-    flag: ["-pie", "-Wl,-dynamic-linker=/system/lib/ld-musl-aarch64.so.1"],
++    flag: ["-shared", "-fuse-ld=lld", "--rtlib=compiler-rt", "-nostdlib++", "-lcxxExtra", "-Wl,-soname,libbun.so", "-Wl,--undefined=bunRun"],
+     when: c => c.ohos,
+-    desc: "OHOS PIE: dynamic linking (allows fork/clone through seccomp)",
++    desc: "OHOS shared runtime",
+   },
+   {
+-    flag: "-Wl,--noinhibit-exec",
++    flag: "-Wl,-z,defs",
+     when: c => c.ohos,
+-    desc: "OHOS: LLD alignment warnings → ignore (SCTLR_EL1.A is 0 on aarch64)",
++    desc: "Require complete symbol resolution",
+   },
+   {
+     flag: c => [
+@@ -1963,7 +1963,8 @@
+  * The ld version script of an ELF link: the names it exports (the `global:` block), their version node, and that
+  * everything else is local. FreeBSD's adds `environ` and `__progname`, which lld would reject as undefined on Linux.
+  */
+-export function versionScriptPath(cfg: Pick<Config, "cwd" | "freebsd">): string {
++export function versionScriptPath(cfg: Pick<Config, "cwd" | "freebsd" | "ohos">): string {
++  if (cfg.ohos) return join(cfg.cwd, "src", "ohosExports.lds");
+   return join(cfg.cwd, "src", cfg.freebsd ? "linker-freebsd.lds" : "linker.lds");
+ }
+ 
+@@ -2446,6 +2447,7 @@
+  * stack size, wraps) is left out.
+  */
+ export function computeTargetLinkFlags(cfg: Config): string[] {
++  if (cfg.ohos) return ["--target=aarch64-linux-ohos", "--sysroot=" + cfg.ohosSysroot, "-fuse-ld=lld", "-nostdlib", "-Wl,-e,main", "-lc"];
+   const out: string[] = [];
+   for (const f of linkerFlags) {
+     if (!f.toolchain || (f.when && !f.when(cfg))) continue;
+--- a/src/runtime/bin_entry/mod.rs
++++ b/src/runtime/bin_entry/mod.rs
+@@ -124,6 +124,12 @@
+     .cast()
+ }
+ 
++#[cfg(target_env = "ohos")]
++#[unsafe(export_name = "bunEmbedVersion")]
++pub(crate) extern "C" fn bun_embed_version() -> u32 {
++    1
++}
++
+ /// Process entry point. `extern "C"` so the linker resolves crt1.o's
+ /// undefined `main` against this symbol.
+ ///
+@@ -138,12 +144,49 @@
+ /// # Safety
+ /// `argv` must point to `argc` valid NUL-terminated C strings that live for
+ /// the entire process — guaranteed by the C runtime that calls this symbol.
+-#[unsafe(no_mangle)]
++#[cfg_attr(target_env = "ohos", unsafe(export_name = "bunRun"))]
++#[cfg_attr(not(target_env = "ohos"), unsafe(no_mangle))]
+ pub(crate) unsafe extern "C" fn main(argc: c_int, argv: *const CStrRef<'static>) -> c_int {
++    #[cfg(target_env = "ohos")]
++    {
++        use bun_core::signal::{CurrentAction, sigaction, sigaddset, sigemptyset};
++        use core::sync::atomic::{AtomicBool, Ordering};
++
++        // A successful call consumes its own dedicated pthread and all global VM state.
++        static STARTED: AtomicBool = AtomicBool::new(false);
++        if argc < 1 || argv.is_null() || unsafe { libc::gettid() == libc::getpid() } {
++            return -libc::EINVAL;
++        }
++        if STARTED.swap(true, Ordering::AcqRel) {
++            return -libc::EALREADY;
++        }
++
++        // WebKit's Linux GC uses SIGPWR. Never redirect or replace a host handler.
++        let mut current = CurrentAction::default();
++        if std::env::var_os("JSC_SIGNAL_FOR_GC").is_some()
++            || sigaction(libc::SIGPWR, None, Some(&mut current)) != 0
++            || current.handler() != libc::SIG_DFL
++        {
++            STARTED.store(false, Ordering::Release);
++            return -libc::EBUSY;
++        }
++        // Only block these on Bun threads, preserving the host's process-wide dispositions.
++        let mut mask: libc::sigset_t = bun_core::ffi::zeroed();
++        sigemptyset(&mut mask);
++        sigaddset(&mut mask, libc::SIGPIPE);
++        sigaddset(&mut mask, libc::SIGXFSZ);
++        // SAFETY: mask contains two valid signals, no previous mask is requested.
++        let error = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const mask, core::ptr::null_mut()) };
++        if error != 0 {
++            STARTED.store(false, Ordering::Release);
++            return -error;
++        }
++    }
++
+     // Before the first allocation. With glibc that one comes before `main`, and so does this call.
+     #[cfg(any(
+         target_os = "android",
+-        all(target_os = "linux", not(target_env = "gnu"))
++        all(target_os = "linux", not(any(target_env = "gnu", target_env = "ohos")))
+     ))]
+     {
+         unsafe extern "C" {
+@@ -171,13 +214,14 @@
+     }
+ 
+     // 1. Crash handler first so anything below gets a usable trace.
++    #[cfg(not(target_env = "ohos"))]
+     bun_crash_handler::init();
+ 
+     // SIGPIPE/SIGXFSZ → SIG_IGN.
+     // SAFETY: `SIGPIPE`/`SIGXFSZ` are valid signal numbers and `SIG_IGN` is a
+     // valid disposition; called once on the main thread before any other
+     // thread is spawned, so there is no concurrent sigaction.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_env = "ohos")))]
+     unsafe {
+         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+         libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+@@ -240,6 +284,7 @@
+ 
+     // 5. Per-thread stack-limit cache for the JS recursion guard.
+     StackCheck::configure_thread();
++    #[cfg(not(target_env = "ohos"))]
+     bun_io::ParentDeathWatchdog::install();
+ 
+     // 7. CLI dispatch.
+--- a/src/bun_core/Global.rs
++++ b/src/bun_core/Global.rs
+@@ -676,12 +676,12 @@
+     #[cfg(windows)]
+     #[link_name = "raise"]
+     safe fn libc_raise(sig: c_int) -> c_int;
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_env = "ohos")))]
+     #[link_name = "exit"]
+     safe fn libc_exit(code: c_int) -> !;
+     #[cfg(not(windows))]
+     pub safe fn _exit(code: c_int) -> !;
+-    #[cfg(all(unix, not(target_os = "macos")))]
++    #[cfg(all(unix, not(any(target_os = "macos", target_env = "ohos"))))]
+     safe fn quick_exit(code: c_int) -> !;
+ }
+ 
+@@ -713,7 +713,15 @@
+         // `ExitProcess` is `safe fn` (no preconditions; never returns).
+         crate::windows_sys::kernel32::ExitProcess(code)
+     }
+-    #[cfg(not(any(target_os = "macos", windows)))]
++    #[cfg(target_env = "ohos")]
++    {
++        // Embedded Bun owns the calling pthread, never the application process.
++        Bun__onExit();
++        // SAFETY: OHOS musl exits this native pthread. The host joins it and
++        // interprets the result as an integer, never dereferencing it.
++        unsafe { libc::pthread_exit((code as usize) as *mut libc::c_void) }
++    }
++    #[cfg(not(any(target_os = "macos", windows, target_env = "ohos")))]
+     {
+         if env::ENABLE_ASAN {
+             libc_exit(code as i32);
+--- a/src/jsc/bindings/BunSignalActions.cpp
++++ b/src/jsc/bindings/BunSignalActions.cpp
+@@ -27,7 +27,7 @@
+ 
+ // With glibc and musl the executable defines the functions of libc that set a signal's action or block it, so that a library's
+ // call arrives here. A sanitizer's run time defines them itself.
+-#if HANDLES_ACCESS_FAULTS_BY_SIGNAL && OS(LINUX) && !OS(ANDROID) && !ASAN_ENABLED
++#if HANDLES_ACCESS_FAULTS_BY_SIGNAL && OS(LINUX) && !OS(ANDROID) && !defined(__OHOS__) && !ASAN_ENABLED
+ #define DEFINES_SIGNAL_FUNCTIONS_OF_LIBC 1
+ #else
+ #define DEFINES_SIGNAL_FUNCTIONS_OF_LIBC 0
+--- a/src/jsc/bindings/ZigGlobalObject.cpp
++++ b/src/jsc/bindings/ZigGlobalObject.cpp
+@@ -353,7 +353,9 @@
+         // JSC options come from BUN_JSC_* (applied in the callback below), not JSC_*.
+         JSC::Config::disableEnvironmentOptions();
+ 
++#if !defined(__OHOS__)
+         std::set_terminate([]() { Zig__GlobalObject__onCrash(); });
++#endif
+         WTF::initializeMainThread();
+ 
+         // Use JSC::initialize with a callback to set Options during initialization.
+@@ -467,6 +469,11 @@
+                     }
+                 }
+             }
++#if defined(__OHOS__)
++            // The HAP host owns crash handling. Interpret JS and bounds-check Wasm explicitly.
++            JSC::Options::useJIT() = false;
++            JSC::Options::useWasmFaultSignalHandler() = false;
++#endif
+             if (const char8_t* directory = JSC::Options::samplingProfilerPath()) {
+                 s_samplingProfilerDirectory = directory;
+                 JSC::Options::samplingProfilerPath() = nullptr;
+--- a/src/jsc/bindings/c-bindings.cpp
++++ b/src/jsc/bindings/c-bindings.cpp
+@@ -964,6 +964,11 @@
+ 
+ extern "C" void bun_initialize_process()
+ {
++#if defined(__OHOS__)
++    // HAP owns stdio, signal handlers, descriptors and process exit callbacks.
++    execve_counting_pid = getpid();
++    return;
++#endif
+ #if OS(DARWIN)
+     if (JSC::Bun__removableFeatureState.isTrimmed || JSC::Bun__removableFeatureState.removedRangeCount) [[unlikely]]
+         Bun__prepareTrimmedExecutable();
+--- /dev/null
++++ b/src/ohosExports.lds
+@@ -0,0 +1 @@
++BUN_1.5 { global: bunRun; bunEmbedVersion; local: *; };

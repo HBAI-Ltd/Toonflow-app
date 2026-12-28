@@ -6,9 +6,11 @@
     "./browserCapabilities": "./src/lib/browserCapabilities.ts"
   },
   "scripts": {
+    "build:icons": "bun run --cwd ../../packages/modelIcons build",
     "build:modules": "bun buildModules.ts",
-    "dev": "bun run build:modules && vite --host",
-    "build": "bun run build:modules && vite build",
+    "dev": "bun run build:icons && bun run build:modules && vite --host",
+    "build": "bun run build:icons && bun run build:modules && vite build",
+    "build:browser": "bun run build:icons && vite build --mode browser",
     "preview": "vite preview",
     "typecheck": "vue-tsc"
   },
@@ -38,15 +40,18 @@
     "@toonflow/assets": "workspace:*",
     "@toonflow/ext-md": "workspace:*",
     "@toonflow/ext-scaffold": "workspace:*",
+    "@toonflow/ffmpeg": "workspace:*",
     "@toonflow/i18n": "workspace:*",
     "@toonflow/model-icons": "workspace:*",
     "@toonflow/multi-tenant-scaffold": "workspace:*",
+    "@toonflow/node-frame-analysis": "workspace:*",
     "@toonflow/node-image": "workspace:*",
     "@toonflow/node-text": "workspace:*",
     "@toonflow/node-shared": "workspace:*",
     "@toonflow/node-truman-map": "workspace:*",
     "@toonflow/node-video": "workspace:*",
     "@toonflow/nodes-scaffold": "workspace:*",
+    "@toonflow/panel-scaffold": "workspace:*",
     "@toonflow/plugin-server": "workspace:*",
     "@toonflow/providers": "workspace:*",
     "@toonflow/provider-web": "workspace:*",
@@ -85,6 +90,7 @@
     "x-sender": "^1.4.6"
   },
   "devDependencies": {
+    "@toonflow2/webHook": "workspace:*",
     "@types/lodash-es": "^4.17.12",
     "@types/semver": "^7.8.0",
     "@types/three": "0.184.0",

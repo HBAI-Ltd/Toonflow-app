@@ -1,3 +1,4 @@
+import { isProjectPresencePath } from "@toonflow/contracts/projectArchive";
 import { isAtomicTemporary, lstat, open, readdir, realpath } from "@toonflow/file";
 import { Router } from "express";
 import { zip } from "fflate";
@@ -18,7 +19,8 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
 
   async function collectFiles(path: string, prefix = "") {
     for (const child of await readdir(path, { withFileTypes: true })) {
-      if (isAtomicTemporary(child.name) || (!prefix && u.multiTenant.isEnabled() && child.name.toLowerCase() === ".agent")) continue;
+      if (isAtomicTemporary(child.name) || isProjectPresencePath(child.name)) continue;
+      if (!prefix && u.multiTenant.isEnabled() && child.name.toLowerCase() === ".agent") continue;
       if (res.destroyed) throw new Error("项目导出已取消");
       if (++entries > 10000) throw Object.assign(new Error("项目导出最多包含 10000 个文件和目录"), { status: 413 });
       if (/[\\:]/.test(child.name)) throw Object.assign(new Error("项目包含无法安全导出为 ZIP 的文件名"), { status: 400 });

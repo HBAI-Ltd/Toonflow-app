@@ -15,8 +15,8 @@ export type { Dirent, Stats, PathLike, Dir, ReadStream, WriteStream } from "node
 export type { FileHandle } from "node:fs/promises";
 
 const retryOptions = { timeout: 5000, interval: 100 };
-const useExclusiveRename = process.platform === "win32" && Boolean(process.versions.bun)
-  || process.platform === "android" || (process.platform === "linux" && process.env.TOONFLOW_PLATFORM === "ohos");
+// ACT: 鸿蒙 Bun 关闭 JIT，不使用 FFI，沿用硬链接提交，不支持时返回系统错误。
+const useExclusiveRename = (process.platform === "win32" && Boolean(process.versions.bun)) || process.platform === "android";
 
 // 同步接口只能用在本机磁盘上：路径落在文件存储里时明确报错。
 function localOnly<T extends (...args: any[]) => any>(syscall: string, action: T, paths = 1): T {

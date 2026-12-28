@@ -9,6 +9,8 @@ import type { DesktopRuntime, desktopUpdateAttempt, updateSnapshot } from "@/typ
 import { msg, translateError, translateMessage } from "@/lib/i18n";
 import { messageError } from "@toonflow/i18n/errors";
 
+export { selectMacDirectory } from "./macFileDialog";
+
 const updateBaseUrls = {
   official: "https://api.toonflow.net/web/version/desktopUpdates",
   github: "https://github.com/HBAI-Ltd/Toonflow-app/releases/latest/download",

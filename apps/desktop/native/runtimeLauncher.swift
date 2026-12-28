@@ -452,6 +452,17 @@ private final class RuntimePreparation {
       : "所选文件不是本机需要的 \(expected)，可能版本不同，请重新下载。"
   }
 
+  // WKWebView 运行在包外的 Bun 进程中，文件上传面板需要从这个可执行文件所在目录读取本地化配置。
+  func prepareLocalization() throws {
+    let plist = directory.appendingPathComponent("Info.plist")
+    let settings: [String: Any] = ["CFBundleExecutable": binary.lastPathComponent, "CFBundleAllowMixedLocalizations": true]
+    let data = try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0)
+    let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    if try !verified(plist, size: Int64(data.count), hash: hash) {
+      try data.write(to: plist, options: .atomic)
+    }
+  }
+
   func prepare(preferred: String, direct: Bool, local: URL? = nil) throws -> URL {
     try requireActive()
     try rejectLinks(directory)
@@ -466,6 +477,7 @@ private final class RuntimePreparation {
       try requireActive()
       Thread.sleep(forTimeInterval: 0.15)
     }
+    try prepareLocalization()
     if let local = local { try importLocal(local) }
     if try verified(binary, size: info.executableSize, hash: info.executableSha256) {
       guard chmod(binary.path, mode_t(0o700)) == 0 else { throw RuntimeFailure.local("无法设置运行时执行权限。") }
@@ -833,7 +845,7 @@ private final class RuntimeApplication: NSObject, NSApplicationDelegate, NSWindo
 
   // ACT: macOS 不自动扫描“下载”文件夹或外接磁盘：读取它们会弹出系统隐私授权，对用户是惊吓；改为选择框默认打开“下载”文件夹，并支持拖入。
   func importLocal(_ file: URL?) {
-    guard let info = info, !quitting else { return }
+    guard info != nil, !quitting else { return }
     if offline.isHidden { showPanel(offline) }
     if busy {
       // 先暂停当前下载，等后台任务结束后再导入或弹出文件选择器。
@@ -845,9 +857,6 @@ private final class RuntimeApplication: NSObject, NSApplicationDelegate, NSWindo
     }
     if let file = file { startDownload(local: file); return }
     let panel = NSOpenPanel()
-    panel.title = "选择必要运行时文件"
-    panel.message = "请选择从其他电脑拷贝来的 \(info.archiveName).zip，或其中的 bun 文件（Bun \(info.version)）。"
-    panel.prompt = "使用此文件"
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false

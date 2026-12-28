@@ -44,7 +44,7 @@ export type AgentMention = {
   label: string;
   source:
     | { kind: "canvas"; canvasId: string; canvasName: string; nodeId: string; nodeName: string; outputId?: string; outputName?: string }
-    | { kind: "asset"; path: string };
+    | { kind: "asset"; path: string; ownerName?: string };
   dataType: string;
   value: unknown;
 };

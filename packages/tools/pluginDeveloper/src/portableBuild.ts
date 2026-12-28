@@ -2,6 +2,7 @@ import { isBuiltin } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lstat, mkdir, readFile, realpath, writeAtomic } from "@toonflow/file";
+import { buildSlotMetadata } from "@toonflow/nodes-scaffold/slotMetadata";
 import { toolMetadataSchema } from "@toonflow/tools-scaffold/runtime";
 import { z } from "zod";
 import { buildBrowser, validateImports } from "./browserBuild";
@@ -53,7 +54,7 @@ async function run() {
     return "";
   });
   if (manifest.type === "node") {
-    const metadata = { displayName: manifest.displayName.trim(), author: manifest.author.trim(), github: manifest.github.trim(),
+    const metadata = { ...buildSlotMetadata(manifest), displayName: manifest.displayName.trim(), author: manifest.author.trim(), github: manifest.github.trim(),
       configRules: manifest.configRules, localModels: manifest.localModels, version, readme };
     if (metadata.github) {
       const url = new URL(metadata.github);

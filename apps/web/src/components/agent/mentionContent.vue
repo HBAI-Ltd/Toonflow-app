@@ -2,7 +2,11 @@
   <span class="mentionContent"><template v-for="(part, index) in parts" :key="index"><el-tooltip v-if="part.mention" :content="sourceLabel(part.mention)" placement="top" :showArrow="false"><button class="mentionTag" type="button" :aria-label="`预览 ${mentionName(part.mention)}`" @click="preview(part.mention.id)"><mentionThumbnail v-if="mentionThumbnailProps(part.mention).thumbnail" class="inlineMentionThumbnail" v-bind="mentionThumbnailProps(part.mention)" :directory="directory"><icon-at :size="13" /></mentionThumbnail><icon-at v-else :size="13" /><span class="mentionLabel">{{ mentionName(part.mention) }}</span></button></el-tooltip><template v-else>{{ part.text }}</template></template></span>
   <el-dialog v-model="previewVisible" :title="selected?.label || '提及内容'" width="min(720px, 90vw)" alignCenter appendToBody destroyOnClose>
     <div v-if="selected" class="mentionPreview">
-      <p class="mentionSource">{{ sourceLabel(selected) }}</p>
+      <p class="mentionSource">
+        {{ sourceLabel(selected) }}
+        <el-button v-if="focusDocumentNode && directory && selected.source.kind === 'canvas'" link type="primary"
+          :loading="locating" @click="locateSource">在画布定位</el-button>
+      </p>
       <p v-if="loading || preparingPreview || error || previewError" :role="error || previewError ? 'alert' : 'status'">{{ loading ? '正在读取…' : preparingPreview ? '正在生成兼容预览…' : error || previewError }}</p>
       <img v-else-if="mediaSrc && ['IMAGE', 'MASK'].includes(selected.dataType)" :src="mediaSrc" :alt="selected.label" @load="handleLoaded" @error="handleError" />
       <videoPlayer v-else-if="previewUrl && selected.dataType === 'VIDEO'" :src="previewUrl" :label="selected.label" />
@@ -18,15 +22,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { t } from "@toonflow/i18n/vue";
+import { computed, inject, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
 import axios from "axios";
 import { IconAt, IconFile } from "@tabler/icons-vue";
 import type { AgentMention } from "@toonflow/contracts/agent/types";
+import { assetPathLabel, assetUrl } from "@/lib/assetUrl";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import videoPlayer from "@/components/videoPlayer.vue";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
-import { mentionName, mentionParts, mentionThumbnailProps } from "./mentionText";
+import { assetScopeName, mentionName, mentionParts, mentionThumbnailProps } from "./mentionText";
 import mentionThumbnail from "./mentionThumbnail.vue";
 
 const props = defineProps<{ content?: string; mentions?: AgentMention[]; directory?: string; removable?: boolean }>();
@@ -35,6 +40,8 @@ const parts = computed(() => mentionParts(props.content ?? "", props.mentions));
 const previewVisible = ref(false);
 const selectedId = ref("");
 const selected = computed(() => props.mentions?.find(mention => mention.id === selectedId.value));
+const focusDocumentNode = inject<((directory: string, canvasPath: string, nodeId: string) => Promise<void>) | undefined>("focusDocumentNode", undefined);
+const locating = ref(false);
 const previewUrl = ref("");
 const { src: mediaSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(previewUrl, () => selected.value?.dataType === "VIDEO" ? "video" : selected.value?.dataType === "AUDIO" ? "audio" : "image");
 const loading = ref(false);
@@ -45,13 +52,27 @@ const textValue = computed(() => {
 });
 
 function sourceLabel(mention: AgentMention) {
-  return mention.source.kind === "asset" ? t`全局素材 / ${mention.source.path}`
+  return mention.source.kind === "asset" ? `${assetScopeName()} / ${assetPathLabel(mention.source.ownerName, mention.source.path)}`
     : `${[mention.source.canvasName, mention.source.nodeName, mention.source.outputName].filter(Boolean).join(" / ")}（${mention.source.nodeId}）`;
 }
 
 function preview(id: string) {
   selectedId.value = id;
   previewVisible.value = true;
+}
+
+async function locateSource() {
+  const source = selected.value?.source;
+  if (!focusDocumentNode || !props.directory || locating.value || source?.kind !== "canvas") return;
+  locating.value = true;
+  try {
+    await focusDocumentNode(props.directory, source.canvasId, source.nodeId);
+    if (selected.value?.source === source) previewVisible.value = false;
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : "无法定位引用节点");
+  } finally {
+    locating.value = false;
+  }
 }
 
 function removeSelected() {
@@ -71,7 +92,7 @@ watch([previewVisible, selected, () => props.directory], async ([visible, mentio
   loading.value = true;
   try {
     if (mention.source.kind === "asset" && mentionThumbnailProps(mention).globalAsset) {
-      const { data, headers } = await axios.get<ArrayBuffer>("/api/assets/read", { params: { path: mention.source.path }, responseType: "arraybuffer", signal: controller.signal });
+      const { data, headers } = await axios.get<ArrayBuffer>(assetUrl("/api/assets/read", mention.source.path), { responseType: "arraybuffer", signal: controller.signal });
       controller.signal.throwIfAborted();
       previewUrl.value = URL.createObjectURL(new Blob([data], { type: String(headers["content-type"] || "") }));
       const url = previewUrl.value;

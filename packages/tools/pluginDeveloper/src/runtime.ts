@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nodeSlotMetadataSchema } from "@toonflow/nodes-scaffold/slotMetadata";
 import { toolMetadataSchema } from "@toonflow/tools-scaffold/runtime";
 
 export interface PluginDevelopmentHost {
@@ -21,8 +22,7 @@ export const pluginDevelopmentSchema = z.strictObject({
 }).refine(input => input.action === "guide" ? !!input.type && !input.path : !!input.path && !input.type,
   "guide 只需 type，其他操作只需项目目录 path");
 
-export const pluginManifestSchema = z.strictObject({
-  type: z.enum(["node", "tool"]),
+const pluginFields = {
   name: z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/),
   displayName: z.string().trim().min(1).max(100),
   author: z.string().max(100).default(""),
@@ -32,7 +32,12 @@ export const pluginManifestSchema = z.strictObject({
   configRules: z.array(z.record(z.string(), z.json())).max(100).default([]),
   localModels: toolMetadataSchema.shape.localModels,
   components: z.record(z.string().regex(/^[a-z][a-zA-Z0-9]*$/), pathSchema.refine(path => path.startsWith("src/") && path.endsWith(".vue"))).optional(),
-});
+};
+
+export const pluginManifestSchema = z.discriminatedUnion("type", [
+  nodeSlotMetadataSchema.safeExtend({ type: z.literal("node"), ...pluginFields }).strict(),
+  z.strictObject({ type: z.literal("tool"), ...pluginFields }),
+]);
 
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 export type PluginUploadDraft = Pick<PluginManifest, "type" | "name" | "displayName" | "description"> & {

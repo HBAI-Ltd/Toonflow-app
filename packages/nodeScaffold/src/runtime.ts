@@ -1,5 +1,9 @@
 export { default as nodeSkeleton } from "./nodeSkeleton.vue";
+export { default as nodeSlotButtons } from "./nodeSlotButtons";
+export type { NodeSlotAction, NodeSlotActions, NodeSlotContext, NodeSlotItem, NodeSlotRegistry, NodeSlotState, RegisteredSlotButton } from "./nodeSlots";
+export { useCreateConnectedNode, type CreateConnectedNodeOptions } from "./createConnectedNode";
 export { useNode, type NodeOptions } from "./useNode";
+export type { PluginDB } from "@toonflow/plugin-server/pluginDB";
 export * from "./connection";
 export * from "./values";
 export * from "./nodeInputs";

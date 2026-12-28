@@ -36,6 +36,7 @@ COPY --from=builder /app/build/mcp ./build/mcp
 COPY --from=builder /app/build/nodes ./build/nodes
 COPY --from=builder /app/build/tools ./build/tools
 COPY --from=builder /app/build/ext ./build/ext
+COPY --from=builder /app/build/panel ./build/panel
 COPY --from=builder /app/build/skills ./build/skills
 COPY --from=builder /app/delivery ./build/multiTenant
 

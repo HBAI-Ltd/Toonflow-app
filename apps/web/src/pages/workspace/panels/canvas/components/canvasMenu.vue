@@ -79,7 +79,8 @@ import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight
 import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { mobileConnection } from "@/lib/mobile";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
+import type { RoomDraft } from "@/lib/canvasDelta";
 import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
 import { findRemainingCanvas } from "../canvasFiles";
 import { lockCanvas, renameWithCanvasLocks } from "../canvasLocks";
@@ -98,8 +99,8 @@ const props = defineProps<{
   /** 画布内容读到后、放入画布前等待；画布用它等第一批节点类型登记完。 */
   beforeApply?: () => Promise<void>;
   /** 画布 id 更新后设置磁盘版本，恢复草稿时还要给出原文件内容。 */
-  setRevision: (revision: string, restoredFrom?: string) => void;
-  getDraft: () => { revision: string; text: string; writingText?: string } | undefined;
+  setRevision: (snapshot: TextSnapshot, restored: boolean, draft?: RoomDraft) => void;
+  getDraft: () => { revision: string; identity: string; text: string; writingText?: string } | RoomDraft | undefined;
 }>();
 const workspaceStore = useWorkspaceStore();
 const workspaceProject = useWorkspaceProject();
@@ -143,9 +144,9 @@ function draftKey(directory: string, id: string) {
   return JSON.stringify(["toonflow.canvasDraft", draftHost, draftOwner, directory, id]);
 }
 
-// 刷新时网络请求可能中断。只暂存本标签页尚未落盘的画布，独立正文和超出临时存储容量的内容由离开提示保护。
+// ACT: 刷新时只暂存本标签页的未确认内容。浏览器禁用临时存储或容量不足时仍由离开提示保护。
 function storeDraft() {
-  if (!props.directory || !activeCanvasId.value) return;
+  if (!props.directory || !activeCanvasId.value || (publicWeb.value && !draftOwner)) return;
   const draft = props.getDraft();
   if (!draft) return;
   try { sessionStorage.setItem(draftKey(props.directory, activeCanvasId.value), JSON.stringify(draft)); }
@@ -160,16 +161,23 @@ function parseCanvas(text: string) {
   return { nodes: data.nodes, edges: data.edges, viewport: data.viewport };
 }
 
-function readDraft(key: string, snapshot: { revision: string; text: string }) {
+function readDraft(key: string, snapshot: TextSnapshot) {
   let raw: string | null;
   try { raw = sessionStorage.getItem(key); } catch { return; }
   if (!raw) return;
   try {
     const draft = JSON.parse(raw) as ReturnType<typeof props.getDraft>;
-    if (!draft || typeof draft.text !== "string") return;
+    if (publicWeb.value) {
+      if (!draftOwner || !draft || !("operations" in draft) || !Array.isArray(draft.operations)) return;
+      if (!Array.isArray(draft.copies) || !draft.copies.every(copy => typeof copy?.label === "string" && typeof copy.text === "string")) {
+        throw new Error("画布草稿格式无效");
+      }
+      return { operations: draft.operations, copies: draft.copies };
+    }
+    if (!draft || !("text" in draft) || typeof draft.text !== "string") return;
     if (draft.text === snapshot.text) return sessionStorage.removeItem(key);
     // 刷新时在途的上一笔保存也可能已经成功。除此之外，磁盘变化时不能拿草稿直接覆盖。
-    if (draft.revision === snapshot.revision || draft.writingText === snapshot.text) return parseCanvas(draft.text);
+    if (draft.identity === snapshot.identity && (draft.revision === snapshot.revision || draft.writingText === snapshot.text)) return parseCanvas(draft.text);
     ElMessage.warning("画布已在其他窗口或设备上修改，未自动恢复刷新前的内容");
   } catch { ElMessage.warning("画布草稿无法读取，已打开保存的版本"); }
 }
@@ -500,7 +508,7 @@ async function loadCanvas(nextCanvas: Canvas, directory: string, lifetime: Abort
   checkCanvasDirectory(directory, signal);
   const key = draftKey(directory, nextCanvas.id);
   const draft = readDraft(key, snapshot);
-  const data = draft ?? parseCanvas(snapshot.text);
+  const data = draft && "nodes" in draft ? draft : parseCanvas(snapshot.text);
   // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
   for (const node of data.nodes) if (node.type === "remote-videoNode" && node.data) delete node.data.exportProgress;
   await props.beforeApply?.();
@@ -518,7 +526,7 @@ async function loadCanvas(nextCanvas: Canvas, directory: string, lifetime: Abort
   checkCanvasDirectory(directory, lifetime);
   boundCanvas.value = nextCanvas;
   activeCanvasId.value = nextCanvas.id;
-  props.setRevision(snapshot.revision, draft ? snapshot.text : undefined);
+  props.setRevision(snapshot, !!draft, draft && "operations" in draft ? draft : undefined);
   if (draft) try { sessionStorage.removeItem(key); } catch { /* 临时存储不可用。 */ }
 }
 

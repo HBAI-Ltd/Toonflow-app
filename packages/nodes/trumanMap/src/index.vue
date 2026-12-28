@@ -21,7 +21,7 @@ import { IconCube3dSphere } from "@tabler/icons-vue";
 import { nodeSkeleton, useNode, uploadNodeFile, type WorkspaceFiles, type NodeAiModel, z } from "@toonflow/nodes-scaffold/runtime";
 import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
 import nodeOptions from "./nodeOptions";
-import { useNodePersistence, useNodeProject, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
+import { useNodeCollab, useNodeDocumentState, useNodePersistence, useNodeProject, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import sceneStudio from "./sceneStudio.vue";
 import { imageTypes } from "./promptImages";
 import { builtinAssets, downloadAsset, validateModel } from "./assetLibrary";
@@ -118,6 +118,8 @@ const editor = ref<InstanceType<typeof sceneStudio>>();
 const aiModels = shallowRef<NodeAiModel[]>([]);
 const modelsLoading = ref(false);
 const currentDocument = shallowRef<SceneDocument>(createSceneDocument());
+const documentState = useNodeDocumentState(() => JSON.stringify(currentDocument.value));
+const remoteNode = useNodeCollab()?.isRemoteNode?.(id) === true;
 let workspace: WorkspaceFiles | undefined;
 let persistence: NodePersistenceContext | undefined;
 let disposed = false;
@@ -140,6 +142,7 @@ const document = computed({
   set: (value: SceneDocument) => {
     currentDocument.value = value;
     sceneLoaded = true;
+    documentState.dirty = value !== storedScene;
     scheduleSceneWrite();
     statusMessage.value = "";
   },
@@ -149,12 +152,13 @@ function reportError(error: unknown) { if (!disposed) errorMessage.value = error
 
 // ACT: 场景存在节点自己的素材目录里（同宿主导演台的 model.json），画布 JSON 只记路径：宿主每次自动保存（平移画布、挪一下物体）
 // 都整份序列化画布，场景（尤其内联 AI 模型顶点）放在节点数据里会让一张画布到几十 MB、每次保存卡一秒多。
-// 场景载入一次后以内存为准；编辑提交后防抖写盘，宿主保存、删除、复制节点前等写盘完成；复制时整份场景作为快照交给新节点。
+// 编辑期间保留本页草稿；再次打开和复制已保存的场景时重读文件，保存时核对编辑开始时的版本。
 const sceneLoading = ref(false);
 let sceneLoaded = false;
 let sceneLoad: Promise<SceneDocument> | undefined;
-/** 已写进本节点场景文件的那一份（同一对象即无需再写）。 */
+/** 最近保存的场景，或尚未编辑的空白画布节点（同一对象即无需再写）。 */
 let storedScene: SceneDocument | undefined;
+let sceneVersion: Omit<Awaited<ReturnType<WorkspaceFiles["readTextSnapshot"]>>, "text"> | undefined;
 let sceneWriteTimer: ReturnType<typeof setTimeout> | undefined;
 let sceneWrites: Promise<void> = Promise.resolve();
 // 多次写盘共用开始时的工作区，切换项目后不会写进另一个目录。
@@ -168,7 +172,7 @@ function isMissingFile(error: unknown) {
   const response = (error as { response?: { status?: number; data?: { data?: { code?: string } } } }).response;
   return response?.status === 404 || response?.data?.data?.code === "ENOENT";
 }
-// 宿主对同一路径及其上下级的并发读写回 409 EBUSY（打开画布时多个节点同时建 assets 目录、写各自的场景文件）：稍等再试。
+// 宿主对同一路径及其上下级的并发操作可能返回 409 EBUSY，版本冲突不重试。
 async function retryBusy<T>(operation: () => Promise<T>) {
   for (let attempt = 0; ; attempt++) {
     try { return await operation(); }
@@ -179,7 +183,6 @@ async function retryBusy<T>(operation: () => Promise<T>) {
     }
   }
 }
-let sceneDirectoryReady = false;
 /** 写盘排队：后一次接在前一次后面，失败不影响后面的排队。 */
 function queueSceneWrite(task: () => Promise<void>) {
   const next = sceneWrites.then(task);
@@ -190,21 +193,17 @@ function queueSceneWrite(task: () => Promise<void>) {
 async function writeSceneText(text: string) {
   const targetFiles = getSceneFiles();
   const path = sceneFilePath();
-  const prepareDirectory = async () => {
-    for (const directory of ["assets", `assets/${id}`]) {
-      await retryBusy(() => targetFiles.mkdir(directory)).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
-        if (error.response?.data?.data?.code !== "EEXIST") throw error;
-      });
-    }
-    sceneDirectoryReady = true;
-  };
-  if (!sceneDirectoryReady) await prepareDirectory();
-  try { await retryBusy(() => targetFiles.write(path, text)); }
-  catch (error) {
-    // 目录被删过（例如删除节点后撤销）：重建后再写一次。
-    if (!isMissingFile(error)) throw error;
-    await prepareDirectory();
-    await retryBusy(() => targetFiles.write(path, text));
+  const version = sceneVersion;
+  if (version) {
+    version.revision = await retryBusy(() => targetFiles.writeTextSnapshot(path, text, version));
+  } else {
+    // 仅新建写入随文件创建上级目录。并发新建或丢失回执时，只认领与本次内容相同的文件。
+    await retryBusy(() => targetFiles.write(path, text, true)).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
+      if (error.response?.data?.data?.code !== "EEXIST") throw error;
+    });
+    const snapshot = await retryBusy(() => targetFiles.readTextSnapshot(path));
+    if (snapshot.text !== text) throw new Error("场景文件已存在且内容不同，未覆盖。当前修改已保留，可复制节点另存副本");
+    sceneVersion = { revision: snapshot.revision, identity: snapshot.identity, encoding: snapshot.encoding };
   }
   if (data.value.trumanMapPath !== path) data.value.trumanMapPath = path;
   if (data.value.trumanMapSnapshot) delete data.value.trumanMapSnapshot;
@@ -216,8 +215,14 @@ function flushSceneWrite() {
   return queueSceneWrite(async () => {
     const scene = currentDocument.value;
     if (scene === storedScene) return;
-    await writeSceneText(JSON.stringify(scene));
+    try { await writeSceneText(JSON.stringify(scene)); }
+    catch (error) {
+      documentState.error = error instanceof Error ? error.message : "场景保存失败";
+      throw error;
+    }
     storedScene = scene;
+    documentState.dirty = currentDocument.value !== scene;
+    documentState.error = "";
   });
 }
 function scheduleSceneWrite() {
@@ -227,40 +232,60 @@ function scheduleSceneWrite() {
   }, 500);
 }
 
-function loadScene(): Promise<SceneDocument> {
-  if (sceneLoaded) return Promise.resolve(currentDocument.value);
+function loadScene(refresh = false): Promise<SceneDocument> {
+  if (sceneLoaded && (!refresh || editing.value || documentState.dirty)) return Promise.resolve(currentDocument.value);
   sceneLoad ??= (async () => {
     sceneLoading.value = true;
     try {
       const snapshot = data.value.trumanMapSnapshot;
-      const path = data.value.trumanMapPath;
+      const path = data.value.trumanMapPath ?? (sceneVersion || (remoteNode && snapshot) ? sceneFilePath() : undefined);
+      if (sceneLoaded && !path && !snapshot) return currentDocument.value;
       let scene = createSceneDocument();
-      if (snapshot) scene = parseSceneDocument(toRaw(snapshot));
-      else if (path !== undefined) {
+      let version: typeof sceneVersion;
+      if (path !== undefined) {
         if (path !== sceneFilePath()) throw new Error("场景文件路径无效");
-        let text: string;
-        try { text = await retryBusy(() => getSceneFiles().readText(path)); }
+        try {
+          const result = await retryBusy(() => getSceneFiles().readTextSnapshot(path));
+          scene = parseSceneDocument(JSON.parse(result.text));
+          version = { revision: result.revision, identity: result.identity, encoding: result.encoding };
+        }
         catch (error) {
+          if (isMissingFile(error) && remoteNode && snapshot) throw new Error("场景副本尚未写入，请稍后重试");
           if (isMissingFile(error)) throw new Error(`找不到场景文件 ${path}，请检查工作目录里的素材是否被删除或移动`);
           throw error;
         }
-        scene = parseSceneDocument(JSON.parse(text));
-      }
-      if (!disposed && !sceneLoaded) {
+      } else if (snapshot) scene = parseSceneDocument(toRaw(snapshot));
+      if (!disposed && !documentState.dirty) {
         currentDocument.value = scene;
-        storedScene = snapshot || path === undefined ? undefined : scene;
+        sceneVersion = version;
+        // 复制空白节点时只给副本写场景，原节点首次编辑后再创建文件。
+        storedScene = version || (!snapshot && !project) ? scene : undefined;
+        documentState.dirty = !version && !!snapshot;
         sceneLoaded = true;
       }
       return currentDocument.value;
     } finally {
-      sceneLoad = undefined;
       if (!disposed) sceneLoading.value = false;
     }
-  })();
+  })().finally(() => { sceneLoad = undefined; });
   return sceneLoad;
 }
-// 粘贴来的节点带着整份场景快照：挂上画布就写进自己的目录，画布里不留大数据。
-if (data.value.trumanMapSnapshot) loadScene().then(() => flushSceneWrite()).catch(reportError);
+// 粘贴来的节点带着整份场景快照，只由粘贴方写进新目录。
+if (data.value.trumanMapSnapshot && !data.value.trumanMapPath) {
+  documentState.initializing = true;
+  if (remoteNode) {
+    // 创建方发布路径后才能编辑副本。消息丢失时仍可在打开时按节点 ID 读盘。
+    const timer = setTimeout(() => { documentState.initializing = false; }, 5000);
+    onBeforeUnmount(() => clearTimeout(timer));
+    watch(() => data.value.trumanMapPath, path => {
+      if (!path) return;
+      clearTimeout(timer);
+      documentState.initializing = false;
+    }, { once: true });
+  } else {
+    loadScene().then(() => flushSceneWrite()).catch(reportError).finally(() => { documentState.initializing = false; });
+  }
+}
 
 async function openEditor() {
   if (editing.value) return;
@@ -269,7 +294,7 @@ async function openEditor() {
     workspace = files.getWorkspaceFiles();
     persistence = getPersistence?.();
     if (!persistence) throw new Error(getPlatformName() ? "当前站点不支持保存画布，请联系管理员更新" : "当前宿主未提供画布保存能力，请更新 Toonflow 后重试");
-    await loadScene();
+    await loadScene(true);
     if (!disposed) editing.value = true;
   } catch (error) { reportError(error); }
 }
@@ -964,7 +989,7 @@ nodeEvent.on("save", async () => {
 // 复制节点：整份场景作为快照随节点走（跨画布、跨项目粘贴也能用），新节点载入时写进它自己的目录。
 nodeEvent.on("copy", async () => {
   if (!saving.value) editor.value?.flushView();
-  const scene = await loadScene();
+  const scene = await loadScene(true);
   return { trumanMapPath: undefined, trumanMapSnapshot: scene };
 });
 const upstreamText = ref("");

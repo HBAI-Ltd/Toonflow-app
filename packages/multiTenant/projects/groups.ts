@@ -114,6 +114,19 @@ export function createGroups(directory: string, options: Options) {
       const owner = await accounts.find(ownerUserId, transaction);
       return owner?.role === "user" && !owner.disabled;
     },
+    async assetTeam(userId: string) {
+      const rows = await (await store()).assetMembers(userId);
+      if (!rows.length) return null;
+      const users = await accounts.activeUsers(rows.map(row => row.userId));
+      if (!users.some(user => user.id === userId)) return null;
+      return { id: rows[0].teamId, members: users.map(user => ({ id: user.id, name: user.userName })) };
+    },
+    async verifyAssetAccess(userId: string, teamId: string, ownerIds: string[], transaction?: unknown) {
+      const ids = [...new Set([userId, ...ownerIds])].sort();
+      await (await store()).verifyAssetAccess(teamId, ids, transaction);
+      const users = await accounts.activeUsers(ids, transaction);
+      if (users.length !== ids.length) fail("成员不存在或已停用", 404);
+    },
     async resolveSponsor(userId: string, transaction: unknown) {
       return (await store()).resolveSponsor(userId, transaction);
     },

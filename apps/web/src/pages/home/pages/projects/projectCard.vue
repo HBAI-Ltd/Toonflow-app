@@ -1,26 +1,28 @@
 <template>
   <el-card class="projectCard" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
-    <button class="projectEntry" type="button" :disabled="disabled" :title="publicWeb ? project.name : project.directory" :aria-label="`${translate(actionLabel)} ${project.name}`" @click="emit('select')">
-      <projectCover :directory="project.directory" />
+    <button ref="entry" class="projectEntry" type="button" :disabled="disabled" :title="publicWeb ? project.name : project.directory" :aria-label="`${translate(actionLabel)} ${project.name}`" @click="selectProject">
+      <span v-if="icon" class="projectIcon" aria-hidden="true"><component :is="icon" /></span>
+      <projectCover v-else :directory="project.directory" />
       <span class="projectInfo">
         <span class="projectName" :title="project.name">{{ project.name }}</span>
-        <span class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString(locale, { hour12: false }) }}</span>
+        <span v-if="'directoryLabel' in project" class="projectFolder" :title="project.directoryLabel"><bdi>{{ project.directoryLabel }}</bdi></span>
+        <span v-else class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString(locale, { hour12: false }) }}</span>
       </span>
     </button>
-    <div v-if="projectId" class="projectBadges" :inert="disabled">
+    <div v-if="!panelActions && projectId" class="projectBadges" :inert="disabled">
       <tenantOutlet point="project.badge" :context="{ projectId }" />
     </div>
-    <el-dropdown v-if="manageable || $slots.actions" class="projectActions" :class="{ actionsVisible: menuVisible || exporting }" trigger="click" placement="bottom-end" :showArrow="false" :disabled="disabled" @visibleChange="menuVisible = $event">
+    <el-dropdown v-if="manageable || panelActions || $slots.actions" class="projectActions" :class="{ actionsVisible: menuVisible || exporting }" trigger="click" placement="bottom-end" :showArrow="false" :disabled="disabled" @visibleChange="menuVisible = $event">
       <el-button class="projectMenuButton" text :icon="IconDots" :loading="exporting" :disabled="disabled" aria-label="更多操作" title="更多操作" />
       <template #dropdown>
         <el-dropdown-menu class="projectActionMenu" :aria-label="project.name">
-          <el-dropdown-item :icon="IconFolderOpen" :disabled="disabled" @click="emit('select')">打开</el-dropdown-item>
-          <template v-if="manageable">
-            <el-dropdown-item :icon="IconPencil" :disabled="disabled || exporting" @click="renameProject">重命名</el-dropdown-item>
-            <el-dropdown-item :icon="IconFileZip" :disabled="disabled || !!exportingDirectory" @click="exportProject">{{ publicWeb ? "导出画布和项目文件 ZIP" : "打包导出 ZIP" }}</el-dropdown-item>
-            <el-dropdown-item v-if="isLocalDesktop" :icon="IconFolderSearch" :disabled="disabled" @click="revealProject">打开项目位置</el-dropdown-item>
+          <el-dropdown-item :icon="IconFolderOpen" :disabled="disabled" @click="selectProject">打开</el-dropdown-item>
+          <template v-if="manageable || panelActions">
+            <el-dropdown-item v-if="manageable" :icon="IconPencil" :disabled="disabled || exporting" @click="renameProject">重命名</el-dropdown-item>
+            <el-dropdown-item :icon="IconFileZip" :disabled="disabled || !!exportingDirectory" @click="exportProject">{{ publicWeb && !panelActions ? "导出画布和项目文件 ZIP" : "打包导出 ZIP" }}</el-dropdown-item>
+            <el-dropdown-item v-if="canRevealWorkspaceFiles" :icon="IconFolderSearch" :disabled="disabled" @click="revealProject">{{ panelActions ? "打开文件夹" : "打开项目位置" }}</el-dropdown-item>
             <el-dropdown-item class="removeAction" :icon="publicWeb ? IconX : IconTrash" divided :disabled="disabled || exporting" title="从列表移除，不删除文件" @click="removeFromList">移除项目</el-dropdown-item>
-            <el-dropdown-item v-if="publicWeb" class="removeAction" :icon="IconTrash" :disabled="disabled || exporting" title="移入回收站，管理员可以恢复" @click="deleteProject">删除项目</el-dropdown-item>
+            <el-dropdown-item v-if="manageable && publicWeb" class="removeAction" :icon="IconTrash" :disabled="disabled || exporting" title="移入回收站，管理员可以恢复" @click="deleteProject">删除项目</el-dropdown-item>
           </template>
           <slot v-else name="actions" />
         </el-dropdown-menu>
@@ -37,27 +39,31 @@ const exportingDirectory = ref("");
 </script>
 
 <script setup lang="ts">
-import { computed, onUnmounted } from "vue";
+import { computed, onUnmounted, type Component } from "vue";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconDots, IconPencil, IconFileZip, IconFolderOpen, IconFolderSearch, IconTrash, IconX } from "@tabler/icons-vue";
 import { locale, t, translate } from "@toonflow/i18n/vue";
+import type { PanelProjectCardProps } from "@toonflow/panel-scaffold/runtime";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import useWorkspaceFiles, { removeProject } from "@/lib/workspaceFiles";
+import useWorkspaceFiles, { canRevealWorkspaceFiles, removeProject } from "@/lib/workspaceFiles";
 import saveFile from "@/lib/saveFile";
-import { isLocalDesktop } from "@/lib/platform";
 import { publicWeb } from "@/stores/multiTenant";
 import tenantOutlet from "@/pages/multiTenant/tenantOutlet.vue";
 import projectCover from "./projectCover.vue";
 
 const props = withDefaults(defineProps<{
-  project: Project;
+  project: Project | PanelProjectCardProps["project"];
+  icon?: Component;
+  panelActions?: boolean;
+  beforeExport?: () => Promise<void>;
   disabled?: boolean;
   actionLabel?: string;
-  // 显示项目的重命名、导出、移除等管理操作；不开启时由 actions 插槽提供菜单项。
+  // 普通项目由宿主管理，面板项目由插件管理列表，其他入口可用 actions 插槽。
   manageable?: boolean;
 }>(), { actionLabel: "打开项目" });
-const emit = defineEmits<{ select: [] }>();
+const emit = defineEmits<{ select: [trigger: HTMLElement]; remove: [] }>();
+const entry = ref<HTMLButtonElement>();
 const workspaceStore = useWorkspaceStore();
 // 多租户的 directory 以项目 UUID 代替路径。本机目录和旧列表中的路径不传给扩展。
 const projectId = computed(() => publicWeb.value && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(props.project.directory)
@@ -68,11 +74,17 @@ const exporting = computed(() => exportingDirectory.value === props.project.dire
 
 onUnmounted(() => cardLifetime.abort());
 
+function selectProject() {
+  if (!props.disabled && entry.value) emit("select", entry.value);
+}
+
 async function exportProject() {
   if (props.disabled || exportingDirectory.value) return;
   const directory = props.project.directory;
   exportingDirectory.value = directory;
   try {
+    if (props.beforeExport) await props.beforeExport();
+    if (cardLifetime.signal.aborted || directory !== props.project.directory) return;
     let name = props.project.name.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]/g, "_").slice(0, 120).replace(/[. ]+$/, "");
     if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "Toonflow";
     const files = useWorkspaceFiles(directory);
@@ -99,11 +111,13 @@ async function renameProject() {
 
 // 移除只是从最近列表里拿掉，不删文件、不腾空间。多租户下没有文件夹可以重新选，先说清楚怎么找回。
 async function removeFromList() {
+  if (props.disabled || exporting.value) return;
+  if (props.panelActions) return emit("remove");
   const { directory, name } = props.project;
   if (publicWeb.value && !await ElMessageBox.confirm(t`只把项目“${name}”从列表中移除，不会删除项目文件，也不会腾出空间。之后可以在“项目”页点“打开已有项目”找回；要腾出空间请用“删除项目”。`, translate("移除项目"), {
     confirmButtonText: translate("移除"), cancelButtonText: translate("取消"),
   }).then(() => true, () => false)) return;
-  workspaceStore.removeProject(directory);
+  workspaceStore.removeRecentProject(directory);
 }
 
 // 多租户下删除是移入回收站，与后台同一套：项目从本人列表里消失、不再计入空间，文件保留，管理员可以恢复或彻底删除。
@@ -124,7 +138,7 @@ async function deleteProject() {
 
 async function revealProject() {
   try {
-    await useWorkspaceFiles(props.project.directory).reveal("");
+    await useWorkspaceFiles(props.project.directory).reveal("", props.panelActions);
   } catch (error) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(error) && error.response?.data?.message || (error as Error).message);
   }
@@ -159,6 +173,15 @@ async function revealProject() {
     &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
     &:disabled { cursor: wait; opacity: 0.6; }
 
+    .projectIcon {
+      display: grid;
+      flex: 1;
+      place-items: center;
+      width: 100%;
+      font-size: 36px;
+      color: var(--el-text-color-secondary);
+    }
+
     .projectInfo {
       display: flex;
       flex-direction: column;
@@ -179,7 +202,8 @@ async function revealProject() {
         line-height: 1.5;
       }
 
-      .projectTime { font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary); }
+      .projectTime, .projectFolder { font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary); }
+      .projectFolder { direction: rtl; text-align: match-parent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
   }
 

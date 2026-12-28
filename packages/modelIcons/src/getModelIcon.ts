@@ -1,25 +1,17 @@
-// 模型图形取自 https://github.com/SandAI-org/MAGI-1/blob/0fcefdef8ce2df37a3b8890979433c06eb003328/figures/logo_black.png
-import magiIcon from "./icons/magi.png?url&no-inline";
+import fallbackSrc from "../dist/fallback.svg?url&no-inline";
 
-const iconFiles = import.meta.glob<string>([
-  "../node_modules/@lobehub/icons-static-svg/icons/*.svg",
-  "!../node_modules/@lobehub/icons-static-svg/icons/*-text*.svg",
-  "!../node_modules/@lobehub/icons-static-svg/icons/*-brand*.svg",
-], {
+// 只收集地址，图片由浏览器按需加载。
+const iconFiles = import.meta.glob<string>("../dist/*/*.svg", {
   eager: true,
   import: "default",
   query: "?url&no-inline",
 });
-
 const icons = new Map<string, { src: string; monochrome: boolean }>();
 for (const [path, src] of Object.entries(iconFiles)) {
-  const file = path.split("/").pop()!.replace(/\.svg$/, "");
-  const name = file.replace(/-color$/, "");
-  if (name.includes("-")) continue;
-  const monochrome = file === name;
-  if (!icons.has(name) || !monochrome) icons.set(name, { src, monochrome });
+  const name = path.slice(path.lastIndexOf("/") + 1, -4);
+  icons.set(name, { src, monochrome: path.startsWith("../dist/monochrome/") });
 }
-if (!icons.has("magi")) icons.set("magi", { src: magiIcon, monochrome: true });
+const fallbackIcon = { src: fallbackSrc, monochrome: false };
 
 const serviceBrands = new Map([
   ["aliyunOss", "alibabacloud"], ["aliyunRds", "alibabacloud"],
@@ -30,11 +22,6 @@ const serviceBrands = new Map([
 export function getServiceIcon(name: string) {
   return icons.get(serviceBrands.get(name) ?? name)?.src;
 }
-
-const fallbackIcon = {
-  src: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="sparkleGradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a855f7"/><stop offset="1" stop-color="#3b82f6"/></linearGradient></defs><path fill="url(#sparkleGradient)" d="M10 3c1.1 5.2 3.8 7.9 9 9-5.2 1.1-7.9 3.8-9 9C8.9 15.8 6.2 13.1 1 12c5.2-1.1 7.9-3.8 9-9ZM19 1c.5 2.3 1.7 3.5 4 4-2.3.5-3.5 1.7-4 4-.5-2.3-1.7-3.5-4-4 2.3-.5 3.5-1.7 4-4Z"/></svg>'),
-  monochrome: false,
-};
 
 // 模型家族名与品牌图标不同的映射；同名品牌自动使用整个图标包中的资源。
 const aliases: Record<string, string[]> = {

@@ -4,7 +4,7 @@
     <vue-flow v-if="nodes" :id="flowId" :nodes="nodes" :nodeTypes="nodeTypes" :nodesDraggable="false" :nodesConnectable="false" :elementsSelectable="false" :deleteKeyCode="null" />
   </div>
   <!-- 素材库面板不显示，只借用它的“保存到素材库”对话框选导出位置和名称。 -->
-  <assetLibrary v-if="canSaveAssets" ref="assetLibraryRef" />
+  <assetLibrary ref="assetLibraryRef" />
 </template>
 
 <script setup lang="ts">
@@ -16,7 +16,12 @@ import type { NodePersistenceContext, NodeProjectContext } from "@toonflow/nodes
 import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 import { useNodeToolsContext } from "@toonflow/nodes-scaffold/nodeTools";
 import { uploadNodeFile } from "@toonflow/nodes-scaffold/workspaceFiles";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { unavailablePluginDB } from "@toonflow/plugin-server/pluginDB";
+import { createPluginDB } from "@/lib/pluginDB";
+import { assetPathLabel, assetUrl } from "@/lib/assetUrl";
+import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
+import { connectCollab, type CollabRoom } from "@/lib/collab";
+import { commitNodeData } from "@/lib/canvasDelta";
 import { publicWeb } from "@/stores/multiTenant";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { loadNodeComponent, unloadNodeComponent } from "@/pages/workspace/panels/canvas/loadNodeComponent";
@@ -36,17 +41,22 @@ const flowId = `trumanMap-${crypto.randomUUID()}`;
 const flow = useVueFlow(flowId);
 const getNodeTools = useNodeToolsContext(flow);
 const workspaceStore = useWorkspaceStore();
-// 多租户账号没有全局素材库，插件据此只保留下载。
-const canSaveAssets = !publicWeb.value;
 const assetLibraryRef = shallowRef<InstanceType<typeof assetLibrary>>();
+let exportOwnerName: string | undefined;
 const nodes = shallowRef<Node[]>();
 const nodeTypes = shallowRef<NodeTypesObject>({});
 // 打开时取得规范目录后固定，保存排队执行，避免并发覆盖。
 let files: ReturnType<typeof useWorkspaceFiles> | undefined;
 let directory = "";
 let project: ProjectFile | undefined;
+let projectVersion: TextSnapshot | undefined;
+let room: CollabRoom | undefined;
+let savedData: unknown;
+onBeforeUnmount(() => room?.close());
 const nodeId = shallowRef("");
 const lifetime = new AbortController();
+const nodeDB = shallowRef(unavailablePluginDB);
+provide("nodePluginDB", nodeDB);
 onBeforeUnmount(() => lifetime.abort());
 let saving = Promise.resolve();
 
@@ -64,10 +74,18 @@ function showError(error: unknown) {
 }
 
 function saveProject() {
-  const task = saving.then(() => {
-    if (!files || !project) throw new Error("请先选择工作目录");
+  const task = saving.then(async () => {
+    if (!files || !project || !projectVersion) throw new Error("请先选择工作目录");
     const data = flow.findNode(nodeId.value)?.data;
-    return files.writeJson(projectPath, { ...project, nodes: project.nodes.map(item => item.id === nodeId.value && data ? { ...item, data } : item) });
+    if (publicWeb.value) {
+      if (!data) return;
+      const next = JSON.parse(JSON.stringify(data));
+      await commitNodeData(directory, projectPath, room, projectVersion.identity, nodeId.value, savedData, next);
+      savedData = next;
+      return;
+    }
+    const next = { ...project, nodes: project.nodes.map(item => item.id === nodeId.value && data ? { ...item, data } : item) };
+    projectVersion.revision = await files.writeTextSnapshot(projectPath, JSON.stringify(next, null, 2) + "\n", projectVersion);
   });
   saving = task.catch(() => {});
   return task;
@@ -95,8 +113,12 @@ provide("nodeProject", {
     if (error) showError(error);
     emit("close");
   },
-  chooseAssetFolder: canSaveAssets ? async (name: string) => assetLibraryRef.value?.chooseFolder(name) : undefined,
-  saveAssets: canSaveAssets ? saveAssets : undefined,
+  async chooseAssetFolder(name: string) {
+    const choice = await assetLibraryRef.value?.chooseFolder(name);
+    exportOwnerName = choice?.ownerName;
+    return choice?.path;
+  },
+  saveAssets,
 } satisfies NodeProjectContext);
 
 // 素材库建目录不递归：先建不重名的导出文件夹，再逐级建子文件夹；文件只新建不覆盖。
@@ -104,7 +126,7 @@ async function saveAssets(folder: string, entries: { path: string; file: Blob }[
   let target = folder;
   for (let number = 2; ; number++) {
     try {
-      await axios.post("/api/assets/mkdir", { path: target }, { signal });
+      await axios.post(assetUrl("/api/assets/mkdir"), { path: target }, { signal });
       break;
     } catch (error) {
       if (!axios.isAxiosError<{ data?: { code?: string } }>(error) || error.response?.data?.data?.code !== "EEXIST" || number > 99) throw error;
@@ -117,12 +139,12 @@ async function saveAssets(folder: string, entries: { path: string; file: Blob }[
     for (let index = 1; index < parts.length; index++) {
       const path = `${target}/${parts.slice(0, index).join("/")}`;
       if (folders.has(path)) continue;
-      await axios.post("/api/assets/mkdir", { path }, { signal });
+      await axios.post(assetUrl("/api/assets/mkdir"), { path }, { signal });
       folders.add(path);
     }
-    await axios.put("/api/assets/save", entry.file, { params: { path: `${target}/${entry.path}` }, headers: { "Content-Type": "application/octet-stream" }, signal });
+    await axios.put(assetUrl("/api/assets/save", `${target}/${entry.path}`), entry.file, { headers: { "Content-Type": "application/octet-stream" }, signal });
   }
-  return target;
+  return assetPathLabel(exportOwnerName, target);
 }
 
 // 插件只在首次写场景时把场景路径记进节点数据：随即保存项目文件，避免中途退出后重开找不到场景。
@@ -132,8 +154,8 @@ watch(() => flow.findNode(nodeId.value)?.data, (data, previous) => {
 
 onMounted(async () => {
   try {
-    const { data } = await axios.get<{ data: { name: string; url: string; enabled?: boolean; revision?: string }[] }>("/api/nodes/get", { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } });
-    const plugin = data.data.find(item => item.name === nodeName && item.enabled !== false && item.url === `/api/nodes/files?name=${nodeName}`);
+    const { data } = await axios.get<{ data: { name: string; url: string; enabled?: boolean; revision?: string; slotOnly?: boolean }[] }>("/api/nodes/get", { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } });
+    const plugin = data.data.find(item => item.name === nodeName && !item.slotOnly && item.enabled !== false && item.url === `/api/nodes/files?name=${nodeName}`);
     if (!plugin) throw new Error("远程节点未加载，请确认插件已安装并启用");
     // 不支持独立项目的旧版插件挂上去不会打开编辑器，只会一直等：先查声明；页面里缓存的可能是更新前的脚本，重新拉一次最新安装的再判断。
     const supportsProject = (value: unknown) => (value as { nodeProject?: unknown }).nodeProject === true;
@@ -149,9 +171,7 @@ onMounted(async () => {
     lifetime.signal.throwIfAborted();
     const target = useWorkspaceFiles(listing.directory);
     // 文件夹里已有白模预演场景就打开它，没有就新建（只新建，不覆盖同名文件）。
-    let saved: ProjectFile | undefined;
-    if (listing.entries.some(entry => entry.path === projectPath && entry.type === "file")) saved = await target.readJson<ProjectFile>(projectPath);
-    else {
+    if (!listing.entries.some(entry => entry.path === projectPath && entry.type === "file")) {
       if (publicWeb.value && !props.creating) {
         const confirmed = await ElMessageBox.confirm("该项目还没有白模场景，要在这个项目中创建吗？", "新建白模场景", {
           confirmButtonText: "新建场景", cancelButtonText: "取消",
@@ -159,9 +179,11 @@ onMounted(async () => {
         if (!confirmed) return emit("close");
         lifetime.signal.throwIfAborted();
       }
-      saved = { toonflowCanvas: true, nodes: [{ id: crypto.randomUUID(), type: nodeType, position: { x: 0, y: 0 }, data: { label: nodeName } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
+      const saved: ProjectFile = { toonflowCanvas: true, nodes: [{ id: crypto.randomUUID(), type: nodeType, position: { x: 0, y: 0 }, data: { label: nodeName } }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
       await target.writeJson(projectPath, saved, true);
     }
+    projectVersion = await target.readTextSnapshot(projectPath);
+    const saved = JSON.parse(projectVersion.text) as ProjectFile;
     const node = saved?.toonflowCanvas === true && Array.isArray(saved.nodes) ? saved.nodes.find(item => item?.type === nodeType && typeof item.id === "string") : undefined;
     if (!node) throw new Error(publicWeb.value ? "该项目里的“白模预演.json”不是白模预演场景，请选择其他项目" : "该文件夹里的“白模预演.json”不是白模预演场景，请换一个文件夹");
     lifetime.signal.throwIfAborted();
@@ -169,7 +191,12 @@ onMounted(async () => {
     files = target;
     directory = listing.directory;
     project = saved;
+    if (publicWeb.value) {
+      room = connectCollab(directory);
+      savedData = node.data && JSON.parse(JSON.stringify(node.data));
+    }
     nodeId.value = node.id;
+    nodeDB.value = createPluginDB("node", plugin.name, () => !lifetime.signal.aborted);
     nodeTypes.value = { [nodeType]: markRaw(component) };
     nodes.value = [node];
   } catch (error) {

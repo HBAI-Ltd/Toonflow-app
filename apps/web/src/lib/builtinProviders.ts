@@ -73,6 +73,12 @@ export function useBuiltinProviders<T extends { id: string }>(kind: "language" |
   return { vendors, selectedProvider, activeProvider, source, listLoading, sourceLoading, listError, sourceError, listRefresh, sourceRefresh };
 }
 
+export function providerUpgradeVersion(version?: string, available?: string) {
+  const current = parse(version ?? "");
+  const latest = parse(available ?? "");
+  return current && latest && latest.compare(current) > 0 ? latest.version : "";
+}
+
 export function useBuiltinUpgrades(kind: "language" | "media") {
   const latestVersions = shallowRef(new Map<string, string>());
   const controller = new AbortController();
@@ -81,8 +87,5 @@ export function useBuiltinUpgrades(kind: "language" | "media") {
   http<BuiltinVendor[]>({ method: "GET", url: "/api/providers/builtin/list", params: { kind }, signal: controller.signal })
     .then(data => { if (Array.isArray(data)) latestVersions.value = new Map(data.map(item => [item.id, item.version ?? ""])); })
     .catch(() => {});
-  return (provider: { id: string; version?: string }) => {
-    const [current, latest] = [provider.version, latestVersions.value.get(provider.id)].map(value => parse(value ?? ""));
-    return current && latest && latest.compare(current) > 0 ? latest.version : "";
-  };
+  return (provider: { id: string; version?: string }) => providerUpgradeVersion(provider.version, latestVersions.value.get(provider.id));
 }

@@ -22,6 +22,8 @@ function contentHash(value: unknown) {
 
 export function configureAgentRequests(session: AgentSession, limits?: { maxRequestImageBytes?: number; maxRequestBytes?: number }, runSignal?: AbortSignal, onRetry?: (replyTo?: string) => void) {
   const runtimeConfig = getRuntimeModelConfiguration(session.modelRuntime);
+  // 管理员助手没有项目目录，截图随内存对话释放，不能读写成员的 .agent 附件。
+  const inMemoryImages = runtimeConfig?.purpose === "providerAssistant";
   if (runtimeConfig?.route) session.setAutoRetryEnabled(false);
   for (const value of Object.values(limits ?? {})) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) throw new Error("图片请求预算必须为正安全整数");
@@ -62,6 +64,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
     if (signal?.aborted && call.isError) return call.result;
     try {
       signal?.throwIfAborted();
+      if (inMemoryImages) return await afterToolCall?.(call, signal) ?? call.result;
       const observationId = randomUUID();
       const content: (TextContent | ImageContent)[] = [];
       for (const [index, part] of call.result.content.entries()) {
@@ -182,7 +185,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
           const imageQueue = new Map<string, AgentImageReference[]>();
           const messages: Message[] = [];
           for (const [messageIndex, message] of context.messages.entries()) {
-            if (message.role === "assistant" || typeof message.content === "string") { messages.push(message); continue; }
+            if (inMemoryImages || message.role === "assistant" || typeof message.content === "string") { messages.push(message); continue; }
             const content: (TextContent | ImageContent)[] = [];
             for (const [index, part] of message.content.entries()) {
               let reference = getAgentImageReference(part);
@@ -281,7 +284,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
                 const images = requestFiles.filter(file => file.mimeType.toLowerCase().startsWith("image/"));
                 const imageCursors = new Map<string, number>();
                 activeImages = [];
-                for (const image of images) {
+                for (const image of inMemoryImages ? [] : images) {
                   options?.signal?.throwIfAborted();
                   const imageKey = contentHash(image.data);
                   const cursor = imageCursors.get(imageKey) ?? 0;
@@ -316,7 +319,8 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
                   throw error;
                 }
                 streamSignal.throwIfAborted();
-                const imageBytes = activeImages.reduce((sum, image) => sum + image.file.inlineBytes, 0);
+                const imageBytes = inMemoryImages ? images.reduce((sum, image) => sum + image.inlineBytes, 0)
+                  : activeImages.reduce((sum, image) => sum + image.file.inlineBytes, 0);
                 const bodyBytes = Buffer.byteLength(JSON.stringify(body), "utf8");
                 // ACT: 上传后再计内联 base64 与 JSON；文件 ID 不再占用内联预算，超限仍卸载旧观察。
                 if (imageBytes > maxRequestImageBytes || bodyBytes > maxRequestBytes) {

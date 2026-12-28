@@ -7,11 +7,13 @@ export function setRuntimeHost(host: typeof runtimeHost) {
 
 // 宿主在启动过程中设置，每次调用读取，不在导入时缓存或初始化配置。
 export function getRuntimePlatform() {
-  const os = (process.platform as string) === "openharmony" || (process.platform === "linux" && process.env.TOONFLOW_PLATFORM === "ohos") ? "ohos" : process.platform;
   const development = process.env.NODE_ENV === "dev";
   const desktop = runtimeHost === "desktop";
   const mobile = runtimeHost === "mobile";
-  const desktopSystem = process.platform === "win32" || process.platform === "darwin";
+  const ohos = (process.platform as string) === "openharmony" || (process.platform === "linux" && process.env.TOONFLOW_PLATFORM === "ohos");
+  const ios = mobile && process.env.TOONFLOW_PLATFORM === "ios";
+  const os = ios ? "ios" : ohos ? "ohos" : process.platform;
+  const desktopSystem = os === "win32" || os === "darwin";
   const nativeDevelopment = desktopSystem && development;
   // local 表示本机任意工作目录能力，不代替请求授权。
   const local = desktop || nativeDevelopment;

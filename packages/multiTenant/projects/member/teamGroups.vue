@@ -7,20 +7,21 @@
     <div v-else-if="!team" class="welcome">
       <h2>{{ translate("团队") }}</h2>
       <p>{{ translate("队长统一付费，可为成员设置累计限额，也可以共享自己的项目。") }}</p>
+      <p :id="assetNoticeId">{{ translate("创建或加入团队后，个人素材库中现有和新增的全部素材都会与队友共享。所有成员都能添加素材、移动或删除原件。离队后，双方无法再访问彼此的素材库。") }}</p>
       <div class="choices">
         <form @submit.prevent="join">
           <icon-ticket :size="26" stroke="1.7" aria-hidden="true" />
           <h3>{{ translate("加入团队") }}</h3>
           <el-input v-model="inviteCode" :placeholder="translate('输入 16 位邀请码')" :aria-label="translate('邀请码')" :disabled="locked"
             :maxlength="64" autocomplete="off" clearable />
-          <el-button type="primary" nativeType="submit" :disabled="locked || !inviteCode.trim()">{{ translate("加入团队") }}</el-button>
+          <el-button type="primary" nativeType="submit" :aria-describedby="assetNoticeId" :disabled="locked || !inviteCode.trim()">{{ translate("加入团队") }}</el-button>
         </form>
         <form @submit.prevent="load({ action: 'create', name: teamName.trim() })">
           <icon-users-group :size="26" stroke="1.7" aria-hidden="true" />
           <h3>{{ translate("创建团队") }}</h3>
           <el-input v-model="teamName" :placeholder="translate('输入团队名称')" :aria-label="translate('团队名称')" :disabled="locked"
             :maxlength="60" autocomplete="off" clearable />
-          <el-button nativeType="submit" :disabled="locked || !teamName.trim()">{{ translate("创建团队") }}</el-button>
+          <el-button nativeType="submit" :aria-describedby="assetNoticeId" :disabled="locked || !teamName.trim()">{{ translate("创建团队") }}</el-button>
         </form>
       </div>
     </div>
@@ -77,7 +78,7 @@
           <code dir="ltr">{{ team.inviteCode }}</code>
           <el-button text type="primary" :icon="IconCopy" @click="copyCode(team.inviteCode)">{{ translate("复制邀请码") }}</el-button>
         </div>
-        <p>{{ translate("持码即可加入，新成员默认不限额。请只分享给信任的人。") }}</p>
+        <p>{{ translate("持码即可加入。新成员默认不限额，还能移动或删除所有成员的素材原件。请只分享给信任的人。") }}</p>
       </div>
 
       <template v-if="!owner">
@@ -159,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox } from "element-plus";
 import {
   IconAdjustments, IconChevronDown, IconCopy, IconCrown, IconDots, IconLogout, IconPencil,
@@ -179,6 +180,7 @@ import "element-plus/es/components/message-box/style/css";
 
 const props = defineProps<MemberContext & { disabled: boolean }>();
 const emit = defineEmits<{ openProject: [id: string] }>();
+const assetNoticeId = useId();
 const dashboard = ref<TeamDashboard>();
 const team = computed(() => dashboard.value?.team);
 const owner = computed(() => !!team.value && team.value.ownerUserId === dashboard.value?.userId);

@@ -17,6 +17,7 @@ const props = withDefaults(defineProps<{
   poster?: string;
   autoplay?: boolean;
   muted?: boolean;
+  initialVolume?: number;
   active?: boolean;
   loop?: boolean;
   startTime?: number;
@@ -48,10 +49,12 @@ function pause() {
 
 function handleKeydown(event: KeyboardEvent) {
   if (!player || !props.active || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const duration = player.video.duration;
+  const step = duration <= 10 ? 0.25 : duration <= 30 ? 1 : 5;
   switch (event.code) {
     case "Space": void player.toggle(); break;
-    case "ArrowLeft": player.backward = 5; break;
-    case "ArrowRight": player.forward = 5; break;
+    case "ArrowLeft": player.backward = step; break;
+    case "ArrowRight": player.forward = step; break;
     case "ArrowUp": player.volume += 0.1; break;
     case "ArrowDown": player.volume -= 0.1; break;
     default: return;
@@ -96,6 +99,9 @@ watch([container, playbackSrc, locale], ([element, src, language], previous, onC
       moreVideoAttr: { preload: "auto" },
     });
     current.video.setAttribute("aria-label", playerLabel.value);
+    if (!savedPlayback && props.initialVolume !== undefined && Number.isFinite(props.initialVolume)) {
+      current.video.volume = Math.max(0, Math.min(1, props.initialVolume));
+    }
     // ACT: Artplayer 的菜单文本只在初始化时生成；切换语言重建播放器并保留播放状态。
     if (savedPlayback) {
       current.playbackRate = savedPlayback.rate;
@@ -136,7 +142,7 @@ watch(() => props.poster, poster => { if (player) player.poster = poster; });
 watch(() => props.loop, loop => { if (player) player.option.loop = loop; });
 watch(playerLabel, label => { player?.video.setAttribute("aria-label", label); });
 onBeforeUnmount(destroyPlayer);
-defineExpose({ pause, getCurrentTime: () => player?.currentTime });
+defineExpose({ pause, getCurrentTime: () => player?.currentTime, getVideoElement: () => player?.video });
 </script>
 
 <style scoped lang="scss">

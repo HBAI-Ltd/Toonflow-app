@@ -3,7 +3,7 @@ import type { MediaModel } from "@toonflow/tools-scaffold/runtime";
 import { providerSchema } from "@/utils/ai/provider";
 import type { getModelReasoning } from "@/utils/ai/provider";
 import { mediaModelsSchema } from "@/utils/media/provider";
-import { moduleMissing } from "@/utils/multiTenant/context";
+import { currentIdentity, moduleMissing } from "@/utils/multiTenant/context";
 import { getCapability } from "@/utils/multiTenant/registry";
 import { isEnabled } from "@/utils/multiTenant/mode";
 
@@ -68,6 +68,8 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
   targetKey(target: PlatformTarget): string;
   /** 把对外模型解析成转发目标；传入快照时按建任务时封存的内容恢复，传入请求时去掉不支持这次参数的目标。 */
   resolve<K extends ModelKind>(type: K, providerId: string, modelId: string, snapshot?: string, request?: unknown): Promise<PlatformExecution<PlatformUpstreams[K], Route>>;
+  /** 供应商助手只解析管理员已保存的上游文本模型。 */
+  resolveProviderAssistant?(providerId: string, modelId: string, actor: NonNullable<PlatformRequestContext["actor"]>): Promise<PlatformExecution<TextUpstream, Route>>;
   /** 复用已解析的路由，为本轮请求取得当前计费快照。 */
   currentTerms(route: Route): Promise<unknown>;
   /** 创作端可选的平台文本模型、媒体模型。 */
@@ -83,7 +85,7 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
   finalize(chargeId: string | undefined, userId: string | undefined, outcome: PlatformOutcome, options?: { missingOkay?: boolean; submissionId?: string }): Promise<PlatformSettlement | undefined>;
   /** 每次新提交都要取得新的凭据。不同实例使用同一旧凭据时只有一个能取得提交权。 */
   claimSubmission(chargeId: string, userId: string, previous?: string): Promise<string | null>;
-  getCharge(chargeId: string, userId: string): Promise<{ status: "reserved" | "settled" | "released"; amount: string }>;
+  getCharge(chargeId: string, userId: string): Promise<{ status: "reserved" | "settled" | "released"; amount: string; submissionId?: string }>;
   /** 预占、按权重依次尝试转发目标、结算一气呵成：本次尝试失败、还没交付内容、调用方也没取消时换下一个目标。 */
   run<Upstream extends PlatformUpstreams[ModelKind], Value>(input: {
     execution: PlatformExecution<Upstream, Route>;
@@ -104,6 +106,12 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
 // 不缓存上次加载的实现。服务卸载后拒绝调用，不能回退到本机供应商。
 export function platformModels() {
   return getCapability<{ platformModelService: PlatformModels }>("models.catalog")?.platformModelService ?? moduleMissing();
+}
+
+export function resolveProviderAssistant(providerId: string, modelId: string) {
+  const actor = currentIdentity();
+  if (!isEnabled() || actor?.role !== "admin") throw Object.assign(new Error("仅管理员可以使用供应商助手"), { status: 403 });
+  return platformModels().resolveProviderAssistant?.(providerId, modelId, actor) ?? moduleMissing();
 }
 
 /** 直接使用供应商凭据的调用（供应商调试、本地模型、插件里的模型上下文等）在多租户下不允许：只能使用已发布的平台模型。 */

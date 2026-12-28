@@ -404,6 +404,8 @@ onBeforeUnmount(() => { controller.abort(); clearAccess(); });
 </script>
 
 <style lang="scss" scoped>
+@use "../../connectionPanel";
+
 :global(.el-dialog.setupDialog) {
   --el-dialog-padding-primary: clamp(18px, 4vw, 28px);
   --el-dialog-border-radius: 18px;
@@ -431,7 +433,7 @@ onBeforeUnmount(() => { controller.abort(); clearAccess(); });
   justify-content: space-between;
   padding-inline-end: 34px;
   gap: 10px;
-  strong { font-size: 15px; font-weight: 600; color: var(--el-text-color-primary); }
+  strong { font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); }
   .counter {
     font-variant-numeric: tabular-nums;
     font-size: 13px;
@@ -610,14 +612,19 @@ onBeforeUnmount(() => { controller.abort(); clearAccess(); });
     border-radius: 11px;
     margin: 0;
     > :deep(span) { gap: 7px; }
+    &.el-button--primary { @include connectionPanel.primaryAction; }
     &.is-text { color: var(--el-text-color-regular); padding: 0 12px; }
   }
 }
 
 @media (min-width: 801px) and (max-height: 800px) {
-  .wizardLayout.lastStep .setupWizard {
-    h3 { margin: 0 0 6px; font-size: 20px; }
+  .setupWizard {
+    h3 { margin: 0 0 6px; }
     .hint { margin-bottom: 12px; }
+    .choiceHelp { margin-top: 10px; }
+  }
+  .wizardLayout.lastStep .setupWizard {
+    h3 { font-size: 20px; }
     .accessInfo {
       padding: 12px;
       dl { margin-top: 10px; gap: 5px 12px; }

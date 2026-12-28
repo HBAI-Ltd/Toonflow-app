@@ -190,7 +190,7 @@ export function useProviderBalances() {
     scheduleRefresh();
   }
   watch(() => providerBalances.value.map(entry => entry.accountId).join(","), scheduleSubscribe);
-  watch(() => JSON.stringify(settings.value.mediaProviderConfigs), invalidate, { immediate: true, flush: "sync" });
+  watch([() => JSON.stringify(settings.value.mediaProviderConfigs), toonflowAccountToken], invalidate, { immediate: true, flush: "sync" });
   watch(() => workspaceStore.project?.lastOpenedAt, scheduleRefresh);
   const refreshProvider = (event: WindowEventMap["toonflow:plugin-installed"]) => {
     if (event.detail.type === "provider") invalidate();

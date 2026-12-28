@@ -11,8 +11,8 @@ export interface WorkspaceFiles {
   /** 图片的像素尺寸，不需要把原图读到页面里；读不出来（不是位图、无法解码）时拒绝。宿主不支持时不提供。 */
   imageSize?(path: string): Promise<{ width: number; height: number }>;
   readText(path: string, maxBytes?: number, signal?: AbortSignal): Promise<string>;
-  readTextSnapshot(path: string): Promise<{ text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }>;
-  writeTextSnapshot(path: string, text: string, snapshot: { revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }): Promise<string>;
+  readTextSnapshot(path: string): Promise<{ text: string; revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }>;
+  writeTextSnapshot(path: string, text: string, snapshot: { revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }): Promise<string>;
   readJson<T = unknown>(path: string): Promise<T>;
   /** exclusive 为 true 时只允许新建，缺少的上级目录一并创建；覆盖写入要求上级目录已存在。 */
   write(path: string, content: string | Blob | ArrayBuffer, exclusive?: boolean): Promise<void>;

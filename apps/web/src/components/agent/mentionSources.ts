@@ -1,5 +1,6 @@
 import axios from "axios";
 import { inject } from "vue";
+import { assetUrl } from "@/lib/assetUrl";
 import type { AgentMention } from "@toonflow/contracts/agent/types";
 import type { MentionAsset, MentionCanvasSource, MentionNode, MentionOutput, MentionPage, MentionQuery } from "@toonflow/contracts/agent/mentionSources";
 
@@ -11,7 +12,8 @@ export function useMentionSources(getDirectory: () => string | undefined) {
   async function request<T>(operation: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
     const directory = getDirectory();
     if (!directory) throw new Error("请先打开工作区");
-    const { data } = await axios.get<{ data: T }>("/api/agent/mentionSource", {
+    const url = "/api/agent/mentionSource";
+    const { data } = await axios.get<{ data: T }>(operation === "assets" || operation === "selectAsset" ? assetUrl(url) : url, {
       params: { directory, operation, ...args }, signal, headers: { "x-toonflow-workspace": "1" },
     }).catch(error => {
       const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;

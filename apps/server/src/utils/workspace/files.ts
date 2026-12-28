@@ -1,4 +1,5 @@
-import { constants, copyFile, cp, isAtomicTemporary, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, unlink, realpath, realpathAfterStat, writeAtomic } from "@toonflow/file";
+import { constants, copyFile, cp, isAtomicTemporary, isStoragePath, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, unlink, realpath, realpathAfterStat, writeAtomic } from "@toonflow/file";
+import { isPrivateProjectPath } from "@toonflow/contracts/projectArchive";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Request } from "express";
 import { z } from "zod";
@@ -21,9 +22,12 @@ export async function writeWorkspaceFile(path: string, content: string | Uint8Ar
 }
 
 // 已经解析过归属的项目内容才走这个入口，插件安装和宿主配置仍使用普通文件写入。
-export function writeProjectFile(path: string, content: string | Uint8Array, exclusive = false, owner?: string) {
+export function writeProjectFile(path: string, content: string | Uint8Array, exclusive = false, owner?: string, directory?: string) {
   const bytes = typeof content === "string" ? Buffer.byteLength(content) : content.byteLength;
-  return withWorkspaceWrite({ bytes, replace: path }, () => writeWorkspaceFile(path, content, exclusive), owner);
+  return withWorkspaceWrite({ directory, bytes, replace: path }, async () => {
+    if (directory) await protectCanvasOverwrite(directory, path, exclusive);
+    await writeWorkspaceFile(path, content, exclusive);
+  }, owner);
 }
 
 export async function copyWorkspaceFile(source: string, target: string) {
@@ -61,26 +65,39 @@ export async function copyWorkspaceFile(source: string, target: string) {
 
 export async function renameWorkspaceFile(source: string, target: string) {
   const info = await lstat(source);
-  if (source === target || (process.platform === "win32" && source.toLowerCase() === target.toLowerCase())) {
+  if (source === target || (process.platform === "win32" && !isStoragePath(target) && source.toLowerCase() === target.toLowerCase())) {
     if (source !== target) await rename(source, target);
     return;
   }
-  if (info.isDirectory()) {
+  // 挂载目录可能只有子对象，同名文件的独占复制不会检测这个目录。
+  if (info.isDirectory() || isStoragePath(target)) {
     const exists = await lstat(target).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; });
     if (exists) throw Object.assign(new Error("已存在同名文件或目录"), { code: "EEXIST" });
-    await rename(source, target);
-    return;
+    if (info.isDirectory()) return rename(source, target);
   }
   await copyFile(source, target, constants.COPYFILE_EXCL);
-  // ACT: 目标完整写入后才移除源文件；移除失败只回滚本次目标。
+  // 源文件移除失败时保留挂载存储的副本，不能通过失败回滚删除线上对象。
   try { await unlink(source); }
   catch (err) {
-    await unlink(target).catch(error => console.warn(`重命名回滚失败：${target}`, error));
+    if (!isStoragePath(target)) await unlink(target).catch(error => console.warn(`重命名回滚失败：${target}`, error));
     throw err;
   }
 }
 
-async function hasCanvasFile(path: string, excludedPath?: string): Promise<boolean> {
+export function isCanvasPath(file: string) {
+  // 复制画布时先在项目根的随机临时副本里改写节点及引用，最后才改名发布。
+  return /\.json$/i.test(file) && !isPrivateProjectPath(file) && !/(?:^|\/)assets\//i.test(file)
+    && !/^\.toonflowCopy[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?:\/|$)/i.test(file);
+}
+
+// 在提交事务锁定项目后检查实际目标，避免普通文件在排队期间已变为协作画布。
+export async function protectCanvasOverwrite(directory: string, path: string, exclusive: boolean) {
+  if (!exclusive && isEnabled() && isCanvasPath(workspaceRelativePath(directory, path)) && await hasCanvasFile(path)) {
+    throw Object.assign(new Error("画布不支持整文件覆盖，请通过画布操作修改"), { status: 409, code: "ECANVAS" });
+  }
+}
+
+export async function hasCanvasFile(path: string, excludedPath?: string): Promise<boolean> {
   if (excludedPath && isWithin(excludedPath, path)) return false;
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
   if (!info) return false;
@@ -97,7 +114,7 @@ async function hasCanvasFile(path: string, excludedPath?: string): Promise<boole
     const buffer = Buffer.alloc(4096);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     const header = buffer.toString("utf8", 0, bytesRead);
-    if (!/^\s*\{/.test(header)) return false;
+    if (/^\s*[^\s{]/.test(header)) return false;
     // ACT: 与前端一致，只快速识别根对象首字段；其他顺序完整解析，避免嵌套标记误判。
     if (/^\s*\{\s*"toonflowCanvas"\s*:\s*true\s*[,}]/.test(header)) return true;
     return JSON.parse((bytesRead < buffer.length ? header : await file.readFile("utf8")).trimStart())?.toonflowCanvas === true;
@@ -186,15 +203,21 @@ export async function resolveWorkspacePath(root: string, path: string, allowMiss
   return { directory: root, path: actual };
 }
 
-// ACT: 桌面和独立 Server 均为单进程；锁防止并发文件操作互相覆盖。
-const busyFiles = new Set<string>();
-export function lockWorkspaceFiles(paths: string[]) {
-  const keys = paths.map(path => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
-  if (keys.some(path => [...busyFiles].some(busy => isWithin(path, busy) || isWithin(busy, path)))) {
-    throw Object.assign(new Error("文件正在使用，请等待操作完成"), { status: 409, code: "EBUSY" });
+// 同一文件的多租户条件写由项目事务串行校验版本或独占创建。每笔都保留自己的占位，
+// 直到全部结束前，改名、删除、无条件覆盖和父子路径操作仍要互斥。
+const busyFiles = new Set<{ path: string; conditional: boolean }>();
+export function lockWorkspaceFiles(paths: string[], conditional = false) {
+  const locks = paths.map(path => ({ path: process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path), conditional }));
+  for (const { path } of locks) {
+    for (const busy of busyFiles) {
+      if (conditional && busy.conditional && path === busy.path) continue;
+      if (isWithin(path, busy.path) || isWithin(busy.path, path)) {
+        throw Object.assign(new Error("文件正在使用，请等待操作完成"), { status: 409, code: "EBUSY" });
+      }
+    }
   }
-  keys.forEach(path => busyFiles.add(path));
-  return () => keys.forEach(path => busyFiles.delete(path));
+  locks.forEach(lock => busyFiles.add(lock));
+  return () => locks.forEach(lock => busyFiles.delete(lock));
 }
 
 export function protectWorkspaceRoot(directory: string, path: string) {

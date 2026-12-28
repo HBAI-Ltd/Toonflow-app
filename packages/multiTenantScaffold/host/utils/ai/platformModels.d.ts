@@ -53,6 +53,8 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
   targetKey(target: PlatformTarget): string;
   /** 把对外模型解析成转发目标；传入快照时按建任务时封存的内容恢复，传入请求时去掉不支持这次参数的目标。 */
   resolve<K extends ModelKind>(type: K, providerId: string, modelId: string, snapshot?: string, request?: unknown): Promise<PlatformExecution<PlatformUpstreams[K], Route>>;
+  /** 供应商助手只解析管理员已保存的上游文本模型。 */
+  resolveProviderAssistant?(providerId: string, modelId: string, actor: NonNullable<PlatformRequestContext["actor"]>): Promise<PlatformExecution<TextUpstream, Route>>;
   /** 复用已解析的路由，为本轮请求取得当前计费快照。 */
   currentTerms(route: Route): Promise<unknown>;
   /** 创作端可选的平台文本模型、媒体模型。 */

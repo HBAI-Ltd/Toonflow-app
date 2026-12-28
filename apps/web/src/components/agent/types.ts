@@ -25,10 +25,11 @@ export type AgentMessage = {
   agentMessage?: { fromFile: string; fromName: string; toFile: string; toName: string; startsTurn?: boolean };
 };
 
-export type AgentHistory = { file: string; name: string; modified: string; messageCount: number };
+export type AgentHistory = { file: string; name: string; modified: string; messageCount: number; panelPresetId?: string };
 export type AgentAutomationEntry = { timer: boolean; token?: string; prompt?: string; runTaskId?: string; model: string; thinking: string };
 
 export type AgentConversation = {
+  panelPresetId?: string;
   plan?: AgentPlan;
   goal?: AgentGoal | null;
   autoCompact?: number;

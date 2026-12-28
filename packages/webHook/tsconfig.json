@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "WebWorker"],
+    "types": [],
+    "paths": { "@/lib/i18n": ["./src/i18n.ts"] }
+  },
+  "include": ["src"]
+}

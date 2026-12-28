@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :processing="task"
     :topVisible="node.selected && !task"
+    :slotDisabled="uploading || transcribing || actions?.processing"
     topWidth="max-content"
     :downloadUrl="outputFile ? previewUrl : ''"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"

@@ -47,6 +47,8 @@ import { createModelGroup, modelPartBatches, type ModelDefinition } from "./mode
 import { resolveAssetModel } from "./assetModelResolver";
 import { createRiggedPerson } from "./riggedPerson";
 import { createSceneBrushStroke } from "./sceneBrushStroke";
+import { movementKey, navigationAction, wasd, type NavigationAction, type NavigationMode } from "./sceneNavigation";
+import { intersectSupportObjects } from "./supportRaycast";
 import type { SceneBrushSettings, SceneBrushStatus } from "./sceneBrushAssets";
 import { defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent } from "./sceneDocument";
 import type {
@@ -72,6 +74,7 @@ type ViewportOptions = {
   /** 多选一起拖完：整批新位置一次交回，宿主只记一个撤销点。 */
   onTransformMany?: (items: { id: string; values: ObjectTransform }[]) => void;
   onViewChange: (view: EditorView) => void;
+  onWalkChange?: (active: boolean) => void;
   onFovChange?: (fov: number) => void;
   onCameraSelect?: (id: string | null) => void;
   onCameraTransform?: (id: string, pose: { position: Vector3Value; target: Vector3Value }) => void;
@@ -303,9 +306,17 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   let viewSignature = JSON.stringify(document.view);
   let pointerStart: { x: number; y: number; button: number } | undefined;
   let navigationEnabled = false;
+  let navigationMode: NavigationMode = "default";
+  let navigationDigit = "";
+  let navigationDrag: { pointerId: number; action: NavigationAction | "drive"; x: number; y: number; pivot?: Vector3 } | undefined;
+  const flightSpeed = { blender: 2.5, unity: 1, ue: 1 };
+  let flightBoost = false;
+  let unityTravelTime = 0;
+  let flightFov: number | undefined;
+  let walk: { start: EditorView; slow: boolean; gravity: boolean; verticalSpeed: number; grounded: boolean } | undefined;
   let navigationTime = 0;
   const navigationSpeed = 6;
-  let firstPersonLook: { pointerId: number; x: number; y: number; locked: boolean; yaw: number; pitch: number; time: number } | undefined;
+  let firstPersonLook: { pointerId?: number; x: number; y: number; locked: boolean; yaw: number; pitch: number; time: number } | undefined;
   let firstPersonTail: { yaw: number; pitch: number; time: number } | undefined;
   const lookRotation = new Euler(0, 0, 0, "YXZ");
   let viewTransition: { from: EditorView; to: EditorView; start: number; duration: number } | undefined;
@@ -410,8 +421,9 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   let animationTime = 0;
   /** 上一次只因环境动画而画的时刻（毫秒），用来给环境动画限帧。 */
   let ambientFrameTime = 0;
-  const navigationKeys = new Set<string>();
-  const navigationCodes = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "Space"]);
+  const navigationKeys = new Map<string, string>();
+  const heldWasd = new Set<string>();
+  const navigationUp = new Vector3();
   const navigationForward = new Vector3();
   const navigationRight = new Vector3();
   const navigationDelta = new Vector3();
@@ -482,7 +494,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   const controls = new OrbitControls(camera, canvas);
-  // 右键始终由第一人称环视接管，导航暂停时也不能回退成 OrbitControls 的默认平移。
+  // 默认中键沿用 OrbitControls，其他预设在笔刷和物体编辑前接管组合拖动。
   controls.mouseButtons.RIGHT = null;
   controls.mouseButtons.LEFT = null;
   controls.mouseButtons.MIDDLE = MOUSE.PAN;
@@ -1609,7 +1621,23 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     queueTerrainWarmup();
   }
 
-  function stopNavigation() { navigationKeys.clear(); navigationTime = 0; }
+  function stopNavigation(keepHeldKeys = false) {
+    navigationKeys.clear();
+    if (!keepHeldKeys) heldWasd.clear();
+    navigationTime = 0;
+    navigationDigit = "";
+    flightBoost = false;
+    unityTravelTime = 0;
+  }
+
+  function setNavigationMode(mode: NavigationMode) {
+    if (mode === navigationMode) return;
+    stopNavigation();
+    endNavigationDrag();
+    cancelFirstPersonLook();
+    navigationMode = mode;
+    controls.mouseButtons.MIDDLE = mode === "default" ? MOUSE.PAN : null;
+  }
 
   function canNavigateCamera() {
     return navigationEnabled && !disposed && !isShotView() && !cameraDrag && !dragging && !objectDrag && !terrainStroke && !assetPlacement && !sceneBrushDrawing && !performanceDragging && !boxSelection;
@@ -1617,7 +1645,100 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function syncCameraControls() {
     const enabled = canNavigateCamera();
+    if (!enabled) endNavigationDrag();
     controls.enabled = enabled && !firstPersonLook;
+  }
+
+  function beginNavigationDrag(event: PointerEvent) {
+    if (walk) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.button === 1) teleportWalk();
+      else if (event.button === 0 || event.button === 2) cancelFirstPersonLook(event.button === 0);
+      return;
+    }
+    if (navigationMode === "default" || event.pointerType === "touch") return;
+    const action = navigationAction(navigationMode, event, navigationDigit);
+    if (!action) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.isPrimary || navigationDrag || firstPersonLook || pathEdit || routeStroke || !canNavigateCamera()) return;
+    cancelViewTransition();
+    pointerStart = undefined;
+    canvas.focus({ preventScroll: true });
+    canvas.setPointerCapture(event.pointerId);
+    navigationDrag = { pointerId: event.pointerId, action, x: event.clientX, y: event.clientY };
+    if (navigationMode === "c4d" && action === "orbit") {
+      const hit = navigationHit(event.clientX, event.clientY);
+      if (hit) {
+        applyView(readView());
+        navigationDrag.pivot = hit.point;
+      }
+    }
+    updateBrushIndicator(null);
+    updateCursor();
+  }
+
+  function moveNavigationDrag(event: PointerEvent) {
+    const drag = navigationDrag;
+    if (drag?.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    let speed = 1;
+    if (navigationMode === "c4d") speed = event.shiftKey ? 2 : drag.action === "pan" && (event.ctrlKey || event.metaKey) ? 0.5 : 1;
+    if (navigationMode === "unity" && event.shiftKey && drag.action !== "orbit") speed = 3;
+    const dx = (event.clientX - drag.x) * speed;
+    const dy = (event.clientY - drag.y) * speed;
+    if (drag.action === "drive" && pointerStart) {
+      if (!(event.buttons & 2) && Math.hypot(dx, dy) <= 4) return;
+      pointerStart = undefined;
+    }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.action === "drive") {
+      if (event.buttons & 2) { panFlight(dx, dy); return; }
+      camera.getWorldDirection(navigationForward);
+      navigationForward.y = 0;
+      navigationDelta.copy(navigationForward).normalize().multiplyScalar(-dy * 0.02);
+      moveCamera(navigationDelta);
+      rotateAround(camera.position, -dx * 0.004, 0);
+    } else if (drag.action === "pan") controls.pan(dx, dy);
+    else if (drag.action === "orbit") {
+      const angle = 2 * Math.PI / Math.max(1, canvas.clientHeight);
+      if (drag.pivot) rotateAround(drag.pivot, -dx * angle, -dy * angle);
+      else {
+        if (dx) controls.rotateLeft(dx * angle);
+        if (dy) controls.rotateUp(dy * angle);
+      }
+    } else {
+      const delta = navigationMode === "blender" ? dy : dy - dx;
+      if (navigationMode === "c4d") dollyCamera(event.clientX, event.clientY, delta * 3);
+      else controls.dollyIn(Math.exp(MathUtils.clamp(delta * 0.006, -1, 1)));
+    }
+  }
+
+  // C4D 的旋转中心可以偏离画面中心，机位和观察点围绕同一个拾取点旋转。
+  function rotateAround(pivot: Vector3, yaw: number, pitch: number) {
+    const rotation = new Euler().setFromQuaternion(camera.quaternion, "YXZ");
+    rotation.y += yaw;
+    rotation.x = MathUtils.clamp(rotation.x + pitch, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+    const change = new Quaternion().setFromEuler(rotation).multiply(camera.quaternion.clone().invert());
+    controls.target.sub(pivot).applyQuaternion(change).add(pivot).clampScalar(-10000, 10000);
+    if (pivot !== camera.position) camera.position.sub(pivot).applyQuaternion(change).add(pivot).clampScalar(-10000, 10000);
+    controls.minPolarAngle = 0.01;
+    controls.maxPolarAngle = Math.PI - 0.01;
+    controls.update();
+  }
+
+  function endNavigationDrag() {
+    const drag = navigationDrag;
+    if (!drag) return false;
+    navigationDrag = undefined;
+    pointerStart = undefined;
+    if (canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+    updateCursor();
+    onOrbitEnd();
+    return true;
   }
 
   function handleWheel(event: WheelEvent) {
@@ -1630,42 +1751,50 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
       return;
     }
     if (!canNavigateCamera()) return;
-    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, canvas.clientHeight) : 1);
+    const wheel = event.deltaY || (event.shiftKey && navigationMode === "unity" ? event.deltaX : 0);
+    const delta = wheel * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, canvas.clientHeight) : 1);
     if (!Number.isFinite(delta) || !delta) return;
-    // 滚轮永远是放大缩小：朝鼠标指着的地方推近、拉远（按住右键环视时光标藏起来了，就朝画面中心）。
+    if (walk) { changeWalkSpeed(-delta / 100); return; }
+    if (firstPersonLook && !touchGesture && (navigationMode === "ue" || navigationMode === "unity")) {
+      if (navigationMode === "unity") flightSpeed.unity = MathUtils.clamp(flightSpeed.unity - delta / 1000, 0.01, 2);
+      else flightSpeed.ue = MathUtils.clamp(flightSpeed.ue * Math.pow(1.25, -delta / 100), 0.125, 8);
+      return;
+    }
+    if (navigationMode === "blender" && !touchGesture) {
+      cancelViewTransition();
+      controls.dollyIn(Math.pow(1.2, MathUtils.clamp(delta / 100, -10, 10)));
+      pendingViewSave = true;
+      return;
+    }
+    // 朝鼠标指着的地方推近、拉远，按住右键环视时朝画面中心。
     const { left, top, width, height } = canvas.getBoundingClientRect();
     if (firstPersonLook) dollyCamera(left + width / 2, top + height / 2, delta);
     else dollyCamera(event.clientX, event.clientY, delta);
   }
 
+  function navigationHit(clientX: number, clientY: number) {
+    if (!getRay(clientX, clientY)) return null;
+    const surfaces = [floor, terrainSurface?.group.getObjectByName("terrainGround")].filter((item): item is Object3D => !!item?.visible);
+    return raycaster.intersectObjects([...surfaces, ...[...records.values()].filter(record => record.loadedSignature === record.signature && record.group.visible).map(record => record.group)], true)[0];
+  }
+
   // 推拉只挪机位，不改焦段；delta 与滚轮同单位，正值拉远，每 100 走掉到目标距离的 15%。
   function dollyCamera(clientX: number, clientY: number, delta: number) {
-    const ray = getRay(clientX, clientY);
-    if (!ray) return;
+    const hit = navigationHit(clientX, clientY);
+    if (hit === null) return;
     cancelViewTransition();
-    const direction = ray.direction.clone();
-    const surfaces = [floor, terrainSurface?.group.getObjectByName("terrainGround")].filter((item): item is Object3D => !!item?.visible);
-    const hit = raycaster.intersectObjects([...surfaces, ...[...records.values()].filter(record => record.loadedSignature === record.signature && record.group.visible).map(record => record.group)], true)[0];
+    const direction = raycaster.ray.direction;
     // 指着天空或极远处时按当前观察距离推拉，不会一格滚出去几百米。
     const reach = MathUtils.clamp(hit?.distance ?? camera.position.distanceTo(controls.target), 0.5, Math.max(5, camera.position.distanceTo(controls.target)) * 4);
     // 每格（约100）走掉到目标距离的15%；推近时至少留0.3米，不钻进物体里。
     let travel = reach * (1 - Math.pow(0.85, -MathUtils.clamp(delta, -1000, 1000) / 100));
     if (travel > 0) travel = Math.min(travel, Math.max(0, reach - 0.3));
-    wheelDolly.copy(direction).multiplyScalar(travel);
-    for (const axis of ["x", "y", "z"] as const) {
-      wheelDolly[axis] = MathUtils.clamp(wheelDolly[axis], Math.max(-10000 - camera.position[axis], -10000 - controls.target[axis]), Math.min(10000 - camera.position[axis], 10000 - controls.target[axis]));
-    }
-    wheelDolly.y = Math.max(wheelDolly.y, getTerrainHeight(currentTerrain(), camera.position.x + wheelDolly.x, camera.position.z + wheelDolly.z) + cameraFloorHeight - camera.position.y);
-    if (wheelDolly.lengthSq() < 1e-10) return;
-    camera.position.add(wheelDolly);
-    controls.target.add(wheelDolly);
-    pendingViewSave = true;
-    invalidate();
+    moveCamera(navigationDelta.copy(direction).multiplyScalar(travel));
   }
-  const wheelDolly = new Vector3();
 
   function updateCursor() {
     canvas.style.cursor = isShotView() ? "default" : routeStroke ? "crosshair" : cameraDrag || pathEdit ? cameraDrag?.stroke ? "crosshair" : "grabbing" : cameraPathDrawing ? "crosshair" : pathHover ? "grab" : firstPersonLook ? "none" : objectDrag ? objectDrag.mode === "height" ? "ns-resize" : "grabbing"
+      : navigationDrag ? navigationDrag.action === "zoom" ? "ns-resize" : "grabbing"
       : terrainBrush || sceneBrush?.isEnabled() || performanceEditing && !!selectedId ? "crosshair"
       : objectDragEnabled && tool === "translate" && selectedIds.length ? objectDragMode === "height" ? "ns-resize" : "grab" : "default";
   }
@@ -1681,13 +1810,83 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function handleNavigationKey(event: KeyboardEvent) {
-    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isEditingText(event.target) || event.code === "Space" && isActivationControl(event.target)) { stopNavigation(); return false; }
-    if (!canNavigateCamera() || !navigationCodes.has(event.code)) return false;
+    if (event.key === "Escape" && endNavigationDrag()) { event.preventDefault(); return true; }
+    if (navigationMode === "c4d") return false;
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey && !walk || isEditingText(event.target) || event.code === "Space" && isActivationControl(event.target)) { stopNavigation(); return false; }
+    if (!canNavigateCamera()) return false;
+    if (navigationMode === "unity") {
+      if (!firstPersonLook && event.target !== canvas && event.target !== navigationRoot) return false;
+      flightBoost = event.shiftKey;
+    }
+    const direction = movementKey(navigationMode, event.code, navigationMode === "blender" ? !!walk : !!firstPersonLook && !touchGesture);
+    if (!direction) return false;
     event.preventDefault();
     cancelViewTransition();
     if (!navigationKeys.size) navigationTime = performance.now();
-    navigationKeys.add(event.code);
+    navigationKeys.set(event.code, direction);
     return true;
+  }
+
+  function lockPointer() {
+    // 浏览器拒绝锁定时保留画布内的鼠标移动。
+    try {
+      canvas.requestPointerLock?.()?.then(() => {
+        if ((disposed || !firstPersonLook) && ownerDocument.pointerLockElement === canvas) ownerDocument.exitPointerLock();
+      }).catch(() => {});
+    } catch { /* WebView 可能不支持指针锁。 */ }
+  }
+
+  function startWalk() {
+    cancelViewTransition();
+    stopNavigation();
+    canvas.focus({ preventScroll: true });
+    walk = { start: readView(), slow: false, gravity: false, verticalSpeed: 0, grounded: false };
+    beginFirstPersonLook(undefined, NaN, NaN);
+    options.onWalkChange?.(true);
+    lockPointer();
+  }
+
+  function changeWalkSpeed(steps: number) {
+    flightSpeed.blender = MathUtils.clamp(flightSpeed.blender * Math.pow(walk?.slow ? 1.01 : 1.1, steps), 0.01, 100);
+  }
+
+  const walkHeight = 1.6;
+  function teleportWalk() {
+    if (!walk) return;
+    const rect = canvas.getBoundingClientRect();
+    const hit = navigationHit(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (!hit) return;
+    navigationDelta.subVectors(hit.point, camera.position);
+    navigationDelta.y += walkHeight;
+    moveCamera(navigationDelta);
+    walk.verticalSpeed = 0;
+    walk.grounded = false;
+  }
+
+  function handleWalkKey(event: KeyboardEvent) {
+    if (!walk) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.isComposing || event.repeat) return;
+    switch (event.code) {
+      case "Escape": cancelFirstPersonLook(); break;
+      case "Enter": case "NumpadEnter": cancelFirstPersonLook(true); break;
+      case "ShiftLeft": case "ShiftRight": flightBoost = true; break;
+      case "AltLeft": case "AltRight": walk.slow = true; break;
+      case "NumpadAdd": changeWalkSpeed(1); break;
+      case "NumpadSubtract": changeWalkSpeed(-1); break;
+      case "Space": teleportWalk(); break;
+      case "KeyG": case "Tab":
+        walk.gravity = !walk.gravity;
+        walk.verticalSpeed = 0;
+        walk.grounded = false;
+        navigationTime = performance.now();
+        break;
+      case "KeyV":
+        if (walk.gravity && walk.grounded) { walk.verticalSpeed = Math.sqrt(2 * 9.81 * 0.8); walk.grounded = false; navigationTime = performance.now(); }
+        break;
+      default: handleNavigationKey(event);
+    }
   }
 
   function setNavigationEnabled(enabled: boolean) {
@@ -1704,7 +1903,18 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (!look) return settling;
     firstPersonTail = finish ? { yaw: look.yaw, pitch: look.pitch, time: look.time } : undefined;
     firstPersonLook = undefined;
-    if (canvas.hasPointerCapture(look.pointerId)) canvas.releasePointerCapture(look.pointerId);
+    if (navigationMode !== "default") stopNavigation(finish);
+    if (walk) {
+      if (!finish && !disposed) applyView(walk.start);
+      walk = undefined;
+      options.onWalkChange?.(false);
+    }
+    if (flightFov !== undefined) {
+      camera.fov = flightFov;
+      camera.updateProjectionMatrix();
+      flightFov = undefined;
+    }
+    if (look.pointerId !== undefined && canvas.hasPointerCapture(look.pointerId)) canvas.releasePointerCapture(look.pointerId);
     if (ownerDocument.pointerLockElement === canvas) ownerDocument.exitPointerLock();
     syncCameraControls();
     updateCursor();
@@ -1714,18 +1924,25 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return true;
   }
 
+  function panFlight(dx: number, dy: number) {
+    navigationDelta.set(-dx, dy, 0).applyQuaternion(camera.quaternion).multiplyScalar(0.01);
+    moveCamera(navigationDelta);
+  }
+
   function queueFirstPersonLook(event: MouseEvent) {
     const look = firstPersonLook;
     if (!look) return;
-    if (!(event.buttons & 2)) { cancelFirstPersonLook(true); return; }
+    if (!walk && !(event.buttons & 2)) { cancelFirstPersonLook(true); return; }
     const locked = ownerDocument.pointerLockElement === canvas;
     const x = locked ? event.movementX : event.clientX - look.x;
     const y = locked ? event.movementY : event.clientY - look.y;
     look.x = event.clientX;
     look.y = event.clientY;
-    if (!x && !y) return;
-    look.yaw -= x * 0.002;
-    look.pitch = MathUtils.clamp(look.pitch - y * 0.002, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !x && !y) return;
+    if (navigationMode === "ue" && event.buttons & 1) { panFlight(x, y); return; }
+    const sensitivity = walk ? MathUtils.degToRad(0.15) : 0.002;
+    look.yaw -= x * sensitivity;
+    look.pitch = MathUtils.clamp(look.pitch - y * sensitivity, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
     event.preventDefault();
     invalidate();
   }
@@ -1756,16 +1973,16 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (ownerDocument.pointerLockElement === canvas) queueFirstPersonLook(event);
   }
 
-  function releaseFirstPersonLook(event: MouseEvent) { if (event.button === 2) cancelFirstPersonLook(true); }
+  function releaseFirstPersonLook(event: MouseEvent) { if (!walk && event.button === 2) cancelFirstPersonLook(true); }
 
   function moveFirstPersonPointer(event: PointerEvent) {
-    if (firstPersonLook?.pointerId !== event.pointerId || ownerDocument.pointerLockElement === canvas) return;
+    if (ownerDocument.pointerLockElement === canvas || (walk ? event.pointerType !== "mouse" : firstPersonLook?.pointerId !== event.pointerId)) return;
     queueFirstPersonLook(event);
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
-  function beginFirstPersonLook(pointerId: number, x: number, y: number) {
+  function beginFirstPersonLook(pointerId: number | undefined, x: number, y: number) {
     applyView(readView());
     controls.minPolarAngle = 0.01;
     controls.maxPolarAngle = Math.PI - 0.01;
@@ -1841,14 +2058,40 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function releaseNavigationKey(event: KeyboardEvent) {
+    heldWasd.delete(event.code);
+    if (event.code === "Digit" + navigationDigit) navigationDigit = "";
+    if (!event.shiftKey) flightBoost = false;
+    if (walk && !event.altKey) walk.slow = false;
     navigationKeys.delete(event.code);
-    if (!navigationKeys.size) navigationTime = 0;
+    if (!navigationKeys.size) { unityTravelTime = 0; if (!walk?.gravity) navigationTime = 0; }
   }
 
   function clearNavigationOnFocus(event: FocusEvent) {
     if (!navigationRoot.contains(event.target as Node) || isEditingText(event.target) || isActivationControl(event.target)) { stopNavigation(); cancelFirstPersonLook(); }
   }
   function clearNavigationOnModifier(event: KeyboardEvent) {
+    if (walk && event.target === canvas) { handleWalkKey(event); return; }
+    const target = event.target instanceof Element ? event.target : null;
+    const inShortcuts = target?.closest(".sceneShortcuts, .shortcutButton[aria-expanded=true]");
+    // 刚选好模式时焦点还在单选框，也允许直接进入漫游或按住数字键拖动视图。
+    if (navigationRoot.contains(target) && (inShortcuts || !isEditingText(target)) && canNavigateCamera()
+      && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (navigationMode === "blender" && event.shiftKey && event.code === "Backquote" && !event.repeat && !firstPersonLook && !navigationDrag && !pathEdit && !routeStroke) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        startWalk();
+        return;
+      }
+      if (navigationMode === "c4d" && /^Digit[123]$/.test(event.code)) {
+        navigationDigit = event.code.slice(-1);
+        event.preventDefault();
+        return;
+      }
+      // 先按方向键后按右键也能立即飞行，松开右键只停止移动，直到松键才清除按下状态。
+      if ((navigationMode === "unity" || navigationMode === "ue") && Object.hasOwn(wasd, event.code)
+        && (inShortcuts || target === canvas || target === navigationRoot)) heldWasd.add(event.code);
+    }
+    if (inShortcuts || navigationMode === "c4d" && navigationDigit && (event.key === "Control" || event.key === "Meta")) return;
     if (event.code === "Escape" && filmPreview) { event.preventDefault(); event.stopImmediatePropagation(); setFilmPreview(false); return; }
     if (event.code === "Escape" && cameraDrag) { event.preventDefault(); event.stopImmediatePropagation(); cancelCameraDrag(); return; }
     if (event.code === "Escape" && routeStroke) { event.preventDefault(); event.stopImmediatePropagation(); cancelRouteStroke(); return; }
@@ -1860,6 +2103,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     else { invalidate(); queueTerrainWarmup(); }
   }
   function handleWindowBlur() {
+    endNavigationDrag();
     cancelCameraDrag();
     cancelBoxSelection();
     clearObjectMotion();
@@ -1873,29 +2117,84 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     invalidate();
   }
 
+  const walkRay = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
+  const walkColumn = new Box3();
+  function applyWalkGravity(seconds: number) {
+    if (!walk?.gravity) return;
+    const x = camera.position.x + navigationDelta.x;
+    const z = camera.position.z + navigationDelta.z;
+    let ground = groundHeightAt(x, z);
+    // 只沿脚下的竖线查找支撑面，不能隔着楼板跳到屋顶。
+    const top = camera.position.y - walkHeight + 0.4;
+    if (top > ground) {
+      walkRay.ray.origin.set(x, top, z);
+      walkRay.far = top - ground;
+      walkColumn.min.set(x, ground, z);
+      walkColumn.max.copy(walkRay.ray.origin);
+      const surfaces: Group[] = [];
+      for (const id of collisionIndex.query(walkColumn).keys()) {
+        const group = records.get(id)?.group;
+        if (group?.visible) surfaces.push(group);
+      }
+      ground = intersectSupportObjects(walkRay, surfaces)[0]?.point.y ?? ground;
+    }
+    walk.verticalSpeed -= 9.81 * seconds;
+    const floorDelta = ground + walkHeight - camera.position.y;
+    navigationDelta.y = Math.max(floorDelta, walk.verticalSpeed * seconds);
+    walk.grounded = navigationDelta.y === floorDelta;
+    if (walk.grounded) walk.verticalSpeed = 0;
+  }
+
+  function movementSpeed(seconds: number) {
+    if (walk) return flightSpeed.blender * (flightBoost ? 5 : walk.slow ? 0.2 : 1);
+    if (navigationMode === "ue") return navigationSpeed * flightSpeed.ue;
+    if (navigationMode !== "unity") return navigationSpeed;
+    // ACT: 采用 Unity 持续移动加速，白模场地有限，加速最多累计 4 秒。
+    unityTravelTime = Math.min(4, unityTravelTime + seconds);
+    const ease = reducedMotion?.matches ? 1 : Math.min(1, unityTravelTime / 0.4);
+    return 9 * flightSpeed.unity * Math.pow(1.8, unityTravelTime) * ease * (flightBoost ? 5 : 1);
+  }
+
   function updateNavigation(time: number) {
-    if (!navigationKeys.size) return false;
+    if (!navigationKeys.size && (!walk?.gravity || walk.grounded)) return false;
     if (!canNavigateCamera() || ownerDocument.hidden || !navigationRoot.contains(ownerDocument.activeElement) || isEditingText(ownerDocument.activeElement)) { stopNavigation(); return false; }
     const seconds = MathUtils.clamp((time - navigationTime) / 1000, 0, 0.05);
     navigationTime = time;
     camera.getWorldDirection(navigationForward);
-    navigationForward.y = 0;
+    if (navigationMode === "default" || walk?.gravity) navigationForward.y = 0;
     if (navigationForward.lengthSq() < 1e-8) navigationForward.set(-Math.sin(controls.getAzimuthalAngle()), 0, -Math.cos(controls.getAzimuthalAngle()));
     navigationForward.normalize();
-    navigationRight.crossVectors(navigationForward, worldUp);
-    navigationDelta.copy(navigationForward).multiplyScalar(Number(navigationKeys.has("KeyW")) - Number(navigationKeys.has("KeyS")));
-    navigationDelta.addScaledVector(navigationRight, Number(navigationKeys.has("KeyD")) - Number(navigationKeys.has("KeyA")));
-    navigationDelta.y = Number(navigationKeys.has("Space")) - Number(navigationKeys.has("ShiftLeft") || navigationKeys.has("ShiftRight"));
-    if (!navigationDelta.lengthSq() || !seconds) return false;
-    navigationDelta.normalize().multiplyScalar(navigationSpeed * seconds);
-    for (const axis of ["x", "y", "z"] as const) {
-      navigationDelta[axis] = MathUtils.clamp(navigationDelta[axis], Math.max(-10000 - camera.position[axis], -10000 - controls.target[axis]), Math.min(10000 - camera.position[axis], 10000 - controls.target[axis]));
+    navigationRight.crossVectors(navigationForward, worldUp).normalize();
+    navigationUp.crossVectors(navigationRight, navigationForward);
+    const held = new Set(navigationKeys.values());
+    const axis = (positive: string, negative: string) => Number(held.has(positive)) - Number(held.has(negative));
+    navigationDelta.copy(navigationForward).multiplyScalar(axis("forward", "back"));
+    navigationDelta.addScaledVector(navigationRight, axis("right", "left"));
+    if (!walk?.gravity) {
+      navigationDelta.addScaledVector(navigationUp, axis("localUp", "localDown"));
+      navigationDelta.y += axis("up", "down");
     }
-    navigationDelta.y = Math.max(navigationDelta.y, getTerrainHeight(currentTerrain(), camera.position.x + navigationDelta.x, camera.position.z + navigationDelta.z) + cameraFloorHeight - camera.position.y);
-    if (!navigationDelta.lengthSq()) return false;
-    camera.position.add(navigationDelta);
-    controls.target.add(navigationDelta);
+    const fovDirection = axis("widen", "narrow");
+    if (fovDirection) {
+      flightFov ??= camera.fov;
+      camera.fov = MathUtils.clamp(camera.fov + fovDirection * 45 * seconds, 10, 120);
+      camera.updateProjectionMatrix();
+    }
+    navigationDelta.normalize().multiplyScalar(movementSpeed(seconds) * seconds);
+    if (walk?.gravity) applyWalkGravity(seconds);
+    return moveCamera(navigationDelta) || !!fovDirection;
+  }
+
+  function moveCamera(delta: Vector3) {
+    for (const axis of ["x", "y", "z"] as const) {
+      delta[axis] = MathUtils.clamp(delta[axis], Math.max(-10000 - camera.position[axis], -10000 - controls.target[axis]), Math.min(10000 - camera.position[axis], 10000 - controls.target[axis]));
+    }
+    delta.y = Math.max(delta.y, groundHeightAt(camera.position.x + delta.x, camera.position.z + delta.z) + cameraFloorHeight - camera.position.y);
+    if (delta.lengthSq() < 1e-12) return false;
+    camera.position.add(delta);
+    controls.target.add(delta);
     pendingViewSave = true;
+    invalidate();
     return true;
   }
 
@@ -1903,7 +2202,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return {
       position: toValue(camera.position),
       target: toValue(controls.target),
-      fov: camera.fov,
+      fov: flightFov ?? camera.fov,
       ...(camera.view?.enabled && camera.view.offsetY ? { shiftY: camera.view.offsetY } : {}),
     };
   }
@@ -1933,6 +2232,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function transitionView(view: EditorView) {
     if (isShotView()) return;
+    endNavigationDrag();
     cancelBoxSelection();
     if (viewTransition && JSON.stringify(viewTransition.to) === JSON.stringify(view)) return;
     stopNavigation();
@@ -3639,7 +3939,11 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function syncView(value: EditorView) {
     const next = JSON.stringify(value);
-    if (next !== viewSignature && !dragging && next !== JSON.stringify(readView())) { cancelViewTransition(); applyView(value); }
+    if (next !== viewSignature && !dragging && next !== JSON.stringify(readView())) {
+      cancelFirstPersonLook();
+      cancelViewTransition();
+      applyView(value);
+    }
     viewSignature = next;
   }
   function syncDisplay() {
@@ -4217,16 +4521,17 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (event.button === 2) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (navigationMode === "blender" || navigationMode === "c4d") return;
       if (!event.isPrimary || !canNavigateCamera()) return;
       cancelObjectDrag();
       canvas.setPointerCapture(event.pointerId);
       beginFirstPersonLook(event.pointerId, event.clientX, event.clientY);
-      // ACT: 按住右键使用浏览器指针锁；未获支持时仍用文档鼠标移动完成拖拽环视。
-      try {
-        canvas.requestPointerLock?.()?.then(() => {
-          if ((disposed || !firstPersonLook) && ownerDocument.pointerLockElement === canvas) ownerDocument.exitPointerLock();
-        }).catch(() => {});
-      } catch { /* 浏览器拒绝锁定时使用拖拽环视。 */ }
+      if (navigationMode === "unity" || navigationMode === "ue") {
+        flightBoost = event.shiftKey;
+        if (heldWasd.size) navigationTime = performance.now();
+        for (const code of heldWasd) navigationKeys.set(code, wasd[code]!);
+      }
+      lockPointer();
       return;
     }
     if (terrainBrush && event.button === 0) {
@@ -4325,9 +4630,17 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
       }
     }
     if (event.button === 0 && event.isPrimary && options.canSelect?.() !== false && canNavigateCamera() && !terrainBrush && !sceneBrush?.isEnabled() && !performanceDrawing && !performanceEditing && !transform.axis) {
+      if (navigationMode === "ue" && event.pointerType === "mouse" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        navigationDrag = { action: "drive", pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        canvas.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       const start = selectionPoint(event.clientX, event.clientY);
       if (!start) return;
-      boxSelection = { pointer: event.pointerId, x: event.clientX, y: event.clientY, start, end: start, additive: event.shiftKey || event.ctrlKey || event.metaKey, moved: false };
+      const additive = event.shiftKey || (event.ctrlKey || event.metaKey) && !(navigationMode === "ue" && event.altKey);
+      boxSelection = { pointer: event.pointerId, x: event.clientX, y: event.clientY, start, end: start, additive, moved: false };
       stopNavigation();
       syncCameraControls();
       canvas.setPointerCapture(event.pointerId);
@@ -4726,6 +5039,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function handlePointerCancel(event: PointerEvent) {
+    if (navigationDrag?.pointerId === event.pointerId) { endNavigationDrag(); return; }
     if (endTouchPoint(event)) return;
     if (cameraDrag?.pointer === event.pointerId) cancelCameraDrag();
     if (pathEdit?.pointer === event.pointerId) cancelPathEdit();
@@ -4738,6 +5052,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function handlePointerUp(event: PointerEvent) {
+    if (navigationDrag?.pointerId === event.pointerId) {
+      const click = navigationDrag.action === "drive" && pointerStart;
+      endNavigationDrag();
+      if (!click) return;
+      pointerStart = click;
+    }
     if (endTouchPoint(event)) return;
     if (cameraDrag?.pointer === event.pointerId) { finishCameraDrag(event); return; }
     if (pathEdit?.pointer === event.pointerId) { finishPathEdit(event); return; }
@@ -4819,6 +5139,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function handleDoubleClick(event: MouseEvent) {
+    if (firstPersonLook || navigationMode !== "default" && navigationAction(navigationMode, event, navigationDigit)) return;
     if (isShotView() || terrainBrush || sceneBrush?.isEnabled() || performanceDrawing) return;
     getRay(event.clientX, event.clientY);
     const hit = raycaster.intersectObjects([...records.values()].map(record => record.group).filter(group => group.visible), true)[0];
@@ -5113,10 +5434,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     }
   }
 
+  canvas.addEventListener("pointerdown", beginNavigationDrag, true);
+  canvas.addEventListener("pointermove", moveNavigationDrag, true);
   sceneBrush = createSceneBrushStroke({
     canvas, scene, pointAt: terrainPoint, terrain: currentTerrain, objects: () => document.objects,
     multisampled: renderer.getContext().getContextAttributes()?.antialias === true,
-    canPaint: () => !disposed && !isShotView() && !cameraDrag && !firstPersonLook && !pendingLoads.size,
+    canPaint: () => !disposed && !isShotView() && !cameraDrag && !navigationDrag && !firstPersonLook && !pendingLoads.size,
     loadAsset: (asset, current) => loadAssetContent(asset, "#bac5d3", current),
     seedCollision: (group, source) => { collisionShapes.set(group, collisionShape(source)); },
     onStatus: status => options.onSceneBrushStatus?.(status),
@@ -5175,6 +5498,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   canvas.addEventListener("contextmenu", preventContextMenu);
   function onContextLost(event: Event) {
     event.preventDefault();
+    endNavigationDrag();
+    cancelFirstPersonLook();
     cancelCameraDrag();
     terrainContextLost = true;
     terrainFirstFrame = false;
@@ -5272,6 +5597,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     sceneCameras.dispose();
     monitor = undefined; cameraShotSelected = undefined; subjectHeights.clear();
     performanceOverlay.dispose();
+    endNavigationDrag();
     sceneBrush?.dispose();
     endAssetPlacement();
     cancelFirstPersonLook();
@@ -5282,6 +5608,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     renderer.setAnimationLoop(null);
     resizeObserver.disconnect();
     themeObserver.disconnect();
+    canvas.removeEventListener("pointerdown", beginNavigationDrag, true);
+    canvas.removeEventListener("pointermove", moveNavigationDrag, true);
     canvas.removeEventListener("pointerdown", handlePointerDown, true);
     canvas.removeEventListener("pointermove", moveTouchGesture, true);
     canvas.removeEventListener("pointermove", moveBoxSelection, true);
@@ -5349,8 +5677,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   return {
     setPerformanceEditing, setPerformanceDraft, cancelPerformanceDrag, focusPerformance,
     beginAssetPlacement, updateAssetPlacement, getAssetPlacement, endAssetPlacement, setSceneBrush, cancelSceneBrush,
-    sync, setTool, setHelpersVisible, setObjectDragEnabled, setObjectDragMode, setObjectEditing, setTerrainBrush, cancelTerrainStroke, finishTerrainStroke, cancelObjectDrag, cancelFirstPersonLook, cancelBoxSelection, getObjectPlacements, getObjectHeight, getObjectHeightPerPixel, constrainTransform, setSceneAnchor, setNavigationEnabled, handleNavigationKey, select, selectObjects, selectTerrainTree, focus, focusObjects, focusTerrainTree, getBounds, whenReady, capture, captureCanvas, captureLayers, beginCaptureBatch, endCaptureBatch, getTerrainRenderQuality, dispose,
-    getView: readView,
+    sync, setTool, setHelpersVisible, setObjectDragEnabled, setObjectDragMode, setObjectEditing, setTerrainBrush, cancelTerrainStroke, finishTerrainStroke, cancelObjectDrag, cancelFirstPersonLook, cancelBoxSelection, getObjectPlacements, getObjectHeight, getObjectHeightPerPixel, constrainTransform, setSceneAnchor, setNavigationEnabled, setNavigationMode, handleNavigationKey, select, selectObjects, selectTerrainTree, focus, focusObjects, focusTerrainTree, getBounds, whenReady, capture, captureCanvas, captureLayers, beginCaptureBatch, endCaptureBatch, getTerrainRenderQuality, dispose,
+    getView: () => walk?.start ?? readView(),
     getEditorView: readView,
     setCamerasVisible, setCameraEditing, setCameraPose, getCameraPose, getProgramCameraId, setViewfinder, setMonitor, setFilmPreview, getFilmRange, getWorldSeconds, setCameraShotSelection, setCameraPathDrawing, pickTrackPoint, setCameraAnchorSelection, groundHeightAt, pickSceneObject, sightBlocked, surfaceColorAt, getSubjectPosition: resolveSubject, headFacing, subjectBone,
     getWorldHour,

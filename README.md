@@ -394,6 +394,23 @@ https://github.com/user-attachments/assets/56d81114-7521-454c-9ec9-972567eddda9
 - **Android**：仅支持 ARM64，内置本地后端可独立运行，也可在首页「设备互联」连接电脑或远程后端。
 
 <details>
+<summary><strong>桌面端卡在 Logo 或白屏时，如何查看启动日志？</strong></summary>
+
+出现启动提示后，点击「显示日志文件」即可定位 `startup.log`。若提示页面尚未就绪，也可以点击「重新加载」。如果没有出现提示，可直接打开以下位置。
+
+| 系统 | 默认安装后的启动日志 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Toonflow\logs\startup.log` |
+| macOS | `~/Library/Logs/Toonflow/startup.log`（在访达中按 `Shift + Command + G` 输入路径） |
+| Linux | `~/.local/share/toonflow/data/logs/startup.log`（自定义了 `XDG_DATA_HOME` 时用它替换 `~/.local/share`） |
+
+开发运行或指定了绝对路径 `TOONFLOW_DATA_DIR` 时，日志位于对应数据目录的 `logs/startup.log`。日志达到 1 MiB 后保留一份 `startup.log.1` 备份。
+
+反馈问题时，请附上系统和应用版本、出错时间，以及从本次「桌面进程启动」开始的日志。日志时间为 UTC，进程号后的毫秒数表示启动耗时。发送前请检查并遮盖本机用户名、路径等个人信息。
+
+</details>
+
+<details>
 <summary><strong>macOS 无法安装或打开时的处理方法</strong></summary>
 
 **1. 在“隐私与安全性”中允许 Toonflow**
@@ -553,7 +570,7 @@ TOONFLOW_MODE=multiTenant TOONFLOW_ADMIN_USER=admin TOONFLOW_ADMIN_PASSWORD='至
 
 团队成员在同一画布上实时共享节点、连线、光标和选区。每个账号的对话独立，刷新页面不会停止其他成员的对话生成。升级时请一并更新 Web、服务端和内置文本节点插件。
 
-跨机和机内两层代理都要把 `/api/events` 和 `/api/collab/` 下的请求转到同一个协作进程。上面两份配置已单独路由这些请求。协作进程切换后，页面自动重连，向在线成员请求画布快照并补发光标和选区。对话仍跟随各自的执行进程。
+跨机和机内两层代理都要把 `/api/events` 和 `/api/collab/` 下的请求转到同一个协作进程。上面两份配置已单独路由这些请求。成员只提交改动的节点字段和连线，服务端按画布排队保存并广播。协作进程切换后，页面自动重连，从共享存储补读画布，按原操作编号核对未确认的提交，并补发光标和选区。对话仍跟随各自的执行进程。
 
 ---
 

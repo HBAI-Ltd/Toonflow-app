@@ -9,7 +9,7 @@
       </div>
     </div>
     <div class="projectItems">
-      <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
+      <projectLaunchCard :createOnly="publicWeb" :disabled="disabled" :loading="loading" @create="emit('create')" />
       <projectCard v-for="project in workspaceStore.recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
     </div>
     <template v-if="publicWeb && showScenes && workspaceStore.recentScenes.length">

@@ -310,7 +310,8 @@ async function executeMedia(
   for (const file of checkpoint?.files ?? []) {
     const expected = join(outputDirectory, `${mediaType}${task!.taskId.replaceAll("-", "")}${file.index}.${mediaExtensions[file.mimeType]}`).replace(/\\/g, "/");
     if (file.path !== expected || file.mediaType !== mediaType) invalid("任务结果文件记录与原生成请求不匹配");
-    const { path } = await resolveWorkspacePath(directory, file.path);
+    // 检查点先于新建输出目录落盘，执行实例可能在两者之间退出。
+    const { path } = await resolveWorkspacePath(directory, file.path, true);
     try {
       const info = await stat(path);
       if (!info.isFile() || info.size > maxMediaSize) invalid("任务结果文件已被修改，不能覆盖");

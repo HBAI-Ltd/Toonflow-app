@@ -1,5 +1,5 @@
 import { open, readdir, readFile, stat } from "@toonflow/file";
-import { basename, relative } from "node:path";
+import { basename } from "node:path";
 import { resolveAssetPath } from "@/utils/assets";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { createCanvasMention, mentionAssetType, mentionNodeOutputs, mentionRecord, queryMentionNodes,
@@ -11,8 +11,7 @@ export { queryAssets as queryMentionAssets } from "@/utils/assets";
 type StoredCanvas = { revision: string; nodes: MentionCanvasNode[]; byId: Map<string, MentionCanvasNode> };
 const canvasCache = new Map<string, { revision: string; bytes: number; value: Promise<StoredCanvas> }>();
 
-async function readMentionText(directory: string, relativePath: string) {
-  const { path } = await resolveWorkspacePath(directory, relativePath);
+async function readMentionText(path: string) {
   const info = await stat(path);
   if (!info.isFile() || info.size > 400000) throw Object.assign(new Error("文本引用最多支持 100000 个字符，请缩小内容后重试"), { status: 400 });
   const bytes = await readFile(path);
@@ -91,14 +90,17 @@ export async function storedMentionOutput(directory: string, canvasId: string, n
   const canvas = await readCanvas(directory, canvasId);
   const node = canvas.byId.get(nodeId);
   if (!node) throw Object.assign(new Error("节点已删除，请重新选择"), { status: 404 });
-  return outputId === undefined ? mentionNodeOutputs(node) : createCanvasMention(node, canvasId, outputId ?? undefined, path => readMentionText(directory, path));
+  return outputId === undefined ? mentionNodeOutputs(node) : createCanvasMention(node, canvasId, outputId ?? undefined,
+    async path => readMentionText((await resolveWorkspacePath(directory, path)).path));
 }
 
 export async function selectMentionAsset(relativePath: string): Promise<AgentMention> {
-  const { directory, path } = await resolveAssetPath(relativePath);
+  const asset = await resolveAssetPath(relativePath);
+  const { path, ownerName } = asset;
   const info = await stat(path);
   const type = mentionAssetType(relativePath);
   if (!info.isFile() || !info.size || info.size > 100 * 1024 * 1024) throw Object.assign(new Error("请选择非空且不超过 100 MB 的素材文件"), { status: 400 });
-  const value = type.dataType === "STRING" ? await readMentionText(directory, relative(directory, path)) : { url: relativePath, mimeType: type.mimeType };
-  return { id: crypto.randomUUID(), label: basename(path), source: { kind: "asset", path: relativePath }, dataType: type.dataType, value };
+  const value = type.dataType === "STRING" ? await readMentionText(path) : { url: relativePath, mimeType: type.mimeType };
+  await asset.verifyAccess();
+  return { id: crypto.randomUUID(), label: basename(path), source: { kind: "asset", path: relativePath, ...(ownerName ? { ownerName } : {}) }, dataType: type.dataType, value };
 }

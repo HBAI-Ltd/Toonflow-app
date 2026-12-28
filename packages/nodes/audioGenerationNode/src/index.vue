@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :processing="running || uploading"
     :topVisible="node.selected"
+    :slotDisabled="busy"
     :bottomVisible="node.selected"
     :bottomWidth="660"
     topWidth="max-content"
@@ -18,10 +19,10 @@
       <el-button :icon="IconReplace" :loading="uploading" :disabled="busy" text title="替换音频" aria-label="替换音频" @click.stop="toolMenu?.replaceSource('替换音频')">替换音频</el-button>
       <mediaToolMenu ref="toolMenu" :tools="actions?.audioSourceTools ?? []" :source="outputFile" sourceKind="audio" :importSource="setAudioFile" :disabled="busy" @select="actions?.openTool($event)" />
     </template>
-    <div class="audioContent nopan">
+    <mediaNodePreview :src="previewUrl" :referencesChanged="referencesChanged" :failureReason="!generating ? failureReason : undefined" class="audioContent nopan">
       <audioPlayer v-if="previewUrl" ref="player" v-model:pcmOptions="pcmOptions" class="audioPreview" :src="previewUrl" :mimeType="outputFile?.mimeType" @loadedmetadata="updateNodeInternals" />
       <div v-else class="audioEmpty" role="img" aria-label="暂无生成音频"><icon-music-bolt :size="48" stroke="1.25" aria-hidden="true" /></div>
-    </div>
+    </mediaNodePreview>
     <template #bottom>
       <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
         <teleport :to="promptEditor?.headerTarget || 'body'" :disabled="!promptEditor?.headerTarget">
@@ -57,13 +58,13 @@
               @update:language="modelMemory.remember" @update:sampleRate="modelMemory.remember" @update:format="modelMemory.remember" @update:other="modelMemory.remember" />
             <div class="generationActions">
               <mediaPrice v-if="generationInput" :quote="mediaQuote" />
-              <el-button
-                class="sendButton"
-                :icon="running ? IconPlayerStopFilled : IconArrowUp"
-                :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!generating && !pendingRecovery && (!generationPrompt || !selectedModel))"
+              <generationButton
+                :running="running"
+                :pendingRecovery="pendingRecovery"
+                :promptChanged="promptChanged"
+                :disabledReason="generationState.disabledReason(deleting || uploading || transcribing || actions?.processing, selectedModel, !!generationPrompt)"
                 :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
-                :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
-                @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
+                @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch(error => reportError(error, '音频生成失败'))" />
             </div>
           </div>
         </teleport>
@@ -76,7 +77,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup } from "element-plus";
-import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStopFilled, IconScissors, IconReplace, IconTextRecognition } from "@tabler/icons-vue";
+import { IconGauge, IconMusicBolt, IconPlayerStopFilled, IconScissors, IconReplace, IconTextRecognition } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import modelLabel from "@toonflow/node-shared/modelLabel";
@@ -94,6 +95,8 @@ import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
 import promptInput from "@toonflow/node-shared/promptInput";
 import referenceItem from "@toonflow/node-shared/referenceItem";
 import mediaPrice from "@toonflow/node-shared/mediaPrice";
+import generationButton from "@toonflow/node-shared/generationButton";
+import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
 import generationSettings from "./components/generationSettings.vue";
 import { formatOptions, languageOptions, sampleRateOptions } from "./audioSettings";
@@ -157,8 +160,10 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
   };
 });
 const mediaQuote = useMediaPrice(ai, "audio", () => generationInput.value, selectedModel);
-const generationState = useNodeGeneration(outputs, () => generationController?.abort(), { ai, models, quote: mediaQuote });
-const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
+const generationState = useNodeGeneration(outputs, () => generationController?.abort(), {
+  ai, models, quote: mediaQuote, inputs: () => ({ prompt: data.value.prompt, references: refList.value }),
+});
+const { generating, running, referencesChanged, promptChanged, failureReason, reportError, pendingRecovery, cancelling } = generationState;
 const busy = computed(() => generating.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
 const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
@@ -223,7 +228,7 @@ async function startGeneration() {
   if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
   if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
   if (pendingRecovery.value) {
-    generation = generationState.resume().catch(error => showNodeError(error, "音频任务复查失败"));
+    generation = generationState.resume().catch(error => reportError(error, "音频任务复查失败"));
     return { status: "generating" };
   }
   const input = generationInput.value;
@@ -238,8 +243,8 @@ async function startGeneration() {
     const [result] = await generationState.generate("audio", { ...input, directory }, controller.signal);
     controller.signal.throwIfAborted();
     if (!result) throw new Error("供应商未返回音频");
-    outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
-  }).catch(error => showNodeError(error, "音频生成失败")).finally(() => {
+    return result;
+  }).catch(error => reportError(error, "音频生成失败")).finally(() => {
     generationController = undefined;
   });
   return { status: "generating" };
@@ -388,24 +393,12 @@ nodeTools.register({
     min-width: 0;
     &:deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
   }
+
   .generationActions {
     display: flex;
     align-items: center;
     gap: 8px;
     margin-left: auto;
-
-    .sendButton {
-      width: 32px;
-      height: 32px;
-      margin-left: 0;
-      padding: 0;
-      --el-button-bg-color: var(--el-text-color-primary);
-      --el-button-border-color: transparent;
-      --el-button-text-color: var(--el-bg-color);
-      --el-button-hover-bg-color: var(--el-text-color-regular);
-      --el-button-hover-border-color: transparent;
-      --el-button-hover-text-color: var(--el-bg-color);
-    }
   }
 }
 </style>

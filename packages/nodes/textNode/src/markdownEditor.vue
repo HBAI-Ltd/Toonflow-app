@@ -81,8 +81,15 @@ function rebuild() {
 watch([() => props.active, sourceMode, () => props.files, () => props.path], rebuild, { immediate: true, flush: "post" });
 watch(() => props.modelValue, value => {
   if (!editor.value || !props.active || value === lastMarkdown) return;
+  // 协作传来的是整篇正文，旧历史里的替换范围已失效，继续撤销可能连同别人的新段落一起删掉。
+  if (editor.value.can().undo() || editor.value.can().redo()) {
+    const cursor = editor.value.isFocused ? editor.value.state.selection.head : undefined;
+    rebuild();
+    if (cursor !== undefined) editor.value?.commands.focus(cursor, { scrollIntoView: false });
+    return;
+  }
   try {
-    editor.value.commands.setContent(parseMarkdownContent(value), { emitUpdate: false });
+    editor.value.chain().setMeta("addToHistory", false).setContent(parseMarkdownContent(value), { emitUpdate: false }).run();
     lastMarkdown = value;
   } catch (cause) { error.value = cause instanceof Error ? cause.message : "正文更新失败"; }
 });

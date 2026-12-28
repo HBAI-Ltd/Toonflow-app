@@ -34,6 +34,7 @@ const accountSearchLimit = 500;
 function digest(value: string) { return createHash("sha256").update(value).digest("hex"); }
 function fail(message: string, status: number): never { throw Object.assign(new Error(message), { status }); }
 function accountKey(value: string) { return value.normalize("NFKC").toLowerCase(); }
+function directoryIds(ids: string[]) { return [...new Set(ids)].filter(id => userIdSchema.safeParse(id).success); }
 
 const instances = new Map<string, Accounts>();
 /** 这个数据目录的账号服务。同一个目录只有一个实例：登录、改密码这些写操作在实例里排队。 */
@@ -88,8 +89,11 @@ function createAccounts(dataDirectory: string) {
       },
       /** 一批账号的名称，按账号编号取；不存在的账号不在结果里。 */
       async names(ids: string[]) {
-        const unique = [...new Set(ids)].filter(id => userIdSchema.safeParse(id).success);
-        return new Map((await (await getDatabase())?.userNames(unique) ?? []).map(user => [user.id, user.userName]));
+        return new Map((await (await getDatabase())?.userNames(directoryIds(ids)) ?? []).map(user => [user.id, user.userName]));
+      },
+      /** 只返回已启用的普通成员。提交前复核时传入调用方的事务。 */
+      async activeUsers(ids: string[], transaction?: unknown) {
+        return await (await getDatabase())?.activeUsers(directoryIds(ids).sort(), transaction) ?? [];
       },
       /** 账号名包含关键字的账号编号。 */
       async search(keyword: string) {

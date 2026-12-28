@@ -61,7 +61,7 @@ export type ModelUsage = z.infer<typeof modelUsageSchema>;
 export type ModelRoute = z.infer<typeof modelRouteSchema>;
 export type ModelRouteTarget = z.infer<typeof modelRouteTargetSchema>;
 export type ModelCircuit = z.infer<typeof modelCircuitSchema>;
-export type ModelRoutingSnapshot = { routes: ModelRoute[]; revision: number; cloudConfigured: boolean };
+export type ModelRoutingSnapshot = { routes: ModelRoute[]; revision: number; cloudConfigured: boolean; disabledProviders: ProviderIdentity[] };
 export type RouteAvailability = "available" | "unpriced" | "unavailable";
 export type AdminModelRouting = ModelRoutingSnapshot & { availability: Record<string, RouteAvailability> | null };
 
@@ -69,9 +69,22 @@ export function getPublicModelId(route: Pick<ModelRoute, "id" | "publicId">) {
   return route.publicId ?? route.id;
 }
 
-export const modelProviderSchema = z.strictObject({
+export const providerIdentitySchema = z.strictObject({
   kind: z.enum(["text", "media"]),
   id: z.string().trim().min(1).max(96).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/),
+});
+export type ProviderIdentity = z.infer<typeof providerIdentitySchema>;
+export const providerActionSchema = providerIdentitySchema.extend({
+  action: z.enum(["enable", "disable", "remove"]),
+  expectedRevision: modelRoutingRevisionSchema,
+});
+export type ProviderAction = z.infer<typeof providerActionSchema>;
+
+export function providerDisabled(disabled: ProviderIdentity[], kind: ProviderIdentity["kind"], id: string) {
+  return disabled.some(item => item.kind === kind && item.id === id);
+}
+
+export const modelProviderSchema = providerIdentitySchema.extend({
   label: z.string().trim().min(1).max(128),
   source: z.string().min(1).max(2 * 1024 * 1024).optional(),
   config: z.record(z.string(), z.json()),
@@ -82,9 +95,10 @@ export const modelProvidersSchema = z.array(modelProviderSchema).max(100)
 export type ModelProvider = z.infer<typeof modelProviderSchema>;
 export type ManagedModelProvider = ModelProvider & {
   models: (ProviderModelFields & Record<string, unknown>)[];
+  modelsUrl?: string;
   rules?: Record<string, unknown>[];
   version?: string;
   icon?: string;
   readme?: string;
 };
-export type ProviderConfigurationSnapshot = { providers: ManagedModelProvider[]; revision: number; cloudConfigured: boolean };
+export type ProviderConfigurationSnapshot = Omit<ModelRoutingSnapshot, "routes"> & { providers: ManagedModelProvider[] };

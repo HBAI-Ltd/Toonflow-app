@@ -16,8 +16,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { CanvasContext, QuestionContext, ToolContext, ToolFiles, MediaGenerationRequest } from "@toonflow/tools-scaffold/runtime";
 import { asrRequestSchema } from "@toonflow/tools-scaffold/runtime";
+import { unavailablePluginDB } from "@toonflow/plugin-server/pluginDB";
 import conf from "@/utils/conf";
-import { isWithin, resolveWorkspacePath, writeProjectFile, renameWorkspaceFile, removeWorkspaceFile, lockWorkspaceFiles, protectWorkspaceRoot, workspaceRelativePath } from "@/utils/workspace/files";
+import { isWithin, resolveWorkspacePath, writeProjectFile, renameWorkspaceFile, removeWorkspaceFile, lockWorkspaceFiles, protectWorkspaceRoot, protectCanvasOverwrite, workspaceRelativePath } from "@/utils/workspace/files";
 import { projectScope, withProjectMutation, withWorkspaceWrite, invalidateWorkspaceUsage } from "@/utils/workspace/projects";
 import { listTools, loadTool, validateToolConfig } from "@/utils/plugins/tools";
 import { listNodeServerTools, loadNodeServerTool } from "@/utils/plugins/nodes";
@@ -115,7 +116,7 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
       });
     },
     writeFile: (path, content, exclusive = false) => withWritePaths([path], async ([target]) => {
-      await writeProjectFile(target, content, exclusive, actor?.id);
+      await writeProjectFile(target, content, exclusive, actor?.id, cwd);
     }),
     mkdir: async (path, recursive = false) => {
       const target = await resolvePath(path);
@@ -125,28 +126,31 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
         throw error;
       }))?.isDirectory()) return;
       const release = lockWorkspaceFiles([target]);
-      try { await withProjectMutation(projectScope(cwd), async () => { await mkdir(target, { recursive }); }, actor?.id); }
+      try { await withProjectMutation(projectScope(cwd), async () => { await mkdir(target, { recursive }); }, actor?.id, { target }); }
       finally { release(); }
     },
     rename: (path, target) => withWritePaths([path, target], async ([source, destination]) => {
       protectWorkspaceRoot(cwd, source);
       protectWorkspaceRoot(cwd, destination);
-      await withProjectMutation(projectScope(cwd), () => renameWorkspaceFile(source, resolve(dirname(destination), basename(resolve(cwd, target)))), actor?.id);
+      await withProjectMutation(projectScope(cwd), () => renameWorkspaceFile(source, resolve(dirname(destination), basename(resolve(cwd, target)))), actor?.id, { source, target: destination });
     }),
     remove: (path, recursive = false) => withWritePaths([path], async ([target]) => {
       protectWorkspaceRoot(cwd, target);
-      await withProjectMutation(projectScope(cwd), () => removeWorkspaceFile(cwd, target, recursive), actor?.id);
+      await withProjectMutation(projectScope(cwd), () => removeWorkspaceFile(cwd, target, recursive), actor?.id, { source: target });
       invalidateWorkspaceUsage();
     }),
     copyFile: (path, target, exclusive = false) => withWritePaths([path, target], async ([source, destination]) => {
-      await withWorkspaceWrite({ source, replace: destination },
-        () => copyFile(source, destination, exclusive ? constants.COPYFILE_EXCL : 0), actor?.id);
+      await withWorkspaceWrite({ directory: cwd, source, replace: destination }, async () => {
+        await protectCanvasOverwrite(cwd, destination, exclusive);
+        await copyFile(source, destination, exclusive ? constants.COPYFILE_EXCL : 0);
+      }, actor?.id);
     }),
   };
   return {
     cwd, config, files, resolvePath, writeFile: files.writeFile, canvas, question, requireDirectModelAccess,
+    db: unavailablePluginDB,
     model: createPluginModelContext(),
-    // 多租户下对话只能动自己项目里的文件：全局素材库是所有账号共用的目录，服务器上的浏览器能访问主机所在的内网，两者都不提供。
+    // 多租户只允许成员主动提及素材，工具不能自行遍历或修改素材库，也不能操作主机浏览器。
     skills: workspaceAvailable ? createSkillContext(cwd) : undefined,
     assets: workspaceAvailable && !isMultiTenantEnabled() ? createAssetContext(cwd) : undefined,
     browser: isMultiTenantEnabled() ? undefined : createBrowserContext(cwd),
@@ -209,8 +213,8 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
 
 // ACT: 多租户下对话不带这些内置工具，因为它们会让成员借服务器做越界的事：
 // pluginDeveloper 会往平台里安装插件并在服务器上执行构建；browser、webFetch 会从服务器发起任意网址的请求，能探到主机所在的内网；
-// assetOperator 操作的是所有账号共用的全局素材库；ffmpeg 按模型给的参数在服务器上执行。
-// 管理员自己安装的第三方工具不在此列。以后给抓取加上内网地址拦截、给素材库按账号隔离后，再逐个放开；新增内置工具时要先判断是否该加进来。
+// assetOperator 可以直接读写整个素材库；ffmpeg 按模型给的参数在服务器上执行。
+// 管理员自己安装的第三方工具不在此列。新增内置工具时要先判断是否该加进来。
 const multiTenantBlockedTools = new Set(["pluginDeveloper", "browser", "webFetch", "assetOperator", "ffmpeg"]);
 
 export async function createAgentTools(cwd: string, canvas?: CanvasContext, question?: QuestionContext, includeMcp = true): Promise<ToolDefinition[]> {

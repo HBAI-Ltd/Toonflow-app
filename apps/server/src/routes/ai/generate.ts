@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Context, Message } from "@earendil-works/pi-ai";
 import type { PlatformOutcome, PlatformRunFailure, PlatformSettlement } from "@/utils/ai/platformModels";
 import { validateFields } from "@/lib/middleware";
+import { thinkingLevels } from "@/lib/modelReasoning";
 import u from "@/utils";
 import { translateMessage, validationOptions } from "@/lib/i18n";
 import { errorFromCause } from "@/lib/responseFormat";
@@ -55,7 +56,11 @@ const contextSchema: z.ZodType<Context> = z.object({
 
 const inputSchema = z.object({
   providerId: z.string().min(1), modelId: z.string().min(1),
+  thinkingLevel: z.enum(thinkingLevels).optional(),
   requestId: z.uuid().optional(),
+  textNodeId: z.string().min(1).max(255).refine(id => Buffer.byteLength(id) <= 255
+    && !/[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(id) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(id),
+  "文本节点编号必须是有效的文件夹名称").optional(),
   context: contextSchema,
   directory: z.string().min(1).max(4096).optional(),
   references: z.array(u.ai.aiReferenceSchema).max(32).optional(),
@@ -63,9 +68,25 @@ const inputSchema = z.object({
 
 export default Router().post("/", validateFields(inputSchema.shape), async (req, res) => {
   const input = inputSchema.parse(req.body, validationOptions());
-  const configured = await u.ai.getConfiguredModel(input.providerId, input.modelId);
-  const controller = new AbortController();
   const identity = u.multiTenant.requestIdentity(req);
+  let textResult: { directory: string; project: string; userId: string; file: string } | undefined;
+  if (input.textNodeId !== undefined) {
+    if (!u.multiTenant.isEnabled() || identity?.role !== "user") throw Object.assign(new Error("仅多租户成员可保存文本节点生成结果"), { status: 403 });
+    if (!input.directory || !input.requestId) throw Object.assign(new Error("文本节点生成缺少项目或请求编号"), { status: 400 });
+    const directory = await u.workspace.resolveWorkspace(req, input.directory);
+    await u.workspace.assertStorageAvailable(req);
+    const file = `assets/${input.textNodeId}/generated/${input.requestId}.md`;
+    await u.workspaceFile.resolveWorkspacePath(directory, file, true);
+    textResult = { directory, project: input.directory, userId: identity.id, file };
+  }
+  const configured = await u.ai.getConfiguredModel(input.providerId, input.modelId);
+  function validateThinkingLevel(model: typeof configured.model) {
+    if (input.thinkingLevel !== undefined && !model.reasoningLevels.includes(input.thinkingLevel)) {
+      throw Object.assign(new Error("当前文本模型不支持所选思考强度，请重新选择"), { status: 400, code: "UNSUPPORTED_REASONING_EFFORT" });
+    }
+  }
+  validateThinkingLevel(configured.model);
+  const controller = new AbortController();
   let billing: PlatformSettlement | undefined;
   let stream: ReturnType<typeof u.ai.streamAi> | undefined;
   let hasOutput = false;
@@ -88,13 +109,15 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   req.socket.once("close", close);
   if (req.aborted || res.destroyed || req.socket.destroyed) close();
   async function execute(_reservedId?: string, attempt?: Parameters<typeof u.ai.configureAttempt>[1]) {
+    stream = undefined;
     controller.signal.throwIfAborted();
     // 失败转移时每次尝试都按这次的转发目标重新组装上游；单机直接用原配置。
     const current = attempt ? u.ai.configureAttempt(configured, attempt) : configured;
+    if (attempt) validateThinkingLevel(current.model);
     clearTimeout(deadline);
     if (configured.route) deadline = setTimeout(() => controller.abort(new Error("模型请求失败，请稍后重试")), 5 * 60 * 1000);
     const directory = input.references?.some(item => item.dataType !== "STRING")
-      ? await u.workspace.resolveWorkspace(req, input.directory ?? "") : undefined;
+      ? textResult?.directory ?? await u.workspace.resolveWorkspace(req, input.directory ?? "") : undefined;
     const references = await u.ai.readAiReferences(directory, input.references ?? [], controller.signal, current.provider);
     controller.signal.throwIfAborted();
     if (!res.headersSent) {
@@ -102,7 +125,7 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
       res.flushHeaders();
     }
     controller.signal.throwIfAborted();
-    stream = u.ai.streamAi(current, input.context, controller.signal, references);
+    stream = u.ai.streamAi(current, input.context, controller.signal, references, input.thinkingLevel);
     clearInterval(heartbeat);
     heartbeat = setInterval(() => {
       if (!res.writableNeedDrain) write(": keepalive\n\n");
@@ -137,6 +160,8 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     if (message.stopReason === "error" || message.stopReason === "aborted" || billing?.status === "released") {
       throw new Error(message.errorMessage || "模型请求失败");
     }
+    // 网关成功结束后，即使页面已断开也保存完整结果；写入失败不能向客户端确认完成。
+    if (textResult) await u.ai.saveTextResult(textResult, message);
     const publicMessage = usage ? { ...message, usage: { ...message.usage, ...usage,
       totalTokens: usage.input + usage.output + usage.cacheRead + usage.cacheWrite } } : message;
     send({ type: "done", message: { ...u.ai.publicAiMessage(configured, publicMessage, Boolean(usage)), ...(billing ? { billing } : {}) } });

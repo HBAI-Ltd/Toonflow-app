@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "id": "ocean",
+  "name": "深海",
+  "author": "Toonflow",
+  "version": "1.2.0",
+  "description": "浅色模式使用海雾与浅滩蓝，深色模式使用深海蓝与青色水光。",
+  "fontFamily": "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  "codeFontFamily": "'Cascadia Code', Menlo, Consolas, monospace",
+  "light": {
+    "background": "#f0f5fc",
+    "panel": "#ffffff",
+    "text": "#172b4d",
+    "border": "#dce5f2",
+    "nodeBackground": "#ffffff",
+    "home": {
+      "background": "linear-gradient(135deg, #d8eff9, #f5faff 56%, #dceaff)",
+      "text": "#122d4d"
+    },
+    "sidebar": {
+      "background": "#f8fcffad",
+      "text": "#314f70",
+      "hover": "#d8eaf9",
+      "active": "#c6e5ff",
+      "activeText": "#004f98",
+      "blur": 16,
+      "radiusScale": 1.5
+    },
+    "settings": {
+      "background": "#f7fbffed",
+      "shadow": "0 24px 84px #0a345333",
+      "blur": 22,
+      "radiusScale": 2.25
+    },
+    "agent": {
+      "background": "#f9fcffeb",
+      "border": "#c7deec",
+      "blur": 18,
+      "shadow": "0 12px 38px #0e3d6426",
+      "radiusScale": 2.25
+    },
+    "userMessage": {
+      "background": "linear-gradient(110deg, #d3ebff, #c7f1f4)",
+      "text": "#103c59",
+      "radiusScale": 1.75
+    },
+    "assistantMessage": {
+      "background": "#ffffff",
+      "border": "#d6e7f1",
+      "text": "#1a3450",
+      "radiusScale": 1.75
+    },
+    "composer": {
+      "background": "#ffffff",
+      "border": "#b6d4e6",
+      "shadow": "0 6px 18px #214e6b12",
+      "radiusScale": 2.25
+    },
+    "canvas": {
+      "gap": 24,
+      "size": 1.5
+    },
+    "edge": {
+      "width": 1.6
+    },
+    "node": {
+      "background": "#fffffff2",
+      "title": "#235478",
+      "selected": "#0874c7",
+      "border": "#b4d3e7",
+      "shadow": "0 6px 18px #183e621a",
+      "blur": 8,
+      "radiusScale": 1.75
+    },
+    "button": {
+      "background": "#ffffff",
+      "border": "#c1d9ea",
+      "text": "#234965",
+      "hover": "#e0f3ff",
+      "radiusScale": 1.125
+    },
+    "primaryButton": {
+      "shadow": "0 3px 9px #1025421f",
+      "radiusScale": 1.125
+    },
+    "input": {
+      "background": "#ffffff",
+      "focus": "#0873bd",
+      "border": "#b8d1e3",
+      "text": "#14375b",
+      "radiusScale": 1.125
+    },
+    "dialog": {
+      "background": "#fbfdfffa",
+      "border": "#c9deed",
+      "blur": 14,
+      "radiusScale": 2
+    },
+    "ui": {
+      "secondary": "#546c83",
+      "selection": "#beeafd",
+      "selectionText": "#122d4d",
+      "success": "#16836c",
+      "warning": "#a36300",
+      "danger": "#c63c53"
+    }
+  },
+  "dark": {
+    "background": "#0d1421",
+    "panel": "#151f30",
+    "text": "#e6edf7",
+    "border": "#293850",
+    "nodeBackground": "#182437",
+    "home": {
+      "background": "linear-gradient(140deg, #103449, #0d192e 55%, #0c1421)",
+      "text": "#e6f4ff"
+    },
+    "sidebar": {
+      "background": "#081a2aa8",
+      "text": "#b5d1e8",
+      "hover": "#19334b",
+      "active": "#174363",
+      "activeText": "#a3eeff",
+      "blur": 16,
+      "radiusScale": 1.5
+    },
+    "settings": {
+      "background": "#101f30f0",
+      "shadow": "0 24px 84px #020a1680",
+      "blur": 22,
+      "radiusScale": 2.25
+    },
+    "agent": {
+      "background": "#0c2030ed",
+      "border": "#2c4a63",
+      "blur": 18,
+      "shadow": "0 12px 38px #02091766",
+      "radiusScale": 2.25
+    },
+    "userMessage": {
+      "background": "linear-gradient(110deg, #164b75, #125461)",
+      "text": "#e1fcff",
+      "radiusScale": 1.75
+    },
+    "assistantMessage": {
+      "background": "#162c40",
+      "border": "#2b485e",
+      "text": "#d4eafa",
+      "radiusScale": 1.75
+    },
+    "composer": {
+      "background": "#152739",
+      "border": "#34536a",
+      "shadow": "0 8px 18px #02071333",
+      "radiusScale": 2.25
+    },
+    "canvas": {
+      "gap": 32,
+      "size": 1
+    },
+    "edge": {
+      "width": 1.8
+    },
+    "node": {
+      "background": "#152539ed",
+      "gradient": "linear-gradient(155deg, #1b5a722e, #0c192b00)",
+      "title": "#a3dafa",
+      "selected": "#50d8e7",
+      "border": "#33526b",
+      "shadow": "0 8px 26px #020d1c5c",
+      "blur": 8,
+      "radiusScale": 1.75
+    },
+    "button": {
+      "background": "#1a3148",
+      "border": "#33536d",
+      "text": "#d2edff",
+      "hover": "#254762",
+      "radiusScale": 1.125
+    },
+    "primaryButton": {
+      "shadow": "0 3px 9px #1025421f",
+      "radiusScale": 1.125
+    },
+    "input": {
+      "background": "#0d1b2b",
+      "focus": "#55b7f5",
+      "border": "#304e66",
+      "text": "#e6f4ff",
+      "radiusScale": 1.125
+    },
+    "dialog": {
+      "background": "#152839f7",
+      "border": "#2d526a",
+      "blur": 14,
+      "radiusScale": 2
+    },
+    "ui": {
+      "secondary": "#98b6cc",
+      "selection": "#1b5d82",
+      "selectionText": "#f3fcff",
+      "success": "#55cfb9",
+      "warning": "#edbb6a",
+      "danger": "#ff869d"
+    }
+  },
+  "customCss": "[data-theme-part=\"sidebar\"] .sidebarItem { letter-spacing: .03em; }\n@media (prefers-reduced-motion: no-preference) {\n  @keyframes oceanRise {\n    from { opacity: .72; transform: translateY(3px); }\n    to { opacity: 1; transform: translateY(0); }\n  }\n  [data-theme-part=\"settings\"] .groupHeader { animation: oceanRise .25s ease-out; }\n}"
+}

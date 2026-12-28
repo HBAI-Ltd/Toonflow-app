@@ -1,20 +1,21 @@
 <template>
-  <header class="agentMenu">
+  <header class="agentMenu" :class="{ withPreset: preset, withSidebar: hideHistoryActions }">
     <el-button v-if="parentFile" class="backButton" text circle :icon="IconArrowLeft" aria-label="返回父 Agent" title="返回父 Agent" @click="emit('back')" />
-    <el-input
-      v-if="editingName && !parentFile"
-      ref="nameInput"
-      v-model="nameDraft"
-      class="conversationName"
-      size="small"
-      :maxlength="80"
-      aria-label="对话名称"
-      @keydown.enter="saveName"
-      @keydown.esc.prevent="editingName = false"
-      @blur="saveName" />
-    <span v-else class="conversationName">
-      <span class="conversationTitle" :class="{ readOnly: parentFile }" :title="name" :tabindex="sessionFile && !parentFile ? 0 : -1" @dblclick="editName" @keydown.enter.prevent="editName">{{ name }}</span>
-    </span>
+    <span v-if="preset?.icon" class="presetIcon" aria-hidden="true"><component :is="preset.icon" /></span>
+    <div class="conversationName">
+      <el-input
+        v-if="editingName && !parentFile"
+        ref="nameInput"
+        v-model="nameDraft"
+        size="small"
+        :maxlength="80"
+        aria-label="对话名称"
+        @keydown.enter="saveName"
+        @keydown.esc.prevent="editingName = false"
+        @blur="saveName" />
+      <span v-else class="conversationTitle" :class="{ readOnly: parentFile }" :title="name" :tabindex="sessionFile && !parentFile ? 0 : -1" @dblclick="editName" @keydown.enter.prevent="editName">{{ name }}</span>
+      <span v-if="preset?.description" class="presetDescription" :title="preset.description">{{ preset.description }}</span>
+    </div>
     <div class="menuActions">
       <el-popover v-if="subAgents?.length" v-model:visible="subAgentsVisible" trigger="click" placement="bottom-end" :width="340" :showArrow="false" :popperStyle="{ maxWidth: 'calc(100vw - 24px)' }">
         <template #reference>
@@ -44,40 +45,17 @@
           </ul>
         </div>
       </el-popover>
-      <el-button v-if="!parentFile" text circle aria-label="新建对话" title="新建对话" @click="emit('newChat')"><icon-message-plus :size="16" /></el-button>
-      <el-popover v-if="!parentFile" v-model:visible="historyVisible" trigger="click" placement="bottom-end" :width="280" :showArrow="false" @show="emit('history')">
+      <el-button v-if="!parentFile && !hideHistoryActions" text circle aria-label="新建对话" title="新建对话" @click="emit('newChat')"><icon-message-plus :size="16" /></el-button>
+      <el-popover v-if="!parentFile && !hideHistoryActions" v-model:visible="historyVisible" trigger="click" placement="bottom-end" :width="280" :showArrow="false" @show="emit('history')">
         <template #reference>
           <el-button text circle :loading="loading" :icon="IconHistory" :aria-expanded="historyVisible" aria-label="历史对话" title="历史对话" />
         </template>
-        <div class="historyList" role="group" aria-label="历史对话">
-          <p v-if="!history.length" class="historyTips" role="status">{{ loading ? "正在加载对话…" : "暂无历史对话，点击“新建对话”开始。" }}</p>
-          <div
-            v-for="item in history"
-            :key="item.file"
-            class="historyItem"
-            :class="{ selected: item.file === sessionFile }">
-            <button
-              class="historySelect"
-              type="button"
-              :aria-current="item.file === sessionFile ? 'true' : undefined"
-              :title="item.name"
-              @click="selectConversation(item.file)">
-              <icon-message-circle :size="16" />
-              <span class="historyName">{{ item.name }}</span>
-              <icon-check v-if="item.file === sessionFile" :size="15" />
-            </button>
-            <el-button class="historyAction" text circle :aria-label="`重命名对话 ${item.name}`" title="重命名对话" @click.stop="renameHistory(item)">
-              <icon-pencil :size="14" />
-            </el-button>
-            <el-button v-if="history.length > 1" class="historyAction" text circle :aria-label="`移除历史对话 ${item.name}`" title="移除历史对话" @click.stop="emit('remove', item.file)">
-              <icon-trash :size="14" />
-            </el-button>
-          </div>
-        </div>
+        <historyList :history="history" :sessionFile="sessionFile" :loading="loading"
+          @select="selectConversation" @rename="(file, value) => emit('rename', file, value)" @remove="emit('remove', $event)" />
       </el-popover>
       <el-button text circle :icon="IconAdjustmentsHorizontal" aria-label="节点工具控制" title="节点工具控制" @click="configVisible = true" />
       <slot name="actions" />
-      <el-button text circle aria-label="关闭对话" title="关闭" @click="emit('close')"><icon-x :size="16" /></el-button>
+      <el-button v-if="!hideClose" text circle aria-label="关闭对话" title="关闭" @click="emit('close')"><icon-x :size="16" /></el-button>
     </div>
   </header>
   <nodeToolsDialog v-model="configVisible" />
@@ -85,19 +63,22 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
-import { ElMessageBox, type InputInstance } from "element-plus";
+import type { InputInstance } from "element-plus";
 import type { AgentHistory } from "./types";
 import type { AgentSubAgent } from "@toonflow/contracts/agent/types";
+import type { PanelConversationPreset } from "@toonflow/panel-scaffold/runtime";
+import historyList from "./historyList.vue";
 import nodeToolsDialog from "./nodeToolsDialog.vue";
 import {
-  IconMessagePlus, IconHistory,
-  IconX, IconPencil, IconTrash,
-  IconMessageCircle, IconCheck, IconAdjustmentsHorizontal,
+  IconMessagePlus, IconHistory, IconX, IconCheck, IconAdjustmentsHorizontal,
   IconArrowLeft, IconUsersGroup,
 } from "@tabler/icons-vue";
 
 const props = defineProps<{
   name: string;
+  hideClose?: boolean;
+  hideHistoryActions?: boolean;
+  preset?: PanelConversationPreset;
   history: AgentHistory[];
   sessionFile?: string;
   loading: boolean;
@@ -146,16 +127,6 @@ function saveName(event: Event) {
   if (value && props.sessionFile && !props.parentFile) emit("rename", props.sessionFile, value);
   editingName.value = false;
 }
-
-async function renameHistory(item: AgentHistory) {
-  const result = await ElMessageBox.prompt("请输入对话名称", "重命名对话", {
-    inputValue: item.name,
-    confirmButtonText: "保存",
-    cancelButtonText: "取消",
-    inputValidator: value => !!value?.trim() && value.trim().length <= 80 || "请输入 1–80 个字符的对话名称",
-  }).catch(() => null);
-  if (result) emit("rename", item.file, result.value.trim());
-}
 </script>
 
 <style lang="scss" scoped>
@@ -166,6 +137,25 @@ async function renameHistory(item: AgentHistory) {
   flex-shrink: 0;
   min-width: 0;
   padding: 12px 12px 0;
+  padding-inline-start: var(--panelBackInset, 12px);
+
+  &.withPreset, &.withSidebar {
+    box-sizing: border-box;
+    min-height: 64px;
+    gap: 10px;
+    padding-block: 10px;
+  }
+
+  &.withSidebar { padding-inline-start: 16px; }
+
+  .presetIcon {
+    display: flex;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--ui-radius);
+    overflow: hidden;
+  }
 
   .backButton {
     flex-shrink: 0;
@@ -191,6 +181,28 @@ async function renameHistory(item: AgentHistory) {
       user-select: text;
       &.readOnly { cursor: default; }
     }
+
+    .presetDescription {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 17px;
+      color: var(--el-text-color-secondary);
+    }
+  }
+
+  &.withPreset .conversationTitle {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+    line-height: 20px;
+    &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
   }
 
   .menuActions {
@@ -317,75 +329,6 @@ async function renameHistory(item: AgentHistory) {
         }
 
         .selectedIcon { flex-shrink: 0; margin-top: 2px; color: var(--el-color-primary); }
-      }
-    }
-  }
-}
-
-.historyList {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 320px;
-  overflow-y: auto;
-
-  .historyTips {
-    margin: 12px 8px;
-    color: var(--el-text-color-secondary);
-    font-size: 12px;
-    line-height: 1.7;
-    text-align: center;
-  }
-
-  .historyItem {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    border-radius: var(--el-border-radius-base);
-    color: var(--el-text-color-regular);
-
-    &:hover, &.selected {
-      color: var(--el-color-primary);
-      background: var(--el-fill-color-light);
-    }
-
-    .historySelect {
-      display: flex;
-      flex: 1;
-      min-width: 0;
-      align-items: center;
-      gap: 8px;
-      padding: 9px 8px;
-      border: 0;
-      border-radius: inherit;
-      color: inherit;
-      background: transparent;
-      font: inherit;
-      text-align: left;
-      cursor: pointer;
-
-      .historyName {
-        flex: 1;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-    }
-
-    svg {
-      flex-shrink: 0;
-    }
-
-    .historyAction {
-      flex-shrink: 0;
-      width: 24px;
-      height: 24px;
-      margin: 0;
-      padding: 0;
-
-      &:last-child {
-        margin-right: 6px;
       }
     }
   }

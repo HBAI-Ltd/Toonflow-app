@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 import { createPersistedState } from "pinia-plugin-persistedstate";
 import type { UserSession } from "@toonflow/multi-tenant-scaffold/member/types";
 import { actualPlatform } from "@/lib/platform";
+import { browserOnly } from "@toonflow2/webHook/features";
 import { registerAppearance } from "@/lib/appearance";
 import { pluginServerKey } from "@toonflow/plugin-server/vue";
 import { createPluginServerHost } from "@/lib/pluginServer";
@@ -10,7 +11,7 @@ import { hasTenantModule, memberModules, tenantProvider, tenantWeb } from "@/pag
 import http from "@/lib/http";
 import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
 
-export async function createCreationApp(session: UserSession): Promise<App<Element>> {
+export async function createCreationApp(session: UserSession, reportStartup: (stage: string) => void): Promise<App<Element>> {
   // ACT: 创作端的模块会注册设备轮询和 MCP 等能力；确认身份后才加载，登录页不接触全局设置。
   const [
     { default: router }, { loadSettings, settingsStorage, uiSettings }, { registerLanguage },
@@ -19,7 +20,9 @@ export async function createCreationApp(session: UserSession): Promise<App<Eleme
     import("@/router"), import("@/stores/settings"), import("@/lib/i18n"),
     import("@/lib/anonymousData"), import("@/lib/saveFile"), import("@/lib/desktopProtocol"), import("@/stores/desktopUpdate"),
   ]);
+  reportStartup("settings");
   await loadSettings();
+  reportStartup("root");
   const builtIn = session.enabled ? defineAsyncComponent(() => import("@/App.vue")) : (await import("@/App.vue")).default;
   const app = createApp({ render: () => {
     if (!session.enabled) return h(builtIn);
@@ -41,9 +44,10 @@ export async function createCreationApp(session: UserSession): Promise<App<Eleme
   app.onUnmount(registerLanguage(uiSettings));
   app.onUnmount(registerAppearance(uiSettings));
   app.use(createPinia().use(createPersistedState({ storage: settingsStorage })));
+  reportStartup("router");
   app.use(router);
   await router.isReady();
-  if (!session.enabled) app.onUnmount(registerAnonymousData());
+  if (!browserOnly && !session.enabled) app.onUnmount(registerAnonymousData());
   app.onUnmount(registerDownloads());
   if (actualPlatform.isLocalDesktop && !session.enabled) {
     app.onUnmount(registerDesktopProtocol());

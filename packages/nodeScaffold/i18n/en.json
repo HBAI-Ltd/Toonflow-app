@@ -68,5 +68,11 @@
   "请求失败，请检查网络连接": "Request failed, please check network connection",
   "取消处理": "Cancel processing",
   "素材复制失败": "Failed to copy asset",
-  "正在取消…": "Cancelling…"
+  "正在取消…": "Cancelling…",
+  "部分模型未定价，其余模型暂不可用，请联系管理员检查配置": "Some models have no pricing and others are unavailable. Contact your administrator to check configuration.",
+  "此类模型已全部停用，请联系管理员启用": "All models in this category are disabled. Contact your administrator to enable them.",
+  "模型服务暂不可用，请联系管理员检查配置": "Model service is temporarily unavailable. Contact your administrator to check configuration.",
+  "模型尚未设置售价，请联系管理员完成定价": "No price is set for this model yet. Contact your administrator to configure pricing.",
+  "暂未开放此类模型，请联系管理员配置模型路由": "Models of this type are not yet available. Contact your administrator to configure model routing.",
+  "暂无可用模型，请联系管理员开通": "No available models yet. Contact your administrator to enable access."
 }

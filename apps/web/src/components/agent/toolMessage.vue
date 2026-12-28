@@ -1,13 +1,17 @@
 <template>
+  <component v-if="panelTool && panelImages && panelCall && tool.status === 'running' && tool.question && !rendererError && closedPanelCall !== tool.question.callId"
+    :is="panelTool.component" :key="tool.question.callId" :callId="tool.question.callId" :prompt="tool.question.question"
+    :images="panelImages" :claim="panelCall.claim" :answer="panelCall.answer" />
   <!-- 工具组件未声明 copy 事件时，@copy 会落到根元素的原生复制事件上，只转发字符串。 -->
-  <component v-if="renderer" :is="renderer" :tool="tool" :directory="directory" :toolSessionId="toolSessionId" @copy="typeof $event === 'string' && emit('copy', $event)" />
+  <component v-else-if="renderer" :is="renderer" :tool="tool" :directory="directory" :toolSessionId="toolSessionId" @copy="typeof $event === 'string' && emit('copy', $event)" />
   <el-text v-if="rendererError" type="danger">工具界面加载失败，请停止后重试：{{ rendererError }}</el-text>
   <chat-reasoning v-model:collapsed="collapsed" class="messageReasoning toolCall" expandIconPlacement="left">
     <template #expandIcon><component :is="collapsed ? IconChevronRight : IconChevronDown" :size="14" aria-hidden="true" /></template>
     <template #header>
       <span class="toolHeader" :data-status="tool.status">
         <icon-tool :size="14" />
-        <span v-if="tool.name === 'manageAutomation'" class="toolName">自动化任务</span>
+        <span v-if="panelTool" class="toolName">{{ panelTool.title }}</span>
+        <span v-else-if="tool.name === 'manageAutomation'" class="toolName">自动化任务</span>
         <span v-else class="toolName">{{ tool.name === "installMarketPlugin" ? "安装插件" : renderer ? "操作工具" : tool.name || "工具调用" }}</span>
         <span class="toolState">{{ tool.name === 'subAgent' && tool.status === 'success' ? '调用已返回' : toolStatusLabels[tool.status] }}</span>
       </span>
@@ -28,23 +32,65 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onErrorCaptured, ref, shallowRef, watch, type Component } from "vue";
+import { computed, getCurrentScope, onErrorCaptured, ref, shallowRef, watch, type Component } from "vue";
 import { toolViews } from "./toolViews";
 import { getCachedToolComponent, loadToolComponent } from "@toonflow/tools-scaffold/client";
+import { createPluginDB } from "@/lib/pluginDB";
+import http, { adminPath } from "@/lib/http";
 import { IconChevronDown, IconChevronRight, IconCopy, IconTool } from "@tabler/icons-vue";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
 import type { AgentToolCall } from "@toonflow/contracts/agent/types";
+import type { PanelConversationTool, PanelReplyImage, PanelToolProps } from "@toonflow/panel-scaffold/runtime";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import marketInstallApproval from "./marketInstallApproval.vue";
 
-const { tool, directory, toolSessionId } = defineProps<{ tool: AgentToolCall; directory?: string; toolSessionId?: string }>();
+const { tool, directory, toolSessionId, panelTool, panelImages } = defineProps<{
+  tool: AgentToolCall; directory?: string; toolSessionId?: string; panelTool?: PanelConversationTool; panelImages?: PanelReplyImage[];
+}>();
 const emit = defineEmits<{ copy: [content: string] }>();
 const renderer = shallowRef<Component>();
 const rendererError = ref("");
-watch(() => [tool.name, tool.question?.callId, toolViews.value] as const, async ([name, , views], previous, onCleanup) => {
+const scope = getCurrentScope()!;
+const closedPanelCall = ref("");
+const panelCall = shallowRef<Pick<PanelToolProps, "claim" | "answer">>();
+
+// 提交前必须是当前可见会话。领取后的任务可在卡片卸载后向原目录的原提问回传结果。
+watch([() => tool.question?.callId, () => directory, () => panelTool?.name], ([callId, target, name]) => {
+  panelCall.value = undefined;
+  if (!callId || !target || !name) return;
+  let pending = false;
+  let claimed = false;
+  let answered = false;
+  const submit = async (data: { claim: true } | { answer: string }) => {
+    if (pending || answered || (claimed && "claim" in data)) throw new Error("请勿重复提交面板操作");
+    if (!claimed && (!scope.active || !panelImages || closedPanelCall.value === callId || directory !== target || tool.name !== name
+      || tool.status !== "running" || tool.question?.callId !== callId)) throw new Error("当前面板提问已失效");
+    pending = true;
+    try {
+      const result = await http<{ claimed?: boolean }>({ method: "POST", url: "/api/agent/answer", data: { directory: target, callId, ...data } });
+      if ("claim" in data) {
+        if (result?.claimed !== true) throw new Error("未能确认面板操作，请勿继续执行");
+        claimed = true;
+      } else {
+        answered = true;
+        closedPanelCall.value = callId;
+      }
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status === 404 || status === 409) closedPanelCall.value = callId;
+      throw error;
+    } finally {
+      pending = false;
+    }
+  };
+  panelCall.value = { claim: () => submit({ claim: true }), answer: answer => submit({ answer }) };
+}, { immediate: true });
+
+watch(() => [tool.name, tool.question?.callId, toolViews.value, panelTool?.name] as const, async ([name, , views], previous, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
   rendererError.value = "";
+  if (panelTool) { renderer.value = undefined; return; }
   if (name === "installMarketPlugin" && !toolSessionId) {
     renderer.value = marketInstallApproval;
     return;
@@ -54,7 +100,7 @@ watch(() => [tool.name, tool.question?.callId, toolViews.value] as const, async 
   if (name !== previous?.[0] || views !== previous?.[2]) renderer.value = getCachedToolComponent(name);
   const initialRenderer = renderer.value;
   try {
-    const component = await loadToolComponent(name);
+    const component = await loadToolComponent(name, packageName => createPluginDB("tool", packageName), adminPath);
     if (active && (!rendererError.value || component !== initialRenderer)) {
       renderer.value = component;
       rendererError.value = "";
@@ -68,7 +114,7 @@ watch(() => [tool.name, tool.question?.callId, toolViews.value] as const, async 
   }
 }, { immediate: true });
 onErrorCaptured(error => {
-  if (!renderer.value) return;
+  if (!renderer.value && !panelTool) return;
   renderer.value = undefined;
   rendererError.value = error.message;
   return false;

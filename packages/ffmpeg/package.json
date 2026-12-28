@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
+    "./videoTrim": "./src/videoTrim.ts",
     "./browser": "./src/browser.ts",
     "./remote": "./src/remote.ts",
     "./runtime": "./src/runtime.ts",

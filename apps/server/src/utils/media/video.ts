@@ -40,7 +40,7 @@ export async function editWorkspaceVideo(req: Request, root: string, source: str
         }
       });
     } finally { unlock(); }
-    return { width: result.width, height: result.height };
+    return { width: result.width, height: result.height, duration: result.duration };
   } catch (cause) {
     if (timeout.aborted && !signal.aborted) throw Object.assign(new Error("视频处理超时，请使用较短或较小的视频"), { status: 504 });
     throw cause;

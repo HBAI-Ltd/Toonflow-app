@@ -13,7 +13,9 @@ import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview
 import { ElMessage } from "element-plus";
 import type { ExtContext, ExtDefinition, ExtResource } from "@toonflow/ext-scaffold/runtime";
 import { useWorkspaceProject } from "@/stores/workspace";
+import { publicWeb } from "@/stores/multiTenant";
 import { settings, settingsStorage } from "@/stores/settings";
+import { onFileTreeChange } from "@/lib/collab";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { waitForControlValue } from "@/lib/mcpControl";
 import { titleBarPlatform } from "@/lib/platform";
@@ -99,7 +101,11 @@ function ensureOverview() {
 }
 
 function editorParams(id: string, session: DocumentSession): EditorParams {
-  return { session, view: views.get(id)!, close: () => closeEditor(id).catch(reportError), action: action => { void tabAction(id, action).catch(reportError); } };
+  return {
+    session, view: views.get(id)!, refreshFileTree,
+    close: () => closeEditor(id).catch(reportError),
+    action: action => { void tabAction(id, action).catch(reportError); },
+  };
 }
 
 function updateTabDescriptions() {
@@ -193,7 +199,17 @@ function onLayoutReady({ api }: DockviewReadyEvent) {
   });
   tree.group.header.hidden = true;
   let treeRevision = 0;
-  refreshFileTree = () => { nodesRevision.value++; tree.api.updateParameters({ revision: ++treeRevision }); };
+  refreshFileTree = () => {
+    if (lifetime.signal.aborted) return;
+    nodesRevision.value++;
+    tree.api.updateParameters({ revision: ++treeRevision });
+  };
+  if (publicWeb.value) {
+    disposables.push({ dispose: onFileTreeChange(directory, revision => {
+      // 后台项目激活时会补读。远端目录变更不重载编辑器、草稿或节点卡片。
+      if (active.value && !lifetime.signal.aborted) tree.api.updateParameters({ remoteRevision: revision ?? ++treeRevision });
+    }) });
+  }
   tree.group.locked = "no-drop-target";
   const center = api.addGroup({ direction: "right", referenceGroup: tree.group });
   center.header.hidden = true;
@@ -552,8 +568,11 @@ async function executeFileAction(action: FileAction, item: FileTreeItem, target?
   }
   const files = useWorkspaceFiles(directory);
   if (action === "reveal") return files.reveal(item.path);
-  if (action === "create") return files.write(item.path, "", true);
-  if (action === "mkdir") return files.mkdir(item.path);
+  if (action === "create" || action === "mkdir") {
+    if (item.parentIdentity === undefined) throw new Error("请重新选择新建位置");
+    if (action === "mkdir") return files.mkdir(item.path, item.parentIdentity);
+    return files.createText(item.path, "", "utf-8", item.parentIdentity);
+  }
   if (changingFiles) throw new Error("文件操作尚未完成，请稍后再试");
   if (!item.path || (item.type === "node" && (action !== "delete" || !item.nodeId))) throw new Error("不能修改这个文件树条目");
   const sourcePath = relativePath(item.path);

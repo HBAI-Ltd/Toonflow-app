@@ -21,6 +21,9 @@ export type AdminRequest = <T>(config: {
 
 /** 自定义分组随模块一起注册与撤回。 */
 export type AdminMenuGroup = string;
+/** 引导页通过 setupStatus 报告进度。写入或有未保存的修改时留在当前页，其他提示只阻止“下一步”。 */
+export type AdminSetupStatus = { busy?: boolean; dirty?: boolean; message?: string };
+export type AdminSetupStep = { key?: string; title: string; description: string; component: Component };
 export type AdminMenuItem = {
   group: AdminMenuGroup;
   /** 组内的排列顺序，数字小的在前。 */
@@ -33,8 +36,8 @@ export type AdminMenuItem = {
   contextKey?: string;
   /** 在同一页面内提供搜索直达入口，不新增路由或侧栏菜单。 */
   searchLinks?: () => readonly { label: string; query: Record<string, string>; keywords?: readonly string[] }[];
-  /** 开启多租户时选中的模块，登录后从这个菜单接续设置。 */
-  setupGuide?: () => { title: string; description: string; query?: Record<string, string> };
+  /** 登记菜单负责的引导页。key 与 setupPrompt.steps 对应，单步模块省略。页面通过 setupStep 接收该值。 */
+  setupGuide?: () => readonly AdminSetupStep[];
   /** 不写表示一直显示。返回 false 时不显示、直接打开地址也会回到总览；返回 undefined 表示还不知道，先不显示。 */
   visible?: () => boolean | undefined;
 };
@@ -84,3 +87,6 @@ export const driverUiKey: InjectionKey<DriverUi> = Symbol.for("toonflow.multiTen
 
 // 说明文字按需使用宿主 Markdown 渲染器，未注入时由页面显示纯文本。
 export const readmeRendererKey: InjectionKey<Component> = Symbol.for("toonflow.multiTenant.readmeRenderer.v1");
+export const providerAssistantKey: InjectionKey<Component> = Symbol.for("toonflow.multiTenant.providerAssistant.v1");
+export const providerTestPanelKey: InjectionKey<Component> = Symbol.for("toonflow.multiTenant.providerTestPanel.v1");
+export const providerUpgradeKey: InjectionKey<(version?: string, available?: string) => string> = Symbol.for("toonflow.multiTenant.providerUpgrade.v1");

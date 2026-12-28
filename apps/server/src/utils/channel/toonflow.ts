@@ -7,7 +7,7 @@ import type {
   UpdatePluginParams, UploadExploreProjectParams, UploadPluginParams, UsageStatistics, UsageStatisticsParams, Vendor, VendorKind, VendorSource, WalletActivity, WalletBonusBatchesPage, WalletBonusBatchesParams, WalletOrdersPage, WalletOrdersParams, WalletPayment, WalletPaymentParams, WalletPaymentStatus, WalletPlan, WalletPresentation,
 } from "./types";
 
-const pluginTypes: PluginType[] = ["node", "tool", "skill", "agent", "ext"];
+const pluginTypes: PluginType[] = ["node", "tool", "skill", "agent", "ext", "panel"];
 const vendorKind = z.enum(["language", "media"]);
 const vendor = z.object({
   id: z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/), name: z.string().min(1), description: z.string(),

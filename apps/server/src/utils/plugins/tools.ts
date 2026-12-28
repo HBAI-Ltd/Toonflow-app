@@ -4,8 +4,12 @@ import { lstat, readFile, readdir } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as zod from "zod";
+import { unavailablePluginDB } from "@toonflow/plugin-server/pluginDB";
 import { toolMetadataSchema, toolNameSchema, type ToolMetadata, type ToolPlugin } from "@toonflow/tools-scaffold/runtime";
 import conf from "@/utils/conf";
+import { currentIdentity } from "@/utils/multiTenant/context";
+import { isEnabled as isMultiTenantEnabled } from "@/utils/multiTenant/mode";
+import { createPluginDB } from "@/utils/plugins/pluginDB";
 import { errorFromCause } from "@/lib/responseFormat";
 import type { ModelPlugin } from "./modelContext";
 
@@ -111,7 +115,14 @@ export async function loadToolModule(path: string, metadata: ToolMetadata, owner
   const model = createPluginModelContext(owner);
   const scopedPlugin: ToolPlugin = {
     validateConfig: config => plugin.validateConfig(config),
-    createTools: context => plugin.createTools({ ...context, model }),
+    createTools(context) {
+      const actor = currentIdentity();
+      // 团队私有工具没有独立的安装身份，不能借用同名全局工具的数据。
+      const db = owner && (!isMultiTenantEnabled() || actor?.role === "user")
+        ? createPluginDB(owner.kind, owner.name, actor?.id)
+        : unavailablePluginDB;
+      return plugin.createTools({ ...context, model, db });
+    },
   };
   return { plugin: scopedPlugin, metadata, module };
 }

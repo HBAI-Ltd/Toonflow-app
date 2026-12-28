@@ -1,7 +1,36 @@
 <template>
-  <section v-show="visible" class="agent">
+  <section v-show="visible" class="agent" :class="{ panelAgent: panelPresets }">
+    <aside v-if="panelPresets" class="conversationSidebar" aria-label="对话列表">
+      <div class="sidebarActions">
+        <el-button class="newChat" type="primary" :icon="IconPlus" :disabled="loading || historyLoading" @click="newConversation()">新建对话</el-button>
+        <el-popover v-model:visible="compactHistory" trigger="click" placement="bottom-end" :width="280" :showArrow="false"
+          :popperStyle="{ maxWidth: 'calc(100vw - 24px)' }" @show="loadHistory(!initialized)">
+          <template #reference>
+            <el-button class="compactHistory" text :icon="IconHistory" :aria-expanded="compactHistory">会话历史</el-button>
+          </template>
+          <historyList compact :history="history" :sessionFile="sessionFile" :loading="loading || historyLoading" :panelPresets="panelPresets"
+            @select="selectConversation" @rename="renameConversation" @remove="removeConversation" />
+        </el-popover>
+      </div>
+      <div class="sidebarHistory">
+        <h3>会话历史</h3>
+        <historyList :history="history" :sessionFile="sessionFile" :loading="loading || historyLoading" :panelPresets="panelPresets"
+          @select="selectConversation" @rename="renameConversation" @remove="removeConversation" />
+      </div>
+    </aside>
+    <div v-if="panelPresets && !selectedConversation" class="emptyConversation" role="status">
+      <template v-if="initialized">
+        <icon-messages :size="32" stroke="1.5" aria-hidden="true" />
+        <span>选择或新建对话</span>
+      </template>
+      <el-button v-else-if="!loading" text @click="loadHistory(true)">重新加载对话</el-button>
+    </div>
     <agentMenu
+      v-else
       :key="conversationKey"
+      :hideHistoryActions="!!panelPresets"
+      :preset="presetFor(selectedConversation?.session?.panelPresetId)"
+      :hideClose="embedded"
       :name="name"
       :history="history"
       :sessionFile="sessionFile"
@@ -24,12 +53,18 @@
         <slot name="menuActions" />
       </template>
     </agentMenu>
+    <el-dialog v-if="panelPresets" v-model="pickingPreset" title="新建对话" width="min(980px, calc(100% - 24px))"
+      alignCenter appendToBody destroyOnClose :closeOnClickModal="!loading" :closeOnPressEscape="!loading" :showClose="!loading">
+      <component :is="panelPresets.picker" :disabled="loading || historyLoading" @select="startPreset" />
+    </el-dialog>
     <conversation
       v-for="item in conversations"
       v-show="item.key === conversationKey"
       :key="item.key"
       :ref="instance => setConversationRef(item, instance)"
       :active="visible && item.key === conversationKey"
+      :hideWelcome="embedded"
+      :panelTool="item.parentFile ? undefined : panelPresets ? presetFor(item.session?.panelPresetId)?.tool : panelTool"
       :initialSession="item.session"
       :initialModel="item.initialModel"
       :sessionFile="item.file"
@@ -56,11 +91,11 @@ const fallbackReads = new Map<string, string>();
 </script>
 
 <script setup lang="ts">
-import { computed, h, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, ref, shallowReactive, watch, type ComponentPublicInstance } from "vue";
 import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
-import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
-import { IconCalendarClock } from "@tabler/icons-vue";
+import { ElButton, ElDialog, ElMessage, ElMessageBox, ElNotification } from "element-plus";
+import { IconCalendarClock, IconHistory, IconMessages, IconPlus } from "@tabler/icons-vue";
 import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
 import { settings } from "@/stores/settings";
 import { publicWeb } from "@/stores/multiTenant";
@@ -70,11 +105,14 @@ import http from "@/lib/http";
 import { beforeMemberAction } from "@/lib/memberActions";
 import { stopAgent } from "@/lib/agentControl";
 import type { AgentAutomationEntry, AgentConversation, AgentHistory, AgentMessage } from "./types";
+import type { PanelConversationPresets, PanelConversationTool } from "@toonflow/panel-scaffold/runtime";
 import type { AgentAutomation, AgentAutomationCommand, AgentEvent, AgentSubAgent } from "@toonflow/contracts/agent/types";
 import agentMenu from "./menu.vue";
+import historyList from "./historyList.vue";
 import conversation from "./conversation.vue";
 import automationDialog from "./automationDialog.vue";
 
+const props = defineProps<{ embedded?: boolean; panelTool?: PanelConversationTool; panelPresets?: PanelConversationPresets }>();
 const visible = defineModel<boolean>({ default: false });
 type OpenConversation = { key: number; name: string; file?: string; parentFile?: string; runId?: string; retiredRunIds: Set<string>; subAgents: AgentSubAgent[]; session: AgentConversation | null; initialModel?: string };
 // ACT: 会话实例保留到工作区关闭，让切换后的回复继续接收流式内容。
@@ -96,9 +134,27 @@ const loading = ref(false);
 const branchingId = ref<string>();
 const historyLoading = ref(false);
 const initialized = ref(false);
+const pickingPreset = ref(false);
+const compactHistory = ref(false);
 let requestId = 0;
 let nextConversationKey = 0;
-const conversationRefs = new Map<number, InstanceType<typeof conversation>>();
+const conversationRefs = shallowReactive(new Map<number, InstanceType<typeof conversation>>());
+// 等待操作的子任务也要能直达；普通子任务的进展由主对话上报。
+const attentionTarget = computed(() => {
+  const waiting = conversations.value.find(item => conversationRefs.get(item.key)?.waiting);
+  if (waiting) return { key: waiting.key, type: "question" as const };
+  const unread = conversations.value.findLast(item => !item.parentFile && conversationRefs.get(item.key)?.unread);
+  if (unread) return { key: unread.key, type: "reply" as const };
+});
+defineExpose({
+  attention: computed(() => attentionTarget.value?.type),
+  presetId: computed(() => selectedConversation.value?.session?.panelPresetId),
+  async appendPrompt(prompt: string) {
+    if (!props.embedded || !visible.value || loading.value || historyLoading.value || !initialized.value
+      || selectedConversation.value?.parentFile || typeof prompt !== "string" || !prompt.trim()) return false;
+    return conversationRefs.get(conversationKey.value)?.appendPrompt(prompt) ?? false;
+  },
+});
 const pendingEvents = new Map<number, AgentEvent[]>();
 const automations = ref<AgentAutomation[]>([]);
 const cancellingAutomation = ref(false);
@@ -392,9 +448,13 @@ function backToParent() {
 }
 
 function updateConversationName(item: OpenConversation, prompt: string) {
+  const entry = history.value.find(entry => entry.file === item.file);
+  if (props.panelPresets && entry) {
+    entry.modified = new Date().toISOString();
+    history.value = [entry, ...history.value.filter(other => other !== entry)];
+  }
   if (item.name !== "新对话") return;
   item.name = prompt.slice(0, 80);
-  const entry = history.value.find(entry => entry.file === item.file);
   if (entry) entry.name = item.name;
 }
 
@@ -404,7 +464,7 @@ function setSessionFile(item: OpenConversation, file: string) {
   if (runId) setConversationRun(item, runId);
   if (item.parentFile) return;
   if (!history.value.some(entry => entry.file === file)) {
-    history.value.unshift({ file, name: item.name, modified: new Date().toISOString(), messageCount: 0 });
+    history.value.unshift({ file, name: item.name, panelPresetId: item.session?.panelPresetId, modified: new Date().toISOString(), messageCount: 0 });
   }
 }
 
@@ -415,11 +475,33 @@ function setConversationRun(item: OpenConversation, runId: string) {
   item.runId = runId;
 }
 
-async function newConversation(source?: { file?: string; message: AgentMessage }) {
+function showBlankConversation() {
+  if (props.panelPresets) conversationKey.value = 0;
+  else showConversation(null);
+}
+
+function presetFor(id?: string) {
+  return props.panelPresets?.options.find(option => option.id === id);
+}
+
+function startPreset(id: string) {
+  if (!pickingPreset.value || !visible.value) return;
+  const preset = presetFor(id);
+  if (!preset) return ElMessage.error("对话类型无效，请重新选择");
+  const { title, instructions } = preset;
+  void newConversation(undefined, { id, title, instructions });
+}
+
+async function newConversation(source?: { file?: string; message: AgentMessage }, panelPreset?: { id: string; title: string; instructions: string }) {
   if (loading.value || historyLoading.value) return;
   const directory = project.value?.directory;
   if (!directory) return ElMessage.warning("请先打开项目");
   if (source && (!source.file || !(source.message.entryId || source.message.replyTo))) return ElMessage.warning("消息尚未保存，请稍后创建分支");
+  if (props.panelPresets && !source && !panelPreset) {
+    compactHistory.value = false;
+    pickingPreset.value = true;
+    return;
+  }
   const initialModel = conversationRefs.get(conversationKey.value)?.getSelectedModel();
   const currentRequest = ++requestId;
   const errorMessage = source ? "创建对话分支失败" : "新建对话失败";
@@ -431,14 +513,15 @@ async function newConversation(source?: { file?: string; message: AgentMessage }
       if (currentRequest !== requestId || project.value?.directory !== directory) return;
     }
     const { data } = await axios.post<{ code: number; data: AgentConversation; message?: string }>(source ? "/api/agent/branch" : "/api/agent/create", {
-      directory,
+      directory, panelPreset,
       ...(source ? { sessionFile: source.file, ...(source.message.entryId ? { entryId: source.message.entryId } : { replyTo: source.message.replyTo }) } : {}),
     }, { headers: { "x-toonflow-workspace": "1" } });
     if (data.code !== 200) throw new Error(data.message || errorMessage);
     if (currentRequest !== requestId) return;
     const session = data.data;
-    history.value.unshift({ file: session.file, name: session.name, modified: new Date().toISOString(), messageCount: session.messages.length });
+    history.value.unshift({ file: session.file, name: session.name, panelPresetId: session.panelPresetId, modified: new Date().toISOString(), messageCount: session.messages.length });
     showConversation(session).initialModel = initialModel;
+    pickingPreset.value = false;
     initialized.value = true;
   } catch (error) {
     if (currentRequest === requestId) ElMessage.error(axios.isAxiosError(error)
@@ -468,7 +551,7 @@ async function loadHistory(openLatest = false) {
   loading.value = openLatest;
   try {
     const { data } = await axios.get<{ code: number; data: AgentHistory[]; message?: string }>("/api/agent/list", {
-      params: { directory }, headers: { "x-toonflow-workspace": "1" },
+      params: { directory, panelPresets: props.panelPresets ? "true" : undefined }, headers: { "x-toonflow-workspace": "1" },
     });
     if (data.code !== 200) throw new Error(data.message || "读取历史对话失败");
     if (currentRequest !== requestId) return;
@@ -478,7 +561,8 @@ async function loadHistory(openLatest = false) {
     if (openLatest) {
       const session = workspaceStore.pendingAgentMessage?.directory !== directory && data.data[0] ? await readConversation(directory, data.data[0].file) : null;
       if (currentRequest !== requestId) return;
-      showConversation(session);
+      if (session) showConversation(session);
+      else showBlankConversation();
       initialized.value = true;
     }
   } catch (error) {
@@ -492,6 +576,7 @@ async function loadHistory(openLatest = false) {
 }
 
 async function selectConversation(file: string, resultRunId?: string) {
+  compactHistory.value = false;
   const directory = project.value?.directory;
   if (!directory || loading.value || historyLoading.value || (!resultRunId && file === sessionFile.value)) return;
   const existing = conversations.value.find(item => item.file === file);
@@ -558,7 +643,7 @@ async function removeConversation(file: string) {
     if (currentRequest !== requestId) return;
     history.value = history.value.filter(item => item.file !== file);
     if (file === sessionFile.value) {
-      showConversation(null);
+      showBlankConversation();
       initialized.value = true;
     }
     conversations.value = conversations.value.filter(item => item.file !== file);
@@ -601,12 +686,23 @@ watch(() => project.value?.directory, directory => {
   historyLoading.value = false;
   // 等历史读取确定首个会话后再挂载输入框，避免用户刚输入就切换到另一个空会话。
   conversationKey.value = 0;
-  if (!directory) showConversation(null);
+  pickingPreset.value = false;
+  compactHistory.value = false;
+  if (!directory) showBlankConversation();
   if (visible.value && directory) void loadHistory(true);
 }, { immediate: true, flush: "sync" });
-watch(visible, active => {
-  if (!active) closeAutomations();
-  if (active && !initialized.value) void loadHistory(true);
+watch(visible, async active => {
+  if (!active) {
+    closeAutomations();
+    pickingPreset.value = false;
+    compactHistory.value = false;
+  } else if (!initialized.value || props.panelPresets) void loadHistory(!initialized.value);
+  else if (!props.embedded && attentionTarget.value) {
+    const target = attentionTarget.value;
+    conversationKey.value = target.key;
+    await nextTick();
+    if (visible.value && conversationKey.value === target.key && target.type === "question") conversationRefs.get(target.key)?.revealQuestion();
+  }
 });
 watch([visible, readScope], ([active, scope], [, previousScope], onCleanup) => {
   if (scope !== previousScope) {
@@ -662,5 +758,83 @@ onBeforeUnmount(() => {
   overflow: hidden;
   font-size: 13px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  &.panelAgent {
+    display: grid;
+    grid-template-columns: var(--conversationSidebarWidth, 218px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    padding-bottom: 0;
+
+    .conversationSidebar {
+      grid-row: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--el-fill-color-extra-light);
+      border-inline-end: 1px solid var(--el-border-color-lighter);
+
+      .sidebarActions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 14px;
+        padding-inline-start: var(--panelBackInset, 14px);
+
+        .newChat {
+          flex: 1;
+          height: 38px;
+          font-weight: 600;
+          border-radius: var(--ui-radius);
+        }
+        .compactHistory { display: none; margin: 0; }
+      }
+
+      .sidebarHistory {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+        padding: 0 8px 8px;
+
+        h3 {
+          margin: 6px 8px 10px;
+          color: var(--el-text-color-secondary);
+          font-weight: 500;
+          font-size: 12px;
+        }
+      }
+    }
+
+    .emptyConversation {
+      grid-row: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--el-text-color-secondary);
+    }
+    .agentConversation { min-width: 0; padding-bottom: 8px; }
+
+    @media (max-width: 940px) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(0, 1fr);
+
+      .conversationSidebar {
+        grid-row: 1;
+        background: transparent;
+        border: 0;
+
+        .sidebarActions {
+          padding-block: 10px 4px;
+          .newChat { height: 34px; }
+          .compactHistory { display: inline-flex; }
+        }
+        .sidebarHistory { display: none; }
+      }
+      .emptyConversation { grid-row: 2 / -1; }
+    }
+  }
 }
 </style>

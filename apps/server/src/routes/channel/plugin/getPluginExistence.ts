@@ -4,7 +4,7 @@ import { validateFields } from "@/lib/middleware";
 import channelRequest from "@/lib/channelRequest";
 
 const pluginIdentity = z.strictObject({
-  type: z.enum(["node", "tool", "skill", "agent", "ext"]),
+  type: z.enum(["node", "tool", "skill", "agent", "ext", "panel"]),
   identifier: z.string().trim().min(1).max(200),
 });
 const fields = {

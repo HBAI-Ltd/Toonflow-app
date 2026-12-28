@@ -1,4 +1,8 @@
-# Toonflow Android
+# Toonflow 移动端
+
+三端共用 [Express 入口](src/server.ts)和[资源构建逻辑](scripts/payload.ts)。iOS 的 One 构建及宿主接入见 [compat/ios](../../compat/ios/readme.md)，鸿蒙 HAP 构建见 [compat/ohos](../../compat/ohos/readme.md)。
+
+## Android
 
 优先使用系统 Android WebView；系统内核缺少所需能力时，切换到 APK 内置的 ARM64 GeckoView，无需联网下载备用内核。两种内核均加载同一 APK 内 Bun 启动的真实 Toonflow 前端和后端。页面复用 `apps/web`，后端通过 `@toonflow/server/app` 接入，内置节点、工具、扩展、供应商和技能沿用现有构建产物。
 

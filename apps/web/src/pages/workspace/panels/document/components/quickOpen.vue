@@ -1,11 +1,11 @@
 <template>
   <el-dialog v-model="visible" title="快速打开" width="min(620px, 94vw)" top="12vh" :closeOnClickModal="false" @closed="cancel" @opened="input?.focus()">
-    <div class="quickOpen" @keydown.down.prevent="step(1)" @keydown.up.prevent="step(-1)" @keydown.enter.prevent="choose(selected)">
+    <div class="quickOpen" @keydown="navigate">
       <el-input ref="input" v-model="query" placeholder="输入文件路径或节点名称" aria-label="快速打开文件" clearable />
-      <p class="status" role="status">{{ loading ? '正在读取工作区…' : `已找到 ${entries.length} 个文件与节点` }}{{ results.length > 100 ? '，仅展示前 100 个匹配，请缩小范围' : '' }}</p>
+      <p class="status" role="status">{{ loading ? '正在读取工作区…' : `已找到 ${entries.length} 个文件与节点` }}{{ results.length > 100 ? '，最多显示 100 个结果，请缩小范围' : '' }}</p>
       <el-alert v-if="error" :title="error" type="warning" :closable="false" />
-      <div class="resultList" role="listbox" aria-label="快速打开结果">
-        <button v-for="(item, index) in results.slice(0, 100)" :key="item.key" class="resultItem" :class="{ selected: selected === index }" role="option" :aria-selected="selected === index" @click="choose(index)">
+      <div ref="list" class="resultList" role="listbox" aria-label="快速打开结果">
+        <button v-for="item in visibleResults" :key="item.key" class="resultItem" :class="{ selected: selected === item }" role="option" :aria-selected="selected === item" @focus="chosen = item" @click="choose(item)">
           <img v-if="icon(item)" :src="icon(item)" alt="" />
           <span class="label">{{ item.selection.label }}</span><small>{{ item.path }}</small>
         </button>
@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { InputInstance } from "element-plus";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
@@ -29,7 +29,8 @@ const emit = defineEmits<{ open: [selection: TreeSelection] }>();
 const visible = ref(false);
 const loading = ref(false);
 const query = ref("");
-const selected = ref(0);
+const list = ref<HTMLElement>();
+const chosen = shallowRef<Entry>();
 const error = ref("");
 const input = ref<InputInstance>();
 const entries = shallowRef<Entry[]>([]);
@@ -40,7 +41,17 @@ const results = computed(() => {
     .sort((left, right) => Number(right.selection.label.toLocaleLowerCase().startsWith(query.value.toLocaleLowerCase())) - Number(left.selection.label.toLocaleLowerCase().startsWith(query.value.toLocaleLowerCase()))
       || left.path.localeCompare(right.path, "zh-CN", { numeric: true }));
 });
-watch(query, () => { selected.value = 0; });
+// 扫描过程中会持续重排。方向键选中的条目即使掉到前 100 名外，也为它保留一个位置。
+const visibleResults = computed(() => {
+  const items = results.value.slice(0, 100);
+  if (chosen.value && !items.includes(chosen.value)) items.splice(99, 1, chosen.value);
+  return items;
+});
+const selected = computed(() => chosen.value ?? visibleResults.value[0]);
+watch(query, () => { chosen.value = undefined; });
+watch(() => selected.value && visibleResults.value.indexOf(selected.value), () => {
+  list.value?.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+}, { flush: "post" });
 function icon(item: Entry) {
   return extensionIcon("filePath" in item.selection
     ? { kind: "file", directory: props.directory, path: item.path, label: item.selection.label }
@@ -51,7 +62,7 @@ async function open() {
   cancel();
   const request = new AbortController();
   controller = request;
-  visible.value = true; loading.value = true; query.value = ""; error.value = ""; selected.value = 0; entries.value = [];
+  visible.value = true; loading.value = true; query.value = ""; error.value = ""; chosen.value = undefined; entries.value = [];
   const files = useWorkspaceFiles(props.directory);
   const pending = [""];
   const found: Entry[] = [];
@@ -81,16 +92,21 @@ async function open() {
   } catch (cause) { if (!request.signal.aborted) error.value = documentError(cause); }
   finally { if (controller === request) { entries.value = found; loading.value = false; } }
 }
-async function step(direction: number) {
-  const count = Math.min(results.value.length, 100);
-  if (!count) return;
-  selected.value = (selected.value + direction + count) % count;
-  await nextTick();
-  document.querySelector('.quickOpen .resultItem.selected')?.scrollIntoView({ block: "nearest" });
+function navigate(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || !selected.value) return;
+  if (event.key === "Enter") {
+    if (event.target instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    return choose(selected.value);
+  }
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const items = visibleResults.value;
+  const index = items.indexOf(selected.value);
+  chosen.value = items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+  if (event.target instanceof HTMLButtonElement) input.value?.focus();
 }
-function choose(index: number) {
-  const entry = results.value[index];
-  if (!entry) return;
+function choose(entry: Entry) {
   cancel(); visible.value = false; emit("open", entry.selection);
 }
 watch(() => props.directory, () => { cancel(); visible.value = false; });

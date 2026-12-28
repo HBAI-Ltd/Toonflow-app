@@ -117,8 +117,12 @@ trap '/bin/rm -rf "$temporaryDirectory"' EXIT
 trap 'exit 2' HUP INT TERM
 /bin/cp "$scriptDirectory/runtimeInstaller" "$temporaryDirectory/runtimeInstaller"
 /bin/cp "$scriptDirectory/runtimeInfo.json" "$temporaryDirectory/runtimeInfo.json"
+# 离线安装的文件选择器运行在临时目录，独立使用系统语言。
+/usr/bin/plutil -create xml1 "$temporaryDirectory/Info.plist"
+/usr/bin/plutil -insert CFBundleExecutable -string runtimeInstaller "$temporaryDirectory/Info.plist"
+/usr/bin/plutil -insert CFBundleAllowMixedLocalizations -bool YES "$temporaryDirectory/Info.plist"
 /bin/chmod 755 "$temporaryDirectory" "$temporaryDirectory/runtimeInstaller"
-/bin/chmod 644 "$temporaryDirectory/runtimeInfo.json"
+/bin/chmod 644 "$temporaryDirectory/runtimeInfo.json" "$temporaryDirectory/Info.plist"
 /bin/launchctl asuser "$consoleUid" /usr/bin/sudo -H -u "$consoleUser" -- "$temporaryDirectory/runtimeInstaller" --prepare-runtime "$temporaryDirectory" "$$"
 `, { mode: 0o755 });
     const componentsPath = join(stagingDir, "components.plist");

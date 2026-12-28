@@ -611,7 +611,10 @@ export async function saveMediaProvider(fileName: string, content: string | z.in
 }
 
 function getMediaProviderApiKey(id: string) {
-  const value: unknown = conf.get(`settings.mediaProviderConfigs.${id}.apiKey`);
+  return normalizeMediaApiKey(conf.get(`settings.mediaProviderConfigs.${id}.apiKey`));
+}
+
+export function normalizeMediaApiKey(value: unknown) {
   return typeof value === "string" ? value.trim().replace(/^Bearer(?:\s+|$)/i, "").trim() : "";
 }
 
@@ -620,12 +623,22 @@ export async function refreshMediaProviderModels(fileName: string, revision: str
   if (fileName.toLowerCase() === "toonflow.ts") invalid("Toonflow 供应商由账号与余额管理，请在账号页刷新");
   const provider = await getMediaProvider(fileName.slice(0, -3));
   if (revision !== provider.revision) invalid("供应商文件已被修改，请刷新页面后再获取", 409);
-  if (!provider.modelsUrl) invalid("供应商未配置 modelsUrl");
   const apiKey = getMediaProviderApiKey(provider.id);
+  const models = await fetchMediaProviderModels(provider, apiKey);
+  return saveMediaProvider(fileName, models, provider.revision, apiKey);
+}
+
+// 只获取并合并上游模型。文件读写、凭据来源和保存时的版本检查由各运行模式处理。
+export async function fetchMediaProviderModels(
+  provider: Pick<ReturnType<typeof validateMediaProviderSource>, "modelsUrl" | "models">,
+  apiKey: string, signal?: AbortSignal,
+) {
+  if (!provider.modelsUrl) invalid("供应商未配置 modelsUrl");
   const modelsUrl = new URL(provider.modelsUrl);
+  const timeout = AbortSignal.timeout(30000);
   const response = await fetch(modelsUrl, {
     headers: { Accept: "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    signal: AbortSignal.timeout(30000), redirect: "error",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
   });
   if (!response.ok) throw new Error(t`获取媒体模型列表失败（HTTP ${response.status}）`);
   const result = z.object({ data: z.array(mediaModelsSchema.element.partial({ label: true, type: true }).extend({
@@ -656,7 +669,7 @@ export async function refreshMediaProviderModels(fileName: string, revision: str
     return merged;
   });
   const types = new Set(models.map(model => model.type));
-  return saveMediaProvider(fileName, [...provider.models.filter(model => !types.has(model.type)), ...models], provider.revision, apiKey);
+  return [...provider.models.filter(model => !types.has(model.type)), ...models];
 }
 
 export async function deleteMediaProvider(fileName: string, revision: string) {

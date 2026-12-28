@@ -95,7 +95,10 @@ async function selectFile() {
     } else {
       const picker = (window as Window & { showOpenFilePicker?: (options: unknown) => Promise<FileHandle[]> }).showOpenFilePicker;
       if (!picker) throw new Error("当前环境不支持文件授权，请使用 HTTPS／localhost 下的 Chrome、Edge 或桌面端");
-      const [selected] = await picker.call(window, { multiple: false, types: [{ description: "TypeScript 供应商", accept: { "text/plain": [".ts"] } }] });
+      const [selected] = await picker.call(window, {
+        multiple: false,
+        types: [{ description: actualPlatform.isMac ? undefined : "TypeScript 供应商", accept: { "text/plain": [".ts"] } }],
+      });
       if (!selected) return;
       const file = await selected.getFile();
       signal.throwIfAborted();

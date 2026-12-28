@@ -95,5 +95,9 @@
   "重拍所选片段": "Retake selected clips",
   "重拍选区预览": "Preview retake selection",
   "准备素材": "Preparation of materials",
-  "Toonflow 任务": "Toonflow Mission"
+  "Toonflow 任务": "Toonflow Mission",
+  "放弃拼接": "Discard stitch",
+  "一次最多重拍 {0} 个片段": "You can reshoot up to {0} clips at once",
+  "重拍片段不能互相重叠，请调整选区": "Reshoot clips cannot overlap. Adjust the selected ranges.",
+  "重试拼接": "Retry stitch"
 }

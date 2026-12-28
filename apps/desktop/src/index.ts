@@ -1,6 +1,7 @@
 import { setLocaleFallback, t, translateMessage } from "@toonflow/server/i18n";
 import { readStartup } from "@toonflow/server/startup";
 import { setRuntimeHost } from "@toonflow/server/platform";
+import { selectMacDirectory, selectMacProviderFile } from "@toonflow/server/desktop/macFileDialog";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -22,6 +23,10 @@ import createWindowsUpdater, { confirmWindowsUpdateStartup } from "./update/wind
 import showWindowsNotification from "./windowsNotification";
 import registerWindowAppearance from "./windowAppearance";
 import registerTitleBar from "@toonflow/title-bar/host";
+import { getStartupLogPath, startupLog } from "./startupLog";
+import { logStartupPage, startupPreload } from "./startupPage";
+import createTray, { hasLinuxTrayHost } from "./tray";
+import { listenLinuxReopen } from "./linuxReopen";
 
 const execFileAsync = promisify(execFile);
 const pendingInstalls: PluginInstallRequest[] = [];
@@ -92,10 +97,46 @@ async function restoreInstallRegistration(installDirectory: string) {
   }
 }
 
+async function showStartupProblem(message: string, allowReload = false) {
+  // 更新助手有独立的启动期限，不能用同步原生对话框阻塞它等待的就绪通知。
+  if (process.platform === "win32" && process.env.TOONFLOW_UPDATE_TRANSACTION) {
+    startupLog("更新验证期间跳过启动提示");
+    return;
+  }
+  const path = getStartupLogPath();
+  const buttons = [t`关闭提示`];
+  if (allowReload) buttons.push(t`重新加载`);
+  if (path) buttons.push(t`显示日志文件`);
+  try {
+    startupLog("打开启动提示");
+    const { response } = await Utils.showMessageBox({
+      type: "warning", title: t`Toonflow 启动提示`, message, buttons, defaultId: 0, cancelId: 0,
+      detail: path ? t`启动日志保存在 ${path}` : t`无法写入启动日志，请检查本机目录权限和剩余空间。`,
+    });
+    if (path && response === buttons.length - 1) {
+      startupLog("用户选择显示日志文件");
+      Utils.showItemInFolder(path);
+    } else if (response !== 1) startupLog("用户关闭启动提示");
+    return allowReload && response === 1;
+  } catch (error) {
+    startupLog("显示启动提示失败", error);
+  }
+}
+
 async function start() {
   let splash: Awaited<ReturnType<typeof showNativeSplash>> | undefined;
   let desktopConnection: Awaited<ReturnType<typeof import("./connection").default>> | undefined;
   let isClosing = false;
+  let startupTimer: ReturnType<typeof setTimeout> | undefined;
+  function closeSplash() {
+    const current = splash;
+    if (!current) return;
+    splash = undefined;
+    try {
+      current.close();
+      startupLog("已关闭启动动画");
+    } catch (error) { startupLog("关闭启动动画失败", error); }
+  }
 
   try {
     // Linux 安装目录由包管理器管理，数据使用 XDG 用户目录；Windows/macOS 保留原位置。
@@ -104,9 +145,11 @@ async function start() {
       ? resolve(Utils.paths.appData, "toonflow/data") : resolve(installDirectory, "data"));
     // ACT: 先显示原生动画，再加载服务，避免初始化期间没有反馈。
     // 与服务端共用本次启动快照，多租户启动只使用系统语言与默认动画。
+    startupLog("读取启动配置");
     const startup = await readStartup(dataDirectory);
+    startupLog(`运行模式 ${startup.mode}`);
     const startupSettings = startup.mode === "multiTenant" ? null : await file(resolve(dataDirectory, "settings.json")).json().catch((error) => {
-      if (error.code !== "ENOENT") console.error("读取启动设置失败，使用默认启动动画：", error);
+      if (error.code !== "ENOENT") startupLog("读取启动设置失败，使用默认启动动画", error);
       return null;
     });
     setLocaleFallback(() => normalizeLocale(startupSettings?.settings?.ui?.language)
@@ -137,24 +180,37 @@ async function start() {
     try {
       if ((process.platform === "darwin" || process.platform === "win32" && process.arch === "x64")
         && startupSettings?.settings?.ui?.startupAnimation !== false) {
+        startupLog("创建原生启动动画");
         splash = await showNativeSplash(resolve(PATHS.VIEWS_FOLDER, "../startup"), resolve(PATHS.RESOURCES_FOLDER, "app.ico"), () => {
           isClosing = true;
+          clearTimeout(startupTimer);
+          startupLog("用户关闭启动动画");
           splash = undefined;
           Utils.quit();
-        });
+        }, error => startupLog("原生启动动画失败", error));
       }
     } catch (error) {
-      console.error("原生启动画面创建失败：", error);
+      startupLog("原生启动画面创建失败", error);
     }
     if (isClosing) {
-      splash?.close();
+      closeSplash();
       return;
     }
+    // 服务初始化与页面握手分别限时。超时只解除遮挡，不能取消迁移、伪造就绪或投递安装请求。
+    const timeoutMs = 30000;
+    startupTimer = setTimeout(() => {
+      if (isClosing) return;
+      startupLog("桌面服务启动超过 30 秒，继续等待");
+      closeSplash();
+      if (startup.mode !== "multiTenant") void showStartupProblem(t`桌面服务仍在启动。关闭提示后将继续等待，请勿重复启动。`);
+    }, timeoutMs);
+    startupLog("加载桌面服务");
     setRuntimeHost("desktop");
     const { createApp } = await import("@toonflow/server/app");
     const { closeBrowsers } = await import("@toonflow/server/browser");
     const { hash, version, identifier, channel } = await file(resolve(PATHS.RESOURCES_FOLDER, "version.json")).json();
     if (typeof hash !== "string" || !hash) throw new Error(t`应用构建标识缺失，无法同步内置插件`);
+    startupLog(`初始化应用 ${version} ${channel} 构建 ${hash}`);
     const app = await createApp({
       webRoot: resolve(PATHS.VIEWS_FOLDER, "mainview"),
       appVersion: typeof version === "string" ? version : "",
@@ -163,11 +219,13 @@ async function start() {
       toolsRoot: resolve(PATHS.VIEWS_FOLDER, "../tools"),
       nodesRoot: resolve(PATHS.VIEWS_FOLDER, "../nodes"),
       extRoot: resolve(PATHS.VIEWS_FOLDER, "../ext"),
+      panelRoot: resolve(PATHS.VIEWS_FOLDER, "../panel"),
       skillsRoot: resolve(PATHS.VIEWS_FOLDER, "../skills"),
       // ACT: 暂不安装内置团队，随团队打包一同恢复。
       // agentsRoot: resolve(PATHS.VIEWS_FOLDER, "../agents"),
       pluginRevision: hash,
     });
+    startupLog("准备桌面连接");
     const { default: createDesktopConnection } = await import("./connection");
     const connection = desktopConnection = await createDesktopConnection(app, dataDirectory, resolve(PATHS.VIEWS_FOLDER, "../mcp/stdio.js"), (port, remote) => {
       deliverInstall = undefined;
@@ -178,14 +236,16 @@ async function start() {
       console.error("设备连接切换失败：", error);
       void Utils.showMessageBox({ type: "error", title: t`设备连接失败`, message: error instanceof Error ? error.message : String(error) });
     });
+    clearTimeout(startupTimer);
     if (isClosing) { await connection.close(); return; }
-    console.log(`桌面服务：http://127.0.0.1:${connection.port}`);
+    startupLog(`桌面服务：http://127.0.0.1:${connection.port} ${connection.remote ? "远程连接" : "本机服务"}`);
 
     const { workArea } = Screen.getPrimaryDisplay();
     // ACT: 宽高分别限制在屏幕可用区域内，预留标题栏和边距，不固定比例。
     const width = Math.min(1280, workArea.width - 64);
     const height = Math.min(960, workArea.height - 64);
     const customWindowsFrame = process.platform === "win32" && !connection.multiTenant;
+    startupLog(`创建主窗口 ${width}×${height} ${splash ? "隐藏" : "可见"}`);
     const mainWindow = new BrowserWindow({
       title: "Toonflow",
       url: getMainWindowUrl(connection.port, connection.remote),
@@ -193,6 +253,7 @@ async function start() {
       // ACT: Windows SDK 未接管普通新窗口请求，在创建 WebView 弹窗前交给宿主。
       preload: `
         (() => {
+          ${connection.multiTenant ? "" : startupPreload}
           // 开发者工具仅通过设置调用宿主 API 打开，屏蔽 WebView 的默认入口。
           window.addEventListener("keydown", event => {
             if (event.key === "F12" || ["KeyI", "KeyJ", "KeyC"].includes(event.code)
@@ -241,36 +302,146 @@ async function start() {
         y: workArea.y + Math.round((workArea.height - height) / 2),
       },
     });
+    let firstDisplay: Promise<boolean> | undefined;
+    let waitingForPage = false;
+    let errorPage = false;
+    let acceptLogsUntil = 0;
+    let pageMessages = 0;
+    let entryStarted = false;
+    let fallbackShown = false;
+    function revealWindow() {
+      if (isClosing) return false;
+      if (!splash) return true;
+      try {
+        mainWindow.show();
+        startupLog("已显示主窗口");
+      } catch (error) {
+        closeSplash();
+        firstDisplay = Promise.resolve(false);
+        startupLog("显示主窗口失败", error);
+        void showStartupProblem(t`主窗口无法显示，请查看启动日志后重新打开 Toonflow。`);
+        return false;
+      }
+      closeSplash();
+      return true;
+    }
+    function waitForPage() {
+      clearTimeout(startupTimer);
+      waitingForPage = true;
+      errorPage = false;
+      pageMessages = 0;
+      entryStarted = false;
+      fallbackShown = false;
+      startupLog("等待页面就绪");
+      startupTimer = setTimeout(() => showFallback(false), timeoutMs);
+    }
+    function showFallback(failed: boolean) {
+      if (isClosing || !waitingForPage || fallbackShown) return;
+      fallbackShown = true;
+      clearTimeout(startupTimer);
+      startupLog(failed ? "页面入口异常，提前显示主窗口" : "等待页面就绪超过 30 秒");
+      if (!revealWindow()) return;
+      // 隐藏的 WebView 可能在显示后恢复。留出恢复时间，再决定是否需要原生提示。
+      startupTimer = setTimeout(async () => {
+        if (isClosing || !waitingForPage) return;
+        const reload = await showStartupProblem(failed
+          ? t`页面启动失败。请查看启动日志，或重新加载页面。`
+          : t`页面尚未就绪。可以关闭提示继续等待，也可以重新加载页面。`, true);
+        if (!reload || isClosing || !waitingForPage) return;
+        startupLog("用户重新加载启动页面");
+        waitForPage();
+        try { mainWindow.webview.loadURL(getMainWindowUrl(connection.port, connection.remote)); }
+        catch (error) {
+          startupLog("重新加载启动页面失败", error);
+          showFallback(true);
+        }
+      }, 3000);
+    }
+    if (!connection.multiTenant) waitForPage();
+    mainWindow.webview.on("dom-ready", () => {
+      if (waitingForPage && !isClosing) startupLog("WebView 已触发 load 事件");
+    });
     registerWindowAppearance(mainWindow);
     const handleTitleBarMessage = registerTitleBar(mainWindow);
+    let tray: ReturnType<typeof createTray>;
+    let linuxReopen: Awaited<ReturnType<typeof listenLinuxReopen>> | undefined;
+    function showMainWindow() {
+      if (isClosing || splash) return;
+      if (mainWindow.isMinimized()) mainWindow.unminimize();
+      mainWindow.show();
+      mainWindow.activate();
+    }
+    function hideMainWindow() {
+      if (!isClosing && !splash && tray?.visible) mainWindow.hide();
+    }
+    function getCloseBehavior() {
+      const value: unknown = app.locals.getDesktopCloseBehavior();
+      return value === "quit" || value === "ask" ? value : "tray";
+    }
+    function releaseTray() {
+      if (process.platform === "darwin") Electrobun.events.off("reopen", showMainWindow);
+      linuxReopen?.close();
+      linuxReopen = undefined;
+      const current = tray;
+      tray = undefined;
+      try { current?.remove(); }
+      catch (error) { console.error("移除系统托盘失败：", error); }
+    }
+    if (process.platform === "darwin") Electrobun.events.on("reopen", showMainWindow);
     const quitApproval = new AsyncLocalStorage<boolean>();
+    // 原生退出不一定派发窗口 close。更新助手也会先申请退出许可，等交接成功才真正退出。
+    function quitAfterApproval(approval: Utils.QuitApproval, code = 0) {
+      releaseTray();
+      try { Utils.quitAfterApproval(approval, code); }
+      catch (error) {
+        showMainWindow();
+        throw error;
+      }
+    }
+    function quitConfirmed(code = 0) {
+      const approval = quitApproval.run(true, Utils.requestQuitApproval);
+      if (approval) quitAfterApproval(approval, code);
+    }
     let isConfirmingQuit = false;
-    async function confirmQuit() {
+    async function confirmQuit(windowClose = false) {
       if (isClosing) return true;
       if (isConfirmingQuit) return false;
       isConfirmingQuit = true;
       try {
+        const behavior = windowClose && !splash ? getCloseBehavior() : "quit";
+        const offerTray = behavior !== "quit" && tray?.visible && (process.platform !== "linux" || await hasLinuxTrayHost());
+        if (offerTray && behavior === "tray") {
+          hideMainWindow();
+          return false;
+        }
+        let message = t`退出后，正在运行的任务将被中断。确定要退出吗？`;
+        if (offerTray) message = t`最小化到托盘后，任务会继续运行。退出将中断正在运行的任务。`;
+        else if (behavior !== "quit") message = t`系统托盘不可用，无法隐藏主窗口。退出将中断正在运行的任务，确定要退出吗？`;
         const result = await Utils.showMessageBox({
           type: "warning",
-          title: t`退出 Toonflow`,
-          message: t`退出后，正在运行的任务将被中断。确定要退出吗？`,
-          buttons: [t`取消`, t`退出`],
+          title: offerTray ? t`关闭主窗口` : t`退出 Toonflow`,
+          message,
+          buttons: offerTray ? [t`取消`, t`最小化到托盘`, t`退出`] : [t`取消`, t`退出`],
           defaultId: 0,
           cancelId: 0,
         });
+        if (offerTray) {
+          if (result.response === 1) hideMainWindow();
+          return result.response === 2;
+        }
         return result.response === 1;
       } finally {
         isConfirmingQuit = false;
       }
     }
-    function requestQuit(event: { response?: { allow: boolean } }) {
+    function requestQuit(event: { response?: { allow: boolean } }, windowClose = false) {
       if (isClosing || quitApproval.getStore()) return;
       event.response = { allow: false };
-      void confirmQuit().then(confirmed => {
-        if (confirmed) quitApproval.run(true, () => Utils.quit());
+      void confirmQuit(windowClose).then(confirmed => {
+        if (confirmed) quitConfirmed();
       }).catch(error => console.error("退出确认失败：", error));
     }
-    Electrobun.events.on(`will-close-${mainWindow.id}`, requestQuit);
+    Electrobun.events.on(`will-close-${mainWindow.id}`, event => requestQuit(event, true));
     Electrobun.events.on("before-quit", requestQuit);
     let isControlHeld = () => false;
     let scheduleWindowAlignment: (() => void) | undefined;
@@ -303,6 +474,15 @@ async function start() {
     Electrobun.events.on(`host-message-${mainWindow.webview.id}`, (event: { data: { detail: unknown } }) => {
       const detail = event.data.detail;
       if (!detail || typeof detail !== "object" || !("type" in detail)) return;
+      if (detail.type === "startup") {
+        // SDK 异步转发消息，失败原因可能稍晚于 HTTP 就绪通知到达。
+        if (isClosing || connection.multiTenant || (!waitingForPage && performance.now() > acceptLogsUntil) || pageMessages++ >= 32) return;
+        const stage = logStartupPage(detail, connection.remote);
+        if (stage === "entry") entryStarted = true;
+        const entryFailed = !entryStarted && (stage === "script" || stage === "exception" || stage === "rejection");
+        if (entryFailed || stage === "failed" || stage === "errorPageFailed") showFallback(true);
+        return;
+      }
       if (handleTitleBarMessage(detail)) return;
       if (detail.type === "screenChanged") scheduleWindowAlignment?.();
       if (detail.type === "openExternal") openLink(detail);
@@ -319,9 +499,31 @@ async function start() {
         return;
       }
       deliverInstall = undefined;
+      if (errorPage && !isClosing) waitForPage();
     });
-    let isShowing = false;
-    const lifecycle = Utils as unknown as Parameters<typeof createWindowsUpdater>[1];
+    async function finishStartup() {
+      if (splash) {
+        // 动画正常最多播放 600ms。线程没有回报结束时也要交还主窗口。
+        const deadline = new Promise<void>(resolve => {
+          startupTimer = setTimeout(() => {
+            startupLog("启动动画收尾超过 2 秒");
+            resolve();
+          }, 2000);
+        });
+        try { await Promise.race([splash.finish(), deadline]); }
+        catch (error) { startupLog("启动动画收尾失败", error); }
+        finally { clearTimeout(startupTimer); }
+        if (!revealWindow()) return false;
+      }
+      // ACT: 安装器已完成注册；更新后的修复仅首次展示时执行，不阻塞主窗口。
+      void restoreInstallRegistration(installDirectory);
+      return true;
+    }
+    const lifecycle = {
+      requestQuitApproval: Utils.requestQuitApproval,
+      cancelQuitApproval: Utils.cancelQuitApproval,
+      quitAfterApproval,
+    };
     const usesSystemInstaller = process.platform === "darwin";
     const updater = usesSystemInstaller ? createMacPkgUpdater(PATHS.RESOURCES_FOLDER)
       : process.platform === "win32" ? createWindowsUpdater(PATHS.RESOURCES_FOLDER, lifecycle, connection.multiTenant)
@@ -354,29 +556,27 @@ async function start() {
       writeClipboardText: Utils.clipboardWriteText,
       selectSaveFile,
       saveFile,
-      // ACT: 默认起始目录 "~/" 在 macOS 原生层会按进程工作目录（.app/Contents/MacOS）解析，须传绝对路径。
       async selectProviderFile() {
+        if (process.platform === "darwin") return selectMacProviderFile();
         const [path] = await Utils.openFileDialog({ startingFolder: homedir(), allowedFileTypes: "ts", canChooseFiles: true, canChooseDirectory: false, allowsMultipleSelection: false });
         return path ?? null;
       },
       async selectDirectory() {
+        if (process.platform === "darwin") return selectMacDirectory("home");
         const [path] = await Utils.openFileDialog({ startingFolder: homedir(), canChooseFiles: false, canChooseDirectory: true, allowsMultipleSelection: false });
         return path ?? null;
       },
       async ready(failed = false) {
         if (isClosing) return;
-        if (!isShowing) {
-          if (splash) {
-            await splash.finish();
-            if (isClosing || !splash) return;
-            mainWindow.show();
-            splash.close();
-            splash = undefined;
-          }
-          isShowing = true;
-          // ACT: 安装器已完成注册；更新后的修复仅首次展示时执行，不阻塞主窗口。
-          void restoreInstallRegistration(installDirectory);
+        if (waitingForPage || !firstDisplay) {
+          waitingForPage = false;
+          acceptLogsUntil = performance.now() + 3000;
+          clearTimeout(startupTimer);
+          startupLog(connection.multiTenant ? "多租户服务已就绪" : failed ? "收到页面启动失败通知" : "收到页面就绪通知");
         }
+        firstDisplay ??= finishStartup();
+        if (!await firstDisplay || isClosing) return;
+        errorPage = failed;
         if (failed && !connection.remote) {
           if (process.platform === "win32") confirmWindowsUpdateStartup(PATHS.RESOURCES_FOLDER, true);
           deliverInstall = undefined;
@@ -389,9 +589,7 @@ async function start() {
           return;
         }
         deliverInstall = request => {
-          mainWindow.unminimize();
-          mainWindow.show();
-          mainWindow.activate();
+          showMainWindow();
           mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("toonflow:install-plugin", { detail: ${JSON.stringify(request)} }));`);
         };
         while (pendingInstalls.length) {
@@ -416,7 +614,7 @@ async function start() {
           child.unref();
         }
         // 页面已确认过，不再弹退出确认；稍后退出，先把响应发回页面。
-        setTimeout(() => quitApproval.run(true, () => Utils.quit(process.platform === "win32" ? relaunchExitCode : 0)), 100);
+        setTimeout(() => quitConfirmed(process.platform === "win32" ? relaunchExitCode : 0), 100);
       },
       updater: {
         ...updater,
@@ -562,18 +760,33 @@ async function start() {
     }
     mainWindow.on("close", () => {
       isClosing = true;
+      clearTimeout(startupTimer);
+      releaseTray();
       void connection.close().catch(error => console.error("设备连接关闭失败：", error));
       void closeBrowsers().catch(error => console.error("浏览器关闭失败：", error));
       deliverInstall = undefined;
       pendingInstalls.length = 0;
-      splash?.close();
-      splash = undefined;
+      closeSplash();
     });
     function saveRuntime(port: number) {
       if (process.platform === "win32" || process.platform === "linux") {
         // ACT: 切换连接也更新端口；启动器通过 PID 忽略已退出进程留下的记录。
         writeAtomicSync(resolve(process.platform === "linux" ? dataDirectory : PATHS.RESOURCES_FOLDER, "desktopRuntime.json"), JSON.stringify({ pid: process.pid, port }));
       }
+    }
+    try {
+      if (process.platform === "linux") {
+        linuxReopen = await listenLinuxReopen(dataDirectory, showMainWindow);
+        if (isClosing) { releaseTray(); return; }
+        linuxReopen.on("error", error => {
+          console.error("窗口唤醒通道异常：", error);
+          showMainWindow();
+          releaseTray();
+        });
+      }
+      tray = createTray({ show: showMainWindow, hide: hideMainWindow, getCloseBehavior, setCloseBehavior: app.locals.setDesktopCloseBehavior });
+    } catch (error) {
+      console.error("系统托盘不可用，保留退出确认：", error);
     }
     saveRuntime(connection.port);
     function getMainWindowUrl(port: number, remote: boolean) {
@@ -586,13 +799,16 @@ async function start() {
     }
   } catch (error) {
     isClosing = true;
-    await desktopConnection?.close().catch(error => console.error("设备连接关闭失败：", error));
-    splash?.close();
-    console.error("桌面启动失败：", error);
+    clearTimeout(startupTimer);
+    closeSplash();
+    startupLog("桌面启动失败", error);
+    // Windows 安装版有启动器负责提示或更新回滚。
+    if (!process.env.TOONFLOW_STARTUP_PID) await showStartupProblem(t`桌面启动失败，请查看启动日志后重新打开 Toonflow。`);
     if (process.platform === "win32") {
       try { confirmWindowsUpdateStartup(PATHS.RESOURCES_FOLDER, true); }
       catch (resultError) { console.error("更新启动结果写入失败：", resultError); }
     }
+    await desktopConnection?.close().catch(error => startupLog("设备连接关闭失败", error));
     Utils.quit(1);
   }
 }

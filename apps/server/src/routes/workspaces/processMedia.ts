@@ -29,6 +29,7 @@ const options = z.discriminatedUnion("action", [
     threshold: z.number().positive().max(255), minSceneSeconds: z.number().min(0).max(60) }),
   z.strictObject({ action: z.literal("sceneFrame"), time }),
   z.strictObject({ action: z.literal("sceneSample"), time }),
+  z.strictObject({ action: z.literal("sceneSamples") }),
   z.strictObject({ action: z.literal("sceneClip"), start: time, end: time }),
   z.strictObject({ action: z.literal("sceneAudio") }),
   z.strictObject({ action: z.literal("retake"), start: time, end: time, stretchTo: duration })
@@ -37,7 +38,10 @@ const options = z.discriminatedUnion("action", [
     start: time, end: time, path, duration: duration.optional(),
   }).refine(clip => validRetake(clip.start, clip.end, clip.duration), "回拼片段时长与选区不匹配")).min(1).max(5) }),
 ]);
-const input = z.strictObject({ ...mediaJobFields, directory: z.uuid(), output: z.string().max(512), options });
+const projectId = z.uuid();
+const input = z.strictObject({ ...mediaJobFields, output: z.string().max(512), options })
+  .refine(value => u.multiTenant.isEnabled() ? projectId.safeParse(value.directory).success : value.options.action === "sceneSamples",
+    "当前项目或媒体处理操作无效");
 export type MediaRequest = z.infer<typeof input>;
 
 export default mediaJobRoute(input, (req, root, progress, signal) =>

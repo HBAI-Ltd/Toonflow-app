@@ -15,7 +15,7 @@ const groups = createGroups(dataDirectory, {
   scope, workspace,
   teamUsage: (teamId, userId) => wallet()?.teamUsage(teamId, userId),
 });
-export const { resolveSponsor, canUseSharedProject } = groups;
+export const { resolveSponsor, canUseSharedProject, assetTeam, verifyAssetAccess } = groups;
 export function listAdminGroups(req: Request, query: GroupAdminQuery) {
   requireAdmin(req);
   return accessControl(() => groups.admin(query));

@@ -15,7 +15,7 @@
         <icon-search :size="16" aria-hidden="true" />
       </el-button>
     </el-tooltip>
-    <el-tooltip v-else-if="button === 'assets' && hasCanvas && !publicWeb" :content="assetsVisible ? '关闭素材库' : '打开素材库'" :placement="placement" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+    <el-tooltip v-else-if="button === 'assets' && hasCanvas" :content="assetsVisible ? '关闭素材库' : '打开素材库'" :placement="placement" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
       <el-button class="toolButton" text :type="assetsVisible ? 'primary' : 'default'" :aria-pressed="assetsVisible" aria-label="素材库" @click="assetsVisible = !assetsVisible">
         <icon-library-photo :size="16" aria-hidden="true" />
       </el-button>

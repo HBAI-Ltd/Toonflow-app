@@ -1,13 +1,15 @@
 <template>
   <el-card class="projectLaunchCard" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
-    <button class="projectLaunch" type="button" :disabled="disabled || loading" :aria-busy="loading" :title="publicWeb ? '新建一个项目' : '选择空文件夹新建，或打开已有项目'" @click="emit('create')">
+    <button class="projectLaunch" type="button" :disabled="disabled || loading" :aria-busy="loading"
+      :title="createOnly ? '新建一个项目' : publicWeb ? '新建项目或打开已有项目' : '选择空文件夹新建，或打开已有项目'"
+      @click="emit('create', $event.currentTarget as HTMLElement)">
       <span class="launchIcon">
         <icon-loader-2 v-if="loading" class="isLoading" :size="24" aria-hidden="true" />
         <icon-plus v-else :size="24" aria-hidden="true" />
       </span>
       <span class="launchText">
         <span class="launchTitle">新建项目</span>
-        <span v-if="!publicWeb" class="launchDescription">或打开已有项目</span>
+        <span v-if="!createOnly" class="launchDescription">或打开已有项目</span>
       </span>
     </button>
   </el-card>
@@ -16,9 +18,8 @@
 <script setup lang="ts">
 import { publicWeb } from "@/stores/multiTenant";
 
-// 多租户下点这里直接在服务端建一个新项目，不选文件夹，也不能从这里打开已有项目。
-defineProps<{ disabled: boolean; loading: boolean }>();
-const emit = defineEmits<{ create: [] }>();
+defineProps<{ disabled?: boolean; loading?: boolean; createOnly?: boolean }>();
+const emit = defineEmits<{ create: [trigger: HTMLElement] }>();
 </script>
 
 <style lang="scss" scoped>
@@ -53,6 +54,14 @@ const emit = defineEmits<{ create: [] }>();
 
     &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
     &:disabled { cursor: wait; opacity: 0.6; }
+    @media (prefers-reduced-motion: no-preference) {
+      .launchIcon { transition: scale 140ms var(--pressEase); }
+      &:enabled:active:not(:focus-visible) .launchIcon {
+        scale: 0.9;
+        transition: scale 45ms ease-out;
+      }
+    }
+
     .launchIcon {
       display: grid;
       place-items: center;

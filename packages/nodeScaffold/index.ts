@@ -5,12 +5,15 @@ import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { pluginI18n } from "@toonflow/i18n/plugin";
 import { localModelDefinitionsSchema, mergeLocalModelDeclarations, type LocalModelDefinition } from "@toonflow/plugin-server/localModels";
+import { buildSlotMetadata, nodeEntry, type NodeSlotMetadata } from "./src/slotMetadata.ts";
 import type { Rule } from "@form-create/element-ui";
 import { z } from "zod";
 import postcssConfig from "../../postcss.config.ts";
 import { tiptapGlobals } from "@toonflow/plugin-server/browserGlobals";
 
-export interface NodeConfig {
+export type { NodeSlotMetadata, NodeSlotRegistration } from "./src/slotMetadata.ts";
+
+export interface NodeConfig extends NodeSlotMetadata {
   localModels?: LocalModelDefinition[];
   projectKind?: string;
   name: string;
@@ -23,7 +26,9 @@ export interface NodeConfig {
 
 export function createNodeConfig(config: NodeConfig, configUrl: string, options: { outDir?: string; syncToData?: boolean } = {}) {
   const { name: nodeName } = config;
+  const slots = buildSlotMetadata(config);
   const metadata = {
+    ...slots,
     localModels: localModelDefinitionsSchema.optional().parse(config.localModels),
     projectKind: z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/).optional().parse(config.projectKind),
     displayName: config.displayName.trim(),
@@ -94,8 +99,10 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
             }
             if (toolMetadata.localModels !== undefined) localModels = mergeLocalModelDeclarations(localModels, toolMetadata.localModels);
           }
+          // 纯按钮插件可以没有任何外部依赖，显式保留安装时校验的宿主入口。
+          const host = slots.slotOnly ? 'if(!globalThis.toonflowNodeHost)throw new Error("缺少节点宿主");\n' : "";
           // 压缩后再写入，防止元数据注释被移除。
-          chunk.code = `/*! toonflowNode:${JSON.stringify({ ...metadata, localModels, version, readme, ...(serverTool ? { serverTool } : {}) }).replaceAll("/", "\\u002f")} */\n${injectStyle}${chunk.code}`;
+          chunk.code = `/*! toonflowNode:${JSON.stringify({ ...metadata, localModels, version, readme, ...(serverTool ? { serverTool } : {}) }).replaceAll("/", "\\u002f")} */\n${host}${injectStyle}${chunk.code}`;
           if (Buffer.byteLength(chunk.code, "utf8") > 20 * 1024 * 1024) throw new Error(`节点与配套服务合计不能超过 20 MB：${nodeName}`);
         },
         async writeBundle() {
@@ -120,7 +127,7 @@ export function createNodeConfig(config: NodeConfig, configUrl: string, options:
       assetsInlineLimit: Number.MAX_SAFE_INTEGER,
       cssCodeSplit: false,
       lib: {
-        entry: resolve(root, "src/index.vue"),
+        entry: resolve(root, nodeEntry(slots.slotOnly)),
         name: `toonflowNodes.${nodeName}`,
         formats: ["umd"],
         fileName: () => fileName,

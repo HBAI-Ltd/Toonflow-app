@@ -21,11 +21,13 @@ import { processWorkspaceImage } from "@/utils/localModel/image/upscale";
 import { withModelFile } from "@/utils/localModel/workspace";
 import { previewSourceFrame, previewSubtitleFrame, processWorkspaceVideo } from "@/utils/localModel/video/processing";
 import * as pluginInstall from "@/utils/plugins/install";
+import * as pluginDB from "@/utils/plugins/pluginDBAccess";
 import * as pluginDevelopment from "@/utils/plugins/development";
 import conf, { cleanNodeMenuSettings, removeLegacySettings, settingsRevision } from "@/utils/conf";
 import * as ai from "@/utils/ai";
 import * as plugins from "@/utils/plugins/tools";
 import * as nodePlugins from "@/utils/plugins/nodes";
+import * as panelPlugins from "@/utils/plugins/panels";
 import * as extPlugins from "@/utils/plugins/ext";
 import * as agent from "@/agent";
 import * as canvas from "@/agent/bridge/canvas";
@@ -80,6 +82,7 @@ export default {
   previewSourceFrame,
   previewSubtitleFrame,
   pluginInstall,
+  pluginDB,
   pluginDevelopment,
   conf,
   cleanNodeMenuSettings,
@@ -88,6 +91,7 @@ export default {
   ai,
   plugins,
   nodePlugins,
+  panelPlugins,
   extPlugins,
   agent,
   canvas,

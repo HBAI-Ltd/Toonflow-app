@@ -50,10 +50,21 @@ function accountId(provider: RuntimeProvider) {
 function queryContext(provider: RuntimeProvider, timeout: number) {
   const signal = AbortSignal.timeout(timeout);
   const fetchRequest = provider.queryFetch;
-  return { ...provider, signal, tool: { ...provider.tool, fetch: Object.assign((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+  let requests = 0;
+  let status: number | undefined;
+  const fetchQuery = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    requests++;
     const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    return fetchRequest(input, { ...init, signal: requestSignal ? AbortSignal.any([signal, requestSignal]) : signal });
-  }, { preconnect: fetchRequest.preconnect }) as typeof fetch } };
+    const response = await fetchRequest(input, { ...init, signal: requestSignal ? AbortSignal.any([signal, requestSignal]) : signal });
+    status = response.status;
+    return response;
+  };
+  const context = { ...provider, signal, tool: { ...provider.tool, fetch: Object.assign(fetchQuery, { preconnect: fetchRequest.preconnect }) as typeof fetch } };
+  return {
+    context,
+    // 供应商可能只抛普通 Error。仅在单次请求时用实际响应补回鉴权状态，避免把重试前的 401 归到后续错误上。
+    unauthorized: () => requests === 1 && status === 401 && !signal.aborted,
+  };
 }
 
 async function waitForQuery<T>(query: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -87,11 +98,16 @@ async function refresh(account: Account): Promise<void> {
   account.refreshRequested = false;
   account.pending = (async () => {
     let balance: ProviderBalance;
+    const { context, unauthorized } = queryContext(provider, 20000);
     try {
-      const context = queryContext(provider, 20000);
       balance = balanceSchema.parse(await waitForQuery(Promise.resolve().then(() => provider.getBalance!.call(context)), context.signal));
+    } catch (error) {
+      const failure = new Error(provider.tool.errorMessage(error) || "余额查询失败");
+      if (unauthorized() || (error as { status?: unknown } | null)?.status === 401) {
+        throw Object.assign(failure, { status: 401 });
+      }
+      throw failure;
     }
-    catch (error) { throw new Error(provider.tool.errorMessage(error) || "余额查询失败"); }
     if (epoch !== account.epoch) {
       account.refreshRequested = true;
       return;
@@ -139,7 +155,7 @@ export async function getProviderPrice(provider: RuntimeProvider, request: Provi
   const entry = { expires: now + 30000, value: Promise.resolve<ProviderPrice | null>(null) };
   entry.value = (async () => {
     try {
-      const context = queryContext(provider, 8000);
+      const { context } = queryContext(provider, 8000);
       const price = await waitForQuery(Promise.resolve().then(() => provider.getPrice!.call(context, request)), context.signal);
       return price === null ? null : priceSchema.parse(price);
     } catch (error) {

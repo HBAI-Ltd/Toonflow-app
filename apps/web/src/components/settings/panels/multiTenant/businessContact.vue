@@ -39,6 +39,11 @@ const qrOptions = {
 </script>
 
 <style lang="scss" scoped>
+@mixin compactQr {
+  padding: 8px;
+  :deep(.t-qrcode), :deep(svg) { width: 102px !important; height: 102px !important; }
+}
+
 .largeQr {
   padding: 12px;
   border: 0;
@@ -119,13 +124,10 @@ const qrOptions = {
   }
 
   @media (max-width: 520px), (max-height: 800px) {
-    &:not(.compact) {
+    &:not(.compact, .settingsContact) {
       padding: 10px;
       gap: 10px;
-      .businessQr {
-        padding: 8px;
-        :deep(.t-qrcode), :deep(svg) { width: 102px !important; height: 102px !important; }
-      }
+      .businessQr { @include compactQr; }
       .contactInfo {
         .contactLabel { margin-bottom: 4px; font-size: 13px; }
         h3 { font-size: 14px; }
@@ -150,6 +152,52 @@ const qrOptions = {
     .businessQr {
       padding: 8px;
       border: 1px solid var(--el-border-color-lighter);
+    }
+  }
+
+  &.settingsContact {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(316px, 43%);
+    padding: 0 24px;
+    border: 0;
+    background: none;
+    gap: 20px;
+
+    .contactInfo {
+      .contactLabel {
+        gap: 8px;
+        margin-bottom: 8px;
+        color: var(--el-text-color-primary);
+        font-size: 16px;
+        font-weight: 600;
+
+        svg { color: light-dark(#117652, #68dbae); }
+      }
+      h3 {
+        max-width: 22em;
+        color: var(--el-text-color-regular);
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 1.65;
+        text-wrap: pretty;
+      }
+    }
+    .businessQr { justify-self: center; border: 1px solid var(--el-border-color-lighter); }
+
+    @container (max-width: 650px) { padding-inline: 18px; }
+    @container (max-width: 420px) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding: 0;
+      gap: 12px;
+
+      .contactInfo {
+        .contactLabel { font-size: 14px; }
+        h3 { font-size: 13px; }
+      }
+      .businessQr { @include compactQr; }
+    }
+    @container (max-width: 225px) {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 }

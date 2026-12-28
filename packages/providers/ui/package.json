@@ -7,6 +7,7 @@
     "./modelEditor": "./modelEditorDialog.vue",
     "./types": "./types.ts",
     "./providerRules": "./providerRules.ts",
+    "./providerSwitch": "./providerSwitch.vue",
     "./providerDialog.scss": "./providerDialog.scss",
     "./providerList.scss": "./providerList.scss"
   },

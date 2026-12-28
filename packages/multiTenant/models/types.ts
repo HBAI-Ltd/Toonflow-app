@@ -51,12 +51,12 @@ export type ModelBilling = {
     route: Pick<ModelRoute, "id" | "type" | "label">; revision: number; terms: unknown; usage: ModelUsage; payload: unknown }): Promise<{ id: string }>;
   claimSubmission(chargeId: string, userId: string, previous?: string): Promise<string | null>;
   after(chargeId: string, userId: string, outcome: ModelOutcome, missingOkay?: boolean, submissionId?: string): Promise<ModelFinalization | undefined>;
-  getCharge(requestId: string, userId: string): Promise<{ status: "reserved" | "settled" | "released"; amount: string }>;
+  getCharge(requestId: string, userId: string): Promise<{ status: "reserved" | "settled" | "released"; amount: string; submissionId?: string }>;
 };
 export type ModelRunFailure = Error & { billing?: ModelFinalization; status?: number; code?: string };
 export type ModelMap = { [K in ModelType]: unknown };
 
-export type ModelCatalogResources<Cloud> = { cloud: Cloud | null; providers: ModelProvider[] };
+export type ModelCatalogResources<Cloud> = { cloud: Cloud | null; providers: ModelProvider[]; purpose?: "providerAssistant" };
 export type ModelExecutionResources<Cloud> = { cloud(): Promise<Cloud>; providers(): Promise<ModelProvider[]> };
 
 export interface ModelSource<T, Cloud extends Record<string, unknown>> {

@@ -3,6 +3,7 @@ import { ElMessage } from "element-plus";
 import type { useVueFlow } from "@vue-flow/core";
 import { uploadNodeFile } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
+import { assetUrl } from "@/lib/assetUrl";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getMediaMimeType, mediaMimeTypes } from "@toonflow/node-shared/mediaTypes";
 
@@ -74,6 +75,7 @@ type CanvasFileContext = {
   directory: string;
   availableNodes: { type: string }[];
   signal: AbortSignal;
+  readImageSize?: boolean;
   flow: Pick<ReturnType<typeof useVueFlow>, "addNodes" | "screenToFlowCoordinate">;
 };
 
@@ -97,7 +99,7 @@ export async function importCanvasFiles(sources: (File | string)[], position: { 
     try {
       let file = source;
       if (typeof file === "string") {
-        const { data, headers } = await axios.get<ArrayBuffer>("/api/assets/read", { params: { path: file }, responseType: "arraybuffer", signal });
+        const { data, headers } = await axios.get<ArrayBuffer>(assetUrl("/api/assets/read", file), { responseType: "arraybuffer", signal });
         file = new File([data], file.split("/").pop()!, { type: String(headers["content-type"] || "") });
       }
       const { mimeType, kind, type } = getCanvasFileType(file);
@@ -105,15 +107,22 @@ export async function importCanvasFiles(sources: (File | string)[], position: { 
       if (!availableNodes.some(node => node.type === type)) throw new Error(`${file.name}：请先安装并启用对应的基础节点`);
       let output: NodeOutput | undefined;
       let textSnapshot: string | undefined;
+      let mediaSize: { url: string; width: number; height: number } | undefined;
       if (kind === "text") {
         textSnapshot = await file.text();
       } else {
         copiedPath = await uploadNodeFile(files, id, file);
+        // 引用图片先按实际比例排版。尺寸不可用时仍照常导入，由节点读取原图。
+        if (kind === "image" && context.readImageSize) {
+          signal.throwIfAborted();
+          const size = await files.imageSize(copiedPath).catch(() => undefined);
+          if (size && size.width > 0 && size.height > 0) mediaSize = { url: copiedPath, ...size };
+        }
         output = { dataType: kind === "image" ? "IMAGE" : kind === "audio" ? "AUDIO" : "VIDEO", value: { url: copiedPath, mimeType } };
       }
       signal.throwIfAborted();
       flow.addNodes({ id, type, position: { x: position.x + index * 32, y: position.y + index * 32 },
-        data: kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output } } });
+        data: kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output }, ...(mediaSize && { mediaSize }) } });
       importedIds.push(id);
     } catch (error) {
       if (copiedPath) await files.remove(copiedPath).catch(showError);

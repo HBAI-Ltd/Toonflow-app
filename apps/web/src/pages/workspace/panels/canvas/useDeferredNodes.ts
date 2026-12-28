@@ -6,7 +6,11 @@ import { mountPendingNodes, mountPendingNodesKey, useNodeEvent } from "@toonflow
 const estimatedSize = 600;
 
 // 载入画布时 data.handles 可能已有快照，实际端口和接收规则要等插件挂载后才能用。
-export const nodeMounts = shallowReactive(new WeakMap<GraphNode, { readonly ready: boolean; readonly pending?: Promise<void> }>());
+export const nodeMounts = shallowReactive(new WeakMap<GraphNode, {
+  readonly element: HTMLDivElement | null;
+  readonly ready: boolean;
+  readonly pending?: Promise<void>;
+}>());
 
 export function isNodeReady(node: GraphNode) {
   return !node.type.startsWith("remote-") || !!nodeMounts.get(node)?.ready;

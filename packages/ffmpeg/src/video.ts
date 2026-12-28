@@ -2,9 +2,10 @@ import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "@toonflow/fil
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FfprobeData } from "./types";
+import { videoRangeFrames, videoTiming, videoTrimFilters } from "./videoTrim";
 
 type VideoEdit = { action: "extractAudio" | "separate" } | { action: "trim"; start: number; end: number };
-type VideoResult = { width: number; height: number; audio?: Buffer; video?: Buffer };
+type VideoResult = { width: number; height: number; duration?: number; audio?: Buffer; video?: Buffer };
 const sizeLimit = 100 * 1024 * 1024;
 const movOptions = ["-f", "mov", "-format_whitelist", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"];
 const inputLimits = ["-protocol_whitelist", "file", "-max_streams", "32"];
@@ -76,13 +77,15 @@ export async function editVideo(paths: { ffmpeg: string; ffprobe: string }, sour
 
   async function probe(file: string, input: string[]) {
     const text = await run(paths.ffprobe, [...input, "-show_entries",
-      "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=duration", "-of", "json", "-i", file]);
-    const { streams, format } = JSON.parse(text) as FfprobeData;
+      "stream=codec_type,codec_name,width,height,duration,start_time,avg_frame_rate,r_frame_rate,nb_frames:stream_disposition=attached_pic:format=start_time,duration", "-of", "json", "-i", file]);
+    const media = JSON.parse(text) as FfprobeData;
+    const { streams, format } = media;
     const video = streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
     const audio = streams.find(stream => stream.codec_type === "audio");
+    if (file === "video.mp4" && options.action === "trim" && !video) fail("当前选区没有视频帧，请扩大截取范围", 400);
     const duration = Number(format.duration ?? video?.duration ?? audio?.duration);
     if (!Number.isFinite(duration) || duration <= 0) fail("无法读取有效的媒体时长");
-    return { video, audio, duration };
+    return { video, audio, duration, timing: videoTiming(media) };
   }
 
   async function result(file: "audio.mp3" | "video.mp4") {
@@ -96,12 +99,12 @@ export async function editVideo(paths: { ffmpeg: string; ffprobe: string }, sour
     if (audioOnly ? media.audio?.codec_name !== "mp3" : media.video?.codec_name !== "h264" || options.action === "separate" && media.audio) {
       fail("生成的媒体文件无效");
     }
-    return readFile(path, { signal });
+    return { content: await readFile(path, { signal }), duration: media.duration };
   }
 
   try {
     const input = await stageSource(source, directory, signal);
-    const { video, audio, duration } = await probe("source", input);
+    const { video, audio, duration, timing } = await probe("source", input);
     if (!video?.width || !video.height) fail("文件不包含视频画面");
     const needsAudio = options.action !== "trim";
     const needsVideo = options.action !== "extractAudio";
@@ -110,22 +113,29 @@ export async function editVideo(paths: { ffmpeg: string; ffprobe: string }, sour
     if (options.action === "trim") {
       const { start, end } = options;
       if (!(start >= 0 && start < end && end <= duration)) fail("截取范围须满足 0 ≤ 开始时间 < 结束时间 ≤ 视频时长", 400);
+      if (videoRangeFrames(timing, start, end) === 0) fail("当前选区没有视频帧，请扩大截取范围", 400);
       args.push("-ss", String(start));
     }
     args.push("-i", "source");
     const limits = ["-map_metadata", "-1", "-fs", String(sizeLimit + 1)];
     if (needsAudio) args.push("-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2", ...limits, "audio.mp3");
     if (needsVideo) {
+      const filters = options.action === "trim" ? videoTrimFilters(timing, options.start, options.end) : [];
+      filters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2");
       args.push("-map", "0:V:0", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
-        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-movflags", "+faststart");
+        "-vf", filters.join(","), "-movflags", "+faststart");
       if (options.action === "trim") args.push("-t", String(options.end - options.start), "-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k");
       else args.push("-an");
       args.push(...limits, "video.mp4");
     }
     await run(paths.ffmpeg, args);
     const output: VideoResult = { width: video.width, height: video.height };
-    if (needsAudio) output.audio = await result("audio.mp3");
-    if (needsVideo) output.video = await result("video.mp4");
+    if (needsAudio) output.audio = (await result("audio.mp3")).content;
+    if (needsVideo) {
+      const videoFile = await result("video.mp4");
+      output.video = videoFile.content;
+      output.duration = videoFile.duration;
+    }
     return output;
   } finally {
     if (dirname(directory) !== root) fail("视频临时目录超出系统临时目录，已停止清理", 500);

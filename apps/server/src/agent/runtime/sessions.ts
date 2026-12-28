@@ -37,6 +37,20 @@ export const agentUserMessageSchema = z.object({
   automation: z.strictObject({ taskId: z.uuid(), runId: z.uuid(), name: z.string().min(1).max(120) }).optional(),
 });
 
+export const panelPresetSchema = z.strictObject({
+  id: z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,63}$/),
+  title: z.string().max(80).regex(/^[^\r\n\u2028\u2029]+$/).trim().min(1),
+  instructions: z.string().max(16000).trim().min(1),
+});
+
+export function readPanelPreset(branch: FileEntry[], listing = false) {
+  const entry = branch.find(item => item.type === "custom" && item.customType === "toonflowPanelPreset");
+  if (entry?.type !== "custom") return;
+  const parsed = panelPresetSchema.safeParse(entry.data);
+  if (!parsed.success && !listing) throw Object.assign(new Error("对话中的面板类型数据无效"), { status: 400 });
+  return parsed.data;
+}
+
 export function getAgentUserMessage(history: SessionManager, messageId: string) {
   const entry = history.getBranch().findLast(entry => entry.type === "custom"
     && ["toonflowAttachments", "toonflowUserMessage"].includes(entry.customType)
@@ -451,7 +465,7 @@ export async function branchAgentConversation(cwd: string, path: string, options
   }
 }
 
-export async function createAgentConversation(cwd: string, child?: Omit<AgentSubAgent, "file" | "status">) {
+export async function createAgentConversation(cwd: string, child?: Omit<AgentSubAgent, "file" | "status">, panelPreset?: z.infer<typeof panelPresetSchema>) {
   const { path: directory } = await resolveWorkspacePath(cwd, ".agent/sessions", true);
   const history = await createSession(cwd, directory, child ? { parentSession: child.parentFile } : undefined);
   const path = history.getSessionFile()!;
@@ -461,6 +475,9 @@ export async function createAgentConversation(cwd: string, child?: Omit<AgentSub
     history.appendCustomEntry("toonflowSubAgentInfo", { ...child, file: basename(path), status: "running" });
     if (child.providerId && child.modelId) history.appendModelChange(child.providerId, child.modelId);
     if (child.thinkingLevel) history.appendThinkingLevelChange(child.thinkingLevel);
+  } else if (panelPreset) {
+    history.appendCustomEntry("toonflowPanelPreset", panelPreset);
+    history.appendSessionInfo(panelPreset.title);
   }
   // ACT: SDK 默认等首条回复才落盘；先保存会话头，让空对话也能被历史列表读取。
   await saveNewSession(history);
@@ -481,26 +498,32 @@ export async function renameAgentSession(cwd: string, path: string, name: string
   }
 }
 
-export async function listAgentSessions(cwd: string, directory: string) {
-  const files = new Set((await readdir(directory, { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name));
+export async function listAgentSessions(cwd: string, directory: string, panelPresets = false) {
+  const files = panelPresets ? undefined : new Set((await readdir(directory, { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name));
   // 克隆项目会保留原始 .agent 会话，header.cwd 仍指向源项目；以当前工作区目录中的文件为准列出历史。
-  const sessions = await listSessions(directory);
+  const sessions = await listSessions(directory, panelPresets ? async (path, entries, name) => {
+    // 预设在首条消息前写入，改名、重发或分支均保留。未命名时沿用当前分支的取名逻辑。
+    if (name) return { name, panelPresetId: readPanelPreset(entries, true)?.id };
+    const session = await getAgentSession(cwd, path, entries);
+    return { name: session.name, panelPresetId: session.panelPresetId };
+  } : undefined);
   return Promise.all(sessions
-    .filter((item) => files.has(basename(item.path)) && !item.parentSessionPath)
+    .filter((item) => (!files || files.has(basename(item.path))) && !item.parentSessionPath)
     .sort((left, right) => right.modified.getTime() - left.modified.getTime())
     .map(async (item) => ({
       file: basename(item.path),
       name: item.name || (await getAgentSession(cwd, item.path)).name,
+      ...(panelPresets && item.panelPresetId && { panelPresetId: item.panelPresetId }),
       modified: item.modified,
       messageCount: item.messageCount,
     })));
 }
 
-export async function getAgentSession(cwd: string, path: string) {
+export async function getAgentSession(cwd: string, path: string, listingEntries?: FileEntry[]) {
   const active = getActiveAgentSession(path);
   const entries = active
     ? [active.history.getHeader()!, ...active.history.getEntries()]
-    : parseSessionEntries(await readFile(path, "utf8"));
+    : listingEntries ?? parseSessionEntries(await readFile(path, "utf8"));
   if (entries[0]?.type !== "session") throw Object.assign(new Error("会话文件无效"), { status: 400 });
   const partial = active?.session?.agent.state.streamingMessage;
   if (partial?.role === "assistant") entries.push({
@@ -665,6 +688,7 @@ export async function getAgentSession(cwd: string, path: string) {
   }
   return {
     file: basename(path),
+    panelPresetId: readPanelPreset(branch, !!listingEntries)?.id,
     name: history.getSessionName() || (firstUserMessage?.content.trim() || firstUserMessage?.attachments?.[0]?.name)?.slice(0, 60) || translateMessage("新对话"),
     plan: readAgentPlan(history),
     goal: readAgentGoal(history, active),

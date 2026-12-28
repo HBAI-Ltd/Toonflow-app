@@ -6,11 +6,12 @@
 
 ## 从哪里开始
 
-- **报告问题**：在 [GitHub Issues](https://github.com/HBAI-Ltd/Toonflow-app/issues) 搜索已有记录，再补充信息或提交新问题。
+- **报告安全漏洞**时，请按[安全政策](./SECURITY.md)私下反馈。如有修复补丁，请通过临时私有 Fork 提交 PR。
+- **反馈普通问题**时，请先在 [GitHub Issues](https://github.com/HBAI-Ltd/Toonflow-app/issues) 搜索已有记录，再补充信息或提交新问题。
 - **提出建议**：说明创作场景、遇到的限制和期望结果；较大的功能或架构调整建议先讨论范围与影响。
 - **改进文档**：修正错误、补全步骤，或提供能够复现的操作说明。
 - **开发扩展**：参考 [节点脚手架](./packages/nodeScaffold/readme.md)、[工具脚手架](./packages/toolScaffold/readme.md) 和现有实现。
-- **贡献代码**：选择一个明确的问题，提交范围集中的 Pull Request（PR）。
+- **贡献代码**时，请向 `develop` 分支提交 Pull Request（PR），每个 PR 聚焦一个问题。
 
 不必等到能修改代码才参与。清晰的复现步骤、经过脱敏的截图和实际使用反馈同样有价值。
 
@@ -27,7 +28,7 @@
 
 请先删去 API Key、访问令牌、账号信息和个人路径。不要上传完整 `data/`、真实用户配置、私有工作区或未经授权的素材；需要示例时，使用最小的脱敏内容。
 
-涉及安全漏洞或不宜公开的敏感信息时，请通过 [联系邮箱](mailto:ltlctools@outlook.com) 说明情况，避免在公开 Issue 中披露可被利用的细节。
+如怀疑存在安全漏洞，请改用 [GitHub 私密漏洞报告](https://github.com/HBAI-Ltd/Toonflow-app/security/advisories/new)。其他不宜公开的敏感事项可通过[联系邮箱](mailto:ltlctools@outlook.com)说明。
 
 ## 准备开发环境
 
@@ -37,10 +38,12 @@
 - 使用 Bun 安装依赖、运行脚本，不混用 npm、Yarn 或 pnpm 的安装流程。
 - 除特别说明外，下面的命令都在仓库根目录执行。桌面端另有平台要求，见下方说明。
 
-需要提交 PR 时，可以先 Fork 仓库，再克隆自己的 Fork；下面演示从项目仓库开始：
+提交安全修复时，请按[私密 PR 提交流程](./SECURITY.md)克隆临时私有 Fork。提交普通 PR 时，可以克隆自己的 Fork。
+
+如果只需在本地运行开发版，可以直接克隆项目仓库的 `develop` 分支。
 
 ```sh
-git clone https://github.com/HBAI-Ltd/Toonflow-app.git
+git clone --branch develop https://github.com/HBAI-Ltd/Toonflow-app.git
 cd Toonflow-app
 bun install
 ```
@@ -192,7 +195,11 @@ bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
 
 ## 提交 Pull Request
 
-从当前代码创建自己的工作分支，保持提交内容围绕本次修改。推送前检查 diff，确认没有混入本机数据和无关文件。
+**普通 PR 的目标分支是 `develop`。** 安全修复请按[安全政策](./SECURITY.md)提交私密 PR。
+
+1. 从上游仓库最新的 `develop` 创建自己的工作分支。
+2. 推送前检查 diff，确认没有混入本机数据和无关文件，再将工作分支推送到自己的 Fork。
+3. 在 GitHub 创建 PR 时，目标仓库选 `HBAI-Ltd/Toonflow-app`，目标分支（base）选 `develop`，来源分支（compare）选自己 Fork 中的工作分支。如果默认选中了 `master`，请切换到 `develop`。
 
 PR 标题直接说明解决的问题，正文建议包含：
 

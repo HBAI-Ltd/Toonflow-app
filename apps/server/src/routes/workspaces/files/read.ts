@@ -12,7 +12,8 @@ import { success } from "@/lib/responseFormat";
 const router = Router();
 
 export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional(), thumbnail: z.coerce.number().refine(value => thumbnailSizes.includes(value), "缩略图档位无效").optional(), imageSize: z.enum(["true"]).optional() }, "query"), async (req, res, next) => {
-  let { path } = await u.workspaceFile.resolveWorkspaceFile(req, req.query.directory as string, req.query.path as string);
+  const resolved = await u.workspaceFile.resolveWorkspaceFile(req, req.query.directory as string, req.query.path as string);
+  let { path } = resolved;
   const file = await lstat(path);
   if (!file.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   // 只要图片的像素尺寸：画布节点据此排版和显示分辨率，不必把原图读到页面里。
@@ -43,6 +44,7 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
   if (req.query.snapshot === "true") {
     const maxBytes = req.query.maxBytes === undefined ? undefined : Number(req.query.maxBytes);
     if (maxBytes !== undefined && file.size > maxBytes) throw Object.assign(new Error("文件超过本次文本读取的大小限制"), { status: 413 });
+    const identity = await u.workspace.workspaceIdentity(resolved.directory, path);
     const bytes = await readFile(path);
     if (maxBytes !== undefined && bytes.length > maxBytes) throw Object.assign(new Error("文件超过本次文本读取的大小限制"), { status: 413 });
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
@@ -55,7 +57,7 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
     } catch {
       throw Object.assign(new Error("文件不是受支持的 UTF-8 或带 BOM 的 UTF-16 文本，请先用原编辑器转换编码后再打开，原文件未修改"), { status: 415 });
     }
-    res.json(success({ text, encoding, revision: createHash("sha256").update(bytes).digest("hex") }));
+    res.json(success({ text, encoding, identity, revision: createHash("sha256").update(bytes).digest("hex") }));
     return;
   }
   await sendFile(res, path, { dotfiles: "allow" }, err => { if (err) next(err); });
