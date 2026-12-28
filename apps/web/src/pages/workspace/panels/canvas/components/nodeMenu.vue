@@ -334,7 +334,19 @@ flow.onNodeContextMenu(() => {
   clearConnection();
   menu.value?.handleClose();
 });
-defineExpose({ openMenu, deleteSelection, deleting, addNode });
+function closeMenu() {
+  if (!menuVisible.value) return false;
+  menu.value?.handleClose();
+  return true;
+}
+
+function handleEscape() {
+  // 级联菜单自己处理逐级返回。
+  if (menuLevel.value === "nodes" && nodeMenuItemsRef.value?.hasKeyboardFocus()) return false;
+  return closeMenu();
+}
+
+defineExpose({ openMenu, closeMenu, handleEscape, deleteSelection, deleting, addNode });
 
 async function addNode(type: string, position: { x: number; y: number }) {
   clearConnection();

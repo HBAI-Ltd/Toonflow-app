@@ -24,8 +24,8 @@
     @gesturechange.capture="zoomCanvas"
     @gestureend.capture="zoomCanvas"
     @pointerover.capture="touchInput = isMobile || $event.pointerType === 'touch'"
-    @pointerdown.capture="updateCanvasSelection"
-    @click.capture="updateCanvasSelection"
+    @pointerdown.capture="startCanvasSelection"
+    @click.capture="handleCanvasClick"
     @auxclick.capture="preventMiddleClick"
     @pointermove="movePointer"
     @pointerleave="pointerPosition = undefined; collabCursor = null"
@@ -206,6 +206,7 @@ import {
   SelectionMode,
   useVueFlow,
   useNodeId,
+  getNodesInside,
   connectionExists,
   isNode,
   type Connection,
@@ -368,6 +369,7 @@ const selectionKeyPressed = ref(false);
 const defaultWheelZoom = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.zoom).includes("None"));
 const wheelZoomShortcut = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.zoom).filter(binding => binding !== "None").join(" / "));
 const defaultDragPan = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.pan).includes("None"));
+const defaultDragSelection = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.selection).includes("None"));
 const selectedTool = defineModel<"move" | "hand" | "select">("selectedTool", { default: "move" });
 const handMode = computed(() => props.active && !props.settingsVisible && (selectedTool.value === "hand" || panKeyPressed.value));
 const selectMode = computed(() => selectedTool.value === "select");
@@ -423,6 +425,14 @@ function batchRemovalIds(changes: ElementChange[]) {
 // 几千个节点一起量完尺寸时是平方级，打开这类画布要多卡几百毫秒。尺寸 Vue Flow 量完已经直接写进节点，
 // 只有缩放手柄（NodeResizer）和 expandParent 还要它另行处理，画布都没用到，其余变化照常交给它。
 flow.onNodesChange(changes => {
+  // 纯选择事件按 ID 更新，跳过 Vue Flow 框选时已写入的值，避免每条变化遍历整张画布。
+  if (changes.every(change => change.type === "select")) {
+    for (const change of changes) {
+      const node = flow.findNode(change.id);
+      if (node && node.selected !== change.selected) node.selected = change.selected;
+    }
+    return;
+  }
   const removed = batchRemovalIds(changes);
   if (removed) {
     flow.nodes.value = flow.nodes.value.filter(node => !removed.has(node.id));
@@ -1947,12 +1957,96 @@ function preventMiddleClick(event: MouseEvent) {
   if (event.button === 1) event.preventDefault();
 }
 
+const editingSelector = "input, textarea, select, button, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='slider']";
+const nodeControlSelector = editingSelector + ", .floatingSlot";
+
+function syncSelectionTool() {
+  flow.multiSelectionActive.value = props.active && !props.settingsVisible && selectMode.value && !handMode.value;
+}
+
+watch([selectMode, handMode], syncSelectionTool, { flush: "sync" });
+
 function updateCanvasSelection(event: MouseEvent | KeyboardEvent) {
-  // 失焦期间可能漏掉修饰键；不能在按下到抬起之间改变已命中的选区，避免 click 落到画布清空选择。
-  if (event.type === "pointerdown" && event.target instanceof Element && event.target.closest(".vue-flow__nodesselection-rect")) return;
-  // 框选工具下点击节点即追加或取消选择，代替触屏无法按住的追加选择键。
-  flow.multiSelectionActive.value = props.active && !props.settingsVisible && !handMode.value
-    && (selectMode.value || shortcutPressed(event, generalSettings.value.canvasShortcuts.multiSelection, pressedCodes));
+  const shortcuts = generalSettings.value.canvasShortcuts;
+  const enabled = props.active && !props.settingsVisible && !handMode.value;
+  const toggle = enabled && shortcutPressed(event, shortcuts.multiSelection, pressedCodes);
+  const append = enabled && shortcutPressed(event, shortcuts.appendSelection, pressedCodes);
+  // 触屏框选工具仍可直接点按切换选择。
+  flow.multiSelectionActive.value = enabled && (selectMode.value || toggle || append);
+  selectionKeyPressed.value = toggle || append || defaultDragSelection.value || shortcutPressed(event, shortcuts.selection, pressedCodes);
+  return toggle ? "toggle" : append ? "append" : undefined;
+}
+
+// Vue Flow 在 selectionStart 前就会清空旧选择，必须在按下时保存，整个手势使用同一份快照。
+let boxSelection: { nodes: GraphNode[]; toggle: boolean; hadFrame: boolean; moved: boolean } | undefined;
+let preservePaneClick = false;
+function startCanvasSelection(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+  preservePaneClick = false;
+  if (event.target.closest(nodeControlSelector)) return;
+  if (event.target.closest(".vue-flow__nodesselection-rect")) return;
+  const mode = updateCanvasSelection(event);
+  boxSelection = mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)
+    ? { nodes: [...flow.getSelectedNodes.value], toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value, moved: false }
+    : undefined;
+  preservePaneClick = !!boxSelection;
+}
+
+// Vue Flow 已处理新命中的节点。只修正原来选中的部分，来回缩放选框也不会重复反选。
+watch(flow.userSelectionRect, rect => {
+  if (!rect || !boxSelection) return;
+  const { nodes, toggle } = boxSelection;
+  boxSelection.moved ||= !!(rect.width || rect.height);
+  const inside = toggle && boxSelection.moved ? new Set(getNodesInside(nodes, rect, viewport.value, true, true)) : undefined;
+  for (const node of nodes) {
+    const selected = !inside?.has(node);
+    if (node.selected !== selected && flow.findNode(node.id) === node) node.selected = selected;
+  }
+}, { flush: "sync" });
+
+flow.onSelectionEnd(() => {
+  if (!boxSelection) return;
+  if (!boxSelection.moved) flow.addSelectedNodes(boxSelection.nodes.filter(node => flow.findNode(node.id) === node));
+  const selected = flow.getSelectedNodes.value;
+  const sameSingle = selected.length === 1 && boxSelection.nodes.length === 1 && selected[0] === boxSelection.nodes[0];
+  flow.nodesSelectionActive.value = selected.length > 1 || (sameSingle && boxSelection.hadFrame);
+  boxSelection = undefined;
+});
+
+flow.onNodeClick(({ event, node }) => {
+  if (node.selectable === false || !(event instanceof MouseEvent)) return;
+  if (!(event.target instanceof Element && event.target.closest(nodeControlSelector))) {
+    const mode = updateCanvasSelection(event);
+    if (mode === "append" && !node.selected) flow.addSelectedNodes([node]);
+    if (!clickDragged && !flow.multiSelectionActive.value && flow.getSelectedNodes.value.length > 1) flow.addSelectedNodes([node]);
+  }
+  // 编辑区点击也会经过 Vue Flow 的节点处理，需恢复多选外框和工具栏。
+  flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+});
+
+function handleCanvasClick(event: MouseEvent) {
+  if (!(event.target instanceof Element)) return;
+  // 让编辑器收到原始点击，同时避免 Vue Flow 把文字选择解释为节点反选。
+  if (event.target.closest(nodeControlSelector)) {
+    if (event.target.closest(".vue-flow__node")) flow.multiSelectionActive.value = false;
+    return;
+  }
+  const mode = updateCanvasSelection(event);
+  if (mode === "append" && event.target.closest(".vue-flow__node.selected")) flow.multiSelectionActive.value = false;
+  if ((mode || preservePaneClick) && event.target.classList.contains("vue-flow__pane")) {
+    preservePaneClick = false;
+    nodeMenuRef.value?.closeMenu();
+    edgeDisconnect.value = undefined;
+    event.stopPropagation();
+    return;
+  }
+  // 选区覆盖层负责整组拖动，仅在单击时命中下方的节点。
+  if (clickDragged || flow.multiSelectionActive.value || !event.target.classList.contains("vue-flow__nodesselection-rect")) return;
+  const element = document.elementsFromPoint(event.clientX, event.clientY).find(item => item.classList.contains("vue-flow__node"));
+  const node = element instanceof HTMLElement && element.dataset.id ? flow.findNode(element.dataset.id) : undefined;
+  flow.nodesSelectionActive.value = false;
+  if (node && node.selectable !== false) flow.addSelectedNodes([node]);
+  else flow.removeSelectedElements();
 }
 
 async function deleteSelectedNodes() {
@@ -1979,15 +2073,30 @@ function updateCanvasKeys(event: KeyboardEvent) {
     (target === document.body || target === document.documentElement || canvasElement.value?.contains(target));
   // None 只配置默认鼠标手势，不能触发会禁用节点交互的临时抓手或节点内部缩放。
   zoomKeyPressed.value = !event.isComposing && shortcutPressed(event, wheelZoomShortcut.value, pressedCodes);
-  selectionKeyPressed.value = !event.isComposing && shortcutPressed(event, shortcuts.selection, pressedCodes);
-  if (!selectionKeyPressed.value && !flow.userSelectionActive.value) flow.userSelectionRect.value = null;
-  const editing =
-    !(target instanceof Element) ||
-    !!target.closest("input, textarea, select, button, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='slider']");
-  panKeyPressed.value = !!inCanvas && !editing && !event.isComposing
+  const editing = !(target instanceof Element) || !!target.closest(editingSelector);
+  if (event.type === "keydown" && event.key === "Escape" && !event.isComposing && !event.defaultPrevented) {
+    if (nodeMenuRef.value?.handleEscape()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (edgeDisconnect.value) {
+      edgeDisconnect.value = undefined;
+      return;
+    }
+    if (document.querySelector('.el-popper[aria-hidden="false"] [role="menu"], .el-popper[aria-hidden="false"] .groupColors')) return;
+  }
+  const canvasKeys = !!inCanvas && !editing && !event.isComposing;
+  panKeyPressed.value = canvasKeys
     && shortcutPressed(event, getShortcutBindings(shortcuts.pan).filter(binding => binding !== "None").join(" / "), pressedCodes);
+  if (!canvasKeys) {
+    syncSelectionTool();
+    selectionKeyPressed.value = defaultDragSelection.value;
+    return;
+  }
   updateCanvasSelection(event);
-  if (event.type === "keyup" || event.defaultPrevented || event.isComposing || !inCanvas || editing) return;
+  if (!selectionKeyPressed.value && !flow.userSelectionActive.value && !boxSelection) flow.userSelectionRect.value = null;
+  if (event.type === "keyup" || event.defaultPrevented) return;
   // 长按平移键时，重复按键不再匹配其他快捷键或分发给各节点的编辑器。
   if (event.repeat && panKeyPressed.value && shortcutMatches(event, shortcuts.pan)) {
     event.preventDefault();
@@ -1996,7 +2105,7 @@ function updateCanvasKeys(event: KeyboardEvent) {
   }
   const action = ([
     "group", "mergeGroup", "ungroup", "addNode", "moveTool", "handTool", "arrange", "search",
-    "delete", "copy", "paste", "undo", "redo", "zoomIn", "zoomOut", "fitView",
+    "selectAll", "clearSelection", "delete", "copy", "paste", "undo", "redo", "zoomIn", "zoomOut", "fitView",
   ] as const).find((action) =>
     shortcutMatches(event, shortcuts[action])
   );
@@ -2012,7 +2121,12 @@ function updateCanvasKeys(event: KeyboardEvent) {
   if (!actualPlatform.isDesktop && action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
   event.preventDefault();
   if (event.repeat) return;
-  if (action === "delete") void deleteSelectedNodes();
+  if (action === "selectAll" || action === "clearSelection") {
+    if (flow.connectionStartHandle.value || flow.userSelectionRect.value || flow.nodes.value.some(node => node.dragging)) return;
+    flow.removeSelectedElements();
+    if (action === "selectAll") flow.addSelectedNodes(persistentNodes.value.filter(node => !node.hidden && node.selectable !== false));
+    flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+  } else if (action === "delete") void deleteSelectedNodes();
   else if (action === "copy") void copySelectedNodes();
   else if (action === "paste") void pasteNodeAtCenter();
   else if (action === "undo" || action === "redo") void changeHistory(action);
@@ -2026,12 +2140,14 @@ function updateCanvasKeys(event: KeyboardEvent) {
 }
 
 function resetCanvasKeys() {
+  boxSelection = undefined;
+  preservePaneClick = false;
   pressedCodes.clear();
   gestureScale = undefined;
   zoomKeyPressed.value = false;
   panKeyPressed.value = false;
-  selectionKeyPressed.value = getShortcutBindings(generalSettings.value.canvasShortcuts.selection).includes("None");
-  flow.multiSelectionActive.value = false;
+  selectionKeyPressed.value = defaultDragSelection.value;
+  syncSelectionTool();
   if (!flow.userSelectionActive.value) flow.userSelectionRect.value = null;
 }
 
