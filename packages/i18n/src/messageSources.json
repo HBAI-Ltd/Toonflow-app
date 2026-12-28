@@ -67,7 +67,9 @@
   ],
   "加载中…": [
     "apps/web/src/components/agent/automationDialog.vue",
-    "apps/web/src/components/settings/panels/pluginMarket/modelInstallDialog.vue"
+    "apps/web/src/components/settings/panels/pluginMarket/modelInstallDialog.vue",
+    "apps/web/src/stores/settings.ts",
+    "apps/web/src/components/modelPopover.vue"
   ],
   "暂无自动化任务": [
     "apps/web/src/components/agent/automationDialog.vue"
@@ -212,7 +214,8 @@
     "apps/web/src/components/settings/panels/mcp/index.vue",
     "apps/web/src/components/toonflowBalance.vue",
     "apps/web/src/pages/multiTenant/moduleUnavailable.vue",
-    "packages/multiTenantScaffold/admin/overview.vue"
+    "packages/multiTenantScaffold/admin/overview.vue",
+    "packages/tools/browser/src/browserPanel.vue"
   ],
   "新建任务": [
     "apps/web/src/components/agent/automationDialog.vue"
@@ -272,14 +275,17 @@
     "apps/web/src/pages/workspace/panels/document/components/workspaceSearch.vue",
     "apps/desktop/src/index.ts",
     "packages/multiTenantScaffold/member/passwordDialog.vue",
-    "packages/providers/ui/modelEditorDialog.vue"
+    "packages/providers/ui/modelEditorDialog.vue",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue",
+    "packages/ext/md/src/index.vue"
   ],
   "返回": [
     "apps/web/src/components/agent/automationDialog.vue",
     "apps/web/src/components/agent/index.vue",
     "apps/web/src/lib/i18n.ts",
     "apps/web/src/pages/hello/index.vue",
-    "apps/web/src/pages/home/pages/explore/publishWorkDialog.vue"
+    "apps/web/src/pages/home/pages/explore/publishWorkDialog.vue",
+    "packages/tools/browser/src/browserPanel.vue"
   ],
   "保存": [
     "apps/web/src/components/agent/automationDialog.vue",
@@ -1201,7 +1207,8 @@
     "apps/web/src/pages/multiTenant/moduleControl.vue",
     "apps/web/src/pages/workspace/panels/document/components/editorTab.vue",
     "apps/web/src/pages/workspace/panels/document/components/workspaceSearch.vue",
-    "packages/titleBar/src/titleBar.vue"
+    "packages/titleBar/src/titleBar.vue",
+    "packages/tools/browser/src/browserPanel.vue"
   ],
   "准备中": [
     "apps/web/src/components/agent/menu.vue"
@@ -1667,7 +1674,8 @@
   "确定": [
     "apps/web/src/components/generationCostDialog.vue",
     "apps/web/src/pages/workspace/panels/canvas/index.vue",
-    "packages/providers/ui/modelEditorDialog.vue"
+    "packages/providers/ui/modelEditorDialog.vue",
+    "packages/ext/md/src/index.vue"
   ],
   "单次报价超过 {0} 时提醒": [
     "apps/web/src/components/generationCostDialog.vue"
@@ -1933,7 +1941,8 @@
     "apps/web/src/lib/canvasLayouts.ts"
   ],
   "读取模型失败，请稍后重试": [
-    "apps/web/src/components/modelPopover.vue"
+    "apps/web/src/components/modelPopover.vue",
+    "apps/web/src/stores/settings.ts"
   ],
   "供应商余额": [
     "apps/web/src/components/providerBalances.vue"
@@ -2061,7 +2070,9 @@
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
   "检查更新": [
-    "apps/web/src/components/settings/panels/about/index.vue"
+    "apps/web/src/components/settings/panels/about/index.vue",
+    "apps/web/src/pages/multiTenant/router.ts",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
   ],
   "自动更新": [
     "apps/web/src/components/settings/panels/about/index.vue"
@@ -2120,13 +2131,16 @@
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
   "下载进度": [
-    "apps/web/src/components/settings/panels/about/index.vue"
+    "apps/web/src/components/settings/panels/about/index.vue",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
   ],
   "当前版本": [
-    "apps/web/src/components/settings/panels/about/index.vue"
+    "apps/web/src/components/settings/panels/about/index.vue",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
   ],
   "最新版本": [
-    "apps/web/src/components/settings/panels/about/index.vue"
+    "apps/web/src/components/settings/panels/about/index.vue",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
   ],
   "这是同版本的小补丁更新，版本号保持不变。": [
     "apps/web/src/components/settings/panels/about/index.vue"
@@ -3513,7 +3527,8 @@
     "apps/web/src/components/settings/panels/deviceLink/index.vue",
     "apps/web/src/lib/canvasShortcuts.ts",
     "apps/web/src/pages/workspace/panels/canvas/components/nodeMenu.vue",
-    "apps/desktop/src/index.ts"
+    "apps/desktop/src/index.ts",
+    "packages/ext/md/src/index.vue"
   ],
   "等待设备连接": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
@@ -4977,31 +4992,16 @@
   "运行连接已中断，请重试": [
     "apps/web/src/components/settings/panels/mediaModel/providerTestPanel.vue"
   ],
-  "扫码联系，获得更多合作支持": [
-    "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
-  ],
   "查看商务微信大图": [
     "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
   ],
   "商务微信": [
     "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
   ],
-  "扫码获取合作支持": [
-    "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
-  ],
   "Toonflow 商务微信二维码": [
     "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
   ],
   "添加商务微信": [
-    "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
-  ],
-  "需要定制或私有化部署？": [
-    "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
-  ],
-  "用微信扫一扫，咨询团队部署、功能定制或商务合作。": [
-    "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
-  ],
-  "微信扫码联系商务，聊聊你的团队需求。": [
     "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
   ],
   "站点包下载源": [
@@ -6027,7 +6027,8 @@
     "apps/web/src/components/settings/panels/pluginMarket/index.vue"
   ],
   "重新检查": [
-    "apps/web/src/components/settings/panels/pluginMarket/index.vue"
+    "apps/web/src/components/settings/panels/pluginMarket/index.vue",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
   ],
   "正在检查插件是否已在市场中…": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue"
@@ -6964,9 +6965,6 @@
   "更新内容": [
     "apps/web/src/components/updateBox/index.vue"
   ],
-  "这次更新让大画布打开更快、缩放更流畅。白模预演可以根据剧本自动搭景和分镜。团队也能搭建自己的 Toonflow 站点，在同一张画布上实时协作。": [
-    "apps/web/src/components/updateBox/updateNotes.ts"
-  ],
   "重点更新": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
@@ -7001,9 +6999,6 @@
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
   "团队站点的成员从「团队 → 共享项目」进入，光标旁显示登录账号。": [
-    "apps/web/src/components/updateBox/updateNotes.ts"
-  ],
-  "多个窗口同时编辑同一张画布时，不同节点的改动会自动合并。": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
   "白模预演会看剧本了": [
@@ -7171,9 +7166,6 @@
   "团队多租户": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
-  "用一台电脑就能在局域网里搭建团队站点，也可以部署到服务器供异地成员访问。大家都用浏览器登录，成员用创作地址，管理员用独立的后台地址。单机项目和设置保留在原处，不会带到团队站点。": [
-    "apps/web/src/components/updateBox/updateNotes.ts"
-  ],
   "跟着向导搭建站点": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
@@ -7283,9 +7275,6 @@
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
   "支持分时计价。按北京时间设置每天的高峰价、低谷价，时段可以跨午夜，其余时间使用默认价。": [
-    "apps/web/src/components/updateBox/updateNotes.ts"
-  ],
-  "启用计费后，成员只能看到已定价的模型，选模型时就能查看价格。": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
   "余额、充值与兑换码": [
@@ -7621,7 +7610,8 @@
   "放大": [
     "apps/web/src/lib/canvasShortcuts.ts",
     "apps/web/src/lib/i18n.ts",
-    "apps/web/src/pages/workspace/panels/canvas/components/canvasControls.vue"
+    "apps/web/src/pages/workspace/panels/canvas/components/canvasControls.vue",
+    "packages/tools/browser/src/browserPanel.vue"
   ],
   "缩小": [
     "apps/web/src/lib/canvasShortcuts.ts",
@@ -7659,7 +7649,8 @@
   "重做": [
     "apps/web/src/lib/canvasShortcuts.ts",
     "apps/web/src/pages/workspace/panels/canvas/components/nodeMenu.vue",
-    "apps/desktop/src/index.ts"
+    "apps/desktop/src/index.ts",
+    "packages/ext/md/src/index.vue"
   ],
   "画布节点搜索": [
     "apps/web/src/lib/canvasShortcuts.ts",
@@ -8285,7 +8276,8 @@
     "apps/web/src/pages/home/pages/explore/exploreProcess.vue"
   ],
   "正文": [
-    "apps/web/src/pages/home/pages/explore/exploreProcess.vue"
+    "apps/web/src/pages/home/pages/explore/exploreProcess.vue",
+    "packages/ext/md/src/index.vue"
   ],
   "选择制作画布": [
     "apps/web/src/pages/home/pages/explore/exploreProcess.vue"
@@ -8350,7 +8342,8 @@
     "apps/web/src/pages/home/pages/explore/publishProjectPicker.vue"
   ],
   "请选择非空的 ZIP 压缩包": [
-    "apps/web/src/pages/home/pages/explore/publishProjectPicker.vue"
+    "apps/web/src/pages/home/pages/explore/publishProjectPicker.vue",
+    "packages/multiTenant/projects/server/routes/import.ts"
   ],
   "选择项目": [
     "apps/web/src/pages/home/pages/explore/publishWorkDialog.vue",
@@ -8765,7 +8758,8 @@
     "apps/web/src/pages/multiTenant/isolatedPanel.ts"
   ],
   "刷新状态": [
-    "apps/web/src/pages/multiTenant/moduleControl.vue"
+    "apps/web/src/pages/multiTenant/moduleControl.vue",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
   ],
   "手动安装": [
     "apps/web/src/pages/multiTenant/moduleControl.vue",
@@ -8800,7 +8794,8 @@
     "apps/web/src/pages/multiTenant/moduleControl.vue"
   ],
   "版本": [
-    "apps/web/src/pages/multiTenant/moduleControl.vue"
+    "apps/web/src/pages/multiTenant/moduleControl.vue",
+    "apps/web/src/pages/multiTenant/router.ts"
   ],
   "必需": [
     "apps/web/src/pages/multiTenant/moduleControl.vue"
@@ -9234,10 +9229,6 @@
   "画布工具": [
     "apps/web/src/pages/workspace/index.vue"
   ],
-  "暂无可用模型，请联系管理员开通": [
-    "apps/web/src/pages/workspace/index.vue",
-    "apps/web/src/stores/settings.ts"
-  ],
   "工作区已关闭": [
     "apps/web/src/pages/workspace/index.vue",
     "apps/web/src/pages/workspace/panels/canvas/canvasHost.vue",
@@ -9303,9 +9294,6 @@
   ],
   "节点 {0} 的排列位置无效": [
     "apps/web/src/pages/workspace/panels/canvas/arrangeCanvas.ts",
-    "apps/web/src/pages/workspace/panels/canvas/arrangeSelection.ts"
-  ],
-  "节点已变化，请重新选择后整理": [
     "apps/web/src/pages/workspace/panels/canvas/arrangeSelection.ts"
   ],
   "节点 {0} 的分组关系无效": [
@@ -9562,7 +9550,8 @@
     "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
   ],
   "添加": [
-    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue",
+    "packages/ext/md/src/index.vue"
   ],
   "素材库 / {0}": [
     "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue"
@@ -10010,9 +9999,6 @@
     "apps/web/src/pages/workspace/panels/canvas/index.vue"
   ],
   "该素材不能复制到剪贴板": [
-    "apps/web/src/pages/workspace/panels/canvas/index.vue"
-  ],
-  "素材节点已移除，请重新选择": [
     "apps/web/src/pages/workspace/panels/canvas/index.vue"
   ],
   "当前节点无法引用该素材": [
@@ -11476,7 +11462,8 @@
     "apps/server/src/utils/personalization.ts",
     "apps/server/src/utils/workspace/index.ts",
     "packages/multiTenant/billing/server/index.ts",
-    "packages/multiTenantScaffold/access.ts"
+    "packages/multiTenantScaffold/access.ts",
+    "apps/server/src/utils/localModel/access.ts"
   ],
   "账号已变更或未登录，请重新登录": [
     "apps/server/src/lib/channelRequest.ts",
@@ -12141,10 +12128,7 @@
     "apps/server/src/routes/workspaces/clone.ts"
   ],
   "项目包必须包含有效的 Toonflow 画布 JSON 文件": [
-    "apps/server/src/routes/workspaces/clone.ts"
-  ],
-  "项目下载目录超出所选位置": [
-    "apps/server/src/routes/workspaces/clone.ts"
+    "apps/server/src/utils/workspace/archive.ts"
   ],
   "项目目录已变更，未自动删除": [
     "apps/server/src/routes/workspaces/clone.ts"
@@ -13257,7 +13241,8 @@
   "本地模型正在运行，请稍后再试": [
     "apps/server/src/utils/localModel/audio/deepFilterNet.ts",
     "apps/server/src/utils/localModel/audio/whisperRunner.ts",
-    "apps/server/src/utils/localModel/onnx/runner.ts"
+    "apps/server/src/utils/localModel/onnx/runner.ts",
+    "apps/server/src/utils/media/preview.ts"
   ],
   "对白降噪运行器校验失败": [
     "apps/server/src/utils/localModel/audio/deepFilterNet.ts"
@@ -13280,7 +13265,9 @@
     "apps/server/src/utils/localModel/image/upscale.ts",
     "apps/server/src/utils/localModel/video/processing.ts",
     "apps/server/src/utils/skills/files.ts",
-    "apps/server/src/utils/workspace/files.ts"
+    "apps/server/src/utils/workspace/files.ts",
+    "apps/server/src/utils/localModel/workspace.ts",
+    "packages/ext/md/src/markdownContent.ts"
   ],
   "不能通过符号链接操作文件": [
     "apps/server/src/utils/localModel/audio/separation.ts",
@@ -13308,9 +13295,6 @@
     "apps/server/src/utils/localModel/audio/speech.ts"
   ],
   "音频中没有可识别的采样": [
-    "apps/server/src/utils/localModel/audio/whisper.ts"
-  ],
-  "读取音频片段失败": [
     "apps/server/src/utils/localModel/audio/whisper.ts"
   ],
   "字幕模型返回了无效的结果": [
@@ -13483,7 +13467,8 @@
     "apps/server/src/utils/localModel/onnx/runner.ts"
   ],
   "插件目录必须是普通文件夹": [
-    "apps/server/src/utils/localModel/pluginCatalog.ts"
+    "apps/server/src/utils/localModel/pluginCatalog.ts",
+    "apps/server/src/utils/plugins/sync.ts"
   ],
   "插件未启用": [
     "apps/server/src/utils/localModel/pluginCatalog.ts"
@@ -14164,9 +14149,6 @@
   ],
   "恢复任务的结果数量发生变化": [
     "apps/server/src/utils/media/generation.ts"
-  ],
-  "兼容预览等待超时，请稍后重试": [
-    "apps/server/src/utils/media/preview.ts"
   ],
   "兼容预览生成失败": [
     "apps/server/src/utils/media/preview.ts"
@@ -16424,7 +16406,10 @@
   ],
   "项目已变更，请重新打开": [
     "apps/server/src/utils/workspace/projects.ts",
-    "packages/multiTenant/projects/index.ts"
+    "packages/multiTenant/projects/index.ts",
+    "apps/server/src/utils/localModel/workspace.ts",
+    "apps/server/src/utils/media/video.ts",
+    "apps/server/src/utils/media/processing.ts"
   ],
   "无法确认项目归属，请重新打开项目": [
     "apps/server/src/utils/workspace/projects.ts"
@@ -18151,5 +18136,952 @@
   ],
   "未知模型": [
     "packages/modelIcons/src/modelIcon.vue"
+  ],
+  "[模型路由] 无法读取开放状态": [
+    "packages/multiTenant/models/gateway.ts"
+  ],
+  "{0}的浏览器画面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "{0}完成": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "安装时需要在运行站点的 Linux 主机上授权，请确保有人可以操作。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "把本地项目批量导入团队站点": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "本地模型处理超时，请使用较短或较小的素材": [
+    "apps/server/src/utils/localModel/access.ts"
+  ],
+  "编辑模式": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "编辑器已关闭": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "标题 {0}": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "表格": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "部署时选择「提前上传站点包」的站点，可以用预先放好的站点包和校验文件离线更新。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "操作未完成": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "草稿只暂存在当前标签页里，不包含单独保存的文本节点正文。看到「未保存」时，请尽量等保存完成再关闭页面。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "插件文件路径无效": [
+    "apps/server/src/utils/plugins/sync.ts"
+  ],
+  "插入": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "插入内容": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "插入图片": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "查看标签页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "查找正文": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "查找正文内容": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "超过 50,000 字符或 1,000 行的文档默认使用原文；可手动开启富文本，加载和编辑可能较慢。": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "处理后的文件超过 100 MB，请缩短视频后重试": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "处理结果超过 100 MB，请先截取片段": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "处理结果单个不能超过 100 MB，合计不能超过 500 MB": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "处理目录超出系统临时目录，已停止清理": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "处理未生成结果": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "处理未生成有效文件": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "打开标签页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "打开网页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "代码块": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "单份素材不能超过 100 MB，合计不能超过 500 MB": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "单机和团队站点的 Docker 镜像都已内置 Whisper 转写程序。首次使用语音转字幕前，仍需在「本地模型」里下载或导入模型。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "当前部署方式需在主机上手动更新。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "当前平台不支持站点更新": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "当前宿主无法读取文档图片": [
+    "packages/ext/md/src/markdownContent.ts"
+  ],
+  "当前桌面版本不支持应用内更新，请在主机上安装正式版。": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "导入时会跳过私人对话记录。自己打包 ZIP 时，请把项目内容放在压缩包根目录。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "等待画面…": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "点「前往定价」可以只看已启用但还没设置售价的模型。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "点「设置全部归属」把项目分给同一位成员，也可以勾选一组项目，或逐个指定归属账号。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "点击页面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "独立站点和 Docker 只提示更高版本的更新。同一版本重新打包后，请在主机上手动换包。Docker 更新只替换数据卷里的站点程序，基础镜像保持不变。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "读取页面快照": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "读取正文": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "段落样式": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "断网刷新后，画布可以尝试恢复未保存的修改。团队成员现在能直接在画布上剪视频、给音频降噪、去除图片背景。管理员也能在后台检查和安装站点更新。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "断网刷新后恢复画布草稿": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "多台服务器共用站点时，请先停掉所有旧实例，再一起升级服务端、「项目管理」和「成员工作区」模块。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "发送按键": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "发现同版本的新构建": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "访问网页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "费用预估失败，请重试": [
+    "apps/web/src/lib/mediaCostReminder.ts"
+  ],
+  "费用预估失败，请重试（{0}）": [
+    "apps/web/src/lib/mediaCostReminder.ts"
+  ],
+  "分隔线": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "复制 Markdown": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "复制失败，请检查剪贴板权限": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "富文本": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "该画布已在另一个窗口打开，请先在原窗口关闭项目，或选择其他画布": [
+    "apps/web/src/pages/workspace/panels/canvas/canvasLocks.ts"
+  ],
+  "该浏览器会话已结束，无法继续观看": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "该视频没有音轨": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "该站点包缺少更新所需的版本信息，请使用支持后台更新的新版站点包": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "该账号正在变更项目目录，请稍后重试": [
+    "packages/multiTenant/projects/tables.ts"
+  ],
+  "高亮": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "更新包缺少目标构建号，请重新检查": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "更新操作正在执行，请稍后再试": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "更新目标已变化，请重新检查更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "更新失败，请重新检查。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "更新状态已变化，请重新检查更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "勾选只用于设置归属。确认导入时会处理列表中的所有项目，失败的项目会留在列表里，方便重试。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "关闭白模预演时会立即停止渲染。独立场景保存失败时，可以回到编辑器重试。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "关闭标签页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "关闭查找": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "关闭浏览器": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "管理员可以在「系统设置 → 系统更新」里检查新版本。支持「一键更新」的站点会显示下载进度，重启后自动重连并核对版本。更新期间连接会短暂中断，请先通知成员保存工作。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "管理员在后台「插件管理 → 本地模型」里下载或导入所需模型后，成员就能使用视频补帧、语音转字幕、图片去背景等工具。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "管理员在后台打开「项目管理 → 导入项目」，可以一次拖入多个项目文件夹和 ZIP 压缩包。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "滚动页面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "还有写入、生成或对话任务，请等待任务结束后再更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "画布草稿无法读取，已打开保存的版本": [
+    "apps/web/src/pages/workspace/panels/canvas/components/canvasMenu.vue"
+  ],
+  "画布同步失败": [
+    "apps/web/src/pages/workspace/panels/canvas/index.vue"
+  ],
+  "画布已切换，无法确认文件版本，未覆盖画布": [
+    "apps/web/src/pages/workspace/panels/canvas/index.vue"
+  ],
+  "画布已在其他窗口或设备上修改，未自动恢复刷新前的内容": [
+    "apps/web/src/pages/workspace/panels/canvas/components/canvasMenu.vue"
+  ],
+  "画面连接失败": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "幻灯片图片无效": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "恢复最大化窗口边界失败": [
+    "apps/desktop/src/index.ts"
+  ],
+  "回拼片段时长与选区不匹配": [
+    "apps/server/src/routes/workspaces/processMedia.ts"
+  ],
+  "会话已结束": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "即将更新到 {0}。更新期间所有成员的连接会短暂中断，请先通知成员保存工作。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "加粗": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "节点创建失败": [
+    "apps/web/src/pages/workspace/panels/canvas/useDeferredNodes.ts"
+  ],
+  "节点加载失败": [
+    "apps/web/src/pages/workspace/panels/canvas/components/nodeMenu.vue"
+  ],
+  "节点未能正常加载，请刷新节点后重试": [
+    "apps/web/src/pages/workspace/panels/canvas/useDeferredNodes.ts"
+  ],
+  "节点已变化，请重新操作": [
+    "apps/web/src/pages/workspace/panels/canvas/useDeferredNodes.ts",
+    "apps/web/src/pages/workspace/panels/canvas/arrangeCanvas.ts"
+  ],
+  "截取范围须满足 0 ≤ 开始时间 < 结束时间 ≤ 视频时长": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "截取画面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "截取结束时间必须大于开始时间": [
+    "apps/server/src/routes/workspaces/processVideo.ts"
+  ],
+  "居中对齐": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "开启费用提醒后，如果获取报价失败，会提示重试，避免跳过费用确认直接生成。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "可以从视频里提取声音、截取片段、逐帧拉片，也可以用图片制作视频。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "链接": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "两端对齐": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "列表": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "临时素材名称无效": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "另一个窗口正在使用该画布或文件夹，请先在原窗口关闭项目": [
+    "apps/web/src/pages/workspace/panels/canvas/canvasLocks.ts"
+  ],
+  "浏览器操作失败": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器操作已中断": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面读取失败": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面连接失败": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面连接已中断": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面请求失败（{0}）": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面事件无效": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器画面无效": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器实时画面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "浏览器状态无效": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "媒体处理超时，请使用较短或较小的素材": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "媒体处理等待超时，请稍后重试": [
+    "apps/server/src/utils/media/preview.ts"
+  ],
+  "媒体处理结果无效或超过 100 MB": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "媒体处理失败，请检查文件格式和处理参数": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "媒体处理输出路径或参数无效": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "模型处理目录超出系统临时目录，已停止清理": [
+    "apps/server/src/utils/localModel/workspace.ts"
+  ],
+  "目标构建号": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "启用计费后，未定价的模型暂不向成员开放。图片、视频和音频生成节点会按当前参数预估费用。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "前进": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "切换标签页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "切回创作窗口时会刷新可用模型。模型还在加载或读取失败时，选择器会显示相应提示。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "请检查同名的 .sha256 校验文件是否存在且有效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "请联系管理员安装本地模型及其依赖": [
+    "apps/server/src/utils/localModel/index.ts"
+  ],
+  "请输入不含账号密码的有效 HTTP/HTTPS 网页地址": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "请输入图片网址或工作区内的相对路径": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "请输入网址或工作区内的相对文件路径": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "请拖入图片文件": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "请选择 SRT、VTT、ASS 或 SSA 字幕": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "请选择不超过 100 MB 的媒体文件": [
+    "apps/server/src/utils/localModel/workspace.ts"
+  ],
+  "请选择一个字幕文件": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "请选择已启用的成员账号": [
+    "packages/multiTenant/projects/server/routes/import.ts"
+  ],
+  "请在 Linux 主机上授权安装，完成后站点将重启。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "请在服务器安装 whisper-cli 并加入 PATH": [
+    "apps/web/src/components/settings/panels/pluginMarket/localModels.vue"
+  ],
+  "请在主机上完成系统安装并重新启动应用，然后刷新状态。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "请只放入一份适用于当前架构的新版站点包和同名校验文件": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "请重新检查更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "确认更新": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "任务列表": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "如果画布已在其他窗口或设备上更新，系统会提示你并打开新版，避免旧草稿覆盖新内容。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "如果旧版后台没有「系统更新」入口，请先在主机上安装新版。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "扫码获取更优惠的模型接入价格，洽谈深度定制、资源对接与商务合作。": [
+    "apps/web/src/components/settings/panels/multiTenant/businessContact.vue"
+  ],
+  "删除表格": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "删除当前列": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "删除当前行": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "删除线": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "上标": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "上次安装未通过版本核验，请在主机上使用完整安装包重新安装。": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "上一个匹配": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "设置窗口边框样式失败": [
+    "apps/desktop/src/index.ts"
+  ],
+  "生成的媒体文件为空": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "生成的媒体文件无效": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "实时画面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "视频尺寸或帧率过高，请缩小画面或降低帧率后重试": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "视频处理超时，请使用较短或较小的视频": [
+    "apps/server/src/utils/media/video.ts"
+  ],
+  "视频处理失败，请检查文件格式和模型运行环境": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "视频大小不能超过 100 MB": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "视频解码失败，请检查文件格式和编码是否受支持": [
+    "packages/ffmpeg/src/scenes.ts"
+  ],
+  "视频解码信息过长": [
+    "packages/ffmpeg/src/scenes.ts"
+  ],
+  "视频来源必须是非空的普通文件": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "视频临时目录超出系统临时目录，已停止清理": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "视频模型或推理参数无效": [
+    "apps/server/src/utils/localModel/video/inputs.ts"
+  ],
+  "视频片段时间范围无效": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "视频时间戳或画面尺寸发生异常，无法可靠切分": [
+    "packages/ffmpeg/src/scenes.ts"
+  ],
+  "视频已变化，请重新处理": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "视频帧数超过处理上限，请先截取片段": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "视频帧数与解码结果不一致，已停止分析": [
+    "packages/ffmpeg/src/scenes.ts"
+  ],
+  "视频帧与时间戳无法对应，已停止分析": [
+    "packages/ffmpeg/src/scenes.ts"
+  ],
+  "输出必须位于处理目录内": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "输出尺寸超过上限，请降低倍率或裁剪原片": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "输出节点不能相同": [
+    "apps/server/src/routes/workspaces/processVideo.ts"
+  ],
+  "输出文件已存在，请重新处理": [
+    "apps/server/src/utils/media/processing.ts"
+  ],
+  "输入到网页": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "输入链接地址，留空可移除链接": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "输入图片地址": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "输入网址，按 Enter 访问": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "数据库或文件存储设置尚未生效，请先按新配置重启站点再更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "刷新窗口边框失败": [
+    "apps/desktop/src/index.ts"
+  ],
+  "素材必须为非空普通文件": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "素材没有可用的媒体流": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "素材已变化，请重试": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "提交的内容不是有效的 UTF-8 文本，请检查编码后重试": [
+    "apps/server/src/routes/workspaces/files/write.ts"
+  ],
+  "提前上传的站点包或校验文件无效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "提取画面中的双语字幕时，会自动合并同一行里被拆开的文字，减少重复字幕和断句错误。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "填写内容": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "通过桌面端运行的站点可以识别同一版本的新构建。Mac 需要在主机上完成安装，Linux 安装 DEB 时需要在主机上授权。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "同一站点还有其他实例，请在主机上统一更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "同一站点还有其他实例，请在主机上统一更新。": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "图片导入失败": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "图片链接": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "图片模型或推理参数无效": [
+    "apps/server/src/utils/localModel/image/inputs.ts"
+  ],
+  "图片已保存，无法插入当前文档：{0}": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "团队成员可以在个人项目和共享项目里使用 55 项常规媒体工具和 23 项本地模型工具，也能直接处理存储在云端的素材。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "网络恢复后，在原标签页重新打开同一张画布，Toonflow 会尝试恢复并保存节点、连线、布局和生成提示词等修改。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "网页操作失败": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "网页导航": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "网页地址": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "网页浏览器": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "未登记的媒体输入文件": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "未收到浏览器画面流": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "未找到适用的新版站点包。请将当前架构的站点包和同名 .sha256 文件放入站点安装目录，Docker 部署请放入数据卷根目录。": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "文档编辑": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "文档当前不可见，图片已保存至 {0}": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "文档格式": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "文档链接无效": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "文档正在加载或关闭，请稍后重试": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "文档正在加载或关闭，图片已保存至 {0}": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "文件不包含视频画面": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "文件路径必须位于工作区内": [
+    "packages/ext/md/src/markdownContent.ts"
+  ],
+  "文件路径超出工作区": [
+    "packages/ext/md/src/markdownContent.ts"
+  ],
+  "无法处理视频，请检查文件格式和编码是否受支持": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "无法打开文档链接": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "无法读取更新状态，请重试。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "无法读取媒体信息，请检查文件格式": [
+    "packages/ffmpeg/src/media.ts"
+  ],
+  "无法读取视频，请检查文件格式和内容": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "无法读取有效的媒体时长": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "无法获取最新正式版，请检查服务器与 GitHub 的连接": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "无法连接站点更新源，请检查服务器网络": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "无法生成兼容预览，图片格式不受支持": [
+    "packages/ffmpeg/src/video.ts"
+  ],
+  "无序列表": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "系统": [
+    "apps/web/src/pages/multiTenant/router.ts"
+  ],
+  "系统更新": [
+    "apps/web/src/pages/multiTenant/router.ts"
+  ],
+  "系统设置": [
+    "apps/web/src/pages/multiTenant/router.ts"
+  ],
+  "下标": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "下划线": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "下一个匹配": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "下载完成后，请在运行站点的 Mac 上完成系统安装并重新启动应用。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "下载完整安装包": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "下载站点更新文件超时": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "项目改名已完成，释放目录租约失败": [
+    "packages/multiTenant/projects/index.ts"
+  ],
+  "项目目录变更许可已失效，请重试": [
+    "packages/multiTenant/projects/tables.ts"
+  ],
+  "项目目录超出所选位置": [
+    "apps/server/src/utils/workspace/archive.ts"
+  ],
+  "项目目录租约续期失败": [
+    "packages/multiTenant/projects/tables.ts"
+  ],
+  "斜体": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "新版本运行时无法启动，请确认主机平台和数据卷执行权限": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "行内代码": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "修复 Windows 跨屏移动窗口或调整显示缩放后，最大化窗口顶部超出屏幕的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复部分带音轨的 AVI 视频无法正常预览，以及添加转场后音频缺段的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复部分团队站点切换到云存储后找不到节点插件的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复部分站点更换同版本安装包后仍加载旧版内置节点的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复从图片生成等节点拖出连线时，菜单误显示「没有可连接的节点」的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复多人协作时撤销分组可能留下空组或导致节点错位的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复使用「两个视频同屏播放」时，音轨提前结束导致画面丢失最后几帧的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "修复文本节点还在加载时，复制出的节点与原节点共用同一份正文的问题。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "悬停页面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "一键更新": [
+    "apps/web/src/pages/multiTenant/router.ts",
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "已导入 {0}/{1} 张图片：{2}": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "已复制 Markdown": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "已是最新版本": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "已选择切回单机模式，请先取消切换或在主机上更新": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "已暂停观看": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "音频处理失败，请检查文件格式和模型运行环境": [
+    "apps/server/src/utils/localModel/audio/command.ts"
+  ],
+  "音频模型输出文件无效或过大": [
+    "apps/server/src/utils/localModel/audio/command.ts"
+  ],
+  "音频运行器路径无效": [
+    "apps/server/src/utils/localModel/audio/command.ts"
+  ],
+  "引用": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "用一台电脑就能在局域网里搭建团队站点，也可以部署到服务器供异地成员访问。大家都用浏览器登录，成员用创作地址，管理员用独立的后台地址。开启站点后，单机项目和设置仍保留在原处，管理员可以按需导入项目。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "有序列表": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "右对齐": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "原文": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "原文编辑器尚未就绪": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "源码、集群或其他进程托管的站点，请在主机上统一更新。": [
+    "apps/server/src/utils/multiTenant/systemUpdate.ts"
+  ],
+  "源码部署、集群和多实例站点可以在后台检查版本，升级时需要在主机上统一更新。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "在「模型路由」里点「批量配置」，按分类或供应商筛选，勾选需要的模型后一次保存。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "在当前服务器下载或导入模型及其依赖，供全站成员使用。": [
+    "apps/web/src/components/settings/panels/pluginMarket/localModels.vue"
+  ],
+  "在后台更新团队站点": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "在同一浏览器里，同一账号一次只能在一个窗口或标签页打开同一张画布。要换窗口，请先在原窗口关闭项目。不同成员仍可同时编辑。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "在团队项目里处理视频、音频和图片": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "在下方插入行": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "在右侧插入列": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "暂不支持这种图片格式": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "暂时无法确认更新结果，请稍后刷新状态。": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "暂无浏览器画面": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "粘贴截图或拖入图片": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "站点版本": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "站点版本目录无效": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "站点包 SHA-256 校验失败，已停止更新": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包包含不支持的条目": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包不完整，请检查发布文件": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包超过 512 MB": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包的版本或运行平台与更新目标不一致": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "站点包和校验文件必须在主机本地": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包解压后过大": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包目录必须在主机本地": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包目录无效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包文件路径无效或重复": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点包校验文件无效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点程序必须保存在主机本地目录": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "站点程序不完整": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "站点的 FFmpeg 或 FFprobe 不可用，请联系管理员": [
+    "apps/server/src/utils/ffmpeg/index.ts"
+  ],
+  "站点更新参数无效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点更新目录无效": [
+    "apps/server/src/utils/multiTenant/siteRuntime.ts"
+  ],
+  "站点更新清单无效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点更新文件过大": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点更新文件下载地址无效": [
+    "apps/server/src/utils/multiTenant/sitePackage.ts"
+  ],
+  "站点正在更新，请稍后再操作": [
+    "apps/server/src/utils/multiTenant/runtime.ts"
+  ],
+  "正在导入图片…": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "正在检查更新…": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "正在连接…": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "正在启动浏览器…": [
+    "packages/tools/browser/src/browserPanel.vue"
+  ],
+  "正在下载更新…": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "正在重启站点，请稍候…": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "正在重新连接站点并确认版本…": [
+    "apps/web/src/pages/multiTenant/systemUpdate.vue"
+  ],
+  "重拍的片段全部生成后，如果拼接失败，点「重试拼接」即可复用已生成的片段。": [
+    "apps/web/src/components/updateBox/updateNotes.ts"
+  ],
+  "重拍选区应为 4–30 秒，生成时长须与选区匹配": [
+    "apps/server/src/routes/workspaces/processMedia.ts"
+  ],
+  "字幕超过 100 MB，请先截取片段": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "字幕处理需要缓存的画面过大，请降低视频分辨率或帧率": [
+    "apps/server/src/utils/localModel/video/processing.ts"
+  ],
+  "左对齐": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "Markdown 文档": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "Markdown 原文": [
+    "packages/ext/md/src/index.vue"
+  ],
+  "PCM 采样率、声道数或采样格式无效": [
+    "apps/server/src/utils/localModel/audio/separation.ts"
+  ],
+  "PCM 数据包含不完整的采样帧": [
+    "apps/server/src/utils/localModel/audio/separation.ts"
   ]
 }

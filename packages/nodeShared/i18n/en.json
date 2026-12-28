@@ -205,5 +205,6 @@
   "以下取值之一": "One of the following values",
   "自定义配置 {0} 须为 {1} 类型，收到 {2}": "Custom configuration {0} Should be {1} Type, received {2}",
   "自定义配置 {0} 须为{1}：{2}，收到 {3}": "Custom configuration {0} Should be {1} ： {2} Received. {3}",
-  "任务 {0}：{1}": "Task {0}: {1}"
+  "任务 {0}：{1}": "Task {0}: {1}",
+  "请联系管理员安装": "Contact your administrator to install"
 }
