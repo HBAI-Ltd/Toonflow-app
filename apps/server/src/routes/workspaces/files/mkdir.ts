@@ -7,11 +7,13 @@ import { success } from "@/lib/responseFormat";
 
 const router = Router();
 
-export default router.post("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096) }), async (req, res) => {
-  const { directory, path } = await u.workspaceFile.resolveWorkspaceFile(req, req.body.directory, req.body.path);
+export default router.post("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), parentIdentity: z.string().regex(/^(?:[a-f0-9]{64})?$/).optional() }), async (req, res) => {
+  const root = await u.workspace.resolveWorkspace(req, req.body.directory);
+  const { directory, path } = await u.workspaceFile.resolveWorkspacePath(root, req.body.path, req.body.parentIdentity !== undefined);
   u.workspaceFile.protectWorkspaceRoot(directory, path);
-  // ACT: 非递归建目录不覆盖任何内容，不占用文件锁：多个节点同时准备 assets 时由文件系统返回成功或 EEXIST，
-  // 也不会让目录内正在进行的写入报占用。代价是目录正在改名、删除时不再提前拒绝，结果由文件系统决定。
-  await u.workspace.withProjectMutation(req.body.directory, () => mkdir(path));
+  // 显式选中的上级目录需保护到提交完成。节点并发准备 assets 时仍由文件系统判定是否重名。
+  const release = req.body.parentIdentity !== undefined ? u.workspaceFile.lockWorkspaceFiles([path]) : undefined;
+  try { await u.workspace.withProjectMutation(req.body.directory, () => mkdir(path), undefined, { target: path, parentIdentity: req.body.parentIdentity }); }
+  finally { release?.(); }
   res.json(success());
 });

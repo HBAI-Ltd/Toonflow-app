@@ -31,32 +31,41 @@ export function useNodeProject() {
 }
 
 /**
- * 多人协同（谁改谁存）：未协同时为 undefined。`peer()` 是本机标识，连上前为空字符串；
+ * 多人协同（谁改谁存）：未协同时为 undefined。`peer()` 是多租户成员编号或单机标识，身份未确定时为空字符串；
  * `send` 把存在画布 JSON 之外的内容（如独立文件里的正文）发给打开同一画布的其他人，须在本人落盘后发送；
  * `on` 接收对方的内容，收到的内容已由对方保存，只更新界面，不再写盘。返回取消监听的函数。
  * `onReconnect` 在断线恢复后通知节点同步独立文件。
  */
 export type NodeCollabContext = {
+  /** 多租户媒体任务独立于页面，删除节点后仍可通过撤销恢复。 */
+  sharedProject?: boolean;
   peer(): string;
+  /** 节点由其他页面同步创建，初始附件应由创建方写入。 */
+  isRemoteNode?(nodeId: string): boolean;
+  /** 当前节点内容来自协作同步，异步读取的预览信息只在本页使用。 */
+  isRemoteChange?(nodeId: string): boolean;
   send(nodeId: string, payload: unknown): void;
   on(nodeId: string, listener: (payload: unknown) => void): () => void;
-  onReconnect(listener: () => void): () => void;
+  onReconnect(listener: () => void | Promise<void>): () => void;
 };
 
 export function useNodeCollab() {
   return inject<NodeCollabContext | undefined>("nodeCollab", undefined);
 }
 
+type DocumentState = { dirty: boolean; error: string; getDraft?: () => string; initializing?: boolean };
+
 export type NodeDocumentContext = {
   targets: Map<string, HTMLElement>;
   mounts: Map<string, (target: HTMLElement) => () => void>;
-  states: Map<string, { dirty: boolean; error: string }>;
+  states: Map<string, DocumentState>;
 };
 
-export function useNodeDocumentState() {
+/** 对端移除节点时，宿主在卸载前取出尚未保存的独立正文。 */
+export function useNodeDocumentState(getDraft?: () => string) {
   const context = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
   const id = useNodeId();
-  const state = reactive({ dirty: false, error: "" });
+  const state = reactive<DocumentState>({ dirty: false, error: "", getDraft });
   if (id) context?.states?.set(id, state);
   onScopeDispose(() => { if (id && context?.states?.get(id) === state) context.states.delete(id); });
   return state;

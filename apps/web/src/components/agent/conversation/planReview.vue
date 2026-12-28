@@ -1,7 +1,7 @@
 <template>
   <section class="planReview" aria-label="计划评审">
     <header><icon-list-check :size="16" aria-hidden="true" /><strong>计划评审</strong></header>
-    <div class="planBody" tabindex="0"><messageMarkdown :content="question.question" :directory="directory" /></div>
+    <div ref="planBody" class="planBody" tabindex="0"><messageMarkdown :content="question.question" :directory="directory" /></div>
     <footer>
       <el-button text size="small" :disabled="submitted" @click="answer('discuss')">讨论</el-button>
       <el-button size="small" :disabled="submitted" @click="answer('reject')">继续规划</el-button>
@@ -21,6 +21,8 @@ import http from "@/lib/http";
 const props = defineProps<{ question: NonNullable<AgentToolCall["question"]>; directory: string }>();
 const emit = defineEmits<{ answered: [callId: string] }>();
 const submitted = ref(false);
+const planBody = ref<HTMLElement>();
+defineExpose({ focus: () => planBody.value?.focus({ preventScroll: true }) });
 async function answer(decision: "approve" | "reject" | "discuss") {
   if (submitted.value) return;
   submitted.value = true;

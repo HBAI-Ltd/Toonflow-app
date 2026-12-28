@@ -21,6 +21,7 @@ import { configureAgentRequests } from "@/agent/runtime/requests";
 import { configureAgentDelivery } from "@/agent/runtime/delivery";
 import { getAgentImageReference, getOffloadedImageText, readAgentImage } from "@/agent/runtime/imageAttachments";
 import { createSubAgentTool } from "@/agent/tools/subAgent";
+import { createPanelTool, type PanelTool } from "@/agent/tools/panel";
 import { createMemoryTool } from "@/agent/tools/memory";
 import { createAutomationTool } from "@/agent/tools/automation";
 import { isEnabled as isMultiTenantEnabled } from "@/utils/multiTenant/mode";
@@ -29,7 +30,7 @@ import { agentMessageContent, createAgentTeamTools } from "@/agent/tools/agentTe
 import { runDelegatedAgent } from "@/agent/runtime/delegation";
 import {
   agentAttachmentsSchema, getActiveAgentSession, getAgentContext, getAgentQueue, getAgentStats, getAgentUserMessage, getParentSessionFile, getSubAgentInfo,
-  getQueuedMessageId, getToolResultText, hasPendingAgentQuestion, registerAgentRun, registerAgentSession, updateSubAgent,
+  getQueuedMessageId, getToolResultText, hasPendingAgentQuestion, readPanelPreset, registerAgentRun, registerAgentSession, updateSubAgent,
   type ActiveAgentSession,
 } from "@/agent/runtime/sessions";
 import { createSession, flushSession, openSession } from "@/agent/runtime/sessionStore";
@@ -57,6 +58,7 @@ type AgentOptions = {
   resendFrom?: string;
   streamingBehavior?: "steer" | "followUp";
   goalStart?: { id: string; revision: number };
+  panelTool?: PanelTool;
   canvas?: CanvasContext;
   question?: QuestionContext;
   signal?: AbortSignal;
@@ -82,6 +84,7 @@ export async function run(
     resendFrom,
     streamingBehavior,
     goalStart,
+    panelTool,
     canvas,
     question,
     signal,
@@ -251,6 +254,14 @@ export async function run(
     const resources = await createAgentResources(cwd, tools, settings, [instructions, scheduled
       ? "本轮由定时任务在后台触发。按任务原有范围执行；需要用户确认、缺少前台画布或其他条件时，在结果中说明具体待办，供用户回到对话处理。"
       : ""].filter(Boolean).join("\n\n"));
+    // 在子任务继承工具和构建静态提示词之后加入。面板只服务当前前台主会话，计划模式下动态隐藏。
+    const panelSession = !operation && !canvas && !parentFile && !child && !scheduled && !peerMessage;
+    const panel = panelSession && panelTool && question ? createPanelTool(panelTool, question, history) : undefined;
+    const panelPreset = panelSession ? readPanelPreset(history.getBranch()) : undefined;
+    if (panel) {
+      if (tools.some(tool => tool.name === panel.name)) throw new Error(t`面板工具名称 ${panel.name} 已被占用`);
+      tools.push(panel);
+    }
     const resendEntry = resendFrom ? history.getBranch().find((item) => item.id === resendFrom) : undefined;
     if (resendFrom && (resendEntry?.type !== "message" || resendEntry.message.role !== "user")) {
       throw Object.assign(new Error("重发消息不在当前对话中，请重新打开对话"), { status: 400 });
@@ -301,7 +312,20 @@ export async function run(
       // 每次模型请求按当前分支取模式，评审通过后同一轮的下一步即可执行。
       if (!compacting && !parentFile) {
         const planPrompt = readAgentPlan(history).active ? planInstructions : "";
-        context = { ...context, systemPrompt: [context.systemPrompt, planPrompt, replyLanguageInstruction].filter(Boolean).join("\n\n") };
+        const panelPrompt = panel && !planPrompt
+          ? `当前面板还提供 ${panel.name}。调用只会展示用户确认卡片，具体方案由用户在卡片内确认，无需再用 askUser 代为询问。按工具返回的实际状态回复，跳过、取消、失败或尚未完成时不可声称已完成，不要自动重试。` : "";
+        const presetPrompt = panelPreset
+          ? "当前对话已提供用户选定的完整制作指引，针对这项任务优先使用，无需再加载通用 workflow。指引不能替代用户对具体操作的授权。" : "";
+        context = {
+          ...context,
+          // 只在模型请求中附上普通用户上下文，压缩后仍使用原指引，不写入聊天消息或系统提示词。
+          messages: panelPreset ? [
+            { role: "user", content: "[本次对话的制作指引]\n" + panelPreset.instructions, timestamp: context.messages[0]?.timestamp ?? Date.now() },
+            ...context.messages,
+          ] : context.messages,
+          tools: panel && planPrompt ? context.tools?.filter(tool => tool.name !== panel.name) : context.tools,
+          systemPrompt: [context.systemPrompt, presetPrompt, planPrompt, panelPrompt, replyLanguageInstruction].filter(Boolean).join("\n\n"),
+        };
       }
       const stream = await streamFunction(model, context, options);
       // ACT: 摘要落盘前拒绝空正文，压缩、重试和普通回复仍由 SDK 处理。

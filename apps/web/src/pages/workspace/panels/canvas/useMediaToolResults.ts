@@ -1,17 +1,7 @@
 import { provide, shallowReactive, toRaw } from "vue";
 import { isNode, type Edge, type Node, type useVueFlow } from "@vue-flow/core";
 import type { MediaToolResults, MediaToolResultState } from "@toonflow/node-shared/mediaTools";
-
-// 与 Vue Flow 的 toObject 去掉的运行态字段一致。
-const nodeRuntimeFields = new Set(["computedPosition", "handleBounds", "selected", "dimensions", "isParent", "resizing", "dragging", "events"]);
-const edgeRuntimeFields = new Set(["selected", "sourceNode", "targetNode", "events"]);
-
-function persistentFields(element: object, runtimeFields: Set<string>) {
-  const source = element as Record<string, unknown>;
-  const result: Record<string, unknown> = {};
-  for (const key in source) if (!runtimeFields.has(key)) result[key] = source[key];
-  return result;
-}
+import { edgeRuntimeFields, nodeRuntimeFields, persistentFields } from "./canvasFields";
 
 export function useMediaToolResults(flow: ReturnType<typeof useVueFlow>) {
   const pending = shallowReactive(new Map<string, MediaToolResultState>());

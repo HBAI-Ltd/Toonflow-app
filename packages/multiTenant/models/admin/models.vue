@@ -1,18 +1,18 @@
 <template>
-  <article class="adminPage modelsPage">
+  <article class="adminPage modelsPage" :class="{ setupRoutes: !!setupStep }">
     <div class="pageActions">
       <el-button size="small" text :icon="IconRefresh" :disabled="busy" :loading="loading" @click="reload">{{ translate("重新加载") }}</el-button>
       <el-button v-if="!batchMode" size="small" :disabled="busy || !loaded || !rows.some(row => !row.configured)" @click="startBatch">{{ translate("批量配置") }}</el-button>
-      <el-button v-if="!batchMode" size="small" type="primary" :icon="IconPlus" :disabled="busy || !loaded" @click="openRoute()">{{ translate("新增模型路由") }}</el-button>
+      <el-button v-if="!batchMode" size="small" type="primary" :icon="IconPlus" :disabled="busy || !loaded || (!!setupStep && !availableModels.length)" @click="openRoute()">{{ translate("新增模型路由") }}</el-button>
     </div>
-    <p class="pageDescription">{{ batchMode ? translate("仅列出未配置的模型。每个模型将启用一条独立路由，转发到原供应商的原模型，不添加备用目标。") : translate("选择模型卡片配置转发目标。需要自定义名称或合并多个上游模型时，可新增路由。") }}</p>
+    <p v-if="!setupStep || batchMode" class="pageDescription">{{ batchMode ? translate("仅列出未配置的模型。每个模型将启用一条独立路由，转发到原供应商的原模型，不添加备用目标。") : translate("选择模型卡片配置转发目标。需要自定义名称或合并多个上游模型时，可新增路由。") }}</p>
     <el-alert v-if="requestError" :title="requestError" type="error" :closable="false" showIcon />
     <el-alert v-if="availableError" :title="availableError" type="warning" :closable="false" showIcon />
     <el-alert v-if="loaded && !availability" type="warning" :closable="false" showIcon :title="translate('无法读取模型开放状态，请重新加载。')" />
     <el-alert v-else-if="unpricedCount" type="warning" :closable="false" showIcon>
       <template #title>
         {{ t`有 ${unpricedCount} 个已启用的模型尚未设置售价，创作端暂不可用。` }}
-        <routeLink v-if="canOpenPricing" class="priceLink" :to="pricingTarget">{{ translate("前往定价") }}</routeLink>
+        <routeLink v-if="!setupStep && canOpenPricing" class="priceLink" :to="pricingTarget">{{ translate("前往定价") }}</routeLink>
       </template>
     </el-alert>
     <div v-if="rows.length" class="catalogToolbar">
@@ -75,7 +75,7 @@
       </article>
     </div>
     <p v-else-if="rows.length" class="emptyText" role="status">{{ translate("没有符合筛选条件的模型") }}</p>
-    <div v-else-if="!requestError && !availableError" class="infoCard noModels">
+    <div v-else-if="!setupStep && !requestError && !availableError" class="infoCard noModels">
       <span>{{ translate("先在供应商管理中添加模型或同步云端模型。") }}</span>
       <routeLink :to="{ name: 'multiTenantProviders' }">{{ translate("前往供应商管理") }}</routeLink>
     </div>
@@ -157,7 +157,8 @@ import { modelIcon } from "@toonflow/model-icons";
 import { IconPlus, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElMessageBox, ElOption, ElSegmented, ElSelect, ElSwitch, ElTag, vLoading } from "element-plus";
 import routeGraph, { type GraphTarget } from "./routeGraph.vue";
-import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
+import type { AvailableModel, ModelCircuitState } from "../types";
+import type { AdminRequest, AdminSetupStatus } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { useAdminMenuAvailable } from "@toonflow/multi-tenant-scaffold/admin/routes";
 import routeLink from "@toonflow/multi-tenant-scaffold/admin/routeLink";
 import "element-plus/es/components/alert/style/css";
@@ -177,13 +178,10 @@ import "element-plus/es/components/select/style/css";
 import "element-plus/es/components/switch/style/css";
 import "element-plus/es/components/tag/style/css";
 
-type AvailableModel = Pick<ModelRouteTarget, "target" | "providerId"> & { type: ModelRoute["type"]; providerLabel: string; modelId: string; label: string };
 type RouteRow = { key: string; route: ModelRoute; configured: boolean };
 type RouteState = "all" | "enabled" | "disabled" | "unconfigured" | RouteAvailability;
-// 转发目标的熔断状态（所有实例共用）（/api/multiTenant/models/circuits）；openUntil 大于当前时间表示熔断中。
-type ModelCircuitState = { routeId: string; target: ModelRouteTarget; failures: number; openUntil: number };
 type RouteForm = { publicId: string; label: string; type: ModelRoute["type"]; enabled: boolean; targets: ModelRouteTarget[]; circuit: ModelCircuit };
-const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string }>();
+const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string; setupStep?: string }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
 const modelTypes = ["text", "image", "video", "audio"] as const;
 const routes = ref<ModelRoute[]>([]);
@@ -230,6 +228,24 @@ function catalogKey(type: ModelRoute["type"], target: ModelRouteTarget | Availab
   return `${type}:${targetKey(target)}`;
 }
 const availableByKey = computed(() => new Map(availableModels.value.map(item => [catalogKey(item.type, item), item])));
+const setupStatus = computed<AdminSetupStatus>(() => {
+  if (busy.value) return { busy: true };
+  if (formVisible.value) return { dirty: true, message: translate("请先保存或取消路由编辑。") };
+  if (selectedKeys.value.size) return { dirty: true, message: translate("请先确认默认路由或取消批量配置。") };
+  if (!loaded.value || !availability.value || availableError.value) return { message: translate("无法确认路由状态，请重新加载。") };
+  if (!availableModels.value.length) return { message: translate("暂无可用模型。可先跳过，稍后在「供应商管理」接入模型，再到「模型路由」设置转发目标。") };
+  // 网关先检查售价，再解析上游。未定价时仍要核对转发目标是否存在。
+  const ready = routes.value.some(route => {
+    if (!route.enabled) return false;
+    const state = availability.value?.[route.id];
+    return state === "available" || state === "unpriced" && route.targets.some(target => availableByKey.value.has(catalogKey(route.type, target)));
+  });
+  if (ready) return {};
+  if (routes.value.some(route => route.enabled)) return { message: translate("已启用的路由没有可用目标，请打开路由卡片重新选择转发模型。") };
+  return { message: translate("请至少选择一个模型，打开「启用路由」并保存。") };
+});
+defineExpose({ setupStatus });
+
 // ACT: 已添加供应商的模型还没被任何路由用到时，按原名转发到原模型列出，保存后才成为真正的路由。
 // 对外名称已被其他路由占用时不再列出，避免同名两行；同一个上游模型要换个名称再卖时手动新增路由。
 const rows = computed<RouteRow[]>(() => {
@@ -304,7 +320,7 @@ async function saveBatch() {
     if (controller.signal.aborted) return;
     endBatch();
     batchCount.value = added.length;
-    if (added.some(route => availability.value?.[route.id] === "unpriced")) pricingPrompt.value = true;
+    if (!props.setupStep && added.some(route => availability.value?.[route.id] === "unpriced")) pricingPrompt.value = true;
     else ElMessage.success(t`已配置 ${added.length} 条模型路由`);
   } catch (cause) { showError(cause, translate("保存模型路由失败")); }
   finally { formSaving.value = false; }
@@ -401,7 +417,7 @@ async function load() {
 }
 async function reload() {
   if (busy.value) return;
-  if (formVisible.value) {
+  if (formVisible.value || (props.setupStep && selectedKeys.value.size)) {
     confirmingReload.value = true;
     try {
       await ElMessageBox.confirm(({ close }) => { closeReloadPrompt = close; return h("span", translate("重新加载会放弃当前编辑，是否继续？")); }, translate("重新加载"), {
@@ -489,6 +505,11 @@ onBeforeUnmount(() => { controller.abort(); closeReloadPrompt?.(); });
     .stateSelect { width: 135px; }
     .providerSelect { width: 180px; }
     .modelSearch { width: 220px; max-width: 100%; margin-inline-start: auto; }
+  }
+  &.setupRoutes .catalogToolbar {
+    gap: 8px;
+    .stateSelect, .providerSelect { flex: 1 1 120px; }
+    .modelSearch { flex: 2 1 170px; min-width: 0; }
   }
   .batchToolbar {
     .el-checkbox { margin-inline-end: 0; }

@@ -2,6 +2,7 @@ import * as vue from "vue";
 import * as router from "vue-router";
 import * as elementPlus from "element-plus";
 import * as i18n from "@toonflow/i18n/vue";
+import * as modelIcons from "@toonflow/model-icons";
 import http from "@/lib/http";
 import { memberActions, memberPoints } from "@toonflow/multi-tenant-scaffold/member/ui";
 import { createTenantUi } from "./tenantUi";
@@ -11,7 +12,7 @@ import { activeModules, type ActiveModule, type WebModule, type WebModuleEntry }
 import { validatePanel, withPanel } from "./isolatedPanel";
 
 // 页面包只从同源受信部署清单加载。浏览器内的 UMD 与宿主同权，不能拿来运行不受信的用户脚本。
-const host = { vue, router, elementPlus, i18n };
+const host = { vue, router, elementPlus, i18n, modelIcons };
 const exportsBySlot: Record<string, WebModule> = Object.create(null);
 Object.assign(window, { toonflowTenantHost: host, toonflowTenantModules: exportsBySlot });
 

@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" :title="translate('项目空间')" width="min(460px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose :closeOnClickModal="!saving" :showClose="!saving" :closeOnPressEscape="!saving" @open="load" @close="cancelLoad">
+  <el-dialog v-model="visible" :title="translate('账号空间')" width="min(460px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose :closeOnClickModal="!saving" :showClose="!saving" :closeOnPressEscape="!saving" @open="load" @close="cancelLoad">
     <div v-loading="loading" class="storageContent">
       <div class="targetIdentity"><span>{{ translate("账号") }}</span><strong>{{ user?.userName }}</strong></div>
       <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon>
@@ -13,7 +13,7 @@
           </div>
           <el-progress v-if="state.effective" :percentage="Math.min(100, Math.round(state.usedBytes / (state.effective * 1024 * 1024) * 100))" :strokeWidth="8"
             :status="state.usedBytes >= state.effective * 1024 * 1024 ? 'exception' : undefined" :showText="false" />
-          <p class="note">{{ translate("不含回收站里的项目；用量每 30 秒统计一次。") }}</p>
+          <p class="note">{{ translate("用量包含本人项目和个人素材库，不含回收站里的项目。") }}</p>
         </div>
         <el-form id="userStorageForm" labelPosition="top" :disabled="saving" @submit.prevent="save">
           <el-form-item :label="translate('空间上限')">

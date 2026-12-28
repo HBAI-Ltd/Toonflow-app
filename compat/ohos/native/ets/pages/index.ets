@@ -143,14 +143,14 @@ struct mobilePage {
     if (!/^[0-9a-f]{64}$/.test(revision)) throw new Error("安装包中的程序版本标识无效");
     if (!fs.accessSync(app) && fs.accessSync(previous)) await fs.rename(previous, app);
     const installed = fs.accessSync(`${app}/revision.txt`) ? await fs.readText(`${app}/revision.txt`) : "";
-    if (installed.trim() !== revision || !fs.accessSync(`${app}/server.js`)) {
+    if (installed.trim() !== revision || !fs.accessSync(`${app}/host.js`) || !fs.accessSync(`${app}/server.js`)) {
       if (fs.accessSync(next)) await fs.rmdir(next);
       await fs.mkdir(next);
       const archive = `${this.context.cacheDir}/payload.zip`;
       try {
         await this.copyResource("payload.zip", archive);
         await zlib.decompressFile(archive, next);
-        if (!fs.accessSync(`${next}/server.js`) || !fs.accessSync(`${next}/web/index.html`)) {
+        if (!fs.accessSync(`${next}/host.js`) || !fs.accessSync(`${next}/server.js`) || !fs.accessSync(`${next}/web/index.html`)) {
           throw new Error("安装包缺少服务端或网页资源");
         }
         await this.writeFile(`${next}/revision.txt`, revisionBytes.buffer.slice(revisionBytes.byteOffset,

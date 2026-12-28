@@ -1,7 +1,7 @@
 import { cipherSchema, createSecret } from "@toonflow/multi-tenant-scaffold";
 import { z } from "zod";
-import { modelProvidersSchema, modelRouteSchema, modelRoutesSchema, modelRoutingRevisionSchema } from "./config";
-import type { ModelProvider, ModelRoute, ModelRoutingSnapshot } from "./config";
+import { modelProvidersSchema, modelRouteSchema, modelRoutesSchema, modelRoutingRevisionSchema, providerIdentitySchema } from "./config";
+import type { ModelProvider, ModelRoute, ModelRoutingSnapshot, ProviderIdentity } from "./config";
 import { openModelStore } from "./tables";
 import type { ModelCircuitFailure, ModelStore } from "./tables";
 
@@ -11,7 +11,11 @@ const storedRoutes = z.array(modelRouteSchema.extend({
   salePrice: z.unknown().optional(),
   legacyPriceType: modelRouteSchema.shape.type.optional(),
 })).max(500);
-const configurationSchema = z.strictObject({ routes: storedRoutes, cloudCipher: cipherSchema.optional(), providerCipher: cipherSchema.optional() });
+// 开关由站点管理，独立于供应商源码与凭据。旧库没有此字段，原有供应商保持启用。
+const configurationSchema = z.strictObject({
+  routes: storedRoutes, cloudCipher: cipherSchema.optional(), providerCipher: cipherSchema.optional(),
+  disabledProviders: z.array(providerIdentitySchema).max(102).optional(),
+});
 const storedSchema = z.object({ configuration: configurationSchema, revision: z.number().int().min(1).max(2147483647) });
 type Configuration = z.infer<typeof configurationSchema>;
 type State = { configuration: Configuration; revision: number };
@@ -19,7 +23,7 @@ type State = { configuration: Configuration; revision: number };
 function fail(message: string, status: number): never { throw Object.assign(new Error(message), { status }); }
 function snapshot(state: State): ModelRoutingSnapshot {
   const routes = modelRoutesSchema.parse(state.configuration.routes.map(({ salePrice, legacyPriceType, ...route }) => route));
-  return { routes, revision: state.revision, cloudConfigured: !!state.configuration.cloudCipher };
+  return { routes, revision: state.revision, cloudConfigured: !!state.configuration.cloudCipher, disabledProviders: state.configuration.disabledProviders ?? [] };
 }
 
 export function createModelRouting(dataDirectory: string) {
@@ -89,12 +93,16 @@ export function createModelRouting(dataDirectory: string) {
       }
       return state.configuration.providerCipher ? secret.open(state.configuration.providerCipher, "providers") : null;
     },
-    async saveProviders(payload: { providers: ModelProvider[] }, expectedRevision: number): Promise<ModelRoutingSnapshot> {
-      const providers = modelProvidersSchema.parse(payload.providers);
+    async saveProviders(payload: { providers?: ModelProvider[]; disabledProviders?: ProviderIdentity[] }, expectedRevision: number): Promise<ModelRoutingSnapshot> {
       const revision = modelRoutingRevisionSchema.parse(expectedRevision);
       const { db, state } = await editableState(revision);
-      const providerCipher = await secret.seal(JSON.parse(JSON.stringify({ providers })), "providers");
-      return write(db, { ...state.configuration, providerCipher }, revision);
+      const configuration = { ...state.configuration };
+      if (payload.providers) {
+        const providers = modelProvidersSchema.parse(payload.providers);
+        configuration.providerCipher = await secret.seal(JSON.parse(JSON.stringify({ providers })), "providers");
+      }
+      if (payload.disabledProviders) configuration.disabledProviders = configurationSchema.shape.disabledProviders.parse(payload.disabledProviders);
+      return write(db, configuration, revision);
     },
     // 熔断状态存在数据库里，多实例共用；还没有数据源时视为没有熔断记录。
     async listCircuits(routeId?: string) {

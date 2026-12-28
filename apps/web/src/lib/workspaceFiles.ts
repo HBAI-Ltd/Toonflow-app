@@ -1,15 +1,21 @@
 import axios from "axios";
-import { actualPlatform } from "./platform";
-import { toValue, type MaybeRefOrGetter } from "vue";
+import { computed, toValue, type MaybeRefOrGetter } from "vue";
+import { browserOnly } from "@toonflow2/webHook/features";
+import { actualPlatform, isLocalDesktop, isMac, isMobile, isRemoteConnection, isWindows } from "./platform";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { currentUser } from "@/stores/multiTenant";
+import { cloudStorage, currentUser, publicWeb } from "@/stores/multiTenant";
 import client from "./workspaceClient";
 import { beforeMemberAction } from "./memberActions";
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
-export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
+export type TextSnapshot = { text: string; revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
 
 export { listProjects, createProject, renameProject, removeProject, cloneAsProject, type WorkspaceProject } from "./workspaceProjects";
+
+// 文件管理器仅供本机桌面客户端和 Windows、macOS 的本机开发页使用，宿主仍会校验请求和路径。
+const localDevelopment = import.meta.env.DEV && (isWindows || isMac) && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+export const canRevealWorkspaceFiles = computed(() => !browserOnly && !publicWeb.value && !cloudStorage.value
+  && !isMobile && !isRemoteConnection && (isLocalDesktop || localDevelopment));
 
 // 已登录成员的一次保存只分配一个操作号。若提交后连接中断，沿用原编号核对已保存的回执。
 async function saveContent(content: string | Blob | ArrayBuffer, params: Record<string, unknown>, signal?: AbortSignal) {
@@ -19,13 +25,20 @@ async function saveContent(content: string | Blob | ArrayBuffer, params: Record<
   // 文档快照、画布和附件都从这里保存。断线重试继续使用同一次许可和同一个操作编号。
   if (operationId) await beforeMemberAction("workspace.write", params.expectedRevision !== undefined ? "snapshot" : params.exclusive ? "create" : "write", params.directory, signal);
   const save = () => client.put<{ data: { revision: string } }>("/write", body, {
+    // 成员重连时要等在途正文和画布写完。限制每次请求的等待时间，附件上传仍沿用原策略。
+    timeout: operationId && typeof body === "string" && (params.expectedRevision !== undefined || params.exclusive) ? 25000 : undefined,
     params: { ...params, operationId }, signal, headers: { "Content-Type": "application/octet-stream" },
   });
-  try { return await save(); }
-  catch (error) {
-    if (!operationId || currentUser.value?.id !== user?.id || signal?.aborted || axios.isCancel(error) || !axios.isAxiosError(error)
-      || (error.response && ![502, 503, 504].includes(error.response.status))) throw error;
-    return save();
+  // 短暂中断可能同时影响第一次写入和立即重试。只有条件写可在稍后再用原操作号核对一次。
+  const retries = params.expectedRevision || params.exclusive ? 2 : 1;
+  for (let attempt = 0; ; attempt++) {
+    try { return await save(); }
+    catch (error) {
+      if (!operationId || attempt >= retries || signal?.aborted || axios.isCancel(error) || !axios.isAxiosError(error)
+        || (error.response && ![502, 503, 504].includes(error.response.status))) throw error;
+      if (attempt === 1) await new Promise(resolve => setTimeout(resolve, 1500));
+      if (signal?.aborted || currentUser.value?.id !== user?.id) throw error;
+    }
   }
 }
 
@@ -38,7 +51,7 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   async function list(path = "", signal?: AbortSignal) {
-    const { data } = await client.get<{ data: { directory: string; name?: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { directory: getDirectory(), path }, signal });
+    const { data } = await client.get<{ data: { directory: string; name?: string; treeRevision?: string; identity: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { directory: getDirectory(), path }, signal });
     return data.data;
   }
 
@@ -107,15 +120,20 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   async function readTextSnapshot(path: string, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<TextSnapshot> {
     if (options?.maxBytes !== undefined && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1)) throw new Error("读取字节数必须为正整数");
     const { data } = await client.get<{ data: TextSnapshot }>("/read", {
+      timeout: currentUser.value?.role === "user" ? 25000 : undefined,
       params: { directory: getDirectory(), path, snapshot: true, maxBytes: options?.maxBytes }, signal: options?.signal,
     });
     return data.data;
   }
 
-  async function writeTextSnapshot(path: string, text: string, snapshot: Pick<TextSnapshot, "revision" | "encoding">) {
+  async function writeTextSnapshot(path: string, text: string, snapshot: Omit<TextSnapshot, "text">) {
     const directory = getDirectory();
-    const { data } = await saveContent(text, { directory, path, expectedRevision: snapshot.revision, encoding: snapshot.encoding });
+    const { data } = await saveContent(text, { directory, path, expectedRevision: snapshot.revision, expectedIdentity: snapshot.identity, encoding: snapshot.encoding });
     return data.data.revision;
+  }
+
+  async function createText(path: string, text: string, encoding: TextSnapshot["encoding"], parentIdentity?: string, signal?: AbortSignal) {
+    await saveContent(text, { directory: getDirectory(), path, exclusive: true, encoding, parentIdentity }, signal);
   }
 
   async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
@@ -152,12 +170,12 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     await client.delete("/remove", { data: { directory, path, recursive } });
   }
 
-  async function mkdir(path: string) {
+  async function mkdir(path: string, parentIdentity?: string) {
     const directory = getDirectory();
     if (currentUser.value?.role === "user") await beforeMemberAction("workspace.write", "mkdir", directory);
-    await client.post("/mkdir", { directory, path });
+    await client.post("/mkdir", { directory, path, parentIdentity });
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, read, importImage, cloneProject, exportZip, acquireUrl, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
 }

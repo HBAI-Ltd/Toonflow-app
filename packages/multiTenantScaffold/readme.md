@@ -59,6 +59,7 @@ memberUi: { points: ["home.menu", "settings.panel"], actions: [] },
 - `provides` 列出能力名。提供者通过服务端具名导出实现能力，调用方通过 `getCapability` 或 `requireCapability` 按当前请求的版本查找。同一能力只能有一个活动提供者。成员端若需定位服务，可由服务适配器声明 `memberBase`。菜单分组由 Admin 入口的 `groups` 提供。可用 `shortTitle()` 指定侧栏收起时的简称。相同 `group` 的可见菜单合并展示，只有一项时点击分组直接进入。分组信息和排序由各包声明。
 - 一个页面有多个分区时，在菜单项的 `searchLinks()` 返回 `{ label, query, keywords? }` 列表。搜索命中后，后台打开该菜单的命名路由并传入 `query`。由模块读取查询参数并切换分区，隐藏或停用后入口会随菜单消失。
 - 可从 `@toonflow/multi-tenant-scaffold/admin/routes` 引入 `useAdminSection`。例如 `const { section, selectSection } = useAdminSection(["list", "settings"])`，首项是默认分区。按钮放在 `.adminPage .adminTabs` 内，选中状态用 `aria-pressed` 表示。需要保留未保存输入的面板可用 `v-show` 切换，写操作仍由模块独立处理。
+- 新站点首次登录后的设置在 `setupPrompt` 声明 `afterLogin: true` 和 `order`，多步模块用 `steps` 列出步骤名。可见菜单的 `setupGuide()` 返回本菜单负责的步骤数组，每项提供 `title`、`description` 和 `component`，多步时另填对应的 `key`。Hello 按清单顺序显示页面，传入与后台相同的参数和 `setupStep`（单步为 `default`）。模块自行读写配置并通过 `defineExpose` 暴露 `setupStatus`。操作中设 `busy`，编辑未保存设 `dirty`，两者都阻止切换。缺少必要配置时用 `message` 说明如何补齐，仍可跳过或结束引导。
 - 总览数字可用 `OverviewStat.to` 指向本模块当前可见的命名路由。账号列表可通过 `#summary="{ account }"` 提供窄屏摘要，沿用 `#actions`，省略摘要则保留原表格。
 - SDK 类型通过 `@toonflow/multi-tenant-scaffold/host/*` 引入，运行时由宿主提供相同的数据库连接、请求上下文和总线。不要导入 `apps` 源码或其他业务工作区。完整模块有宿主权限，不能将 SDK 当作沙箱。
 - `multiTenantConfig.ts` 可以默认导出一个配置或一个配置数组。`name` 是运行时槽位，`packageId` 和版本标识一种实现，目录名是构建时选中的工作区。`bundle: true` 表示纳入可信的默认部署，同一槽位只允许一个默认实现。`required: true` 在默认清单中禁止停用，仍可换到已批版本。`priority` 控制准备顺序。`displayName`、`description`、`disableNotice` 随包下发到 Admin。

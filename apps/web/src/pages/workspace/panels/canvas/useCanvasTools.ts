@@ -1,6 +1,6 @@
 import { inject, nextTick, watch, type Ref } from "vue";
 import { useVueFlow, type GraphNode, type XYPosition } from "@vue-flow/core";
-import { mountPendingNodes, useNodeEvent, useNodeToolsContext, validateConnection } from "@toonflow/nodes-scaffold/runtime";
+import { connectionError, mountPendingNodes, useNodeToolsContext } from "@toonflow/nodes-scaffold/runtime";
 import { canvasSchemas, isNodeToolAllowed, type CanvasContext, type CanvasToolCall } from "@toonflow/tool-canvas/runtime";
 import { asrRequestSchema } from "@toonflow/tools-scaffold/runtime";
 import { pluginDevelopmentSchema, type PluginInstallPreview, type PluginUploadDraft } from "@toonflow/contracts/pluginDevelopment";
@@ -12,6 +12,7 @@ import { openPluginUploadKey } from "@/components/settings/panels/pluginMarket/m
 import { useWorkspaceProject } from "@/stores/workspace";
 import { agentNodeToolPermissions } from "@/stores/settings";
 import { arrangeCanvas } from "./arrangeCanvas";
+import { deleteCanvasNodes } from "./selectionNodes";
 import { canConnectNode, mountRemoteNode } from "./useDeferredNodes";
 import { canvasEdgeSummary, canvasNodeSummary, createCanvasQueries, isCanvasRead } from "./canvasQueries";
 
@@ -241,24 +242,10 @@ export function useCanvasTools(options: {
       }
       case "deleteNodes": {
         const { nodeIds } = canvasSchemas.deleteNodes.parse(request.args);
-        const idSet = new Set(nodeIds);
-        const nodes = nodeIds.map(findNode);
-        nodes.forEach(node => {
-          if (node.deletable === false) throw new Error(`节点不允许删除：${node.id}`);
-          if (flow.getNodes.value.some(item => item.parentNode === node.id && !idSet.has(item.id))) {
-            throw new Error(`请先删除此节点的子节点：${node.id}`);
-          }
-          if (flow.getConnectedEdges(node.id).some(edge => edge.deletable === false)) throw new Error(`节点存在不可删除的连接：${node.id}`);
-        });
-        for (const node of nodes) {
-          await useNodeEvent(node.id, flow).emit("delete");
-          signal.throwIfAborted();
-          if (flow.findNode(node.id) !== node) throw new Error("节点已被替换，请重新查询画布");
-        }
-        const edgeIds = flow.getEdges.value.filter(edge => idSet.has(edge.source) || idSet.has(edge.target)).map(edge => edge.id);
-        flow.removeNodes(nodeIds, true);
+        const nodes = [...new Set(nodeIds)].map(findNode);
+        const edges = await deleteCanvasNodes(flow, nodes, signal);
         await nextTick();
-        return { nodeIds, removedEdgeIds: edgeIds.slice(0, 100), removedEdgeCount: edgeIds.length, truncated: edgeIds.length > 100 };
+        return { nodeIds, removedEdgeIds: edges.slice(0, 100).map(edge => edge.id), removedEdgeCount: edges.length, truncated: edges.length > 100 };
       }
       case "moveNodes": {
         const { moves } = canvasSchemas.moveNodes.parse(request.args);
@@ -286,9 +273,8 @@ export function useCanvasTools(options: {
           const existing = edges.find(edge => edge.source === connection.source && edge.target === connection.target
             && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
           if (existing) return { id: existing.id, connection, isNew: false };
-          if (!validateConnection(connection, { sourceNode, targetNode, nodes: flow.getNodes.value, edges })) {
-            throw new Error(`连接无效：${connection.source} -> ${connection.target}，请检查端口方向、数据类型以及目标节点的连接规则`);
-          }
+          const reason = connectionError(connection, { sourceNode, targetNode, nodes: flow.getNodes.value, edges });
+          if (reason) throw new Error(`连接无效：${connection.source} -> ${connection.target}，${reason}`);
           const id = crypto.randomUUID();
           // ACT: 候选边只参与本批校验，全部通过后再一次提交画布。
           edges.push({

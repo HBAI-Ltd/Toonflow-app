@@ -3,7 +3,8 @@
     <div class="marketToolbar">
       <div class="marketHeader">
         <nav class="marketNav" aria-label="插件列表">
-          <button v-for="(label, key) in visibleTabs" :key class="navButton" type="button" :aria-pressed="activeTab === key" @click="activeTab = key">
+          <button v-for="(label, key) in visibleTabs" :key class="navButton" type="button" :aria-pressed="activeTab === key"
+            :disabled="!!disabledReason(key)" :title="disabledReason(key)" @click="activeTab = key">
             {{ label }}
           </button>
         </nav>
@@ -36,7 +37,7 @@
             <el-button v-if="canInstall" :size="adminPlugins ? 'default' : 'small'" type="primary" :icon="IconUpload" :loading="installing" aria-label="安装本地插件" @click="pluginFileInput?.click()">
               安装插件
             </el-button>
-            <input ref="pluginFileInput" type="file" :accept="agentMarketEnabled ? '.ext.js,.umd.js,.tool.js,.agent.zip,.zip,.md,.tar,.tar.gz,.tgz' : '.ext.js,.umd.js,.tool.js,.zip,.md,.tar,.tar.gz,.tgz'" hidden @change="installFile" />
+            <input ref="pluginFileInput" type="file" :accept="pluginFileAccept" hidden @change="installFile" />
             <template v-if="agentMarketEnabled && selectedType === 'agent'">
               <el-button size="small" :icon="IconLink" :disabled="loading || !canManageAgents" @click="agentConnectVisible = true">连接远程 Agent</el-button>
               <el-button size="small" :icon="IconSettings" :disabled="loading || !canManageAgents" @click="a2aSettingsVisible = true">A2A 服务</el-button>
@@ -56,8 +57,8 @@
             :key="type"
             class="filterButton"
             type="button"
-            :disabled="type === 'agent' && !agentMarketEnabled"
-            :title="type === 'agent' && !agentMarketEnabled ? '测试阶段，暂未开放' : undefined"
+            :disabled="type === 'agent' && !agentMarketEnabled || !isMarketTab && !!disabledReason(type)"
+            :title="type === 'agent' && !agentMarketEnabled ? '测试阶段，暂未开放' : !isMarketTab ? disabledReason(type) : undefined"
             :aria-pressed="selectedType === type"
             @click="selectedType = type">
             {{ category.label }}
@@ -139,10 +140,11 @@
                 size="small"
                 effect="plain"
                 :style="getPluginTagStyle(tag.color)">{{ tag.text }}</el-tag>
-              <el-tag :type="pluginTypes[plugin.type].tagType" size="small">{{ pluginTypes[plugin.type].label }}</el-tag>
+              <el-tag :type="pluginTypes[plugin.type].tagType" size="small">{{ plugin.type === "node" && plugin.slotOnly ? translate("节点按钮") : pluginTypes[plugin.type].label }}</el-tag>
             </div>
           </div>
           <p v-if="plugin.description" class="pluginDescription">{{ plugin.description }}</p>
+          <p v-if="slotHints.has(plugin.key)" class="slotHint">{{ slotHints.get(plugin.key) }}</p>
           <div v-if="isMarketTab && selectedType === 'my'" class="reviewStatus" :class="{ rejected: plugin.state === 2 }">
             <el-tag :type="plugin.state === 1 ? 'success' : plugin.state === 2 ? 'danger' : 'warning'" size="small" effect="plain">
               {{ plugin.state === 1 ? '已发布' : plugin.state === 2 ? '审核未通过' : '待审核' }}
@@ -157,7 +159,7 @@
           <div v-if="isMarketTab" class="pluginFooter" @click.stop>
             <el-button size="small" :aria-label="`查看 ${plugin.displayName} 的详情`" @click="openPlugin(plugin)">查看详情</el-button>
             <el-button
-              v-if="selectedType === 'my'"
+              v-if="selectedType === 'my' && plugin.type !== 'panel'"
               size="small"
               type="primary"
               :disabled="plugin.state === 0 || loading || deletingPlugins.has(plugin.key) || collectingPlugins.has(plugin.key) || pendingPlugins.has(plugin.key)"
@@ -165,8 +167,8 @@
               @click="openResubmit(plugin)">{{ plugin.state === 1 ? '更新版本' : plugin.state === 2 ? '修改后重新提交' : '等待审核' }}</el-button>
             <el-text v-if="installLabel(plugin) === '已安装'" type="info" size="small">已安装</el-text>
             <el-popconfirm
-              v-else-if="canInstall && pluginTypes[plugin.type].path && plugin.url && plugin.fileName"
-              :title="`${translate(installLabel(plugin))}${pluginTypes[plugin.type].label}“${plugin.displayName}”（${plugin.fileName}）？`"
+              v-else-if="canInstallMarketPlugin(plugin)"
+              :title="`${translate(installLabel(plugin))}${pluginTypes[plugin.type].label}“${plugin.displayName}”（${plugin.fileName}）？${plugin.type === 'panel' && !browserOnly ? translate('请仅安装来源可信的面板。') : ''}`"
               width="280"
               :confirmButtonText="translate(installLabel(plugin))"
               cancelButtonText="取消"
@@ -184,20 +186,21 @@
             </el-popconfirm>
             <el-text v-else-if="canInstall" type="info" size="small">{{ plugin.type === 'agent' && !agentMarketEnabled ? '测试阶段，暂未开放' : '暂不支持安装' }}</el-text>
             <div v-if="plugin.state === 1 || selectedType === 'my'" class="pluginActions">
-              <component
-                v-if="plugin.state === 1"
-                :is="plugin.isCollected ? IconStarFilled : IconStar"
-                class="collectionIcon"
-                :size="18"
-                role="button"
-                tabindex="0"
-                :aria-disabled="collectingPlugins.has(plugin.key) || deletingPlugins.has(plugin.key)"
-                :aria-pressed="plugin.isCollected === true"
-                :aria-label="`${plugin.isCollected ? '取消收藏' : '添加收藏'} ${plugin.displayName}`"
-                :title="plugin.isCollected ? '取消收藏' : '添加收藏'"
-                @click="toggleCollection(plugin)"
-                @keydown.enter.prevent="toggleCollection(plugin)"
-                @keydown.space.prevent="toggleCollection(plugin)" />
+              <transition v-if="plugin.state === 1" name="collection">
+                <component
+                  :is="plugin.isCollected ? IconStarFilled : IconStar"
+                  class="collectionIcon"
+                  :size="18"
+                  role="button"
+                  tabindex="0"
+                  :aria-disabled="collectingPlugins.has(plugin.key) || deletingPlugins.has(plugin.key)"
+                  :aria-pressed="plugin.isCollected === true"
+                  :aria-label="`${plugin.isCollected ? '取消收藏' : '添加收藏'} ${plugin.displayName}`"
+                  :title="plugin.isCollected ? '取消收藏' : '添加收藏'"
+                  @click="toggleCollection(plugin)"
+                  @keydown.enter.prevent="toggleCollection(plugin)"
+                  @keydown.space.prevent="toggleCollection(plugin)" />
+              </transition>
               <el-popconfirm
                 v-if="selectedType === 'my'"
                 :title="`确定从市场删除“${plugin.displayName}”吗？`"
@@ -225,7 +228,7 @@
                 :modelValue="plugin.enabled !== false"
                 size="small"
                 :loading="pendingPlugins.has(plugin.key)"
-                :disabled="!canEditPlugin(plugin) || loading || pendingPlugins.has(plugin.key)"
+                :disabled="!canEditPlugin(plugin) || (plugin.type === 'panel' && !!plugin.loadError) || loading || pendingPlugins.has(plugin.key)"
                 :aria-label="`启用 ${plugin.displayName}`"
                 @change="updatePlugin(plugin, 'setEnabled', $event === true)" />
             </label>
@@ -239,11 +242,11 @@
                 title="上传到市场"
                 @click="openUpload(plugin)">上传</el-button>
               <el-button
-                v-if="plugin.type === 'node' || plugin.type === 'skill' || plugin.type === 'tool' || plugin.type === 'ext' || (plugin.type === 'agent' && plugin.kind === 'local')"
+                v-if="plugin.type !== 'agent' || plugin.kind === 'local'"
                 size="small"
                 :icon="IconShare"
                 :loading="exportingPlugins.has(plugin.key)"
-                :disabled="loading || pendingPlugins.has(plugin.key) || (plugin.type === 'tool' && !canManageTools) || (plugin.type === 'agent' && !canManageAgents) || (plugin.type === 'ext' && !plugin.canManage)"
+                :disabled="!canEditPlugin(plugin) || loading || pendingPlugins.has(plugin.key)"
                 :aria-label="`导出分享 ${plugin.displayName}`"
                 title="导出分享"
                 @click="exportPlugin(plugin)" />
@@ -262,7 +265,7 @@
                 </el-button>
               </el-badge>
               <el-popconfirm
-                v-if="(plugin.origin !== 'module' && plugin.author !== 'Toonflow') || plugin.type === 'skill' || plugin.type === 'agent' || plugin.type === 'ext'"
+                v-if="canUninstallPlugin(plugin)"
                 :title="`确定卸载“${plugin.displayName}”${plugin.type === 'skill' ? '及其附属文件' : ''}吗？`"
                 width="280"
                 confirmButtonText="卸载"
@@ -369,15 +372,16 @@
 
 <script setup lang="ts">
 import { notifyPluginChange } from "@/lib/pluginChanges";
-import { translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import axios from "axios";
 import parse from "semver/functions/parse";
 import { computed, defineAsyncComponent, markRaw, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { IconBox, IconBook, IconTool, IconFileText, IconExternalLink, IconSparkles2, IconUpload, IconCloudUpload, IconShare, IconStar, IconStarFilled, IconLink, IconSettings, IconCopy } from "@tabler/icons-vue";
+import { IconBox, IconBook, IconTool, IconFileText, IconLayoutSidebar, IconExternalLink, IconSparkles2, IconUpload, IconCloudUpload, IconShare, IconStar, IconStarFilled, IconLink, IconSettings, IconCopy } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { toonflowAccountToken } from "@/stores/settings";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import http from "@/lib/http";
+import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";
 import videoPlayer from "@/components/videoPlayer.vue";
 import type { Plugin as MarketPlugin } from "@toonflow/contracts/channel";
 import saveFile from "@/lib/saveFile";
@@ -394,17 +398,20 @@ import agentConnectDialog from "./agentConnectDialog.vue";
 import a2aSettingsDialog from "./a2aSettingsDialog.vue";
 import type { Plugin, PluginType } from "./types";
 import { installPluginFile } from "../../installPluginFile";
+import { browserOnly, disabledReason } from "@toonflow2/webHook/features";
 
 const { visible = true } = defineProps<{ visible?: boolean }>();
 // ACT: Agent 插件市场仍在测试，暂时关闭入口。
 const agentMarketEnabled = false;
 const pluginTypes = {
-  node: { label: "节点", path: "nodes", icon: IconBox, tagType: "primary" },
-  ext: { label: "文件扩展", path: "ext", icon: IconFileText, tagType: "info" },
-  skill: { label: "技能", path: "skills", icon: IconBook, tagType: "success" },
-  tool: { label: "工具", path: "tools", icon: IconTool, tagType: "warning" },
-  agent: { label: "Agent", path: agentMarketEnabled ? "agents" : null, icon: IconSparkles2, tagType: "danger" },
+  node: { label: "节点", path: "nodes", suffix: ".umd.js", icon: IconBox, tagType: "primary" },
+  panel: { label: "面板", path: "panels", suffix: ".panel.js", icon: IconLayoutSidebar, tagType: "primary" },
+  ext: { label: "文件扩展", path: "ext", suffix: ".ext.js", icon: IconFileText, tagType: "info" },
+  skill: { label: "技能", path: "skills", suffix: ".zip", icon: IconBook, tagType: "success" },
+  tool: { label: "工具", path: "tools", suffix: ".tool.js", icon: IconTool, tagType: "warning" },
+  agent: { label: "Agent", path: agentMarketEnabled ? "agents" : null, suffix: ".agent.zip", icon: IconSparkles2, tagType: "danger" },
 } as const;
+const pluginFileAccept = [...Object.values(pluginTypes).filter(type => type.path).map(type => type.suffix), ".md", ".tar", ".tar.gz", ".tgz"].join(",");
 const tabs = {
   get discover() { return translate("发现插件"); },
   get installed() { return translate("已安装"); },
@@ -458,6 +465,34 @@ const marketError = ref("");
 const marketRefreshKey = ref(0);
 const loading = ref(false);
 const loadErrors = ref<Partial<Record<PluginType, string>>>({});
+const slotHints = computed(() => {
+  const hints = new Map<string, string>();
+  if (activeTab.value !== "installed" || loading.value || loadErrors.value.node) return hints;
+  const nodes = new Map(installedPlugins.value.filter(plugin => plugin.type === "node").map(plugin => [plugin.name, plugin]));
+  for (const plugin of nodes.values()) {
+    if (!plugin.slotButtons?.length) continue;
+    if (plugin.enabled === false) {
+      hints.set(plugin.key, translate("槽位按钮已停用"));
+      continue;
+    }
+    const issues = new Set<string>();
+    const available = new Set<string>();
+    for (const { slot, targets } of plugin.slotButtons) {
+      for (const name of targets) {
+        const target = nodes.get(name);
+        if (!target) issues.add(t`${name} 未安装`);
+        else if (target.enabled === false) issues.add(target.loadError ? t`${target.displayName} 加载失败` : t`${target.displayName} 已禁用`);
+        else if (!target.supportedSlots?.includes(slot)) {
+          issues.add(slot === "top" ? t`${target.displayName} 不支持上槽位` : t`${target.displayName} 不支持下槽位`);
+        } else available.add(target.displayName);
+      }
+    }
+    const status = !available.size ? translate("暂无可用槽位") : issues.size ? translate("部分槽位可用") : translate("目标槽位均可用");
+    const names = [...available].join("、");
+    hints.set(plugin.key, [names ? `${status}（${names}）` : status, ...issues].join("，"));
+  }
+  return hints;
+});
 const canManageTools = ref(false);
 const canManageAgents = ref(false);
 const selectedAgent = ref<Plugin>();
@@ -551,6 +586,7 @@ const visiblePlugins = computed(() => {
 });
 function canUploadLocalPlugin(plugin: Plugin) {
   return !!accountToken.value && !plugin.builtin && !plugin.loadError && canManageTools.value
+    && plugin.type !== "panel"
     && (plugin.type !== "ext" || plugin.canManage === true)
     && (plugin.type !== "agent" || (agentMarketEnabled && plugin.kind === "local" && canManageAgents.value));
 }
@@ -564,7 +600,7 @@ function openUpload(plugin?: Plugin) {
 }
 
 function openResubmit(plugin: Plugin) {
-  if (!visible || !isMarketTab.value || selectedType.value !== "my" || !accountToken.value
+  if (!visible || !isMarketTab.value || selectedType.value !== "my" || !accountToken.value || plugin.type === "panel"
     || plugin.id === undefined || !marketPlugins.value.includes(plugin) || (plugin.state !== 1 && plugin.state !== 2)
     || loading.value || deletingPlugins.value.has(plugin.key) || collectingPlugins.value.has(plugin.key) || pendingPlugins.value.has(plugin.key)) return;
   const localPlugin = getInstalledPlugin(plugin);
@@ -696,7 +732,7 @@ watch(
     const results = await Promise.all(
       (Object.keys(pluginTypes) as PluginType[]).map(async (type) => {
         const category = pluginTypes[type];
-        if (!category.path) return [];
+        if (!category.path || disabledReason(type)) return [];
         try {
           const { data } = await axios.get(`/api/${category.path}/${type === "ext" ? "list" : "get"}`, {
             signal: controller.signal,
@@ -712,6 +748,7 @@ watch(
             ...item,
             type,
             key: `${type}:${item.name}`,
+            enabled: type === "panel" ? item.enabled === true : item.enabled,
             displayName: item.displayName || item.name,
             configRules: markRaw(item.configRules ?? []),
           } as Plugin));
@@ -777,17 +814,23 @@ async function copyCard(url: string) {
 }
 
 function canEditPlugin(plugin: Plugin) {
-  return (
-    activeTab.value === "installed" &&
-    (plugin.type === "node" || plugin.type === "skill" || (plugin.type === "ext" && plugin.canManage === true) || (plugin.type === "tool" && canManageTools.value) || (plugin.type === "agent" && canManageAgents.value))
-  );
+  if (activeTab.value !== "installed") return false;
+  if (plugin.type === "panel" || plugin.type === "ext") return plugin.canManage === true;
+  if (plugin.type === "tool") return canManageTools.value;
+  if (plugin.type === "agent") return canManageAgents.value;
+  return plugin.type === "node" || plugin.type === "skill";
+}
+
+function canUninstallPlugin(plugin: Plugin) {
+  return (plugin.type !== "node" && plugin.type !== "tool") || (plugin.origin !== "module" && plugin.author !== "Toonflow");
 }
 
 function getInstalledPlugin(plugin: Plugin) {
   const installed = installedByKey.value.get(`${plugin.type}:${plugin.name}`);
   if (installed) return installed;
-  const suffix = plugin.type === "ext" ? (plugin.fileName?.endsWith(".ext.js") ? ".ext.js" : ".umd.js") : plugin.type === "node" ? ".umd.js" : plugin.type === "tool" ? ".tool.js" : undefined;
-  if (!suffix || !plugin.fileName?.endsWith(suffix)) return;
+  if (plugin.type === "agent" || plugin.type === "skill") return;
+  const suffix = plugin.type === "ext" && plugin.fileName?.endsWith(".umd.js") ? ".umd.js" : pluginTypes[plugin.type].suffix;
+  if (!plugin.fileName?.endsWith(suffix)) return;
   const name = `${plugin.type === "ext" && suffix === ".ext.js" ? "ext-" : ""}${plugin.fileName.slice(0, -suffix.length)}`;
   const filePlugin = installedByKey.value.get(`${plugin.type}:${name}`);
   return filePlugin?.name === name ? filePlugin : undefined;
@@ -850,9 +893,14 @@ async function deletePlugin(plugin: Plugin) {
   }
 }
 
+function canInstallMarketPlugin(plugin: Plugin) {
+  if (!canInstall.value || !pluginTypes[plugin.type].path || !plugin.url || !plugin.fileName) return false;
+  return !browserOnly || plugin.type === "panel" || (plugin.type === "node" && installLabel(plugin) === "安装");
+}
+
 async function installMarketPlugin(plugin: Plugin) {
   const path = pluginTypes[plugin.type].path;
-  if (!path || !plugin.url || !plugin.fileName || loading.value || pendingPlugins.value.has(plugin.key) || deletingPlugins.value.has(plugin.key)) return;
+  if (!canInstallMarketPlugin(plugin) || loading.value || pendingPlugins.value.has(plugin.key) || deletingPlugins.value.has(plugin.key)) return;
   const action = installLabel(plugin);
   if (action === "已安装") return;
   pendingPlugins.value.add(plugin.key);
@@ -874,11 +922,13 @@ async function installFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = "";
-  if (!file || installing.value) return;
+  if (!file || !canInstall.value || installing.value) return;
   installing.value = true;
   try {
     const type = /\.agent\.zip$/i.test(file.name)
       ? "agent"
+      : file.name.endsWith(pluginTypes.panel.suffix)
+      ? "panel"
       : /^(?:[a-z][a-zA-Z0-9]*\.ext\.js|ext-[a-z][a-zA-Z0-9]*\.umd\.js)$/.test(file.name)
       ? "ext"
       : /\.umd\.js$/i.test(file.name)
@@ -888,8 +938,10 @@ async function installFile(event: Event) {
       : /\.(zip|md|tar|tar\.gz|tgz)$/i.test(file.name)
       ? "skill"
       : undefined;
-    if (!type) throw new Error("不支持这个安装文件。支持的格式：文件扩展 .ext.js；Agent .agent.zip；节点 .umd.js；工具 .tool.js；技能 .zip、.md、.tar、.tar.gz、.tgz。");
+    if (!type) throw new Error("不支持这个安装文件。支持的格式有面板 .panel.js、文件扩展 .ext.js、Agent .agent.zip、节点 .umd.js、工具 .tool.js 和技能 .zip、.md、.tar、.tar.gz、.tgz。");
     if (type === "agent" && !agentMarketEnabled) throw new Error("Agent 功能处于测试阶段，暂未开放安装");
+    // 单网页版在校验脚本后展示摘要并确认来源。
+    if (type === "panel" && !browserOnly && !await confirmPluginInstall({ type, name: file.name, source: translate("本地文件") })) return;
     await installPluginFile(type, file);
     ElMessage.success(`${pluginTypes[type].label}已安装`);
   } catch (error) {
@@ -901,18 +953,16 @@ async function installFile(event: Event) {
 
 async function exportPlugin(plugin: Plugin) {
   if (
-    activeTab.value !== "installed" ||
-    (plugin.type === "agent" && (plugin.kind !== "local" || !canManageAgents.value)) ||
+    !canEditPlugin(plugin) ||
+    (plugin.type === "agent" && plugin.kind !== "local") ||
     exportingPlugins.value.has(plugin.key) ||
     pendingPlugins.value.has(plugin.key) ||
-    loading.value ||
-    (plugin.type === "tool" && !canManageTools.value) ||
-    (plugin.type === "ext" && !plugin.canManage)
+    loading.value
   )
     return;
   exportingPlugins.value.add(plugin.key);
   try {
-    const fileName = plugin.type === "ext" ? `${plugin.name.slice(4)}.ext.js` : `${plugin.name}.${plugin.type === "node" ? "umd.js" : plugin.type === "tool" ? "tool.js" : plugin.type === "agent" ? "agent.zip" : "zip"}`;
+    const fileName = (plugin.type === "ext" ? plugin.name.slice(4) : plugin.name) + pluginTypes[plugin.type].suffix;
     // 部分 WebView2 环境下 blob 响应读 10 MB 以上的文件会失败，读成 ArrayBuffer 再建 Blob。
     await saveFile(
       () =>
@@ -942,7 +992,7 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
     loading.value ||
     pendingPlugins.value.has(plugin.key) ||
     exportingPlugins.value.has(plugin.key) ||
-    (action === "uninstall" && (plugin.origin === "module" || plugin.author === "Toonflow") && (plugin.type === "node" || plugin.type === "tool"))
+    (action === "uninstall" && !canUninstallPlugin(plugin))
   )
     return;
   pendingPlugins.value.add(plugin.key);
@@ -968,7 +1018,7 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
       }
       ElMessage.success("插件已卸载");
     } else plugin.enabled = enabled;
-    if (plugin.type === "node" || plugin.type === "tool" || plugin.type === "ext") {
+    if (plugin.type === "node" || plugin.type === "panel" || plugin.type === "tool" || plugin.type === "ext") {
       const status = action === "uninstall" ? "removed" : enabled ? "enabled" : "disabled";
       notifyPluginChange(plugin.type, plugin.name, status, plugin.revision);
     }
@@ -1046,8 +1096,12 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
               content: "";
             }
           }
-          &:hover {
+          &:hover:not(:disabled) {
             color: var(--el-text-color-primary);
+          }
+          &:disabled {
+            color: var(--el-text-color-disabled);
+            cursor: not-allowed;
           }
           &:focus-visible {
             outline: 2px solid var(--el-color-primary);
@@ -1303,6 +1357,14 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         overflow-wrap: anywhere;
       }
 
+      .slotHint {
+        margin: 8px 0 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--el-text-color-regular);
+        overflow-wrap: anywhere;
+      }
+
       .reviewStatus {
         display: flex;
         flex-direction: column;
@@ -1381,8 +1443,12 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
             color: var(--el-text-color-secondary);
             cursor: pointer;
 
+            &.collection-leave-active { display: none; }
             &[aria-pressed="true"] {
               color: #f5c518;
+              @media (prefers-reduced-motion: no-preference) {
+                &.collection-enter-active { animation: selectionPop 220ms ease-out; }
+              }
             }
             &[aria-disabled="true"] {
               opacity: 0.5;

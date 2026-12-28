@@ -1,5 +1,5 @@
 import { computed, shallowRef } from "vue";
-import type { GraphNode, useVueFlow } from "@vue-flow/core";
+import type { GraphNode, useVueFlow, XYPosition } from "@vue-flow/core";
 import { getSelectionTree } from "./selectionNodes";
 
 type Rect = { left: number; right: number; top: number; bottom: number };
@@ -74,12 +74,12 @@ function getGuides(box: Span, targets: Span[], snap: Snap | undefined): Guide[] 
   return guides;
 }
 
-export function useNodeAlignment(flow: ReturnType<typeof useVueFlow>) {
+export function useAlignment(viewport: () => { x: number; y: number; zoom: number }) {
   const guides = shallowRef<{ axis: Axis; guide: Guide }[]>([]);
   const lines = computed(() => {
     // 无辅助线时不依赖视口，平移缩放时不重算、不重渲辅助线组件。
     if (!guides.value.length) return [];
-    const { x, y, zoom } = flow.viewport.value;
+    const { x, y, zoom } = viewport();
     return guides.value.flatMap(({ axis, guide }) => {
       const [x1, x2, y1, y2] = axis === "x" ? [...guide.along, ...guide.across] : [...guide.across, ...guide.along];
       const line = { x1: x1 * zoom + x, y1: y1 * zoom + y, x2: x2 * zoom + x, y2: y2 * zoom + y, class: guide.spacing ? "spacingGuide" : undefined };
@@ -91,6 +91,50 @@ export function useNodeAlignment(flow: ReturnType<typeof useVueFlow>) {
       return [line, tick(line.x1, line.y1), tick(line.x2, line.y2)];
     });
   });
+  function snap(box: Rect, targets: Rect[]) {
+    const distance = snapDistance / viewport().zoom;
+    const targetsX = targets.map(rect => project(rect, "x"));
+    const targetsY = targets.map(rect => project(rect, "y"));
+    const snapX = findSnap(project(box, "x"), targetsX, distance);
+    const snapY = findSnap(project(box, "y"), targetsY, distance);
+    const dx = snapX?.offset ?? 0;
+    const dy = snapY?.offset ?? 0;
+    const moved = { left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy };
+    const next = [
+      ...getGuides(project(moved, "x"), targetsX, snapX).map(guide => ({ axis: "x" as const, guide })),
+      ...getGuides(project(moved, "y"), targetsY, snapY).map(guide => ({ axis: "y" as const, guide })),
+    ];
+    if (next.length || guides.value.length) guides.value = next;
+    return { dx, dy };
+  }
+
+  // 等比缩放只能沿对角线移动，在两轴上选需要移动距离最短的边线或中线。
+  function snapCorner(point: XYPosition, direction: XYPosition, targets: Rect[]) {
+    const limit = snapDistance / viewport().zoom;
+    let nearest: { distance: number; axis: Axis; guide: Guide } | undefined;
+    for (const axis of ["x", "y"] as const) {
+      const cross = axis === "x" ? "y" : "x";
+      for (const target of targets) {
+        const span = project(target, axis);
+        for (const anchor of getAnchors(span)) {
+          const distance = (anchor - point[axis]) / direction[axis];
+          if (Math.abs(distance) > limit || nearest && Math.abs(distance) >= Math.abs(nearest.distance)) continue;
+          const end = point[cross] + direction[cross] * distance;
+          nearest = { distance, axis, guide: {
+            along: [anchor, anchor], across: [Math.min(end, span.crossStart), Math.max(end, span.crossEnd)],
+          } };
+        }
+      }
+    }
+    guides.value = nearest ? [nearest] : [];
+    return nearest?.distance ?? 0;
+  }
+
+  return { lines, snap, snapCorner, clear: () => { guides.value = []; } };
+}
+
+export function useNodeAlignment(flow: ReturnType<typeof useVueFlow>) {
+  const alignment = useAlignment(() => flow.viewport.value);
   let origins: Rect[] = [];
   let targets: Rect[] = [];
 
@@ -110,7 +154,7 @@ export function useNodeAlignment(flow: ReturnType<typeof useVueFlow>) {
     const moving = new Set(getSelectionTree([...dragged, ...nodes.filter(node => node.dragging)], nodes));
     targets = nodes.filter(node => !moving.has(node) && !node.hidden && node.dimensions.width && node.dimensions.height).map(getRect);
     origins = dragged.map(getRect);
-    guides.value = [];
+    alignment.clear();
   }
 
   // 拖动复制时原节点留在起点，作为副本的对齐目标。
@@ -129,26 +173,15 @@ export function useNodeAlignment(flow: ReturnType<typeof useVueFlow>) {
       top: Math.min(...rects.map(rect => rect.top)),
       bottom: Math.max(...rects.map(rect => rect.bottom)),
     };
-    const targetsX = visible.map(rect => project(rect, "x"));
-    const targetsY = visible.map(rect => project(rect, "y"));
-    const snapX = findSnap(project(box, "x"), targetsX, snapDistance / zoom);
-    const snapY = findSnap(project(box, "y"), targetsY, snapDistance / zoom);
-    const dx = snapX?.offset ?? 0;
-    const dy = snapY?.offset ?? 0;
+    const { dx, dy } = alignment.snap(box, visible);
     if (dx || dy) for (const node of dragged) node.position = { x: node.position.x + dx, y: node.position.y + dy };
-    const moved = { left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy };
-    const next = [
-      ...getGuides(project(moved, "x"), targetsX, snapX).map(guide => ({ axis: "x" as const, guide })),
-      ...getGuides(project(moved, "y"), targetsY, snapY).map(guide => ({ axis: "y" as const, guide })),
-    ];
-    if (next.length || guides.value.length) guides.value = next;
   }
 
   function stop() {
     origins = [];
     targets = [];
-    guides.value = [];
+    alignment.clear();
   }
 
-  return { lines, start, snap, stop };
+  return { lines: alignment.lines, start, snap, stop };
 }

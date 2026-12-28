@@ -3,6 +3,8 @@
     <svg class="selectionConnection" aria-hidden="true">
       <path class="vue-flow__connection-path" :d="connectionPath" :class="{ valid: !!connections, invalid: !!target && !connections }" />
     </svg>
+    <span v-if="dragging && connectionHint" class="connectionHint" :class="{ invalid: result?.error }" role="status"
+      :style="{ '--hintX': `${pointer.x}px`, '--canvasWidth': `${flow.dimensions.value.width}px`, top: `${pointer.y}px`, '--hintOffset': pointer.y < 76 ? '24px' : 'calc(-100% - 18px)' }">{{ connectionHint }}</span>
   </teleport>
   <button
     v-if="dragNodes.length || ((nodes !== undefined || (nodesSelectionActive && !userSelectionActive && getSelectedNodes.length)) && canConnect)"
@@ -25,6 +27,8 @@
 import { computed, inject, onBeforeUnmount, ref, shallowRef, watchEffect, type ShallowRef } from "vue";
 import { getBezierPath, getRectOfNodes, Position, useVueFlow, type GraphNode } from "@vue-flow/core";
 import { IconCircleDashed } from "@tabler/icons-vue";
+import { ElMessage } from "element-plus";
+import { t, translate } from "@toonflow/i18n/vue";
 import type { NodeConnectionFeedback, NodeHandle } from "@toonflow/nodes-scaffold/connection";
 import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
 import { getSelectionConnections } from "../selectionConnections";
@@ -57,11 +61,19 @@ const anchor = computed(() => {
   return { x: bounds.x + bounds.width + 8, y: bounds.y + bounds.height / 2 };
 });
 function resolveConnections() {
-  if (target.value && target.value.handleType !== "source" && flow.nodesConnectable.value) {
-    return getSelectionConnections(connectionNodes.value, target.value.node, flow, target.value.handleId);
-  }
+  if (!target.value || !flow.nodesConnectable.value) return;
+  if (target.value.handleType === "source") return { connections: undefined, error: translate("请连接到目标节点的输入端口") };
+  return getSelectionConnections(connectionNodes.value, target.value.node, flow, target.value.handleId);
 }
-const connections = computed(resolveConnections);
+const result = computed(resolveConnections);
+const connections = computed(() => result.value?.connections);
+const connectionHint = computed(() => {
+  const added = connections.value?.length;
+  if (added === undefined) return result.value?.error;
+  if (!added) return translate("已全部连接");
+  const existing = sourceIds.value.size - added;
+  return existing ? t`将新增 ${added} 条 · 已连接 ${existing} 条` : t`将新增 ${added} 条连线`;
+});
 const connectionPath = computed(() => pointer.value ? getBezierPath({
   sourceX: viewport.value.x + anchor.value.x * viewport.value.zoom,
   sourceY: viewport.value.y + anchor.value.y * viewport.value.zoom, sourcePosition: Position.Right,
@@ -165,10 +177,13 @@ function finishConnection(event: PointerEvent) {
   (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
   if (!canConnect.value) return clear();
   const confirmed = resolveConnections();
-  if (confirmed) {
-    flow.addEdges(confirmed);
+  if (confirmed?.connections?.length) {
+    flow.addEdges(confirmed.connections);
     flow.removeSelectedElements();
     nodesSelectionActive.value = false;
+    clear();
+  } else if (confirmed) {
+    if (confirmed.error) ElMessage.warning(confirmed.error);
     clear();
   } else {
     target.value = undefined;
@@ -197,6 +212,27 @@ defineExpose({ clear });
   .invalid {
     stroke: var(--el-color-danger);
   }
+}
+
+.connectionHint {
+  position: absolute;
+  left: 0;
+  z-index: 7;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(320px, 100% - 16px);
+  box-sizing: border-box;
+  padding: 5px 9px;
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-light);
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  transform: translate(clamp(8px, var(--hintX) - 50%, var(--canvasWidth) - 100% - 8px), var(--hintOffset));
+
+  &.invalid { color: var(--el-color-danger); }
 }
 
 .selectionHandle {

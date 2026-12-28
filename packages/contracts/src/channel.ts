@@ -13,7 +13,7 @@ export type SmsParams = { phone: string; verify: { ticket: string; randstr: stri
 export type RegisterParams = { userName: string; phone: string; password: string; verificationCode: string; invitationCode?: string };
 export type ForgotPasswordParams = { phone: string; verificationCode: string; newPassword: string; confirmPassword: string };
 
-export type PluginType = "node" | "tool" | "skill" | "agent" | "ext";
+export type PluginType = "node" | "tool" | "skill" | "agent" | "ext" | "panel";
 export type PluginIdentity = { type: PluginType; identifier: string };
 export type PluginExistence = PluginIdentity & { exists: boolean };
 export type Plugin = {

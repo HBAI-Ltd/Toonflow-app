@@ -769,10 +769,12 @@ export function createBilling(dataDirectory: string, options: {
       const [pendingOrders, unusedCodes, charges] = await Promise.all([db.countPendingOrders(), db.countUnusedCodes(Date.now()), db.countCharges(start)]);
       return { pendingOrders, unusedCodes, charges: charges.charges, spent: amount(charges.spentMicros) };
     },
-    async getCharge(requestId: string, userId: string): Promise<BillingChargeReceipt> {
+    async getCharge(requestId: string, userId: string): Promise<BillingChargeReceipt & { submissionId?: string }> {
       const record = await ownedRecord(await requireDatabase(), requestId, userId);
       const receipt = record.status === "reserved" ? { status: record.status, amount: amount(record.reservedMicros), capped: false } : settlement(record);
-      return { ...receipt, details: record.details, ...(record.payerUserId ? { payerUserId: record.payerUserId } : {}) };
+      // 提交编号仅供服务端按原任务恢复，不放入对外的账单和钱包快照。
+      return { ...receipt, details: record.details, ...(record.payerUserId ? { payerUserId: record.payerUserId } : {}),
+        ...(record.submissionId ? { submissionId: record.submissionId } : {}) };
     },
     async credit(input: BillingCredit): Promise<BillingSnapshot> {
       const value = billingCreditSchema.parse(input);

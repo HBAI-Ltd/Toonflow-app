@@ -10,6 +10,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { assetUrl } from "@/lib/assetUrl";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 
@@ -32,7 +33,7 @@ watch([inView, () => props.thumbnail?.url, () => props.thumbnail?.mimeType, () =
   failed.value = false;
   if (!visible || !path) return;
   if (globalAsset) {
-    previewUrl.value = `/api/assets/read?path=${encodeURIComponent(path)}`;
+    previewUrl.value = assetUrl("/api/assets/read", path);
     return;
   }
   if (!directory) return;

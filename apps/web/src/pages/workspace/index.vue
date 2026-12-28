@@ -1,5 +1,5 @@
 <template>
-  <main class="workspacePage" :class="{ sideToolbar: activePanel === 'canvas' && canvasLayout.side }"
+  <main class="workspacePage" :class="{ sideToolbar: activePanel === 'canvas' && canvasLayout.side, stackedControls }"
     :data-canvas-layout="activePanel === 'canvas' ? generalSettings.canvasLayoutMode : undefined"
     :data-agent-position="activePanel === 'canvas' ? canvasLayout.agent : undefined"
     :inert="workspaceStore.projectLoadingVisible || !active" :style="{ '--agentWidth': `${agentAvailable && agentVisible ? agentWidth : 0}px` }">
@@ -36,7 +36,7 @@
       <el-card v-if="activePanel === 'canvas' && canvasLayout.cornerSearch && canvasPanelRef?.canvasId" class="cornerSearch" shadow="never" :bodyStyle="{ display: 'flex', padding: '2px' }">
         <canvasToolButtons :buttons="['search']" placement="bottom" :ready="canvasPanelRef?.canvasReady && !workspaceDialogOpen" @search="canvasPanelRef?.openNodeSearch()" />
       </el-card>
-      <div class="bottomTools">
+      <div class="bottomTools" :style="{ left: toolsLeft }">
         <el-card v-if="activePanel === 'canvas'" class="toolMenu" shadow="never" :bodyStyle="{ padding: canvasLayout.side ? '4px 2px' : '2px 4px' }">
           <div class="toolMenuContent" role="toolbar" :aria-orientation="canvasLayout.side ? 'vertical' : 'horizontal'" aria-label="画布工具">
             <canvasToolButtons
@@ -53,22 +53,32 @@
               :context="toolbarTarget" :side="canvasLayout.side" />
           </div>
         </el-card>
-        <el-tooltip v-if="agentAvailable && !agentVisible" :content="`${brandName} Agent`" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
+        <el-tooltip v-if="agentAvailable && !agentVisible" :content="agentLimit ?? agentButtonLabel" :disabled="agentPanel?.attention === 'question'"
+          :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
           <el-button
-            class="agentButton"
+            class="agentButton" :disabled="!!agentLimit"
             :class="{ standalone: activePanel !== 'canvas' }"
             :aria-expanded="agentVisible"
-            :aria-label="`${brandName} Agent`"
+            :aria-label="agentButtonLabel"
             aria-controls="agentPanel"
-            @click="agentVisible = !agentVisible"></el-button>
+            @click="agentVisible = true">
+            <span v-if="agentPanel?.attention === 'question'" class="questionBadge" aria-hidden="true">等你确认</span>
+            <span v-else-if="agentPanel?.attention === 'reply'" class="replyDot" aria-hidden="true" />
+          </el-button>
         </el-tooltip>
       </div>
     </div>
     <!-- 对话面板传送到 body，不随页面隐藏；后台项目用 content-visibility 跳过面板内容，不干扰面板自己的 v-show。
       不用 visibility：它会传给每个子元素，对话很长时每次切换项目都要把两边的整段记录重算样式。opacity 藏起面板自己的底色和边框，后台时带 inert，不挡点击。 -->
-    <floatingAgent v-if="agentAvailable" ref="agentPanel" v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible || !active" :style="active ? undefined : { contentVisibility: 'hidden', opacity: 0 }" @resize="agentWidth = $event" />
+    <floatingAgent v-if="agentAvailable && !agentLimit" ref="agentPanel" v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible || !active" :style="active ? undefined : { contentVisibility: 'hidden', opacity: 0 }" @resize="agentWidth = $event" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <modelInstallDialog v-if="!publicWeb" ref="modelInstaller" />
+    <dialog v-if="publicWeb" ref="reconnectDialog" class="reconnectDialog" aria-label="正在恢复协作连接" @cancel.prevent @contextmenu.prevent>
+      <div role="status">
+        <icon-loader-2 :size="32" aria-hidden="true" />
+        正在恢复协作连接…
+      </div>
+    </dialog>
   </main>
 </template>
 
@@ -78,6 +88,7 @@ import { computed, defineAsyncComponent, effectScope, h, nextTick, onMounted, on
 import { useRouter } from "vue-router";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { IconLoader2 } from "@tabler/icons-vue";
 import settings from "@/components/settings/index.vue";
 import modelInstallDialog from "@/components/settings/panels/pluginMarket/modelInstallDialog.vue";
 import modelLoginGuide from "@/components/modelLoginGuide.vue";
@@ -92,6 +103,7 @@ import { provideWorkspaceProject, useWorkspaceStore, type Project } from "@/stor
 import { registerWorkspaceControl, waitForControlValue } from "@/lib/mcpControl";
 import anonymousData from "@/lib/anonymousData";
 import { titleBarPlatform } from "@/lib/platform";
+import { disabledReason } from "@toonflow2/webHook/features";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
 import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
@@ -125,22 +137,83 @@ const project = computed<Project | null>(previous => workspaceStore.openedProjec
 provideWorkspaceProject(project);
 const agentPanelEnabled = useTenantFeature("agent.panel");
 const agentAvailable = computed(() => !publicWeb.value || agentPanelEnabled.value);
-const agentVisible = ref(true);
+const agentLimit = disabledReason("agent");
+const agentVisible = ref(!agentLimit);
 const agentWidth = ref(0);
 const settingsVisible = ref(false);
 const settingsDialog = ref<InstanceType<typeof settings>>();
 const modelInstaller = ref<InstanceType<typeof modelInstallDialog>>();
-const workspaceDialogOpen = computed(() => settingsVisible.value || !!modelInstaller.value?.visible);
+const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
+const reconnectDialog = ref<HTMLDialogElement>();
+const reconnecting = computed(() => props.active && !!canvasPanelRef.value?.collabBlocked);
+const workspaceDialogOpen = computed(() => reconnecting.value || settingsVisible.value || !!modelInstaller.value?.visible);
+function blockInput(event: Event) {
+  if (!reconnecting.value) return;
+  event.stopImmediatePropagation();
+  if (event.cancelable) event.preventDefault();
+}
+// 快捷键须先于子组件拦截。手势只在锁定期间拦截，松手仍可结束已有拖动。
+if (publicWeb.value) {
+  window.addEventListener("keydown", blockInput, true);
+  onScopeDispose(() => window.removeEventListener("keydown", blockInput, true));
+}
+// 原生模态层同时阻止正文编辑器、设置和其他传送到 body 的弹层接收输入，保留原来的编辑现场。
+watch([reconnecting, reconnectDialog], ([blocked, dialog], _, onCleanup) => {
+  if (!blocked || !dialog) return;
+  const controller = new AbortController();
+  for (const event of ["paste", "beforeinput", "drop", "pointermove", "mousemove", "touchmove", "wheel"]) {
+    window.addEventListener(event, blockInput, { capture: true, passive: false, signal: controller.signal });
+  }
+  dialog.showModal();
+  onCleanup(() => {
+    controller.abort();
+    dialog.close();
+  });
+}, { flush: "post" });
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
 provide("openModelInstaller", (id: string) => modelInstaller.value?.open(id));
 // 多租户成员不能自己添加模型：节点的模型列表为空时提示联系管理员，不显示单机的配置与登录引导。
 const memberModelGuide = ({ modelType = "text" }: { modelType?: ModelKind }) => h("span", emptyModelHint(modelType));
 provide("modelLoginGuide", computed(() => publicWeb.value ? memberModelGuide : !toonflowAccountToken.value ? modelLoginGuide : undefined));
-const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
 const toolbarTarget = computed(() => props.active && !workspaceDialogOpen.value
   ? workspaceTarget(project.value?.directory, canvasPanelRef.value?.canvasId) : undefined);
 const workspaceTools = ref<HTMLElement>();
+const controlsCard = shallowRef<HTMLElement>();
+const stackedControls = ref(false);
+const toolsLeft = ref<string>();
+provide("canvasControlsCard", controlsCard);
+provide("stackedCanvasControls", stackedControls);
+
+// 两组工具分属画布和工作区。按同一套界面像素计算，停靠 Agent、切换触屏或增减扩展按钮时重新排布。
+watch([workspaceTools, controlsCard], ([workspace, card], _, onCleanup) => {
+  const tools = workspace?.querySelector<HTMLElement>(".bottomTools");
+  const menu = tools?.querySelector<HTMLElement>(".toolMenu");
+  if (!workspace || !card || !tools || !menu) return;
+  const layout = () => {
+    const start = 15 + card.offsetWidth + 12;
+    const end = workspace.clientWidth - 15 - tools.offsetWidth;
+    stackedControls.value = start > end;
+    // 优先保持主工具栏居中，紧凑时向右让出左栏和间距，连同 Agent 按钮也放不下才分行。
+    const centered = (workspace.clientWidth - menu.offsetWidth) / 2;
+    const left = Math.max(stackedControls.value ? 15 : start, Math.min(centered, end));
+    toolsLeft.value = `${left + tools.offsetWidth / 2}px`;
+  };
+  const observer = new ResizeObserver(layout);
+  for (const element of [workspace, card, tools, menu]) observer.observe(element);
+  layout();
+  onCleanup(() => {
+    observer.disconnect();
+    stackedControls.value = false;
+    toolsLeft.value = undefined;
+  });
+}, { flush: "post" });
+
 const agentPanel = ref<InstanceType<typeof floatingAgent>>();
+const agentButtonLabel = computed(() => {
+  const status = agentPanel.value?.attention;
+  const label = `${brandName.value} Agent`;
+  return status ? `${label} · ${status === "question" ? translate("等你确认") : translate("有新回复")}` : label;
+});
 // 浮在画布上的面板，画布用底部“+”加节点时避开：对话面板（停靠或关闭时不压在画布上）、右上角搜索、底部工具条和对话按钮。
 provide("canvasOverlays", () => [agentPanel.value?.panelElement, ...workspaceTools.value?.querySelectorAll(".cornerSearch, .toolMenu, .agentButton") ?? []]);
 // 加载遮罩只由显示中的项目驱动，后台项目加载不遮挡当前项目。
@@ -164,6 +237,12 @@ function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
 }
 provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
+provide("focusDocumentNode", async (directory: string, canvasPath: string, nodeId: string) => {
+  await focusDocumentNode(directory, canvasPath, nodeId);
+  // 窄屏上的浮动对话会挡住画布中心，定位成功后收起，保留草稿和对话位置。
+  const panel = agentPanel.value?.panelElement;
+  if (panel && panel.getBoundingClientRect().width > window.innerWidth / 2) agentVisible.value = false;
+});
 provide("activateCanvasPanel", () => switchPanel("canvas"));
 provide("workspacePanel", { active: activePanel, switch: switchPanel });
 provide("performWorkspaceFileAction", (directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType: "canvas" | "directory" = "canvas") =>
@@ -358,10 +437,43 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 </script>
 
 <style scoped lang="scss">
+.reconnectDialog {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  touch-action: none;
+  overscroll-behavior: contain;
+  cursor: wait;
+
+  &::backdrop { background: var(--el-mask-color); }
+  &[open] { display: grid; place-items: center; }
+  div {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    font-size: 14px;
+    svg {
+      color: var(--el-color-primary);
+      @media (prefers-reduced-motion: no-preference) { animation: reconnectSpin 1s linear infinite; }
+    }
+  }
+}
+
+@keyframes reconnectSpin {
+  to { transform: rotate(1turn); }
+}
+
 .workspacePage {
   position: relative;
   width: 100%;
-  height: calc(100dvh - var(--titleBarHeight, 0px));
+  height: var(--appContentHeight);
   background-color: var(--el-bg-color);
 
   :deep(.workspaceMenu > .el-card),
@@ -391,9 +503,15 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 
   .workspaceMenu {
     position: absolute;
+    zoom: calc(var(--controlZoom) / var(--uiZoom));
     top: 15px;
     left: 15px;
     z-index: 5;
+  }
+
+  &[data-canvas-layout="default"] .workspaceTools .bottomTools {
+    width: max-content;
+    .agentButton { position: relative; left: auto; }
   }
 
   &.sideToolbar {
@@ -427,7 +545,11 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
   }
 
   &[data-agent-position="topRight"] {
-    .workspaceTools .bottomTools .agentButton { top: 15px; bottom: auto; }
+    .workspaceTools .bottomTools .agentButton {
+      top: 15px;
+      bottom: auto;
+      .questionBadge { top: calc(100% + 6px); bottom: auto; }
+    }
   }
   @container canvasWorkspace (min-width: 1041px) {
     &:has(.cornerSearch) :deep(.balanceMenuPanel),
@@ -492,7 +614,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           color-mix(in srgb, #8588ff 18%, var(--el-bg-color-overlay)));
         box-shadow: inset 0 1px 0 #ffffff52;
         color: #f4fffe;
-        overflow: hidden;
+        overflow: visible;
         isolation: isolate;
         transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
 
@@ -547,6 +669,30 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
         &:focus-visible {
           outline: 2px solid var(--el-color-primary);
           outline-offset: 3px;
+        }
+
+        .questionBadge {
+          position: absolute;
+          right: -3px;
+          bottom: calc(100% + 6px);
+          padding: 4px 7px;
+          border-radius: var(--el-border-radius-base);
+          color: var(--el-bg-color);
+          background: var(--el-text-color-primary);
+          box-shadow: var(--el-box-shadow-light);
+          font-size: 12px;
+          line-height: 16px;
+          white-space: nowrap;
+        }
+        .replyDot {
+          position: absolute;
+          top: 0;
+          right: 0;
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: var(--el-color-danger);
+          box-shadow: 0 0 0 2px var(--el-bg-color);
         }
 
         .agentLogo {

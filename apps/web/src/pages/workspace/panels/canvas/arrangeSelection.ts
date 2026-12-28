@@ -39,33 +39,11 @@ export async function arrangeSelection(flow: ReturnType<typeof useVueFlow>, sele
     ? a.position.x - b.position.x || a.position.y - b.position.y
     : a.position.y - b.position.y || a.position.x - b.position.x);
   const origin = { x: Math.min(...items.map(item => item.position.x)), y: Math.min(...items.map(item => item.position.y)) };
-  const columns = mode === "horizontal" ? items.length : mode === "vertical" ? 1 : Math.ceil(Math.sqrt(items.length));
-  const columnWidths = Array<number>(columns).fill(0);
-  const rowHeights = Array<number>(Math.ceil(items.length / columns)).fill(0);
-  items.forEach(({ node }, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    columnWidths[column] = Math.max(columnWidths[column]!, node.dimensions.width);
-    rowHeights[row] = Math.max(rowHeights[row]!, node.dimensions.height);
-  });
-  let x = origin.x;
-  const columnPositions = columnWidths.map(width => {
-    const position = x;
-    x += width + 80;
-    return position;
-  });
-  let y = origin.y;
-  const rowPositions = rowHeights.map(height => {
-    const position = y;
-    y += height + 80;
-    return position;
-  });
+  const offsets = arrangeOffsets(items.map(item => item.node.dimensions), mode, 80);
   const positions = items.map(({ node, parentPosition }, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
     const position = {
-      x: columnPositions[column]! + (mode === "vertical" ? (columnWidths[column]! - node.dimensions.width) / 2 : 0) - parentPosition.x,
-      y: rowPositions[row]! + (mode === "horizontal" ? (rowHeights[row]! - node.dimensions.height) / 2 : 0) - parentPosition.y,
+      x: origin.x + offsets[index]!.x - parentPosition.x,
+      y: origin.y + offsets[index]!.y - parentPosition.y,
     };
     if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error(`节点 ${node.id} 的排列位置无效`);
     return { node, position };
@@ -73,4 +51,36 @@ export async function arrangeSelection(flow: ReturnType<typeof useVueFlow>, sele
   positions.forEach(({ node, position }) => { node.position = position; });
   // ACT: 整理只贴合原分组边界，不执行拖动结束时按相交关系重新归组。
   fitGroupBounds(nodes, affected);
+}
+
+export function arrangeOffsets(items: { width: number; height: number }[], mode: ArrangeSelectionMode, gap: number) {
+  const columns = mode === "horizontal" ? items.length : mode === "vertical" ? 1 : Math.ceil(Math.sqrt(items.length));
+  const columnWidths = Array<number>(columns).fill(0);
+  const rowHeights = Array<number>(Math.ceil(items.length / columns)).fill(0);
+  items.forEach(({ width, height }, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    columnWidths[column] = Math.max(columnWidths[column]!, width);
+    rowHeights[row] = Math.max(rowHeights[row]!, height);
+  });
+  let x = 0;
+  const columnPositions = columnWidths.map(width => {
+    const position = x;
+    x += width + gap;
+    return position;
+  });
+  let y = 0;
+  const rowPositions = rowHeights.map(height => {
+    const position = y;
+    y += height + gap;
+    return position;
+  });
+  return items.map(({ width, height }, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    return {
+      x: columnPositions[column]! + (mode === "vertical" ? (columnWidths[column]! - width) / 2 : 0),
+      y: rowPositions[row]! + (mode === "horizontal" ? (rowHeights[row]! - height) / 2 : 0),
+    };
+  });
 }

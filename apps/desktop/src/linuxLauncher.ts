@@ -8,6 +8,7 @@ import type { IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { reopenLinuxWindow } from "./linuxReopen";
 import { parseInstallUrl } from "./protocol";
 
 async function start() {
@@ -46,11 +47,14 @@ async function start() {
     return value;
   }
 
-  const running = await readRuntime();
-  if (running) {
-    if (url !== undefined) await sendUrl(running.port, url);
-    return;
+  async function openRunning(runtime: { pid: number; port: number }) {
+    if (url !== undefined) return sendUrl(runtime.port, url);
+    try { await reopenLinuxWindow(directory, runtime.pid); }
+    catch (error) { throw new Error(t`Toonflow 正在运行，但无法恢复窗口，请通过托盘或任务栏打开。`, { cause: error }); }
   }
+
+  const running = await readRuntime();
+  if (running) return openRunning(running);
 
   const childEnv: NodeJS.ProcessEnv = { ...process.env, TOONFLOW_DATA_DIR: directory };
   if (childEnv.WEBKIT_DISABLE_DMABUF_RENDERER === undefined && childEnv.WEBKIT_DMABUF_RENDERER_FORCE_SHM === undefined) {
@@ -78,7 +82,8 @@ async function start() {
     }
     const runtime = await readRuntime();
     if (runtime) {
-      if (url !== undefined) await sendUrl(runtime.port, url);
+      // 首次启动由主进程在页面就绪后显示窗口；只有竞争单实例锁失败的启动器需要唤醒。
+      if (url !== undefined || child.exitCode === 75) await openRunning(runtime);
       return;
     }
     await setTimeout(250);

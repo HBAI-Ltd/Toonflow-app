@@ -1,7 +1,28 @@
 <template>
   <article class="adminPage pricesPage">
-    <p class="pageDescription">{{ translate("按模型路由设置成员售价。未定价的路由暂不向成员开放，修改只影响新请求。") }}</p>
-    <section class="settingCard">
+    <section v-if="setupStep" class="settingCard setupPrices" :aria-busy="loading">
+      <div class="settingRow">
+        <span class="rowTitle" aria-live="polite">{{ loading || error || !enabledRows.length ? translate("已启用的模型") : t`已定价 ${enabledRows.length - unpricedRows.length} / ${enabledRows.length}` }}</span>
+        <el-button text :icon="IconRefresh" :loading="loading" :disabled="props.saving || saving" @click="load">{{ translate("刷新") }}</el-button>
+      </div>
+      <div v-for="row in enabledRows" :key="row.id" class="settingRow">
+        <div class="settingInfo">
+          <h3 class="rowTitle">{{ row.label }}</h3>
+          <p class="description">
+            {{ typeName(row.type) }} · <template v-if="row.publicId !== row.label">{{ row.publicId }} · </template>
+            {{ row.price?.mode === "scheduled" ? t`分时计价 · ${row.price.periods.length} 个时段` : row.price ? formatModelPrice(row.price, translate, billingUnit) : translate("未定价") }}
+          </p>
+        </div>
+        <div class="rowControl">
+          <el-button v-if="!row.price" :disabled="editingDisabled" @click="edit(row.id, true)">{{ translate("设为免费") }}</el-button>
+          <el-button :type="row.price ? 'default' : 'primary'" plain :disabled="editingDisabled" @click="edit(row.id)">
+            {{ row.price ? translate("修改售价") : translate("设置售价") }}
+          </el-button>
+        </div>
+      </div>
+    </section>
+    <p v-if="!setupStep" class="pageDescription">{{ translate("按模型路由设置成员售价。未定价的路由暂不向成员开放，修改只影响新请求。") }}</p>
+    <section v-if="!setupStep" class="settingCard">
       <div class="toolbar">
         <el-input v-model="search" :placeholder="translate('搜索名称或模型 ID')" :aria-label="translate('搜索名称或模型 ID')" :prefixIcon="IconSearch" clearable />
         <el-checkbox v-model="onlyUnpriced">{{ translate("仅看已启用且未定价的模型") }} ({{ unpricedRows.length }})</el-checkbox>
@@ -67,7 +88,7 @@ import { useRoute, useRouter } from "vue-router";
 import { IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, vLoading } from "element-plus";
 import { t, translate } from "@toonflow/i18n/vue";
-import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
+import type { AdminRequest, AdminSetupStatus } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { billingUnit } from "../config";
 import { formatModelPrice, maxPricePeriods, savePriceSchema, type ModelPrice, type PricePeriod, type ProductPrice, type ProductType } from "../priceConfig";
 import priceEditor from "./priceEditor.vue";
@@ -83,11 +104,11 @@ import "element-plus/es/components/table/style/css";
 import "element-plus/es/components/table-column/style/css";
 import "element-plus/es/components/tabs/style/css";
 
-const props = defineProps<{ request: AdminRequest }>();
+const props = defineProps<{ request: AdminRequest; setupStep?: string; saving?: boolean; enabled?: boolean; creationUrl?: string }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
 const controller = new AbortController();
 const rows = ref<ProductPrice[]>([]);
-const loading = ref(false);
+const loading = ref(!!props.setupStep);
 const saving = ref(false);
 const error = ref("");
 const saveError = ref("");
@@ -107,7 +128,18 @@ const onlyUnpriced = computed({
     if (unpriced !== route.query.unpriced) void router.replace({ query: { ...route.query, unpriced }, hash: route.hash });
   },
 });
-const unpricedRows = computed(() => rows.value.filter(row => row.enabled && !row.price));
+const enabledRows = computed(() => rows.value.filter(row => row.enabled));
+const unpricedRows = computed(() => enabledRows.value.filter(row => !row.price));
+const editingDisabled = computed(() => loading.value || saving.value || props.saving || !!error.value);
+const setupStatus = computed<AdminSetupStatus>(() => {
+  if (loading.value || saving.value) return { busy: true };
+  if (opened.value) return { dirty: true };
+  if (error.value) return { message: error.value };
+  if (!enabledRows.value.length) return { message: translate("暂无可定价的模型。可先跳过，稍后在「模型路由」启用模型，再到「模型定价」设置售价。") };
+  if (unpricedRows.value.length) return { message: t`还有 ${unpricedRows.value.length} 个模型未定价，成员暂时无法使用这些模型。` };
+  return {};
+});
+defineExpose({ setupStatus });
 const visible = computed(() => (onlyUnpriced.value ? unpricedRows.value : rows.value).filter(row =>
   [row.label, row.publicId].some(value => value.toLowerCase().includes(search.value.trim().toLowerCase()))));
 function typeName(type: ProductType) { return translate({ text: "文本", image: "图片", video: "视频", audio: "音频" }[type]); }
@@ -123,7 +155,7 @@ async function load() {
   catch (cause) { showError(cause); }
   finally { loading.value = false; }
 }
-function edit(id: string) {
+function edit(id: string, free = false) {
   const row = rows.value.find(item => item.id === id);
   if (!row) return;
   selected.value = row;
@@ -131,8 +163,9 @@ function edit(id: string) {
   const plan = row.price && structuredClone(toRaw(row.price));
   activePeriod.value = 0;
   periods.value = plan?.mode === "scheduled" ? plan.periods.map(period => ({ ...period, id: ++periodId })) : [];
+  const amount = free ? "0" : "";
   price.value = plan?.mode === "scheduled" ? plan.defaultPrice : plan ?? (row.type === "text"
-    ? { mode: "perMillionTokens", input: "", output: "", cacheRead: "", cacheWrite: "" } : { mode: "perRequest", amount: "" });
+    ? { mode: "perMillionTokens", input: amount, output: amount, cacheRead: amount, cacheWrite: amount } : { mode: "perRequest", amount });
   opened.value = true;
 }
 function addPeriod() {
@@ -180,6 +213,12 @@ onBeforeUnmount(() => controller.abort());
 <style lang="scss" scoped>
 .pricesPage {
   .toolbar { .el-input { max-width: 100%; } }
+  .setupPrices {
+    .settingRow {
+      overflow-wrap: anywhere;
+      .settingInfo { min-width: 0; }
+    }
+  }
 }
 .priceSchedule {
   .scheduleHeader, .periodRow {

@@ -85,16 +85,27 @@ export const workspaceAccess = {
   user: [
     "/api/workspaces/*",
     ...collabRoutes,
+    "POST /api/collab/commit",
+    "GET /api/assets/list",
+    "GET /api/assets/read",
+    "POST /api/assets/mkdir",
+    "POST /api/assets/rename",
+    "POST /api/assets/mark",
+    "PUT /api/assets/save",
+    "DELETE /api/assets/remove",
     "GET /api/multiTenant/projects/own/list",
     "POST /api/multiTenant/projects/own/create",
     "POST /api/multiTenant/projects/own/rename",
     "POST /api/multiTenant/projects/own/remove",
   ],
   unaudited: collabRoutes,
-  denied: ["/api/workspaces/files/reveal", "/api/workspaces/list", "/api/workspaces/selectDirectory"],
+  denied: ["/api/workspaces/files/reveal", "/api/workspaces/list", "/api/workspaces/selectDirectory", "/api/assets/remotes/*"],
 };
 
-const registry = { directories: projects.directories, verifyWrite: projects.verifyWrite, assertRequest: assertProjectRequest, find: findProject, prepareFolder: prepareProjectFolder, register: registerProject };
+const registry = {
+  directories: projects.directories, assetDirectory: projects.assetDirectory, withAssetLease: projects.withAssetLease,
+  verifyWrite: projects.verifyWrite, assertRequest: assertProjectRequest, find: findProject, prepareFolder: prepareProjectFolder, register: registerProject,
+};
 export const ownership = { location: projects.location, sharedProjects: projects.sharedProjects, setSharing: projects.setSharing, payer: projects.payer };
 export function workspaceRegistry(): ProjectRegistry { return registry; }
 
@@ -102,7 +113,7 @@ export default {
   emits: ["workspace.check", "workspace.write", "workspace.mutate", "workspace.changed", "project.create", "project.rename", "project.trash"],
   name: "workspace",
   memberBase: "/api/multiTenant/projects/own",
-  requiresFiles: ["/api/multitenant/projects/own"],
+  requiresFiles: ["/api/multitenant/projects/own", "/api/collab/commit"],
   prepare: () => prepareProjectSchema(dataDirectory),
   access: { public: [], user: [], shared: [], unaudited: [] },
   hostAccess: workspaceAccess,

@@ -7,7 +7,7 @@ import { t, translateMessage } from "@/lib/i18n";
 import { checkDriverSource, describeDriver, installDriverFile, removeDriverFile, secretDigest, secretFields } from "@/utils/drivers";
 import { authorizeHost } from "@/utils/multiTenant/host";
 import { isEnabled, readStartupFile, updateStartupFile } from "@/utils/multiTenant/mode";
-import { assertNoOtherWrites } from "@/utils/multiTenant/transfer";
+import { assertNoOtherWrites, hasPendingWrites } from "@/utils/multiTenant/transfer";
 import { beginSwitch } from "@/utils/multiTenant/deployment";
 import type { StartupFile } from "@/utils/multiTenant/startup";
 import { isWithin, resolveWorkspacePath } from "@/utils/workspace/files";
@@ -141,7 +141,7 @@ type Migration = {
   conflicts: string[]; error: string; startedAt: number; finishedAt: number;
 };
 let migration: Migration | undefined;
-type Side = { kind: "path"; path: string } | { kind: "backend"; backend: StorageBackend; prefix: string };
+type Side = { kind: "path"; path: string; privateFiles: boolean } | { kind: "backend"; backend: StorageBackend; prefix: string };
 
 export function storageWriteBlock() {
   if (migration?.status === "running") return translateMessage("正在迁移文件，请稍后再操作");
@@ -150,7 +150,7 @@ export function storageWriteBlock() {
 
 // 分区对应云端同名前缀。本机插件跨多个目录和配置，单独按同步清单读取。
 function localSection(name: string, projectsDirectory?: string) {
-  if (name === "workspaces") return resolve(dataDirectory, "workspaces");
+  if (name === "workspaces" || name === "pluginDB" || name === "multiTenant/pluginDB") return resolve(dataDirectory, name);
   if (name === "market" || name === "mediaTasks" || name === "modulePackages") return resolve(dataDirectory, "multiTenant", name);
   return projectsDirectory ? resolve(projectsDirectory) : resolve(dataDirectory, "multiTenant", "projects");
 }
@@ -183,8 +183,8 @@ async function copyInto(target: Side, path: string, content: Uint8Array) {
   try {
     if (target.kind === "backend") await target.backend.write(destination, content, { exclusive: true });
     else {
-      await mkdir(dirname(destination), { recursive: true });
-      await writeFile(destination, content, { flag: "wx" });
+      await mkdir(dirname(destination), { recursive: true, mode: target.privateFiles ? 0o700 : undefined });
+      await writeFile(destination, content, { flag: "wx", mode: target.privateFiles ? 0o600 : undefined });
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -201,7 +201,10 @@ async function copyInto(target: Side, path: string, content: Uint8Array) {
 }
 
 async function createDirectory(target: Side, path: string) {
-  if (target.kind === "path") { await mkdir((await resolveWorkspacePath(target.path, path, true)).path, { recursive: true }); return; }
+  if (target.kind === "path") {
+    await mkdir((await resolveWorkspacePath(target.path, path, true)).path, { recursive: true, mode: target.privateFiles ? 0o700 : undefined });
+    return;
+  }
   // 存储里空目录靠目录里的空标记对象存在（见 @toonflow/file 的 storage.ts）。
   if (await copyInto(target, `${path}/.toonflowDirectory`, new Uint8Array()) === "conflict") fail("新位置已有内容不同的目录标记，未切换存储位置", 409);
 }
@@ -231,12 +234,14 @@ async function startMigration(req: Request, input: z.infer<typeof storageInputSc
     }
   }
   const backend = checked?.driver.createStorage(checked.config);
-  const names = multiTenant ? ["projects", "market", "mediaTasks", "modulePackages"] : ["workspaces"];
+  const pluginDB = multiTenant ? "multiTenant/pluginDB" : "pluginDB";
+  const names = multiTenant ? ["projects", "market", "mediaTasks", "modulePackages", pluginDB] : ["workspaces", pluginDB];
   if (multiTenant && storageRoot && backend) names.push("plugins");
   const targetDirectory = !("config" in input) ? input.projectsDirectory : undefined;
   const pairs = names.map(name => {
     const source = storageRoot ? resolve(storageRoot, name) : localSection(name, process.env.TOONFLOW_PROJECTS_ROOT || projectsDirectory);
-    const target: Side = backend ? { kind: "backend", backend, prefix: `${name}/` } : { kind: "path", path: localSection(name, targetDirectory) };
+    const target: Side = backend ? { kind: "backend", backend, prefix: `${name}/` }
+      : { kind: "path", path: localSection(name, targetDirectory), privateFiles: name === pluginDB };
     return { name, source, target };
   }).filter(pair => {
     if (pair.target.kind === "backend") return true;
@@ -250,6 +255,7 @@ async function startMigration(req: Request, input: z.infer<typeof storageInputSc
   const summary = checked ? (checked.driver.describe?.(checked.config) || checked.driver.displayName) : (targetDirectory || translateMessage("数据目录"));
   const current: Migration = { status: "running", target: summary, total: 0, copied: 0, skipped: 0, bytes: 0, conflicts: [], error: "", startedAt: Date.now(), finishedAt: 0 };
   if (multiTenant) assertNoOtherWrites(req);
+  else if (hasPendingWrites()) fail("还有其他写入请求，请等待结束后再迁移", 409);
   migration = current;
   let change: Awaited<ReturnType<typeof switchStorage>>;
   try {

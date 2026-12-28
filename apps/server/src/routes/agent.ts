@@ -9,6 +9,7 @@ import { errorFromCause } from "@/lib/responseFormat";
 import { thinkingLevels } from "@/lib/modelReasoning";
 import { getAgentModelConfiguration } from "@/agent/runtime/model";
 import { timeZoneSchema } from "@/agent/runtime/schedule";
+import { panelToolSchema } from "@/agent/tools/panel";
 
 const inputSchema = z.object({
   prompt: z.string().trim(), directory: z.string().min(1),
@@ -24,6 +25,7 @@ const inputSchema = z.object({
   goalStart: z.strictObject({ id: z.uuid(), revision: z.number().int().positive() }).optional(),
   resendFrom: z.string().min(1).max(128).optional(),
   streamingBehavior: z.enum(["steer", "followUp"]).optional(),
+  panelTool: panelToolSchema.optional(),
   canvas: z.strictObject({
     // 允许空 id：尚未打开画布时前端仍会带上画布上下文，Agent 可据此调用 addCanvas/getCanvas。
     id: z.string().max(256),
@@ -37,8 +39,12 @@ const inputSchema = z.object({
   }).optional(),
 });
 
-export default Router().post("/", validateFields(inputSchema.shape), async (req, res) => {
+export default Router().post("/", validateFields(inputSchema.shape), validateFields({ expectedUserId: z.uuid().optional() }, "query"), async (req, res) => {
   const { directory, canvas, runId = crypto.randomUUID(), ...options } = inputSchema.parse(req.body);
+  if (options.panelTool && (canvas || options.operation)) {
+    throw Object.assign(new Error("面板工具仅可用于面板对话"), { status: 400 });
+  }
+  if (options.mentions?.some(mention => mention.source.kind === "asset")) u.assets.assertAssetUser(req.query.expectedUserId);
   if (options.operation === "compact" && (!options.sessionFile || options.prompt.trim().length > 8000 || options.resendFrom || options.streamingBehavior ||
     options.expectedRunId || options.goalStart || options.attachments?.length || options.mentions?.length || canvas)) {
     throw Object.assign(new Error("请在空闲的主对话中单独压缩上下文"), { status: 400 });

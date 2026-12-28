@@ -11,7 +11,7 @@
     maskColor="var(--el-mask-color-extra-light)"
     @click="({ position }) => setCenter(position.x, position.y, { zoom: viewport.zoom, duration: 250 })" />
   <panel class="canvasControlsPanel" :position="canvasLayout.centerControls ? 'bottom-center' : 'bottom-left'">
-    <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
+    <el-card ref="controlsCard" class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="canvasControls">
         <template v-for="group in canvasLayout.controls" :key="group">
           <template v-if="group === 'view'">
@@ -66,6 +66,11 @@
             <el-tooltip :showArrow="false" content="适应视图" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
               <el-button class="toolButton" text aria-label="适应视图" @click="fitView({ duration: 250 })">
                 <icon-focus-centered :size="16" />
+              </el-button>
+            </el-tooltip>
+            <el-tooltip v-if="previousView" :showArrow="false" content="返回刚才的视角" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+              <el-button class="toolButton" text aria-label="返回刚才的视角" :disabled="!ready" @click="restoreView">
+                <icon-arrow-back-up :size="16" />
               </el-button>
             </el-tooltip>
           </template>
@@ -124,11 +129,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Panel, useVueFlow, type XYPosition } from "@vue-flow/core";
+import { computed, inject, onBeforeUnmount, ref, watch, type ShallowRef } from "vue";
+import { Panel, useVueFlow, type ViewportTransform, type XYPosition } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
-import { IconLayoutDashboard, IconMap, IconMagnet, IconRoute2, IconFocusCentered } from "@tabler/icons-vue";
-import { ElMessage } from "element-plus";
+import { IconArrowBackUp, IconLayoutDashboard, IconMap, IconMagnet, IconRoute2, IconFocusCentered } from "@tabler/icons-vue";
+import { ElMessage, type ElCard } from "element-plus";
 import canvasToolButtons, { type CanvasPointerTool } from "@/pages/workspace/components/canvasToolButtons.vue";
 import extensionTools from "@/pages/workspace/components/extensionTools.vue";
 import { nodeTarget, workspaceTarget } from "@/pages/workspace/tenantTarget";
@@ -145,6 +150,18 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ search: [] }>();
 const canvasLayout = computed(() => canvasLayouts[generalSettings.value.canvasLayoutMode]);
+const controlsCard = ref<InstanceType<typeof ElCard>>();
+const activeControls = inject<ShallowRef<HTMLElement | undefined>>("canvasControlsCard");
+// 同一工作区会保留多张画布，只有前台画布的默认布局需要与主工具栏一起排版。
+watch(() => props.active && !canvasLayout.value.side && controlsCard.value, (card, _, onCleanup) => {
+  if (!card || !activeControls) return;
+  const element = card.$el as HTMLElement;
+  activeControls.value = element;
+  onCleanup(() => {
+    if (activeControls.value === element) activeControls.value = undefined;
+  });
+}, { flush: "post" });
+
 const selectedTool = defineModel<CanvasPointerTool>("selectedTool", { required: true });
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
@@ -174,12 +191,25 @@ const canArrange = computed(() => {
     nodes.every((node) => node.dimensions.width > 0 && node.dimensions.height > 0)
   );
 });
-defineExpose({ arrangeNodes });
+// 只记本画布最近一次主动聚焦前的视口，返回时保持选区和编辑历史。
+const previousView = ref<ViewportTransform>();
+function rememberView() {
+  if (props.ready) previousView.value = { ...viewport.value };
+}
+
+function restoreView() {
+  if (!previousView.value || !props.ready) return;
+  void flow.setViewport(previousView.value, { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200 });
+  previousView.value = undefined;
+}
+
+defineExpose({ arrangeNodes, rememberView });
 
 watch(
   () => [props.canvasId, props.directory],
   () => {
     arrangeController?.abort();
+    previousView.value = undefined;
     layoutSnapshot.value = undefined;
     undoPopoverVisible.value = false;
   },
@@ -238,15 +268,13 @@ async function undoArrange() {
   .canvasMiniMap.vue-flow__minimap { bottom: 54px; }
 }
 
-[data-canvas-layout="default"] {
-  @container canvasWorkspace (max-width: 1040px) {
-    .canvasControlsPanel.vue-flow__panel { bottom: 42px; }
-    .canvasMiniMap.vue-flow__minimap { bottom: 84px; }
+.stackedControls {
+  .canvasControlsPanel.vue-flow__panel { bottom: 42px; }
+  .canvasMiniMap.vue-flow__minimap { bottom: 84px; }
 
-    @media (any-pointer: coarse) {
-      .canvasControlsPanel.vue-flow__panel { bottom: 54px; }
-      .canvasMiniMap.vue-flow__minimap { bottom: 108px; }
-    }
+  @media (any-pointer: coarse) {
+    .canvasControlsPanel.vue-flow__panel { bottom: 54px; }
+    .canvasMiniMap.vue-flow__minimap { bottom: 108px; }
   }
 }
 

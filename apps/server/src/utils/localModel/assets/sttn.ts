@@ -1,6 +1,5 @@
 import { markMessages } from "@toonflow/i18n";
-import type { ModelAsset } from "@/utils/localModel/catalog";
-import { githubSources } from "@/utils/localModel/assets/sources";
+import { githubSources } from "./sources";
 
 // 只做合成 ONNX 所需的最少 protobuf 读写：按字段拆开、保留原始字节、重新拼长度字段。
 interface Field { no: number; wire: number; raw: Uint8Array; value: number | Uint8Array }
@@ -102,7 +101,7 @@ function compose([encoder, encoderWeights, transformer, transformerWeights, deco
 
 // 上游（KKenny0/videowipe v0.1.0）只发布了分成三段、权重另存的 STTN，没有单文件版本：安装时逐个下载这 6 个文件并各自校验，
 // 在本机合成单文件（见 compose），再按下面的大小和 SHA-256 校验合成结果。parts 的摘要取自上游发布页。
-export const sttnAsset: ModelAsset = {
+export const sttnAsset = {
   id: "sttn", name: "STTN", displayName: markMessages("多帧修补运动画面"), version: "640x120", fileName: "sttn.onnx", size: 67142643,
   sha256: "cc27b7a0e464ebcb397b73f12e178d1ebb70e21353774e60579166859fa4758e",
   sources: githubSources("KKenny0/videowipe", "v0.1.0", "sttn_encoder.onnx"),

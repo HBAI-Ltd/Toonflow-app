@@ -1,4 +1,5 @@
 import type { BrowserFfmpegFactory } from "@toonflow/ffmpeg/browser";
+import { videoRangeFrames, videoTiming, videoTrimFilters } from "@toonflow/ffmpeg/videoTrim";
 import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
 import { fitSize, tempo, videoFrameRate } from "./videoToolJob";
 
@@ -51,6 +52,8 @@ export async function processVideo(ffmpeg: BrowserFfmpegFactory, source: string,
   }
   if (options.stretchTo !== undefined && (options.action !== "trim" || !Number.isFinite(options.stretchTo) || options.stretchTo <= 0)) throw new Error("拉伸时长须为正数且只用于截取");
   const speed = options.stretchTo ? (options.end! - options.start!) / options.stretchTo : 1;
+  const timing = videoTiming(media);
+  if (options.action === "trim" && videoRangeFrames(timing, options.start!, options.end!) === 0) throw new Error("当前选区没有视频帧，请扩大截取范围");
 
   const command = ffmpeg(source);
   if (options.action === "trim") command.seekInput(options.start!);
@@ -60,8 +63,9 @@ export async function processVideo(ffmpeg: BrowserFfmpegFactory, source: string,
   }
   if (needsVideo) {
     // ACT: 重编码到 H.264，按帧精度截取并兼容播放器；奇数边长只补齐到偶数，不拉伸画面。
+    const filters = options.action === "trim" ? videoTrimFilters(timing, options.start!, options.end!, speed) : [];
     command.output(options.videoPath!).videoCodec("libx264").format("mp4")
-      .videoFilters([...(speed === 1 ? [] : [`setpts=(PTS-STARTPTS)/${speed}`]), "pad=ceil(iw/2)*2:ceil(ih/2)*2"])
+      .videoFilters([...filters, "pad=ceil(iw/2)*2:ceil(ih/2)*2"])
       .outputOptions("-map", `0:${video.index}`, "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart");
     if (options.action === "separate") command.noAudio();
     else command.duration((options.end! - options.start!) / speed).audioCodec("aac").audioBitrate(192).outputOptions("-map", "0:a:0?");
@@ -71,6 +75,7 @@ export async function processVideo(ffmpeg: BrowserFfmpegFactory, source: string,
   const result = await probeMedia(ffmpeg, needsVideo ? options.videoPath! : options.audioPath!, signal);
   const resultVideo = result.streams.find(stream => stream.codec_type === "video");
   const resultDuration = Number(result.format.duration);
+  if (options.action === "trim" && !resultVideo) throw new Error("当前选区没有视频帧，请扩大截取范围");
   if (!Number.isFinite(resultDuration) || resultDuration <= 0 || (needsVideo && !resultVideo)) throw new Error("生成的媒体文件无效");
   return { duration: resultDuration, width: resultVideo?.width ?? video.width, height: resultVideo?.height ?? video.height };
 }

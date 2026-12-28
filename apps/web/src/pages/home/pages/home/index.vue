@@ -14,16 +14,16 @@
           </div>
           <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="disabled" @change="selectAttachments" />
           <attachmentList v-if="promptAttachments.length" class="promptAttachments" :attachments="promptAttachments" removable restorable :disabled="disabled" @remove="promptAttachments.splice($event, 1)" @restore="restoreAttachment" />
-          <el-input ref="promptInput" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" resize="none" :disabled="disabled" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
+          <el-input ref="promptInput" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" resize="none" :disabled="disabled || !!agentLimit" :title="agentLimit" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
           <template #footer>
             <div class="composerFooter">
               <div class="composerTools">
-                <el-button class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
+                <el-button class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled || !!agentLimit" aria-label="添加附件" :title="agentLimit ?? '添加附件'" @click="attachmentInput?.click()" />
                 <workspacePicker v-if="!publicWeb" ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="disabled" />
               </div>
               <div class="sendActions">
                 <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="disabled" />
-                <el-button class="sendButton" type="primary" :circle="hasWorkspace" :icon="hasWorkspace ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (hasWorkspace && !canSend)" :aria-label="hasWorkspace ? '发送' : '选择工作目录'" @click="hasWorkspace ? submit() : promptWorkspacePicker?.chooseDirectory()">
+                <el-button class="sendButton" type="primary" :circle="hasWorkspace" :icon="hasWorkspace ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (hasWorkspace && !canSend)" :aria-label="hasWorkspace ? agentLimit ? '新建空白画布' : '发送' : '选择工作目录'" @click="hasWorkspace ? submit() : promptWorkspacePicker?.chooseDirectory()">
                   <template v-if="!hasWorkspace" #default>选择工作目录</template>
                 </el-button>
               </div>
@@ -43,7 +43,7 @@
         <button class="moreButton" type="button" @click="emit('showSection', 'projects')">更多<icon-chevron-right :size="16" aria-hidden="true" /></button>
       </div>
       <div class="previewGrid">
-        <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
+        <projectLaunchCard :createOnly="publicWeb" :disabled="disabled" :loading="loading" @create="emit('create')" />
         <projectCard v-for="project in recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
       </div>
     </section>
@@ -76,6 +76,7 @@ import type { AgentAttachment } from "@/components/agent/types";
 import { brandLogo, brandName, customLogo, publicWeb } from "@/stores/multiTenant";
 import { missingModelHint, modelChoices, modelChoicesLoading } from "@/stores/settings";
 import { useTenantFeature } from "@/pages/multiTenant/tenantUi";
+import { disabledReason } from "@toonflow2/webHook/features";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { getClipboardFiles } from "@/lib/clipboard";
 import http from "@/lib/http";
@@ -86,6 +87,7 @@ import exploreCard from "../explore/exploreCard.vue";
 import exploreDetail from "../explore/exploreDetail.vue";
 
 const props = defineProps<{ disabled: boolean; loading: boolean }>();
+const agentLimit = disabledReason("agent");
 const emit = defineEmits<{
   // 新建项目卡片不传请求，由外壳选择文件夹新建或打开。
   create: [request?: { directory: string; prompt: string; attachments: AgentAttachment[]; model: string; reasoningEffort: string }];
@@ -243,7 +245,7 @@ function dragEnterAttachments(event: DragEvent) {
   if (!event.dataTransfer?.types.includes("Files")) return;
   event.preventDefault();
   event.stopPropagation();
-  if (props.disabled) return clearAttachmentDrag();
+  if (agentLimit || props.disabled) return clearAttachmentDrag();
   attachmentDragDepth++;
   draggingAttachments.value = true;
 }
@@ -252,8 +254,8 @@ function dragOverAttachments(event: DragEvent) {
   if (!event.dataTransfer?.types.includes("Files")) return;
   event.preventDefault();
   event.stopPropagation();
-  event.dataTransfer.dropEffect = props.disabled ? "none" : "copy";
-  if (props.disabled) return clearAttachmentDrag();
+  event.dataTransfer.dropEffect = agentLimit || props.disabled ? "none" : "copy";
+  if (agentLimit || props.disabled) return clearAttachmentDrag();
   attachmentDragDepth = Math.max(1, attachmentDragDepth);
   draggingAttachments.value = true;
 }
@@ -274,7 +276,7 @@ function dropAttachments(event: DragEvent) {
 }
 
 function addAttachments(files: File[]) {
-  if (props.disabled) return;
+  if (agentLimit || props.disabled) return;
   for (const file of files) {
     const readableMimeType = getReadableFileMimeType(file.name, file.type);
     const mimeType = readableMimeType ?? getMediaMimeType(file);

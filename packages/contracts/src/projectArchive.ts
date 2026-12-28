@@ -1,6 +1,11 @@
+// 协作名片含本机连接信息和房间令牌，项目备份也不能包含它们。
+export function isProjectPresencePath(path: string) {
+  return /(?:^|\/)\.toonflowPresence(?:\/|$)/i.test(path);
+}
+
 // 单机项目导入时，浏览器打包和服务端解包使用相同的隐私边界。
 export function isPrivateProjectPath(path: string) {
-  return /(?:^|\/)(?:\.agent|\.toonflowPresence|\.toonflowDirectory)(?:\/|$)/i.test(path);
+  return isProjectPresencePath(path) || /(?:^|\/)(?:\.agent|\.toonflowDirectory)(?:\/|$)/i.test(path);
 }
 
 export function isChatAsset(path: string) {

@@ -32,14 +32,9 @@ const previewIcons = { add: IconPlus, pointer: IconPointer, search: IconSearch, 
   box-sizing: border-box;
   border: 1px solid var(--el-border-color);
   border-radius: 5px;
-  background: var(--canvasGridBackground);
-
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(circle at 7.5px 7.5px, var(--el-border-color) .5px, transparent .75px) 0 0 / 16px 16px;
-  }
+  background-color: var(--canvasPreviewBackground);
+  background-image: var(--canvasPreviewPattern);
+  background-size: var(--canvasPreviewSize, 16px 16px);
 
   .previewPrimary, .previewControls, .previewSearch {
     position: absolute;

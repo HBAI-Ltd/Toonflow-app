@@ -10,7 +10,8 @@
         <icon-circle-x-filled class="errorIcon" :size="22" />
         <div class="cardBody">
           <div class="cardTitle">{{ top.title }}</div>
-          <nodeError :message="top.message" :context="top.title" :signal="top.controller.signal" />
+          <button v-if="top.source" class="sourceLink" type="button" :title="`定位节点 ${top.source.label}`" @click="locate">{{ top.source.label }}</button>
+          <nodeError :message="top.message" :context="top.title" :sourceModelLabel="top.sourceModelLabel" :signal="top.controller.signal" />
         </div>
       </div>
     </div>
@@ -19,7 +20,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import { ElNotification } from "element-plus";
+import { ElMessage, ElNotification } from "element-plus";
 import { IconCircleXFilled, IconX } from "@tabler/icons-vue";
 import type { NodeErrorItem } from "../showNodeError";
 import nodeError from "./nodeError.vue";
@@ -28,6 +29,10 @@ const props = defineProps<{ items: NodeErrorItem[] }>();
 const emit = defineEmits<{ remove: [item: NodeErrorItem]; closeAll: [] }>();
 // 最早的一条留在最上面，新错误叠到下方，正在查看或解释的卡片不会被顶掉。
 const top = computed(() => props.items[0]!);
+async function locate() {
+  try { await top.value.source?.locate(); }
+  catch (error) { ElMessage.warning(error instanceof Error ? error.message : "无法定位节点"); }
+}
 // 最多露出两层卡片边缘。
 const layers = computed(() => [2, 1].filter(layer => layer < props.items.length));
 
@@ -62,6 +67,18 @@ watch([() => props.items.length, top], () => ElNotification.updateOffsets(), { f
 
 .nodeErrorStack {
   --stackBorder: color-mix(in srgb, var(--el-text-color-primary) 12%, transparent);
+
+  .sourceLink {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--el-color-primary);
+    font: inherit;
+    overflow-wrap: anywhere;
+    text-decoration: underline;
+    cursor: pointer;
+  }
 
   .stackActions {
     display: flex;

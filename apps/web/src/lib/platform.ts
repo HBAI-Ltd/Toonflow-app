@@ -42,7 +42,7 @@ export const titleBarPlatform = actualPlatform.isDesktop ? (actualPlatform.isMac
   : isDesktop ? (isMac ? "mac" : "windows")
   : isMobile ? undefined : "browser";
 
-// 自定义标题栏盖在窗口最上方，按窗口坐标定位的浮层用它让开；高度由 App 写在根元素的变量上，没有标题栏时为 0。
+// 返回窗口坐标中的标题栏高度，与指针坐标和 getBoundingClientRect 一致。
 export function titleBarHeight() {
-  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titleBarHeight")) || 0;
+  return document.querySelector(".appTitleBar")?.getBoundingClientRect().height ?? 0;
 }

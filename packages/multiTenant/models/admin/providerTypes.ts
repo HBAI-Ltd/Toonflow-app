@@ -4,6 +4,7 @@ import type { ModelProvider } from "../config";
 export type ProviderKind = ModelProvider["kind"];
 export type ProviderPreset = {
   id: string;
+  version?: string;
   name: string;
   description: string;
   updateTime: number;

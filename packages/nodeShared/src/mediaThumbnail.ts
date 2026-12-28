@@ -1,6 +1,7 @@
 import { computed, inject, onScopeDispose, readonly, ref, shallowRef, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
 import { useNode } from "@vue-flow/core";
 import { useNodeFiles, useNodePreviewReady, useZoomLevel, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { useNodeCollab } from "@toonflow/nodes-scaffold/nodeDocument";
 import { thumbnailKind, thumbnailSizes } from "./mediaTypes";
 
 // 视口附近的缩略图合计最多这么多像素（每张按 16:9 估算），约合 256MB 的解码位图。
@@ -98,15 +99,24 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
 export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
   const { node } = useNode();
   const { getWorkspaceFiles } = useNodeFiles();
+  const collab = useNodeCollab();
   const ready = useNodePreviewReady();
   const querying = ref(false);
-  const size = computed(() => savedMediaSize(node.data, toValue(file)?.url));
+  const measured = shallowRef<{ url: string; width: number; height: number }>();
+  const size = computed(() => {
+    const path = toValue(file)?.url;
+    return savedMediaSize(node.data, path) ?? (measured.value?.url === path ? measured.value : undefined);
+  });
   function remember(width: number, height: number) {
     const path = toValue(file)?.url;
     if (!path || !(width > 0) || !(height > 0) || (size.value?.width === width && size.value.height === height)) return;
-    (node.data as { mediaSize?: unknown }).mediaSize = { url: path, width, height };
+    // 换素材的一方保存尺寸。接收方可能先解码完成，不能因为补齐尺寸回发整份节点。
+    const next = { url: path, width, height };
+    if (collab?.isRemoteChange?.(node.id)) measured.value = next;
+    else (node.data as { mediaSize?: unknown }).mediaSize = next;
   }
   watch([() => toValue(file)?.url, ready, () => !!size.value], ([path, visible, known], _previous, onCleanup) => {
+    if (measured.value && measured.value.url !== path) measured.value = undefined;
     querying.value = false;
     if (!path || !visible || known || thumbnailKind(path) !== "image") return;
     let query: Promise<{ width: number; height: number }> | undefined;
@@ -115,7 +125,7 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
     let current = true;
     onCleanup(() => { current = false; });
     querying.value = true;
-    query.then(result => { if (current) remember(result.width, result.height); }, () => {}).finally(() => { if (current) querying.value = false; });
+    query.then(result => { if (current && toValue(file)?.url === path) remember(result.width, result.height); }, () => {}).finally(() => { if (current) querying.value = false; });
   }, { immediate: true });
   // 换文件后尺寸还不知道时沿用上一个比例，节点不会先缩回默认大小。
   const aspect = ref(0);

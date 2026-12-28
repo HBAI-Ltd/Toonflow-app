@@ -1,5 +1,5 @@
 <template>
-  <div class="accountPanel">
+  <div class="accountPanel" :class="{ quickStart }">
     <div v-if="account" class="overview" :aria-busy="overviewLoading">
       <section class="profileCard" aria-label="当前账户">
         <div class="profileIcon"><img :src="logoUrl" alt="Toonflow" /></div>
@@ -95,11 +95,13 @@
     <section v-else class="authSection" aria-label="登录与注册">
       <div class="authContent">
         <header class="authHeader">
-          <div class="authLogo"><img :src="logoUrl" alt="Toonflow" /></div>
-          <div class="authInfo">
-            <h3>Toonflow</h3>
-            <p>登录后直接使用 Toonflow</p>
-          </div>
+          <template v-if="!quickStart">
+            <div class="authLogo"><img :src="logoUrl" alt="Toonflow" /></div>
+            <div class="authInfo">
+              <h3>Toonflow</h3>
+              <p>登录后直接使用 Toonflow</p>
+            </div>
+          </template>
           <el-segmented v-model="authTab" class="authTabs" :options="authOptions" :disabled="submitting" block aria-label="登录或注册" />
         </header>
         <el-form v-if="authTab === 'login'" class="authForm" labelPosition="top" :disabled="submitting" @submit.prevent="submitLogin">
@@ -158,7 +160,7 @@ import { IconChartBar, IconCreditCard, IconExternalLink, IconGift, IconLogout, I
 import logoUrl from "@toonflow/assets/logo.svg";
 import type { Captcha, Login, PreviewData, UsageStatistics } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
-import { refreshToonflowProvider, saveSettings, settings, toonflowProviderError, toonflowProviderLoading } from "@/stores/settings";
+import { refreshToonflowProvider, saveSettings, settings, toonflowAccountToken, toonflowProviderError, toonflowProviderLoading } from "@/stores/settings";
 import smsCodeButton from "./smsCodeButton.vue";
 import forgotPasswordDialog from "./forgotPasswordDialog.vue";
 import accountChart from "./accountChart.vue";
@@ -172,18 +174,14 @@ type AccountData = {
   contact?: string;
 };
 
-const props = withDefaults(defineProps<{ visible?: boolean }>(), { visible: true });
+const props = withDefaults(defineProps<{ visible?: boolean; quickStart?: boolean }>(), { visible: true });
 const emit = defineEmits<{ loggedIn: [] }>();
 const account = computed<AccountData | null>(() => {
   const saved = settings.value.toonflowAccount as Partial<Login> | null | undefined;
-  if (!saved || typeof saved.token !== "string" || !saved.token.trim()
-    || typeof saved.info?.userName !== "string" || typeof saved.info.phone !== "string") return null;
+  if (!toonflowAccountToken.value || typeof saved?.info?.userName !== "string" || typeof saved.info.phone !== "string") return null;
   return { nickname: saved.info.userName, contact: saved.info.phone };
 });
-const accountToken = computed(() => {
-  const saved = settings.value.toonflowAccount as Partial<Login> | null | undefined;
-  return account.value && typeof saved?.token === "string" ? saved.token.trim() : "";
-});
+const accountToken = computed(() => account.value ? toonflowAccountToken.value : "");
 const accountTab = ref("overview");
 const catalog = ref<InstanceType<typeof modelCatalog>>();
 const modelsLoading = ref(false);
@@ -432,7 +430,7 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .accountPanel {
-  padding: 0 4px 24px;
+  &:not(.quickStart) { padding: 0 4px 24px; }
 
   .overview {
     display: grid;

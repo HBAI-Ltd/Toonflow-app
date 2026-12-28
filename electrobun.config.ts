@@ -44,6 +44,7 @@ export default {
         "build/desktop/linux/linuxLauncher.js": "linuxLauncher.js",
       } : {}),
       "build/web": "views/mainview",
+      ...(process.platform !== "win32" ? { "packages/assets/logo.iconset/icon_32x32.png": "views/tray.png" } : {}),
       ...(process.env.TOONFLOW_STAGED_MODULES ? { [process.env.TOONFLOW_STAGED_MODULES]: "views/multiTenant" } : {}),
       "build/mcp": "mcp",
       "build/tools": "tools",
@@ -51,6 +52,7 @@ export default {
       // "build/agents": "agents",
       "build/nodes": "nodes",
       "build/ext": "ext",
+      "build/panel": "panel",
       "packages/skills": "skills",
       ...(startupTarget ? {
         "packages/startup/assets/startup.json": "startup/startup.json",

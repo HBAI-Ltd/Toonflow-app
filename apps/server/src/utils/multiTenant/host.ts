@@ -186,9 +186,10 @@ export async function disableHost(req: Request) {
 export async function advanceHostSetup(req: Request, remaining: string[]) {
   requireAdmin(req);
   const updated = await updateStartupFile(dataDirectory, saved => {
-    if (!saved?.setupSteps || saved.mode !== "multiTenant") fail("引导状态已变化，请刷新后重试", 409);
-    const kept = saved.setupSteps.filter(slot => remaining.includes(slot));
-    if (kept.length !== remaining.length || kept.some((slot, index) => slot !== remaining[index])) fail("引导状态已变化，请刷新后重试", 409);
+    // 启动参数可临时开启多租户，保存进度不改变下次启动模式。
+    if (!saved?.setupSteps || (saved.mode !== "multiTenant" && !runtime(req).locked)) fail("引导状态已变化，请刷新后重试", 409);
+    const kept = saved.setupSteps.filter(step => remaining.includes(step));
+    if (kept.length !== remaining.length || kept.some((step, index) => step !== remaining[index])) fail("引导状态已变化，请刷新后重试", 409);
     return { ...saved, setupSteps: kept.length ? kept : undefined };
   });
   return { setupSteps: updated.setupSteps ?? [] };

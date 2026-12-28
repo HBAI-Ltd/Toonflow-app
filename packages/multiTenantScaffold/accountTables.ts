@@ -156,6 +156,18 @@ function accountStore(db: Kysely<Tables>, mysql: boolean) {
       if (!ids.length) return [];
       return db.selectFrom("multiTenantUser").select(["id", "userName"]).where("id", "in", ids).execute();
     },
+    async activeUsers(ids: string[], transaction?: unknown) {
+      const executor = transaction === undefined ? db : transaction as Kysely<Tables>;
+      const users: Pick<UserRecord, "id" | "userName">[] = [];
+      // 按编号顺序分批，避免大团队超过 SQLite 的绑定参数上限。
+      const batchSize = 500;
+      for (let offset = 0; offset < ids.length; offset += batchSize) {
+        const query = executor.selectFrom("multiTenantUser").select(["id", "userName"])
+          .where("id", "in", ids.slice(offset, offset + batchSize)).where("role", "=", "user").where("disabled", "=", 0).orderBy("id");
+        users.push(...await (mysql && executor.isTransaction ? query.forUpdate() : query).execute());
+      }
+      return users;
+    },
     /** 账号名包含关键字的账号编号，最多 limit 个。 */
     async searchUserIds(userNameKey: string, limit: number) {
       return (await db.selectFrom("multiTenantUser").select("id").where(like("userNameKey", userNameKey)).orderBy("userNameKey", "asc").limit(limit).execute()).map(row => row.id);

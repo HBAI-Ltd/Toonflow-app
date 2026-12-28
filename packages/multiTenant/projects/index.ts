@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { z } from "zod";
-import { lstat, mkdir, readdir, rename, rm } from "@toonflow/file";
-import { isDuplicate, useAccounts } from "@toonflow/multi-tenant-scaffold";
+import { lstat, mkdir, readdir, realpathAfterStat, rename, rm } from "@toonflow/file";
+import { isDuplicate, useAccounts, userIdSchema } from "@toonflow/multi-tenant-scaffold";
 import { openProjectStore } from "./tables";
 import type { ListProjectOptions, ProjectRecord } from "./tables";
 
@@ -74,11 +74,36 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
     const db = await database();
     return db ? (await db.listProjects(userId)).map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt, updatedAt })) : [];
   }
-  // 供宿主枚举本人正常项目的已登记位置，不以客户端传入的目录作为依据。
+  // 素材库和项目的账号目录分开，项目改名或共享都不会影响素材库。统计空间时不创建目录。
+  async function assetDirectory(userId: string, create: false): Promise<string | undefined>;
+  async function assetDirectory(userId: string): Promise<string>;
+  async function assetDirectory(userId: string, create = true) {
+    const root = options.root();
+    const directory = resolve(root, "personalAssets", userIdSchema.parse(userId));
+    // 云端项目根可能尚未建立。逐层核对真实目录，避免沿链接创建或扫描其他账号的文件。
+    for (const path of [root, dirname(directory), directory]) {
+      let info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (!info) {
+        if (!create) return;
+        await mkdir(path, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST") throw error;
+        });
+        info = await lstat(path);
+      }
+      if (!info.isDirectory() || relative(path, await realpathAfterStat(path))) fail("个人素材库目录无效", 403);
+    }
+    return directory;
+  }
+  // 用量包含本人正常项目和个人素材库，团队共享项目仍由项目所有者承担。
   async function directories(userId: string) {
     const db = await database();
     if (!db) return [];
-    return (await db.listProjects(userId)).map(location);
+    const paths = (await db.listProjects(userId)).map(location);
+    const assets = await assetDirectory(userId, false);
+    if (assets) paths.push(assets);
+    return paths;
   }
   // 在这个账号的目录下建项目文件夹：名称已被占用（登记里有，或磁盘上已有同名文件夹）时依次试“名称 2”“名称 3”……
   // 只建文件夹不登记：新建项目紧接着登记，克隆写完文件才登记。
@@ -131,6 +156,13 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
     async prepare() { await database(); },
     list,
     directories,
+    assetDirectory,
+    async withAssetLease<T>(userId: string, change: (verify: () => Promise<void>) => Promise<T>) {
+      const db = await database() ?? fail("个人素材库暂不可用", 503);
+      // 复用目录租约表，单独用 36 位的素材库键，避免与先占用配额再建目录的项目导入互相等待。
+      const key = "lib:" + userIdSchema.parse(userId).replaceAll("-", "");
+      return db.withFolderLease(key, change);
+    },
     /** 按编号取登记；编号无效或不存在时返回 undefined。归属与回收站由调用方核对。 */
     async get(id: string) {
       if (!projectIdSchema.safeParse(id).success) return undefined;

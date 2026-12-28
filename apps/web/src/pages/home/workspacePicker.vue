@@ -41,6 +41,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconFolder, IconFolderPlus, IconFile, IconChevronDown, IconChevronUp, IconArrowLeft } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { promptFileName } from "@/lib/fileNameInput";
 import { actualPlatform, isLocalMobile } from "@/lib/platform";
 import { cloudStorage, publicWeb } from "@/stores/multiTenant";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -136,14 +137,14 @@ async function manageEntry(action: "mkdir" | "rename" | "remove", entry?: Worksp
       });
       await files.remove(entry.path, entry.type === "directory");
     } else {
-      const { value } = await ElMessageBox.prompt("请输入名称", action === "mkdir" ? "新建文件夹" : "重命名", {
+      const { value } = await promptFileName("请输入名称", action === "mkdir" ? "新建文件夹" : "重命名", {
         inputValue: entry?.name ?? "新建文件夹",
         inputValidator: value => {
           const name = value?.trim();
           return !!name && name !== "." && name !== ".." && !/[\\/:*?"<>|\u0000-\u001f]/.test(name) || translate("请输入有效的单个文件或文件夹名称");
         },
         confirmButtonText: action === "mkdir" ? "创建" : "保存", cancelButtonText: "取消",
-      });
+      }, entry?.type !== "file");
       const name = value.trim();
       if (action === "mkdir") {
         await files.mkdir(name);

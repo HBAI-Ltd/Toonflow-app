@@ -8,8 +8,8 @@ export default Router().post("/", validateFields({
   request: z.record(z.string(), z.json()),
   models: u.mediaProvider.mediaModelsSchema.optional(),
 }), async (req, res) => {
-  u.mcpControl.assertAppRequest(req);
-  u.ai.requireDirectModelAccess();
+  if (u.multiTenant.isEnabled()) u.multiTenant.requireAdmin(req);
+  else u.mcpControl.assertAppRequest(req);
   res.set({ "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
   res.flushHeaders();
   const controller = new AbortController();

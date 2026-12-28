@@ -16,6 +16,12 @@ export default router.post("/", validateFields({
   apiKey: z.string().max(8192),
   headers: providerHeadersSchema.optional(),
 }), async (req, res) => {
+  if (u.multiTenant.isEnabled()) u.multiTenant.requireAdmin(req);
   const { apiUrl, protocol, apiKey, headers } = req.body as { apiUrl: string; protocol: string; apiKey: string; headers?: Record<string, string> };
-  res.json(success(await u.ai.fetchProviderModels({ apiUrl, protocol, apiKey, headers })));
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  res.once("close", abort);
+  try {
+    res.set("Cache-Control", "no-store").json(success(await u.ai.fetchProviderModels({ apiUrl, protocol, apiKey, headers, signal: controller.signal })));
+  } finally { res.off("close", abort); }
 });

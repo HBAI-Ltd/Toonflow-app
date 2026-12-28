@@ -1,14 +1,18 @@
+import "@toonflow2/webHook";
 import logger from "morgan";
 import express from "express";
 import cors from "cors";
+import { z } from "zod";
 import { dirname, resolve } from "node:path";
-import { lstat, readdir, unlink } from "@toonflow/file";
+import { lstat, readFile, readdir, unlink } from "@toonflow/file";
 import type { Request, Response, NextFunction } from "express";
 import buildRoute from "@/core";
 import { errorFromCause } from "@/lib/responseFormat";
+import { validateFields } from "@/lib/middleware";
 import desktopRequest from "@/lib/desktop";
 import { getRuntimePlatform } from "@/lib/platform";
 import initializePlugins from "@/utils/plugins/initialize";
+import { panelNameFromFile } from "@toonflow/panel-scaffold/metadata";
 import { languageRequest, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
 import type { ResolveModelRunner } from "@/types/localModels";
@@ -26,6 +30,7 @@ export async function createApp({
   toolsRoot,
   nodesRoot,
   extRoot,
+  panelRoot,
   skillsRoot,
   agentsRoot,
   pluginRevision,
@@ -39,6 +44,7 @@ export async function createApp({
   toolsRoot?: string;
   nodesRoot?: string;
   extRoot?: string;
+  panelRoot?: string;
   skillsRoot?: string;
   agentsRoot?: string;
   pluginRevision?: string;
@@ -62,6 +68,8 @@ export async function createApp({
   // 文件存储同样在加载路由前确定，单机与多租户相同：没有配置时是本机磁盘，配置了云端存储时项目文件全部放在存储里。
   const storageRoot = await prepareStorage(dirname(conf.path), startup);
   if (startup.mode === "multiTenant") await prepareProjectsRoot(dirname(conf.path), startup.projectsDirectory, storageRoot);
+  const { preparePluginDB } = await import("@/utils/plugins/pluginDB");
+  await preparePluginDB();
   const providerDirectory = resolve(dirname(conf.path), "providers");
   const providerDirectoryInfo = await lstat(providerDirectory).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -88,6 +96,14 @@ export async function createApp({
     // 独立服务同版本换包时也要同步内置节点。桌面端已经传入构建摘要。
     await initializePlugins(resolve(dataDirectory, "nodes"), nodesRoot, /^[a-z][a-zA-Z0-9]*\.umd\.js$/, pluginRevision, pluginRevision === appVersion);
   }
+  if (dataDirectory && panelRoot) {
+    const { panelDirectory, installBundledPanel } = await import("@/utils/plugins/panels");
+    // 开发环境也比较面板产物，新增面板在下次启动时即可安装。
+    await initializePlugins(panelDirectory, panelRoot, {
+      test: fileName => !!panelNameFromFile(fileName),
+      install: installBundledPanel,
+    }, pluginRevision ?? "dev", pluginRevision === undefined || pluginRevision === appVersion);
+  }
   if (dataDirectory && extRoot) {
     const { default: initializeExt } = await import("@/utils/plugins/initializeExt");
     await initializeExt(resolve(dataDirectory, "ext"), extRoot, pluginRevision);
@@ -98,6 +114,13 @@ export async function createApp({
   await startPluginSync();
   const app = express();
   app.locals.appVersion = appVersion;
+  if (getRuntimePlatform().desktop) {
+    // 关窗时读取当前模式已保存的值。多租户主机只允许从原生菜单修改，网页账号没有这项权限。
+    app.locals.getDesktopCloseBehavior = () => conf.get("settings.desktopCloseBehavior");
+    if (startup.mode === "multiTenant") {
+      app.locals.setDesktopCloseBehavior = (value: "tray" | "quit" | "ask") => conf.set("settings.desktopCloseBehavior", value);
+    }
+  }
   app.locals.multiTenant = { enabled: startup.mode === "multiTenant", port: startup.port, locked: startup.locked, webRoot };
   if (startup.mode === "multiTenant") {
     // 启动参数只决定本次运行模式，补写入口不能把临时指定的模式永久保存。
@@ -120,15 +143,19 @@ export async function createApp({
   }
   // ACT: 内置身份取自当前发行包的目录，不依赖作者或安装记录；更新后的同名插件仍属于内置插件。
   app.locals.builtinPlugins = Object.fromEntries(await Promise.all(
-    Object.entries({ tool: toolsRoot, node: nodesRoot, ext: extRoot, skill: skillsRoot, agent: agentsRoot }).map(async ([type, root]) => {
+    Object.entries({ tool: toolsRoot, node: nodesRoot, ext: extRoot, panel: panelRoot, skill: skillsRoot, agent: agentsRoot }).map(async ([type, root]) => {
       const entries = root ? await readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return [];
         throw error;
       }) : [];
-      const extNameFromFile = type === "ext" ? (await import("@/utils/plugins/ext")).extNameFromFile : undefined;
+      const nameFromFile = type === "panel" ? panelNameFromFile : type === "ext" ? (await import("@/utils/plugins/ext")).extNameFromFile : undefined;
       const pattern = type === "tool" ? /^[a-z][a-zA-Z0-9]*\.tool\.js$/ : /^[a-z][a-zA-Z0-9]*\.umd\.js$/;
-      const names = entries.filter(entry => type === "skill" || type === "agent" ? entry.isDirectory() : entry.isFile() && (extNameFromFile ? !!extNameFromFile(entry.name) : pattern.test(entry.name)))
-        .map(entry => entry.isDirectory() ? entry.name : extNameFromFile ? extNameFromFile(entry.name)! : entry.name.replace(/\.(?:tool|umd)\.js$/, ""));
+      const names = entries.flatMap(entry => {
+        if (type === "skill" || type === "agent") return entry.isDirectory() ? [entry.name] : [];
+        if (!entry.isFile()) return [];
+        if (nameFromFile) return nameFromFile(entry.name) ?? [];
+        return pattern.test(entry.name) ? [entry.name.replace(/\.(?:tool|umd)\.js$/, "")] : [];
+      });
       return [type, new Set(names)];
     }),
   ));
@@ -143,6 +170,13 @@ export async function createApp({
   app.locals.multiTenant.close = await prepareMultiTenant(webRoot);
   await deploymentInitialized();
   app.use(multiTenantAccess);
+  if (startup.mode === "multiTenant") {
+    const { assertAssetUser } = await import("@/utils/assets");
+    app.use("/api/assets", validateFields({ expectedUserId: z.uuid() }, "query"), (req, _res, next) => {
+      assertAssetUser(req.query.expectedUserId);
+      next();
+    });
+  }
   app.use(pluginSyncTrigger);
   const { initializePluginServerRuntime } = await import("@/utils/pluginServer");
   initializePluginServerRuntime(app);
@@ -170,6 +204,22 @@ export async function createApp({
   }));
   const { createA2aRouter } = await import("@/agent/a2a");
   app.use("/a2a", createA2aRouter());
+  // 宿主页在插件加载前取走凭据。普通 fetch、子框架和静态资源请求不下发凭据。
+  const { pageKey } = await import("@/utils/plugins/pluginDBAccess");
+  app.use(async (req, res, next) => {
+    if (req.path !== "/" && req.path !== "/index.html") return next();
+    const destination = req.get("sec-fetch-dest");
+    if (destination ? destination !== "document" : !req.get("accept")?.includes("text/html")) return next();
+    if (getRuntimePlatform().development && req.method === "HEAD" && req.get("x-toonflow-vite") === "1") {
+      return res.set({ "Cache-Control": "no-store", "X-Toonflow-Plugin-Host": pageKey() }).end();
+    }
+    if (req.method !== "GET") return next();
+    const html = await readFile(resolve(webRoot, "index.html"), "utf8").catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "ENOENT") throw cause;
+    });
+    if (!html) return next();
+    res.set("Cache-Control", "no-store").type("html").send(html.replace("<head>", `<head><meta name="toonflowPluginHost" content="${pageKey()}">`));
+  });
   app.use(express.static(webRoot));
   // 没有对应接口的 /api 请求回统一格式的 404，不落到 Express 默认的英文 HTML；静态资源和页面路由不经过这里。
   // 这不是一次操作：多租户入口已登记的操作日志看到这个标记就不记。

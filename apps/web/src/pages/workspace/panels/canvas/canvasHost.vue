@@ -29,6 +29,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
 import { waitForControlValue } from "@/lib/mcpControl";
 import { connectCollab } from "@/lib/collab";
+import { pageStreamDenied } from "@/lib/pageEvents";
 import canvasPanel from "./index.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useWorkspaceProject } from "@/stores/workspace";
@@ -85,6 +86,9 @@ onScopeDispose(() => lifetime.abort(new Error("工作区已关闭")));
 
 // 宿主按项目目录重建，一个项目一条协同连接；光标与选中节点只取当前显示的画布。
 const collab = project.value?.directory ? connectCollab(project.value.directory) : undefined;
+// 等本项目重新入房及当前画布补读。鉴权失败交给已有的登录失效、项目撤权流程。
+const collabBlocked = computed(() => publicWeb.value && !!collab && !pageStreamDenied.value && !collab.denied.value
+  && (!collab.client.value || activeInstance.value?.restoring));
 const collabPaused = ref(false);
 provide("collabRoom", collab);
 provide("collabPaused", collabPaused);
@@ -500,7 +504,7 @@ const mentionSource: MentionCanvasSource = {
   },
 };
 
-defineExpose({ canvasId, canvasIds, canvasReady, canvasListReady, assetsVisible, getCanvasContext, resolveCanvasContext, readDocumentNode, readDocumentNodes, focusDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, resolveDocumentNodeFile, performFileAction, flushSave, cancelSave,
+defineExpose({ canvasId, canvasIds, canvasReady, canvasListReady, collabBlocked, assetsVisible, getCanvasContext, resolveCanvasContext, readDocumentNode, readDocumentNodes, focusDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, resolveDocumentNodeFile, performFileAction, flushSave, cancelSave,
   addNodeAtPointer: () => activeInstance.value?.addNodeAtPointer(),
   openNodeSearch: () => activeInstance.value?.openNodeSearch(),
   mentionSource,

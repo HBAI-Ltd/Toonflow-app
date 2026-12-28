@@ -1,16 +1,16 @@
 <template>
-  <div class="assetBrowser" role="region" aria-label="素材库">
+  <div class="assetBrowser" :class="{ teamLibrary: team }" role="region" aria-label="素材库">
     <aside class="browserSidebar" aria-label="素材目录">
       <button class="allAssets" :class="{ active: folder === '.' && !selectedTag }" type="button" :disabled="navigationLocked" @click="navigateTo('.')">
         <icon-layout-grid :size="19" aria-hidden="true" />
-        <span>全部素材</span>
+        <span>{{ team ? '团队素材库' : '全部素材' }}</span>
         <span class="assetCount">{{ allFiles.length }}</span>
       </button>
       <div class="directoryHeading"><span>文件夹</span><span>{{ allEntries.length - allFiles.length }}</span></div>
       <el-scrollbar class="directoryScroll">
         <el-tree class="directoryTree" :data="directoryTree" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :expandOnClickNode="false" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent emptyText="" @nodeClick="selectDirectory" @nodeExpand="(entry: DirectoryEntry) => emit('expandFolder', entry.path)" @nodeCollapse="(entry: DirectoryEntry) => emit('collapseFolder', entry.path)">
           <template #default="{ data, node }">
-            <span class="directoryEntry" :title="data.source.error ? data.name + '：' + data.source.error : data.name" :aria-disabled="navigationLocked" @contextmenu.prevent.stop="!canSelect && emit('menu', $event, data.source)">
+            <span class="directoryEntry" :title="data.source.error ? data.name + '：' + data.source.error : data.name" :aria-disabled="navigationLocked" @contextmenu.prevent.stop="!canSelect && !data.source.member && emit('menu', $event, data.source)">
               <span class="folderIcon">
                 <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="17" aria-hidden="true" />
                 <component :is="data.source.error ? IconCloudOff : IconCloud" v-if="data.source.remote" class="remoteBadge" :class="{ unavailable: data.source.error }" :size="10" role="img" :aria-label="data.source.error ? '远端文件夹无法访问' : '远端文件夹'" />
@@ -33,7 +33,7 @@
     <section class="browserMain">
       <header class="browserHeader">
         <nav class="breadcrumb" aria-label="当前目录">
-          <button type="button" :disabled="navigationLocked" @click="navigateTo('.')">素材库</button>
+          <button type="button" :disabled="navigationLocked" @click="navigateTo('.')">{{ team ? '团队素材库' : '素材库' }}</button>
           <template v-for="part in breadcrumb" :key="part.path">
             <icon-chevron-right :size="13" aria-hidden="true" />
             <button type="button" :disabled="navigationLocked" :aria-current="part.path === folder ? 'page' : undefined" @click="navigateTo(part.path)">{{ part.name }}</button>
@@ -42,18 +42,19 @@
         <div class="headingRow">
           <div class="directoryTitle">
             <div class="titleLine">
-              <h2>{{ currentDirectory?.name ?? selectedTag ?? '全部素材' }}</h2>
-              <el-button v-if="currentDirectory && !canSelect" class="directoryMore" text :icon="IconDots" :aria-label="'更多 ' + currentDirectory.name" title="目录操作" @click="emit('menu', $event, currentDirectory)" />
+              <h2>{{ currentDirectory?.name ?? selectedTag ?? (team ? '团队成员' : '全部素材') }}</h2>
+              <el-button v-if="currentDirectory && !currentDirectory.member && !canSelect" class="directoryMore" text :icon="IconDots" :aria-label="'更多 ' + currentDirectory.name" title="目录操作" @click="emit('menu', $event, currentDirectory)" />
             </div>
             <p>{{ scopeFiles.length }} 个素材<span v-if="scopeDirectories.length"> · {{ scopeDirectories.length }} 个文件夹</span></p>
           </div>
           <div class="headerActions">
             <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" :placeholder="folder === '.' ? '搜索全部素材' : '搜索当前文件夹'" aria-label="搜索素材" clearable @keydown.esc="clearSearch" />
-            <el-button v-if="!canSelect" class="createButton" :icon="IconFolderPlus" :disabled="newFolderParent !== undefined || loading" @click="emit('startFolder')">新建文件夹</el-button>
-            <el-button v-if="!canSelect" class="remoteButton" :icon="IconCloudPlus" :disabled="newFolderParent !== undefined || loading" @click="emit('addRemote')">添加远端文件夹</el-button>
-            <el-button v-if="!canSelect" class="uploadButton" type="primary" :icon="IconUpload" :loading="uploading" :disabled="newFolderParent !== undefined || loading || selecting" @click="emit('upload')">本地上传</el-button>
+            <el-button v-if="!canSelect" class="createButton" :icon="IconFolderPlus" :disabled="teamRoot || newFolderParent !== undefined || loading" @click="emit('startFolder')">新建文件夹</el-button>
+            <el-button v-if="!canSelect && !publicWeb" class="remoteButton" :icon="IconCloudPlus" :disabled="newFolderParent !== undefined || loading" @click="emit('addRemote')">添加远端文件夹</el-button>
+            <el-button v-if="!canSelect" class="uploadButton" type="primary" :icon="IconUpload" :loading="uploading" :disabled="teamRoot || newFolderParent !== undefined || loading || selecting" @click="emit('upload')">本地上传</el-button>
           </div>
         </div>
+        <p v-if="team" class="teamNotice">团队成员都能查看、修改和删除这里的素材原件。<template v-if="teamRoot && !canSelect">请先选择成员文件夹，再上传素材或新建文件夹。</template></p>
         <div v-if="!accept || filters.length > 2" class="filterRow" role="group" aria-label="素材类型">
           <button v-for="item in filters" :key="item.value" class="filterButton" :class="{ active: selectedKind === item.value }" type="button" :aria-pressed="selectedKind === item.value" @click="selectedKind = item.value">
             {{ item.label }}<span>{{ item.count }}</span>
@@ -81,7 +82,7 @@
 
       <el-scrollbar v-loading="loading" class="assetScroll" aria-label="素材列表">
         <div v-if="displayEntries.length" class="assetGrid">
-          <article v-for="entry in displayEntries" :key="entry.path" class="assetCard" :class="{ picked: selectionOrder?.has(entry.path) }" :draggable="!canSelect && entry.type === 'file'" @dragstart="emit('drag', $event, entry)" @contextmenu.prevent.stop="!canSelect && emit('menu', $event, entry)">
+          <article v-for="entry in displayEntries" :key="entry.path" class="assetCard" :class="{ picked: selectionOrder?.has(entry.path) }" :draggable="!canSelect && entry.type === 'file'" @dragstart="emit('drag', $event, entry)" @contextmenu.prevent.stop="!canSelect && !entry.member && emit('menu', $event, entry)">
             <component :is="canSelect || entry.type === 'directory' || mediaKind(entry) ? 'button' : 'div'" class="assetOpen" :type="canSelect || entry.type === 'directory' || mediaKind(entry) ? 'button' : undefined" :disabled="entry.type === 'directory' ? navigationLocked : canSelect && (selecting || !canSelect(entry))" :aria-pressed="entry.type === 'file' && selectionOrder ? selectionOrder.has(entry.path) : undefined" :aria-label="entry.type === 'directory' ? '打开文件夹 ' + entry.name : canSelect ? '引用素材 ' + entry.name : mediaKind(entry) ? '预览素材 ' + entry.name : undefined" @click="openEntry(entry)">
               <span class="assetVisual" :class="entry.type === 'directory' ? 'folderVisual' : mediaKind(entry) + 'Visual'">
                 <mentionThumbnail v-if="mediaKind(entry) === 'image'" class="assetImage" :thumbnail="{ url: entry.path, mimeType: getMediaMimeType({ name: entry.path, type: '' }) }" globalAsset><span class="imageError"><icon-photo :size="38" aria-hidden="true" /></span></mentionThumbnail>
@@ -89,16 +90,18 @@
                 <template v-else-if="mediaKind(entry) === 'video'"><mentionThumbnail class="assetVideo" :thumbnail="{ url: entry.path, mimeType: mentionAssetType(entry.path).mimeType }" globalAsset><icon-video class="mediaBackdrop" :size="76" stroke="1" aria-hidden="true" /></mentionThumbnail><span class="playButton"><icon-player-play :size="22" fill="currentColor" aria-hidden="true" /></span></template>
                 <icon-music v-else-if="mediaKind(entry) === 'audio'" :size="52" stroke="1.25" aria-hidden="true" />
                 <icon-file v-else :size="52" stroke="1.25" aria-hidden="true" />
-                <span v-if="selectionOrder?.has(entry.path)" class="selectionBadge" aria-hidden="true">{{ selectionOrder.get(entry.path) }}</span>
+                <transition v-if="selectionOrder" name="selection">
+                  <span v-if="selectionOrder.has(entry.path)" class="selectionBadge" aria-hidden="true">{{ selectionOrder.get(entry.path) }}</span>
+                </transition>
                 <span v-if="mediaKind(entry)" class="mediaBadge">{{ typeLabel(entry) }}</span>
                 <span v-if="entry.rating" class="ratingBadge" role="img" :aria-label="t`${entry.rating} 星`"><icon-star v-for="star in entry.rating" :key="star" :size="12" fill="currentColor" aria-hidden="true" /></span>
               </span>
               <span class="assetName" :title="entry.tags?.length ? `${entry.name}\n${entry.tags.join('、')}` : entry.name"><span v-if="entry.color" class="nameColor" :style="{ background: assetColors[entry.color].value }" role="img" :aria-label="translate(assetColors[entry.color].label)" />{{ entry.name }}</span>
             </component>
             <div class="cardFooter">
-              <span class="assetDetails" :title="entry.path">{{ entry.type === 'directory' ? `${entry.children?.length ?? 0} 个项目` : folder === '.' && entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : typeLabel(entry) }}</span>
-              <el-button v-if="canSelect && mediaKind(entry)" class="moreButton" text :icon="IconEye" :disabled="selecting" aria-label="预览" title="预览" @click="emit('preview', entry)" />
-              <el-button v-if="!canSelect" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + entry.name" title="更多操作" @click="emit('menu', $event, entry)" />
+              <span class="assetDetails" :title="assetPathLabel(entries, entry.path)">{{ entry.type === 'directory' ? `${entry.children?.length ?? 0} 个项目` : folder === '.' && entry.path.includes('/') ? assetPathLabel(entries, entry.path.slice(0, entry.path.lastIndexOf('/'))) : typeLabel(entry) }}</span>
+              <el-button v-if="canSelect && mediaKind(entry)" class="moreButton" text :icon="IconEye" :disabled="selecting" aria-label="预览" title="预览" @click="emit('preview', entry, displayEntries)" />
+              <el-button v-if="!canSelect && !entry.member" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + entry.name" title="更多操作" @click="emit('menu', $event, entry)" />
             </div>
           </article>
         </div>
@@ -119,11 +122,12 @@ import { t, translate } from "@toonflow/i18n/vue";
 import type { InputInstance } from "element-plus";
 import { IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconLayoutGrid, IconMusic, IconPhoto, IconPlayerPlay, IconSearch, IconStar, IconTag, IconUpload, IconVideo } from "@tabler/icons-vue";
 import { mentionAssetType } from "@toonflow/contracts/agent/mentionSources";
-import { assetColors, type AssetColor, type AssetMark } from "@toonflow/contracts/assetMarks";
+import { assetColors, type AssetColor } from "@toonflow/contracts/assetMarks";
+import { assetPathLabel, type AssetEntry } from "@/lib/assetUrl";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
+import { publicWeb } from "@/stores/multiTenant";
 import { generalSettings } from "@/stores/settings";
 
-type AssetEntry = AssetMark & { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean; remote?: boolean; error?: string };
 type MediaKind = "image" | "audio" | "video";
 type DirectoryEntry = { name: string; path: string; children: DirectoryEntry[]; source: AssetEntry };
 
@@ -134,7 +138,6 @@ const props = defineProps<{
   newFolderParent?: string;
   folderSaving?: boolean;
   mediaKind: (entry: AssetEntry) => MediaKind | undefined;
-  assetUrl: (path: string) => string;
   canSelect?: (entry: AssetEntry) => boolean;
   selecting?: boolean;
   accept?: string;
@@ -150,7 +153,7 @@ const emit = defineEmits<{
   addRemote: [];
   saveFolder: [];
   cancelFolder: [];
-  preview: [entry: AssetEntry];
+  preview: [entry: AssetEntry, visible: AssetEntry[]];
   menu: [event: MouseEvent, entry: AssetEntry];
   drag: [event: DragEvent, entry: AssetEntry];
   select: [entry: AssetEntry];
@@ -161,6 +164,8 @@ const emit = defineEmits<{
 const folderInput = ref<InputInstance>();
 const selectedKind = ref<"all" | MediaKind | "other">("all");
 const navigationLocked = computed(() => props.folderSaving || props.newFolderParent !== undefined);
+const team = computed(() => props.entries.some(entry => entry.member));
+const teamRoot = computed(() => team.value && folder.value === ".");
 const allEntries = computed(() => {
   const items: AssetEntry[] = [];
   function collectEntries(entries: AssetEntry[]) {
@@ -180,14 +185,16 @@ const allFiles = computed(() => allEntries.value.filter(entry => entry.type === 
 const currentDirectory = computed(() => allEntries.value.find(entry => entry.path === folder.value && entry.type === "directory"));
 const scopeEntries = computed(() => folder.value === "." ? allFiles.value : (currentDirectory.value?.children ?? []).filter(entry => !entry.draft && matchesAccept(entry)));
 const scopeFiles = computed(() => scopeEntries.value.filter(entry => entry.type === "file"));
-const scopeDirectories = computed(() => scopeEntries.value.filter(entry => entry.type === "directory"));
+const scopeDirectories = computed(() => teamRoot.value ? props.entries : scopeEntries.value.filter(entry => entry.type === "directory"));
 const directoryTree = computed(() => {
   function foldersOnly(entries: AssetEntry[]): DirectoryEntry[] {
     return entries.filter(entry => entry.type === "directory" && !entry.draft).map(entry => ({ name: entry.name, path: entry.path, children: foldersOnly(entry.children ?? []), source: entry }));
   }
   return foldersOnly(props.entries);
 });
-const breadcrumb = computed(() => folder.value === "." ? [] : folder.value.split("/").map((name, index, parts) => ({ name, path: parts.slice(0, index + 1).join("/") })));
+const breadcrumb = computed(() => folder.value === "." ? [] : folder.value.split("/").map((name, index, parts) => ({
+  name: index === 0 ? assetPathLabel(props.entries, name) : name, path: parts.slice(0, index + 1).join("/"),
+})));
 const filters = computed(() => [
   { value: "all" as const, label: translate("全部"), count: scopeFiles.value.length },
   { value: "image" as const, label: translate("图片"), count: scopeFiles.value.filter(entry => props.mediaKind(entry) === "image").length },
@@ -207,7 +214,10 @@ const tagCounts = computed(() => {
 const displayEntries = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase();
   const marked = selectedTag.value || selectedColor.value || minRating.value;
-  return scopeEntries.value.filter(entry => {
+  // 团队首页直接显示成员目录，搜索或筛选时仍能跨目录查找所有素材。
+  const items = teamRoot.value && !marked && selectedKind.value === "all"
+    ? query ? [...props.entries, ...scopeEntries.value] : props.entries : scopeEntries.value;
+  return items.filter(entry => {
     if (query && !entry.name.toLocaleLowerCase().includes(query) && !entry.tags?.some(tag => tag.toLocaleLowerCase().includes(query))) return false;
     if (marked && (entry.type !== "file" || (selectedTag.value && !entry.tags?.includes(selectedTag.value))
       || (selectedColor.value && entry.color !== selectedColor.value) || (entry.rating ?? 0) < minRating.value)) return false;
@@ -222,6 +232,10 @@ function selectDirectory(entry: DirectoryEntry) {
 
 function navigateTo(path: string) {
   if (navigationLocked.value) return;
+  if (team.value && (path === "." || props.entries.some(entry => entry.member && entry.path === path))) {
+    searchQuery.value = "";
+    clearMarkFilters();
+  }
   folder.value = path;
   selectedKind.value = "all";
   selectedTag.value = undefined;
@@ -244,7 +258,7 @@ function openEntry(entry: AssetEntry) {
   else if (props.canSelect) {
     if (!props.selecting && props.canSelect(entry)) emit("select", entry);
   }
-  else if (props.mediaKind(entry)) emit("preview", entry);
+  else if (props.mediaKind(entry)) emit("preview", entry, displayEntries.value);
 }
 
 function clearSearch(event: Event) {
@@ -489,6 +503,13 @@ watch(folder, path => {
           .searchInput { width: 230px; }
           .createButton, .remoteButton, .uploadButton { margin-left: 0; }
         }
+      }
+
+      .teamNotice {
+        margin: 10px 0 0;
+        font-size: var(--el-font-size-small);
+        color: var(--el-text-color-regular);
+        line-height: 1.5;
       }
 
       .filterRow {
@@ -798,6 +819,18 @@ watch(folder, path => {
       }
       .newFolderRow { gap: 6px; margin-right: 14px; margin-left: 14px; padding: 8px; > svg { display: none; } }
       .assetScroll .assetGrid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; padding: 16px 14px; }
+    }
+  }
+}
+
+// 小窗口或软键盘压缩高度时，成员目录和筛选区仍给素材列表留出可滚动的空间。
+@media (max-width: 640px), (max-height: 620px) {
+  .assetBrowser.teamLibrary {
+    overflow-y: auto;
+    .browserMain {
+      min-height: min(320px, 72dvh);
+      overflow-y: auto;
+      .assetScroll { flex: 1 0 clamp(160px, 42dvh, 320px); }
     }
   }
 }

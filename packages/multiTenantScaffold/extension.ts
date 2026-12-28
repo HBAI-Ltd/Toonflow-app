@@ -108,7 +108,11 @@ const setupFields = z.array(z.discriminatedUnion("type", [
 ])).min(1).max(16).refine(fields => new Set(fields.map(field => field.key)).size === fields.length, "引导字段不能重复");
 export type SetupField = z.infer<typeof setupFields>[number];
 export const setupPromptSchema = z.union([
-  z.strictObject({ order: setupQuestion.order, afterLogin: z.literal(true) }),
+  z.strictObject({
+    order: setupQuestion.order,
+    afterLogin: z.literal(true),
+    steps: z.array(setupKey).min(1).max(64).refine(steps => new Set(steps).size === steps.length, "引导步骤不能重复").optional(),
+  }),
   z.strictObject({ ...setupQuestion, fields: setupFields }),
   z.strictObject({
     ...setupQuestion,

@@ -5,7 +5,7 @@
         ref="searchInput"
         v-model="query"
         :prefixIcon="IconSearch"
-        placeholder="搜索节点名称或类型"
+        placeholder="搜索节点名称、分组或类型"
         aria-label="搜索画布节点"
         aria-controls="canvasSearchResults"
         :aria-activedescendant="results[activeIndex] ? `canvasSearchResult-${activeIndex}` : undefined"
@@ -23,8 +23,11 @@
           :aria-selected="activeIndex === index"
           @mouseenter="activeIndex = index"
           @click="selectNode(index)">
-          <span class="nodeLabel">{{ item.label }}</span>
-          <span class="nodeType">{{ item.node.type === 'canvasGroup' ? '分组' : item.node.type?.replace(/^remote-/, '') }}</span>
+          <span class="nodeLabel">
+            <span>{{ item.label }}</span>
+            <span v-if="item.group" class="groupPath" :title="item.group">{{ item.group }}</span>
+          </span>
+          <span class="nodeType">{{ item.type }}</span>
         </button>
         <p v-if="!results.length" class="empty">没有匹配的节点</p>
       </div>
@@ -38,19 +41,30 @@ import { translate } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
 import { IconSearch } from "@tabler/icons-vue";
 import type { InputInstance } from "element-plus";
+import { getNodeAncestors } from "../selectionNodes";
 
-const props = defineProps<{ disabled?: boolean }>();
+const props = defineProps<{ disabled?: boolean; nodeOptions: { type: string; label: string }[] }>();
+const emit = defineEmits<{ beforeFocus: [] }>();
 const flow = useVueFlow();
 const visible = ref(false);
 const query = ref("");
 const activeIndex = ref(0);
 const searchInput = ref<InputInstance>();
 const resultList = ref<HTMLElement>();
+const candidates = computed(() => {
+  if (!visible.value) return [];
+  const types = new Map(props.nodeOptions.map(item => [item.type, item.label]));
+  types.set("canvasGroup", translate("分组"));
+  return flow.getNodes.value.filter(node => !node.hidden).map(node => {
+    const type = types.get(node.type) || node.type?.replace(/^remote-/, "");
+    const label = String(node.data.label || type || translate("未命名节点"));
+    const group = getNodeAncestors(node, flow.nodeLookup.value).reverse().map(parent => parent.data.label || translate("分组")).join(" › ");
+    return { node, label, type, group, search: [label, group, type, node.type, node.id].join(" ").toLocaleLowerCase() };
+  });
+});
 const results = computed(() => {
-  const keyword = query.value.trim().toLocaleLowerCase();
-  return flow.getNodes.value.filter(node => !node.hidden).map(node => ({
-    node, label: String(node.data.label || node.type || translate("未命名节点")),
-  })).filter(item => `${item.label} ${item.node.type} ${item.node.id}`.toLocaleLowerCase().includes(keyword));
+  const words = query.value.trim().toLocaleLowerCase().split(/\s+/);
+  return candidates.value.filter(item => words.every(word => item.search.includes(word)));
 });
 watch(query, () => { activeIndex.value = 0; });
 watch(activeIndex, async index => {
@@ -78,11 +92,14 @@ async function selectNode(index: number) {
   const node = results.value[index]?.node;
   if (!node || props.disabled) return;
   visible.value = false;
+  emit("beforeFocus");
   flow.removeSelectedElements();
   if (node.selectable !== false) flow.addSelectedNodes([node]);
   flow.nodesSelectionActive.value = false;
   await nextTick();
-  await flow.fitView({ nodes: [node.id], padding: 0.4, maxZoom: 1.4, duration: 200 });
+  if (!props.disabled && flow.findNode(node.id) === node) {
+    await flow.fitView({ nodes: [node.id], padding: 0.4, maxZoom: 1.4, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200 });
+  }
 }
 
 defineExpose({ open });
@@ -114,8 +131,15 @@ defineExpose({ open });
       cursor: pointer;
 
       &[aria-selected="true"] { background: var(--el-color-primary-light-9); }
-      .nodeLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .nodeType { flex-shrink: 0; color: var(--el-text-color-secondary); font-size: 12px; }
+      .nodeLabel {
+        display: grid;
+        gap: 2px;
+        min-width: 0;
+
+        span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .groupPath { color: var(--el-text-color-secondary); font-size: 12px; }
+      }
+      .nodeType { max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; color: var(--el-text-color-secondary); font-size: 12px; }
     }
     .empty { margin: 24px 0; color: var(--el-text-color-secondary); text-align: center; }
   }

@@ -9,6 +9,7 @@ import { getMobileLinkConfig, getMobileLinkStatus, startMobileLinkRuntime, stopM
 import { initializeMcpRuntime, stopMcpRuntime } from "@toonflow/server/mcp";
 import { startAutomations, stopAutomations } from "@toonflow/server/agent/automations";
 import { languageRequest, translateError, translateMessage } from "@toonflow/server/i18n";
+import { startupLog } from "./startupLog";
 
 export default async function createDesktopConnection(app: express.Express, directory: string, mcpEntry: string,
   onNavigate: (port: number, remote: boolean) => void, onError: (error: unknown) => void) {
@@ -92,6 +93,10 @@ export default async function createDesktopConnection(app: express.Express, dire
     const gateway = express();
     gateway.use(languageRequest);
     let origin = "";
+    // 只观察固定启动请求和构建脚本，省略查询串、请求头和响应内容。握手后停止跟踪。
+    const startupPaths = new Set(["/", "/api/multiTenant/session", "/api/settings/get", "/api/desktop/ready"]);
+    let remainingRequests = 24;
+    let remainingScripts = 8;
     gateway.use((req, res, next) => {
       const localSocket = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
       const source = req.get("origin");
@@ -101,6 +106,32 @@ export default async function createDesktopConnection(app: express.Express, dire
         return void res.sendStatus(403);
       }
       if (switching || closed) return void res.status(409).json({ message: translateMessage("正在切换设备连接，请稍候") });
+      const path = req.path;
+      const script = remainingRequests > 0 && remainingScripts > 0 && req.method === "GET" && /^\/assets\/[\w.-]{1,100}\.js$/.test(path);
+      if (remainingRequests > 0 && (script || startupPaths.has(path))) {
+        const start = performance.now();
+        if (!script) {
+          remainingRequests--;
+          startupLog(`收到 ${path}`);
+        }
+        res.once("finish", () => {
+          const elapsed = Math.round(performance.now() - start);
+          const size = Number(res.getHeader("content-length") ?? 0);
+          // 大模块、慢请求和加载失败才记日志，避免几十个正常分包淹没启动阶段。
+          if (script) {
+            if (remainingScripts <= 0 || (res.statusCode < 400 && size < 1024 * 1024 && elapsed < 2000)) return;
+            remainingScripts--;
+          }
+          const bytes = script && Number.isSafeInteger(size) && size > 0 ? `，${size} 字节` : "";
+          startupLog(`${path} ${res.statusCode}（${elapsed}ms${bytes}）`);
+          if (path === "/api/desktop/ready" && res.statusCode === 204 && !req.body?.failed) remainingRequests = 0;
+        });
+        res.once("close", () => {
+          if (res.writableFinished || (script && remainingScripts <= 0)) return;
+          if (script) remainingScripts--;
+          startupLog(`${path} 连接中断（${Math.round(performance.now() - start)}ms）`);
+        });
+      }
       res.set("Cache-Control", "no-store");
       if (req.method === "GET" && req.path === "/") {
         const target = new URL(req.originalUrl, origin);

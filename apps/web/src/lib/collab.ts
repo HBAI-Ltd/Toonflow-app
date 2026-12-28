@@ -1,9 +1,12 @@
 import { locale } from "@toonflow/i18n/vue";
-import { effectScope, shallowReactive, shallowRef, watch } from "vue";
-import { onPageEvent, pageStream } from "@/lib/pageEvents";
+import { effectScope, shallowReactive, shallowRef, watch, type ShallowRef } from "vue";
+import { onPageEvent, pageStream, requestPageReconnect } from "@/lib/pageEvents";
+import type { CanvasCommit } from "./canvasDelta";
 
 export type CollabPayload = { type: string; [key: string]: unknown };
 export type CollabEvent =
+  | ({ type: "commit" } & CanvasCommit)
+  | { type: "fileTree"; revision: string }
   | { type: "hello"; client: string; peer: string; name: string }
   | { type: "message"; peer: string; name: string; client: string; payload: CollabPayload }
   | { type: "join"; peer: string; name: string; older: boolean }
@@ -14,7 +17,7 @@ export type CollabClient = { peer: string; name: string; color: string; presence
 export type CollabRoom = NonNullable<ReturnType<typeof connectCollab>>;
 // 页面公共事件流 collab 频道上的事件，带着项目加入房间时给的 key。
 type StreamEvent = (CollabEvent | { type: "closed" }) & { key: string };
-type Subscription = { directory: string; receive(event: CollabEvent): void; reset(): void };
+type Subscription = { directory: string; client: ShallowRef<string>; denied: ShallowRef<boolean>; receive(event: CollabEvent): void; reset(): void };
 
 const headers = { "x-toonflow-workspace": "1" };
 // ACT: 页面上所有打开的项目共用页面的公共事件流（lib/pageEvents），各项目带着流编号经 join 加入自己的房间。
@@ -22,6 +25,14 @@ const headers = { "x-toonflow-workspace": "1" };
 const subscriptions = new Map<string, Subscription>();
 let stream = "";
 let streaming = false;
+
+// 文件树只接收本项目服务端的变更通知。重新入房时补读断线期间的变动。
+export function onFileTreeChange(directory: string, refresh: (revision?: string) => void) {
+  return onPageEvent<StreamEvent>("collab", event => {
+    if (event.type !== "fileTree" && event.type !== "hello") return;
+    if (subscriptions.get(event.key)?.directory === directory) refresh(event.type === "fileTree" ? event.revision : undefined);
+  });
+}
 
 function colorOf(id: string) {
   let hash = 0;
@@ -52,10 +63,16 @@ async function join(key: string, subscription: Subscription) {
   try {
     const response = await fetch("/api/collab/join", {
       method: "POST", headers: { ...headers, "Content-Type": "application/json", "Accept-Language": locale.value },
+      signal: AbortSignal.timeout(15000),
       body: JSON.stringify({ stream: current, key, directory: subscription.directory }),
     });
+    if (response.ok || current !== stream || subscriptions.get(key) !== subscription || subscription.client.value) return;
     // 权限已撤销或项目已关闭时不再重试。
-    if (response.ok || [401, 403, 404].includes(response.status)) return;
+    if ([401, 403, 404].includes(response.status)) {
+      subscription.denied.value = true;
+      return;
+    }
+    if (response.status === 409) requestPageReconnect();
     console.warn("协同连接失败", response.status);
   } catch (error) {
     console.warn("协同连接失败", error);
@@ -66,7 +83,7 @@ async function join(key: string, subscription: Subscription) {
 // 3 秒后重新加入；期间事件流重连过的，新事件流会统一重新加入，这次作废。
 function rejoin(key: string, subscription: Subscription, current = stream) {
   setTimeout(() => {
-    if (current && stream === current && subscriptions.get(key) === subscription) void join(key, subscription);
+    if (current && stream === current && subscriptions.get(key) === subscription && !subscription.client.value) void join(key, subscription);
   }, 3000);
 }
 
@@ -105,16 +122,18 @@ export function connectCollab(directory: string) {
   const peers = shallowReactive(new Map<string, string>());
   const clients = shallowReactive(new Map<string, CollabClient>());
   const listeners = new Set<(event: CollabEvent) => void>();
-  const lifetime = new AbortController();
-  let queue: CollabPayload[] = [];
-  let sending = Promise.resolve();
+  const queue: CollabPayload[] = [];
+  let sending: AbortController | undefined;
   // 页面卸载时事件流会先被中断并清空 client，离开请求使用最后一次加入的编号。
   let joined = "";
 
   function dispatch(event: CollabEvent) {
     if (event.type === "hello") {
       // 加入请求重试时，房间里可能有本项目的两个编号：保留新的，旧的离开。
-      if (client.value && client.value !== event.client) leaveClient(client.value);
+      if (client.value && client.value !== event.client) {
+        leaveClient(client.value);
+        subscription.reset();
+      }
       client.value = joined = event.client;
       peer.value = event.peer;
     } else if (event.type === "join") peers.set(event.peer, event.name);
@@ -132,11 +151,16 @@ export function connectCollab(directory: string) {
 
   const subscription: Subscription = {
     directory,
+    client,
+    denied: shallowRef(false),
     receive: dispatch,
     // 事件流断开或房间关闭：清掉本次加入的状态，对方都按正常离开处理，重新加入后再合并。
     reset() {
+      subscription.denied.value = false;
       client.value = "";
-      queue = [];
+      sending?.abort();
+      sending = undefined;
+      queue.length = 0;
       for (const id of [...peers.keys()]) dispatch({ type: "leave", peer: id, graceful: true });
       clients.clear();
     },
@@ -154,18 +178,34 @@ export function connectCollab(directory: string) {
       return;
     }
     queue.push(payload);
-    if (queue.length > 1) return;
-    // ACT: 串行发送并合并排队消息，保证同一页面的修改按顺序到达；发送失败只记录，断线由 SSE 重连处理。
-    sending = sending.then(async () => {
-      if (!queue.length || client.value !== id) return;
-      const messages = queue;
-      queue = [];
-      const response = await fetch("/api/collab/send", {
-        method: "POST", headers: { ...headers, "Content-Type": "application/json", "Accept-Language": locale.value },
-        body: JSON.stringify({ client: id, messages }), signal: lifetime.signal,
-      });
-      if (!response.ok) console.warn("协同消息发送失败", response.status);
-    }).catch(error => { if (!lifetime.signal.aborted) console.warn("协同消息发送失败", error); });
+    if (sending) return;
+    sending = new AbortController();
+    void flush(id, sending.signal);
+  }
+
+  async function flush(id: string, signal: AbortSignal) {
+    // 合并本轮同步入队的消息，按接口每批最多 1000 条串行发送。换连接时旧请求不能再取新队列。
+    await Promise.resolve();
+    while (!signal.aborted && queue.length) {
+      let body: string;
+      try { body = JSON.stringify({ client: id, messages: queue.splice(0, 1000) }); }
+      catch (error) { console.warn("协同消息序列化失败", error); continue; }
+      try {
+        const response = await fetch("/api/collab/send", {
+          method: "POST", headers: { ...headers, "Content-Type": "application/json", "Accept-Language": locale.value },
+          body, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        });
+        if (signal.aborted || response.ok) continue;
+        console.warn("协同消息发送失败", response.status);
+        if (![404, 408, 429].includes(response.status) && response.status < 500) continue;
+      } catch (error) {
+        if (signal.aborted) return;
+        console.warn("协同消息发送失败", error);
+      }
+      requestPageReconnect();
+      if (!pageStream.value) break;
+    }
+    if (!signal.aborted) sending = undefined;
   }
 
   function on(listener: (event: CollabEvent) => void) {
@@ -175,7 +215,9 @@ export function connectCollab(directory: string) {
 
   // 关闭页面或项目时主动离开。
   function leave() {
+    subscription.reset();
     if (joined) leaveClient(joined);
+    joined = "";
   }
   window.addEventListener("pagehide", leave);
 
@@ -183,8 +225,7 @@ export function connectCollab(directory: string) {
     window.removeEventListener("pagehide", leave);
     subscriptions.delete(key);
     leave();
-    lifetime.abort();
   }
 
-  return { client, peer, peers, clients, send, on, close };
+  return { client, denied: subscription.denied, peer, peers, clients, send, on, close };
 }

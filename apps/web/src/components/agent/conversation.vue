@@ -3,6 +3,9 @@
     <messageList
       ref="messageView"
       :messages="messages"
+      :hideWelcome="hideWelcome"
+      :panelTool="panelTool"
+      :panelToolActive="active && remoteRunning && !disabled && !stopping && !projectStops"
       :directory="directory"
       :active="active"
       :disabled="disabled"
@@ -31,7 +34,10 @@
     <section v-if="queuedMessages.length" class="messageQueue" aria-label="排队消息">
       <div v-for="message in queuedMessages" :key="message.id" class="queueMessage">
         <icon-list-details class="queueIcon" :size="14" aria-hidden="true" />
-        <p class="queueContent" :title="message.content">{{ message.content }}</p>
+        <button class="queueContent" type="button" :aria-expanded="expandedQueueId === message.id"
+          :title="expandedQueueId === message.id ? '收起排队消息' : '展开排队消息'"
+          @click="expandedQueueId = expandedQueueId === message.id ? undefined : message.id"
+          @keydown.esc.stop="expandedQueueId = undefined">{{ message.content }}</button>
         <div class="queueActions">
           <el-button class="queueSteer" text size="small" :disabled="queueLocked" :loading="queueAction?.id === message.id && queueAction.type === 'steer'" title="发送引导，按这条消息继续当前任务，已完成的操作不会撤销" @click="updateQueuedMessage(message, 'steer')">
             <icon-corner-down-right v-if="!(queueAction?.id === message.id && queueAction.type === 'steer')" :size="14" aria-hidden="true" />
@@ -42,7 +48,7 @@
         </div>
       </div>
     </section>
-    <planReview v-if="reviewQuestion && directory" :key="reviewQuestion.callId" :question="reviewQuestion" :directory="directory" @answered="answeredReview = $event" />
+    <planReview v-if="reviewQuestion && directory" ref="reviewPanel" :key="reviewQuestion.callId" :question="reviewQuestion" :directory="directory" @answered="answeredReview = $event" />
     <messageInput
       v-show="!reviewQuestion"
       ref="input"
@@ -90,10 +96,12 @@ import { showNotification } from "@/lib/notification";
 import anonymousData from "@/lib/anonymousData";
 import { missingModelHint, modelChoices, refreshModelChoices } from "@/stores/settings";
 import { brandName, currentUser, publicWeb } from "@/stores/multiTenant";
+import { assetUrl } from "@/lib/assetUrl";
 import { mobileConnection } from "@/lib/mobile";
 import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
 import type { AgentAttachment, AgentAutomationEntry, AgentConversation, AgentMessage } from "./types";
-import { autoCompactPercent, type AgentAutomation, type AgentCommand, type AgentEvent, type AgentGoal, type AgentPlan, type AgentQueue, type AgentQueuedMessage } from "@toonflow/contracts/agent/types";
+import type { PanelConversationTool } from "@toonflow/panel-scaffold/runtime";
+import { autoCompactPercent, type AgentAutomation, type AgentCommand, type AgentEvent, type AgentGoal, type AgentPlan, type AgentQueue, type AgentQueuedMessage, type AgentToolCall } from "@toonflow/contracts/agent/types";
 import { createConversationStream, createReplyStream, readAgentEvents } from "./replyStream";
 import { mentionPlainText } from "./mentionText";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
@@ -103,7 +111,7 @@ import goalBar from "./conversation/goalBar.vue";
 import automationBar from "./conversation/automationBar.vue";
 import planReview from "./conversation/planReview.vue";
 
-const props = defineProps<{ active: boolean; initialSession: AgentConversation | null; initialModel?: string; sessionFile?: string; automations: AgentAutomation[]; cancellingAutomation: boolean; disabled: boolean; branchingId?: string }>();
+const props = defineProps<{ active: boolean; hideWelcome?: boolean; panelTool?: PanelConversationTool; initialSession: AgentConversation | null; initialModel?: string; sessionFile?: string; automations: AgentAutomation[]; cancellingAutomation: boolean; disabled: boolean; branchingId?: string }>();
 const emit = defineEmits<{ session: [file: string]; sent: [prompt: string]; event: [event: AgentEvent]; branch: [message: AgentMessage]; automations: [entry: AgentAutomationEntry]; automationsChanged: []; cancelAutomation: [task: AgentAutomation] }>();
 const workspaceStore = useWorkspaceStore();
 const directory = useWorkspaceProject().value?.directory;
@@ -113,13 +121,22 @@ const planActive = ref(props.initialSession?.plan?.active ?? false);
 const goal = ref<AgentGoal | null>(props.initialSession?.goal ?? null);
 const autoCompact = ref(props.initialSession?.autoCompact ?? autoCompactPercent.default);
 const answeredReview = ref("");
-const reviewQuestion = computed(() => {
+const reviewPanel = ref<InstanceType<typeof planReview>>();
+const pendingQuestion = computed(() => {
   if (!remoteRunning.value) return;
+  let pending: { messageId: string; question: NonNullable<AgentToolCall["question"]>; review: boolean } | undefined;
   for (let index = messages.value.length - 1; index >= 0; index--) {
-    const part = messages.value[index]?.parts?.findLast(item => item.type === "tool" && item.tool.name === "exit_plan_mode" && item.tool.status === "running" && item.tool.question);
-    if (part?.type === "tool" && part.tool.question?.callId !== answeredReview.value) return part.tool.question;
+    const message = messages.value[index]!;
+    for (const part of message.parts ?? []) {
+      if (part.type !== "tool" || part.tool.status !== "running" || !part.tool.question || part.tool.question.callId === answeredReview.value) continue;
+      const target = { messageId: message.id, question: part.tool.question, review: part.tool.name === "exit_plan_mode" };
+      if (target.review) return target;
+      pending ??= target;
+    }
   }
+  return pending;
 });
+const reviewQuestion = computed(() => pendingQuestion.value?.review ? pendingQuestion.value.question : undefined);
 const stream = createConversationStream(messages);
 const remoteRunning = ref(props.initialSession?.running ?? false);
 const stats = ref(props.initialSession?.stats);
@@ -129,6 +146,7 @@ const submitting = ref(false);
 const queue = ref<AgentQueue>(props.initialSession?.queue ?? { runId: "", revision: 0, steering: [], followUp: [] });
 const queueAction = ref<{ id: string; type: "steer" | "delete" | "edit" }>();
 const queuedMessages = computed(() => queue.value.followUp);
+const expandedQueueId = ref<string>();
 const stopping = ref(false);
 const projectStops = ref(0);
 const compacting = ref(false);
@@ -207,6 +225,7 @@ function clearQueue() {
 }
 
 function applyEvent(event: AgentEvent) {
+  if (event.type === "text" || event.type === "question") messageView.value?.markReply();
   switch (event.type) {
     case "plan": planActive.value = event.plan.active; break;
     case "goal": goalEpoch++; goal.value = event.goal; break;
@@ -214,6 +233,7 @@ function applyEvent(event: AgentEvent) {
     case "subAgentEvent": emit("event", event); break;
     case "report":
       if (event.parentFile !== props.sessionFile) { emit("event", event); break; }
+      messageView.value?.markReply();
       if (!messages.value.some(message => message.id === event.id)) messages.value.push({
         id: event.id, role: "assistant", content: event.content,
         parts: [{ id: event.id, type: "text", content: event.content }], report: { file: event.file, name: event.name },
@@ -221,6 +241,7 @@ function applyEvent(event: AgentEvent) {
       break;
     case "agentMessage":
       if (event.toFile !== props.sessionFile) { emit("event", event); break; }
+      messageView.value?.markReply();
       if (!messages.value.some(message => message.id === event.id)) messages.value.push({
         id: event.id, role: "assistant", content: event.content,
         parts: [{ id: event.id, type: "text", content: event.content }],
@@ -309,7 +330,16 @@ function refreshAutomation(session: AgentConversation) {
   return true;
 }
 
+function revealQuestion() {
+  const target = pendingQuestion.value;
+  if (!props.active || !target) return;
+  if (target.review) reviewPanel.value?.focus();
+  else void messageView.value?.revealMessage(target.messageId, target.question.callId);
+}
+
 defineExpose({ receiveEvent, beginProjectStop, canRefreshAutomation, refreshAutomation, openAutomations, clearCommandText: (token?: string) => input.value?.clearCommandText(token),
+  waiting: computed(() => !!pendingQuestion.value), unread: computed(() => messageView.value?.unread), revealQuestion,
+  appendPrompt: (prompt: string) => props.active && !locked.value && !editingId.value && !remoteRunning.value && input.value?.fillPrompt(prompt),
   getRunId: () => runId, getSelectedModel: () => selectedModel.value,
   revealAutomationResult: (id: string) => messageView.value?.revealAutomationResult(id) });
 
@@ -788,6 +818,7 @@ async function sendMessage(source?: AgentMessage, command?: { prompt: string; go
   const initialSessionRunId = lastSessionRunId;
   const isSuperseded = () => lastSessionRunId !== initialSessionRunId && lastSessionRunId !== requestRunId;
   const canvasContext = createCanvasContext?.();
+  const panelTool = props.initialSession?.parentFile ? undefined : props.panelTool;
   controller = requestController;
   if (!remoteRunning.value) runId = requestRunId;
   connected = false;
@@ -827,10 +858,12 @@ async function sendMessage(source?: AgentMessage, command?: { prompt: string; go
     if (!currentModel) throw new Error(missingModelHint.value);
     if (!isSuperseded()) remoteRunning.value = true;
     pendingRunIds.add(requestRunId);
-    const response = await fetch("/api/agent", {
+    const response = await fetch(mentions.some(mention => mention.source.kind === "asset") ? assetUrl("/api/agent") : "/api/agent", {
       method: "POST",
       headers: { "Accept-Language": locale.value, "Content-Type": "application/json", "x-toonflow-workspace": "1" },
-      body: JSON.stringify({ prompt, mentions, attachments: attachments.map(({ name, path, mimeType }) => ({ name, path, mimeType })), directory, runId: requestRunId, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: reasoningEffort.value || undefined, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, sessionFile: props.sessionFile, resendFrom, goalStart: command?.goalStart, canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined }),
+      body: JSON.stringify({ prompt, mentions, attachments: attachments.map(({ name, path, mimeType }) => ({ name, path, mimeType })), directory, runId: requestRunId, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: reasoningEffort.value || undefined, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, sessionFile: props.sessionFile, resendFrom, goalStart: command?.goalStart,
+        canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined,
+        panelTool: panelTool ? { name: panelTool.name, title: panelTool.title, description: panelTool.description } : undefined }),
       signal: requestController.signal,
     });
     connected = response.ok;
@@ -967,6 +1000,7 @@ async function sendMessage(source?: AgentMessage, command?: { prompt: string; go
     emit("sent", mentionPlainText(prompt, mentions) || attachments[0]?.name || "新对话");
     if (accepted && ownsStream && !forwarded && !isSuperseded() && !props.initialSession?.parentFile && !stopping.value && !projectStops.value
       && !requestController.signal.aborted && !stoppedRunIds.has(requestRunId)) {
+      messageView.value?.markReply();
       void showNotification({ title: brandName.value, body: translate("Agent 已完成回复") })
         .catch(error => console.warn("系统通知发送失败", error));
     }
@@ -1035,7 +1069,7 @@ onBeforeUnmount(abortRequest);
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  overflow: hidden auto;
 
   .compactionStatus {
     display: flex;
@@ -1076,10 +1110,24 @@ onBeforeUnmount(abortRequest);
         flex: 1;
         min-width: 0;
         margin: 0;
+        padding: 0;
+        border: none;
+        color: inherit;
+        background: transparent;
+        font: inherit;
+        text-align: start;
+        cursor: pointer;
         overflow: hidden;
         line-height: 24px;
         text-overflow: ellipsis;
         white-space: nowrap;
+
+        &:hover, &:focus-visible { color: var(--el-text-color-primary); }
+        &[aria-expanded="true"] {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          user-select: text;
+        }
       }
 
       .queueActions {

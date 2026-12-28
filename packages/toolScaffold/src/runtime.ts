@@ -3,6 +3,7 @@ import type { Rule } from "@form-create/element-ui";
 import type { BrowserFfmpegRequest, FfmpegFactory, FfmpegRemoteEvent } from "@toonflow/ffmpeg/types";
 import type { Stats } from "@toonflow/file";
 import type { LocalModelClient } from "@toonflow/plugin-server/localModelClient";
+import type { PluginDB } from "@toonflow/plugin-server/pluginDB";
 import { z } from "zod";
 import { localModelDefinitionsSchema, type LocalModelDefinition } from "@toonflow/plugin-server/localModels";
 
@@ -213,6 +214,8 @@ export interface ToolFiles {
 }
 
 export interface ToolContext {
+  /** 宿主绑定到当前工具包，节点配套工具与所属节点共用。 */
+  readonly db: PluginDB;
   model: LocalModelClient & {
     register(definition: LocalModelDefinition): Promise<void>;
     update(definition: LocalModelDefinition): Promise<void>;

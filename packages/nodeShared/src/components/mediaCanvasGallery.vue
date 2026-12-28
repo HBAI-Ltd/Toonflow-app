@@ -11,7 +11,9 @@
         <li v-for="choice in visible" :key="choice.key">
           <button type="button" class="choiceCard" :aria-pressed="order.has(choice.key)" :title="choice.title" @click="emit('choose', choice)">
             <mediaChoicePreview class="tilePreview" :media="choice.media" :text="choice.text" :name="choice.name" />
-            <span v-if="order.has(choice.key)" class="choiceOrder" aria-hidden="true">{{ order.get(choice.key) }}</span>
+            <transition name="selection">
+              <span v-if="order.has(choice.key)" class="choiceOrder" aria-hidden="true">{{ order.get(choice.key) }}</span>
+            </transition>
             <span class="choiceName">{{ choice.name }}</span>
           </button>
           <el-button v-if="choice.media && /^(audio|video)\//.test(choice.media.mimeType)" class="previewButton" circle size="small"

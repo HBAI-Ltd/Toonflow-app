@@ -50,7 +50,7 @@ import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
 import type { BrowserInput, BrowserSessionState, BrowserStreamEvent } from "./protocol";
 
 type PanelSession = Pick<BrowserSessionState, "browserSessionId"> & Partial<Omit<BrowserSessionState, "browserSessionId">>;
-const props = withDefaults(defineProps<{ tools: ToolCall[]; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean }>(), { interactive: true });
+const props = withDefaults(defineProps<{ tools: ToolCall[]; apiBase?: string; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean }>(), { interactive: true, apiBase: "" });
 type BrowserScope = { directory: string } | { toolSessionId: string };
 const browserScope = computed<BrowserScope | undefined>(() => props.toolSessionId ? { toolSessionId: props.toolSessionId } : props.directory ? { directory: props.directory } : undefined);
 const latestTool = computed(() => props.tools.at(-1));
@@ -194,7 +194,7 @@ function resetInput() {
   if (keyboardInput.value) keyboardInput.value.value = "";
   keyboardInput.value?.blur();
   // ACT: 释放必须排在已开始的输入之后，不能随观看流一起取消，否则远端会留下按住的键或鼠标。
-  if (target) releasePending = releasePending.then(() => fetch("/api/browser/input", { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input: { type: "release" } }), keepalive: true, signal: AbortSignal.timeout(5000) })).then(() => {}, () => {});
+  if (target) releasePending = releasePending.then(() => fetch(`${props.apiBase}/api/browser/input`, { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input: { type: "release" } }), keepalive: true, signal: AbortSignal.timeout(5000) })).then(() => {}, () => {});
 }
 
 watch(expanded, resetInput);
@@ -260,7 +260,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
   let reader: ReadableStreamDefaultReader<string> | undefined;
   try {
     const query = new URLSearchParams({ ...scope, sessionId });
-    const response = await fetch(`/api/browser/stream?${query}`, { headers: { "x-toonflow-workspace": "1" }, signal: controller.signal });
+    const response = await fetch(`${props.apiBase}/api/browser/stream?${query}`, { headers: { "x-toonflow-workspace": "1" }, signal: controller.signal });
     controller.signal.throwIfAborted();
     if (streamController !== controller) return;
     if (response.status === 404) { endSession(); return; }
@@ -344,7 +344,7 @@ async function drainInput() {
     await releasePending;
     if (controller.signal.aborted) continue;
     try {
-      const response = await fetch("/api/browser/input", { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input }), signal: controller.signal });
+      const response = await fetch(`${props.apiBase}/api/browser/input`, { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input }), signal: controller.signal });
       const result = await response.json();
       if (controller.signal.aborted) continue;
       if (response.status === 404) { endSession(result.message); continue; }

@@ -1,8 +1,13 @@
 import type { AgentMention } from "@toonflow/contracts/agent/types";
 import { translate } from "@toonflow/i18n/vue";
+import { publicWeb } from "@/stores/multiTenant";
+
+export function assetScopeName() {
+  return publicWeb.value ? translate("素材库") : translate("全局素材");
+}
 
 export function mentionName(mention: AgentMention) {
-  return `${mention.source.kind === "asset" ? translate("全局素材") : mention.source.canvasName} / ${mention.label}`;
+  return `${mention.source.kind === "asset" ? mention.source.ownerName ?? assetScopeName() : mention.source.canvasName} / ${mention.label}`;
 }
 
 export function mentionThumbnailProps(mention: AgentMention) {

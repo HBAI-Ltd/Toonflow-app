@@ -48,7 +48,7 @@ export async function loadModelCloud(token: string, signal?: AbortSignal): Promi
   return JSON.parse(JSON.stringify(payload.data));
 }
 
-function textCapabilities({ target, upstream: { provider, model } }: ModelAttempt<TextUpstream>) {
+function textCapabilities({ target, upstream: { provider, model } }: Pick<ModelAttempt<TextUpstream>, "target" | "upstream">) {
   const limits = getModelLimits(target.providerId, model);
   return {
     protocol: provider.protocol, contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens,
@@ -57,10 +57,23 @@ function textCapabilities({ target, upstream: { provider, model } }: ModelAttemp
 }
 export type TextCapabilities = ReturnType<typeof textCapabilities>;
 
+function supportsText(protocol: TextCapabilities["protocol"], maxTokens: number) {
+  return protocol !== "openai-responses" || maxTokens >= 16;
+}
+
 function validateText({ target, upstream: { provider, model } }: Pick<ModelAttempt<TextUpstream>, "target" | "upstream">) {
-  if (provider.protocol === "openai-responses" && getModelLimits(target.providerId, model).maxTokens < 16) {
+  if (!supportsText(provider.protocol, getModelLimits(target.providerId, model).maxTokens)) {
     fail("Responses 模型的输出上限不能低于 16 Token");
   }
+}
+
+function textModels(provider: TextUpstream["provider"], providerId: string, providerLabel: string, target: ModelRouteTarget["target"], purpose?: "providerAssistant") {
+  return provider.models.flatMap(model => {
+    const entry = { target, providerId, providerLabel, modelId: model.id, label: model.label, type: "text" as const };
+    if (!purpose) return [entry];
+    const capabilities = textCapabilities({ target: { target, providerId, upstreamModelId: model.id, weight: 0 }, upstream: { provider, model } });
+    return supportsText(provider.protocol, capabilities.maxOutputTokens) ? [{ ...entry, ...capabilities }] : [];
+  });
 }
 
 function textUpstream(value: unknown, target: ModelRouteTarget): TextUpstream {
@@ -76,14 +89,13 @@ function textUpstream(value: unknown, target: ModelRouteTarget): TextUpstream {
 const textAdapter: ModelAdapter<TextUpstream, TextCapabilities, Cloud> = {
   sources: {
     backend: {
-      async available(type, { providers }) {
+      async available(type, { providers, purpose }) {
         if (type !== "text") return [];
         return providers.flatMap(value => {
           if (value.kind !== "text" || value.id.toLowerCase() === "toonflow") return [];
           const parsed = providerSchema.safeParse(value.config);
           if (!parsed.success) return [];
-          return parsed.data.models.map(model => ({ target: "backend" as const, providerId: value.id,
-            providerLabel: value.label ?? value.id, modelId: model.id, label: model.label, type }));
+          return textModels(parsed.data, value.id, value.label, "backend", purpose);
         });
       },
       async resolve(_type, target, resources) {
@@ -93,10 +105,8 @@ const textAdapter: ModelAdapter<TextUpstream, TextCapabilities, Cloud> = {
       },
     },
     toonflowCloud: {
-      async available(type, { cloud }) {
-        if (type !== "text") return [];
-        return cloud?.language.models.map(model => ({ target: "toonflowCloud" as const,
-          providerId: "toonflow", providerLabel: "Toonflow", modelId: model.id, label: model.label, type })) ?? [];
+      async available(type, { cloud, purpose }) {
+        return type === "text" && cloud ? textModels(cloud.language, "toonflow", "Toonflow", "toonflowCloud", purpose) : [];
       },
       async resolve(_type, target, resources) {
         if (target.providerId.toLowerCase() !== "toonflow") fail("平台模型上游配置无效", 503);

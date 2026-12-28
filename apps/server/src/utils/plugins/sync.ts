@@ -17,7 +17,7 @@ import { notifyModelCatalogChange } from "@/utils/localModel/events";
 // 新加入的实例两边都有的以存储为准、只在本机有的传上去，不会因为某边缺少就删另一边。只用本机磁盘时什么都不做。
 // ACT: 同一个文件两台实例同时改时，后同步的那台的改动被存储里的版本覆盖（记日志）。修订号的写入是后写的覆盖先写的，
 // 漏掉的变化靠每 5 分钟一次的全量同步补上。
-const kinds = ["nodes", "tools", "ext", "skills", "agents", "paymentDrivers"] as const;
+const kinds = ["nodes", "tools", "ext", "panel", "skills", "agents", "paymentDrivers"] as const;
 const settingKeys = ["nodeConfigs", "toolConfigs", "extConfigs", "pluginInstalledAt", "pluginMarketIdentifiers", "remoteConnections", "disabledSkills"] as const;
 type SettingKey = typeof settingKeys[number];
 type SyncState = { storage: string; revision: string; files: Record<string, { local: string | null; remote: string | null }> };
@@ -241,7 +241,7 @@ export async function startPluginSync() {
 }
 
 // 插件管理接口改动成功后马上同步，别的实例在 10 秒内跟上。
-const pluginRoutes = /^\/api\/(?:nodes|tools|ext|skills|agents|plugins|desktop\/plugins)\//i;
+const pluginRoutes = /^\/api\/(?:nodes|tools|ext|panels|skills|agents|plugins|desktop\/plugins)\//i;
 function triggersPluginSync(path: string) {
   if (pluginRoutes.test(path)) return true;
   // 只认本模块名下以完整目录为边界的前缀。访问权限仍由前置中间件判定。

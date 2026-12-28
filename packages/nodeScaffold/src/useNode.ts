@@ -1,5 +1,6 @@
 import { computed, getCurrentInstance, inject, readonly, ref, type Component, type Ref } from "vue";
 import { useNode as useFlowNode, useVueFlow } from "@vue-flow/core";
+import { unavailablePluginDB, type PluginDB } from "@toonflow/plugin-server/pluginDB";
 import { isTypeCompatible, type NodeData, type NodeHandle } from "./connection";
 import { isNodeOutput, type NodeOutputs } from "./values";
 import { useNodeEvent } from "./nodeEvent";
@@ -65,6 +66,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     id,
     node,
     config,
+    db: inject<Readonly<Ref<PluginDB>> | undefined>("nodePluginDB", undefined)?.value ?? unavailablePluginDB,
     previewReady,
     nodeProps,
     handles,

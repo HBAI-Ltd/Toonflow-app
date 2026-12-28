@@ -2,7 +2,9 @@
 
 [返回 Toonflow 首页](../README.md) · [文档目录](./readme.md) · [贡献指南](../CONTRIBUTING.md) · [开发规范](../AGENTS.md)
 
-本文收录插件开发、源码运行、桌面打包和更新发布的详细说明。首次参与开发，可先阅读贡献指南。
+本文收录插件开发、源码运行、桌面打包和更新发布的详细说明。
+
+**普通 PR 请提交到 `develop` 分支。** 具体步骤见[贡献指南](../CONTRIBUTING.md#提交-pull-request)。安全修复请按[安全政策](../SECURITY.md)提交私密 PR。
 
 ## 🧩 插件与模型扩展
 
@@ -68,7 +70,7 @@ Windows 安装器负责注册协议；macOS 需要将应用放入 `/Applications
 先安装 Git 和项目指定版本的 [Bun](https://bun.sh/)，然后执行：
 
 ```sh
-git clone https://github.com/HBAI-Ltd/Toonflow-app.git
+git clone --branch develop https://github.com/HBAI-Ltd/Toonflow-app.git
 cd Toonflow-app
 bun install
 

@@ -14,9 +14,11 @@
     "@toonflow/i18n": "workspace:*"
   },
   "scripts": {
+    "build": "bun build.ts",
     "typecheck": "vue-tsc"
   },
   "devDependencies": {
+    "@toonflow/file": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",
     "vue-tsc": "^3.3.11"

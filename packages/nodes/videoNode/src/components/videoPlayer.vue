@@ -56,7 +56,7 @@
       <el-button v-if="hostPlayer && !$slots.frameOverlay" class="playerButton fullscreenButton" text circle :icon="IconMaximize" :disabled="!ready" aria-label="全屏视频" title="全屏" @click="enterFullscreen" />
     </div>
     <div v-if="fullscreen && hostPlayer" class="fullscreenView nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @contextmenu.stop>
-      <component :is="hostPlayer" ref="fullscreenPlayer" :src="playbackSrc" :label="label" :startTime="handoff.time" :autoplay="handoff.playing" />
+      <component :is="hostPlayer" ref="fullscreenPlayer" :src="playbackSrc" :label="label" :startTime="handoff.time" :autoplay="handoff.playing" :muted="handoff.muted" :initialVolume="handoff.volume" />
     </div>
   </div>
 </template>
@@ -68,7 +68,7 @@ import { ElButton, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage, ElPopo
 import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMaximize } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
-import type { NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
+import { useNodeCollab, type NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { acquireMediaLoad, originalDemand, originalVideoCost, useMediaThumbnail, useNodeInViewport, useNodeVisible, useOriginalSlot } from "@toonflow/node-shared/mediaThumbnail";
 import { thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
@@ -81,9 +81,9 @@ const root = ref<HTMLDivElement>();
 const video = ref<HTMLVideoElement>();
 // 全屏用宿主的全局播放器（倍速、设置等更完整的控件）：节点插件不能引用宿主组件，由宿主在应用入口提供；宿主没有提供时没有全屏。
 const hostPlayer = inject<Component | undefined>("hostVideoPlayer", undefined);
-const fullscreenPlayer = ref<ComponentPublicInstance & { getCurrentTime?: () => number | undefined }>();
+const fullscreenPlayer = ref<ComponentPublicInstance & { getVideoElement?: () => HTMLVideoElement | undefined }>();
 // 进入全屏时交给宿主播放器的播放位置和播放状态。
-const handoff = { time: 0, playing: false };
+const handoff = { time: 0, playing: false, muted: false, volume: 1 };
 const frameAspect = ref(16 / 9);
 const fullscreen = ref(false);
 const ready = ref(false);
@@ -101,6 +101,7 @@ const captureMenuVisible = ref(false);
 const { src: playbackSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => src, "video");
 // ACT: 只读预览挂载时不连接节点和工作区；从只读切换到编辑模式时重新挂载播放器。
 const node = readOnly ? undefined : useNode().node;
+const collab = node ? useNodeCollab() : undefined;
 const flow = readOnly ? undefined : useVueFlow();
 const files = readOnly ? undefined : useNodeFiles();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
@@ -184,9 +185,15 @@ const posterSrc = computed(() => !ready.value || (thumbnail?.active.value && !th
 // 视频还没有封面缩略图或封面已过期时，把首帧写到视频所在目录作为最大的一档，其余档位由服务端从它缩小。
 // 文件名按约定以 .webp 结尾，内容在不支持 WebP 编码的内核上是 JPEG；浏览器与服务端都按内容识别格式。
 let savedPoster = "";
+// 首帧由发送视频的页面保存。接收方先用原视频，收到通知后再读取共享封面。
+if (collab && node && thumbnail) onBeforeUnmount(collab.on(node.id, payload => {
+  if (payload && typeof payload === "object" && "type" in payload && payload.type === "videoPoster"
+    && "path" in payload && payload.path === file?.url) thumbnail.reload();
+}));
 // 就绪的视频是否还要截封面。
 function posterPending() {
-  return !!files && !!thumbnail?.missing.value && untouched.value && savedPoster !== file?.url;
+  return !!files && !!thumbnail?.missing.value && untouched.value && savedPoster !== file?.url
+    && !(node && collab?.isRemoteChange?.(node.id));
 }
 if (thumbnail && files) watch([thumbnail.missing, ready], async ([, loaded]) => {
   const source = video.value;
@@ -200,6 +207,8 @@ if (thumbnail && files) watch([thumbnail.missing, ready], async ([, loaded]) => 
     const blob = await capturePoster(source, Math.max(1, Math.round(source.videoWidth * scale)), Math.max(1, Math.round(source.videoHeight * scale)));
     if (!blob || file?.url !== path) return;
     await files.getWorkspaceFiles().write(thumbnailPath(path, size), blob);
+    if (node) collab?.send(node.id, { type: "videoPoster", path });
+    if (file?.url !== path) return;
     thumbnail.reload();
   } catch (error) {
     // 封面只用于画布缩小时的显示；保存失败（只读、空间已满）时继续显示视频本身。
@@ -243,11 +252,22 @@ function readFullscreen() {
   if (active) {
     handoff.time = source?.currentTime ?? 0;
     handoff.playing = !!source && !source.paused;
+    handoff.muted = source?.muted ?? muted.value;
+    handoff.volume = source?.volume ?? volume.value / 100;
     source?.pause();
+  } else {
+    const full = fullscreenPlayer.value?.getVideoElement?.();
+    if (source && full) {
+      if (full.readyState >= HTMLMediaElement.HAVE_METADATA) seek(full.currentTime);
+      if (full.volume !== handoff.volume) {
+        const gain = Math.max(0, Math.min(1, audioGain ?? 1));
+        if (gain) setVolume(Math.min(100, Math.round(full.volume * 100 / gain)));
+      }
+      source.muted = full.muted;
+      readVolume();
+    }
   }
-  const time = active ? 0 : fullscreenPlayer.value?.getCurrentTime?.();
   fullscreen.value = active;
-  if (time) seek(time);
 }
 // 宿主播放器的快捷键（空格、方向键）在它自己获得焦点后才生效。
 watch(fullscreenPlayer, player => (player?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }));

@@ -1,6 +1,26 @@
-import { computed, watch, type Ref } from "vue";
+import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import formCreate, { type Rule } from "@form-create/element-ui";
 import { findNodeModel, getNodeModelKey, useNodeModelMemory, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
+
+// 只包住用户操作。节点的规格联动是同步的，初始化、协作和工具写入不触发提示。
+export function useModelAdjustment(read: () => Record<string, string | undefined>) {
+  const adjustment = ref("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onScopeDispose(() => clearTimeout(timer));
+
+  function applySetting(change: () => void, manual?: string) {
+    const before = read();
+    change();
+    const after = read();
+    clearTimeout(timer);
+    adjustment.value = Object.entries(before).flatMap(([key, value]) => {
+      const next = after[key];
+      return key !== manual && value && next && value !== next ? [`${value} → ${next}`] : [];
+    }).join(" · ");
+    if (adjustment.value) timer = setTimeout(() => { adjustment.value = ""; }, 3200);
+  }
+  return { adjustment, applySetting };
+}
 
 export function useModelForm(data: Ref<{ model: string; other: Record<string, unknown> }>, model: Ref<NodeMediaModel | undefined>) {
   let previousModel = data.value.model;

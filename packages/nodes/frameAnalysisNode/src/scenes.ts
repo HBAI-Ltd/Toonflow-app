@@ -3,6 +3,7 @@ import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
 import { createSceneDetector, type SceneDetectorOptions } from "./sceneDetector";
 
 export type { SceneDetectorOptions };
+export const defaultSceneOptions = { method: "adaptive", threshold: 3, minSceneSeconds: 0.6 } as const;
 export type SceneAssetOptions =
   | { action: "sceneFrame" | "sceneSample"; time: number }
   | { action: "sceneClip"; start: number; end: number }
@@ -60,6 +61,51 @@ export function createSceneReader(media: FfprobeData, options: SceneDetectorOpti
       return { cuts, timestamps, duration: sceneDuration(lastTime, lastDuration, videoDuration, lastDelta) };
     },
   };
+}
+
+export type SceneDetection = { cuts: number[]; duration: number; timestamps: number[] };
+type VideoInfo = ReturnType<typeof videoInfo>;
+
+export function sceneTimeline(info: VideoInfo, detected?: SceneDetection) {
+  const { width, height, video } = info;
+  const rotationData = video as typeof video & { side_data_list?: { rotation?: number }[] };
+  const rotation = Number(rotationData.side_data_list?.find(data => data.rotation !== undefined)?.rotation ?? video.tags?.rotate ?? 0);
+  const swapped = Math.abs(rotation % 180) === 90;
+  const duration = detected?.duration ?? info.estimatedDuration;
+  const cuts = [...new Set(detected?.cuts)].filter(time => time > 0 && time < duration).sort((a, b) => a - b);
+  const boundaries = [0, ...cuts, duration];
+  let frameIndex = 0;
+  const scenes = boundaries.slice(0, -1).map((start, index) => {
+    const scene = { index: index + 1, start, end: boundaries[index + 1]! };
+    if (!detected) return { ...scene, sampleTimes: undefined };
+    const first = frameIndex;
+    const { timestamps } = detected;
+    while (frameIndex < timestamps.length && timestamps[frameIndex]! < scene.end) frameIndex++;
+    if (frameIndex === first) throw new Error("分镜缺少可用画面");
+    const sampleTimes = [...new Set([0.1, 0.5, 0.9].map(position => timestamps[first + Math.round((frameIndex - first - 1) * position)]!))];
+    return { ...scene, sampleTimes };
+  });
+  return { duration, width: swapped ? height : width, height: swapped ? width : height, scenes };
+}
+
+/** 只生成按镜头采样的 JPG。宿主可先在私有工作目录生成，提交后再使用项目内的相对路径。 */
+export async function renderSceneSamples(ffmpeg: BrowserFfmpegFactory, source: string, output: string,
+  info: VideoInfo, detected: SceneDetection, signal: AbortSignal, progress: (done: number, total: number) => void, staging = output) {
+  const { scenes, ...dimensions } = sceneTimeline(info, detected);
+  const results = [];
+  for (const { sampleTimes, ...scene } of scenes) {
+    const samples: { path: string; time: number }[] = [];
+    if (!sampleTimes?.length) throw new Error("分镜缺少采样时间");
+    for (const time of sampleTimes) {
+      signal.throwIfAborted();
+      const name = `scene${scene.index}Frame${samples.length + 1}.jpg`;
+      await renderSceneAsset(ffmpeg, source, `${staging}/${name}`, { action: "sceneSample", time: info.offset + time }, signal, info.video.index);
+      samples.push({ path: `${output}/${name}`, time });
+    }
+    results.push({ ...scene, image: samples[Math.floor(samples.length / 2)]!.path, samples });
+    progress(scene.index, scenes.length);
+  }
+  return { ...dimensions, sourceVideoOffset: info.offset, scenes: results };
 }
 
 export async function renderSceneAsset(ffmpeg: BrowserFfmpegFactory, source: string, output: string, options: SceneAssetOptions, signal: AbortSignal, streamIndex?: number) {

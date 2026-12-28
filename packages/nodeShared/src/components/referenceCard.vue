@@ -1,5 +1,5 @@
 <template>
-  <div class="referenceItem" role="group" :title="title" :aria-label="title" :aria-busy="preparingPreview" @keydown.enter.self.stop.prevent="imageRef?.showPreview()" @keydown.space.self.stop.prevent="imageRef?.showPreview()">
+  <div class="referenceItem" :class="{ highlighted: highlightedReference === referenceKey(item) }" role="group" :title="title" :aria-label="title" :aria-busy="preparingPreview" @keydown.enter.self.stop.prevent="imageRef?.showPreview()" @keydown.space.self.stop.prevent="imageRef?.showPreview()">
     <el-image
       v-if="item.dataType === 'IMAGE' && mediaSrc && !preparingPreview && !previewError"
       ref="imageRef"
@@ -35,7 +35,8 @@
       @mousedown.stop
       @dblclick.stop
       @click.stop="emit('remove')" />
-    <span class="indexBadge" aria-hidden="true">{{ index }}</span>
+    <span class="indexBadge" :class="{ added }" aria-hidden="true" @animationend="added = false">{{ index }}</span>
+    <span v-if="frame" class="frameBadge" aria-hidden="true">{{ frame === "firstFrame" ? "首" : "尾" }}</span>
     <div v-if="item.dataType === 'VIDEO' && mediaSrc && !preparingPreview && !previewError" class="videoInfo" aria-hidden="true">
       <icon-player-play :size="12" />
       <span v-if="duration">{{ duration }}</span>
@@ -44,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { ElButton, ElImage } from "element-plus";
 import { IconX, IconFileText, IconPhoto, IconVideo, IconMusic, IconPlayerPlay } from "@tabler/icons-vue";
@@ -52,10 +53,17 @@ import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeData } from "@toonflow/nodes-scaffold/connection";
 import type { NodeInputValue } from "@toonflow/nodes-scaffold/values";
 import { useMediaPreview } from "../mediaPreview";
+import { addedReferenceKey, highlightedReferenceKey, referenceKey } from "../useNodeReferences";
 
-const props = defineProps<{ item: NodeInputValue; index: number }>();
+const props = defineProps<{ item: NodeInputValue; index: number; frame?: "firstFrame" | "lastFrame" }>();
 const emit = defineEmits<{ remove: []; preview: [url: string] }>();
 const { findNode } = useVueFlow();
+const addedReference = inject(addedReferenceKey, undefined);
+const highlightedReference = inject(highlightedReferenceKey, undefined);
+const added = ref(false);
+if (addedReference) watch(addedReference, source => {
+  if (source?.source === props.item.source && source.sourceHandle === props.item.sourceHandle) added.value = true;
+});
 const imageRef = ref<InstanceType<typeof ElImage>>();
 const previewReadError = ref("");
 const duration = ref("");
@@ -67,7 +75,8 @@ const title = computed(() => {
     ? findNode<NodeData>(props.item.source)?.data.label?.trim() : "";
   const content = props.item.value === undefined ? "暂无内容" : props.item.dataType === "STRING" ? props.item.value : props.item.dataType === "FILE" ? props.item.value.url.split(/[\\/]/).pop() || "文件" : props.item.dataType === "VIDEO" ? "视频" : props.item.dataType === "AUDIO" ? "音频" : "图片";
   const status = previewError.value || (preparingPreview.value ? "正在生成兼容预览…" : "");
-  return `引用 ${props.index}：${sourceName ? `${sourceName}（${content}）` : content}${status ? `（${status}）` : ""}`;
+  const frame = props.frame === "firstFrame" ? "首帧" : props.frame === "lastFrame" ? "尾帧" : "";
+  return `引用 ${props.index}${frame ? `（${frame}）` : ""}：${sourceName ? `${sourceName}（${content}）` : content}${status ? `（${status}）` : ""}`;
 });
 
 watch(media, () => {
@@ -130,10 +139,7 @@ function readDuration(event: Event) {
     cursor: grabbing;
   }
 
-  &.referenceGhost {
-    opacity: 0.35;
-  }
-
+  &.highlighted,
   &:focus-visible {
     outline: 2px solid var(--el-color-primary);
     outline-offset: -2px;
@@ -167,6 +173,23 @@ function readDuration(event: Event) {
     font-size: 9px;
     line-height: 13px;
     text-align: center;
+
+    @media (prefers-reduced-motion: no-preference) {
+      &.added { animation: selectionPop 200ms ease-out; }
+    }
+  }
+
+  .frameBadge {
+    position: absolute;
+    bottom: 2px;
+    left: 2px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: #000b;
+    color: #fff;
+    font-size: 11px;
+    line-height: 16px;
+    pointer-events: none;
   }
 
   .videoInfo {

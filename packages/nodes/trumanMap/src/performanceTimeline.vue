@@ -965,7 +965,7 @@ function splitAtPlayhead() {
 }
 function editKey(event: KeyboardEvent) {
   const target = event.target instanceof Element ? event.target : null;
-  if (props.disabled || props.collapsed || target?.closest("input,textarea,[contenteditable]")) return;
+  if (props.disabled || props.collapsed || target?.closest("input,textarea,[contenteditable],.sceneShortcuts,.shortcutButton[aria-expanded=true],.worldCanvas.walking")) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") { event.preventDefault(); event.stopPropagation(); splitAtPlayhead(); return; }
   if (event.key === "Escape" && (tool.value === "razor" || picked.value.size)) { tool.value = "select"; razorX.value = null; clearPicks(); return; }
   if ((event.key === "Delete" || event.key === "Backspace") && picked.value.size > 1) { event.preventDefault(); event.stopPropagation(); deleteSelection(); return; }
@@ -980,6 +980,7 @@ function editKey(event: KeyboardEvent) {
     return;
   }
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && picked.value.size > 1 && !interacting.value) {
+    if (target?.matches("canvas[data-navigation=unity],canvas[data-navigation=ue]")) return;
     event.preventDefault(); event.stopPropagation();
     const items = pickedItems();
     const delta = Math.round(clampGroupDelta(items, (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 1 : 0.1)) * 1000) / 1000;

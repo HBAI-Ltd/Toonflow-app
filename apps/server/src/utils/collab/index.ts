@@ -10,7 +10,12 @@ import * as pageEvents from "@/utils/pageEvents";
 import { requestIdentity } from "@/utils/multiTenant/context";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { modules } from "@/utils/multiTenant/modules";
-import { isLocalWorkspaceRequest, projectRegistry, resolveWorkspace } from "@/utils/workspace";
+import { cloudStorageRoot } from "@/utils/storage";
+import { fileTreeRevisions, isLocalWorkspaceRequest, projectRegistry, resolveWorkspace } from "@/utils/workspace";
+import { commitCanvas } from "@/utils/workspace/canvasWrites";
+import { applyDelta, type CanvasDelta } from "./delta";
+
+export { canvasDelta } from "./delta";
 
 type Link = { initiator: string; peer?: string; name?: string; since?: number; lastSeen: number; closed?: boolean; send(text: string): void; close(code: number): void };
 // 页面上打开的各个项目经页面的公共事件流加入各自的房间；key 由页面给出，事件带上它，页面据此分给对应的项目。
@@ -21,6 +26,7 @@ type Room = {
   clients: Map<string, Subscriber>; peers: Map<string, Link>; dialing: Set<string>; retryAt: Map<string, number>;
   timer?: ReturnType<typeof setInterval>; idle?: ReturnType<typeof setTimeout>;
   checking?: Promise<void>;
+  fileTreeRevision?: string;
 };
 type SocketData = { room: Room; link?: Link };
 
@@ -34,6 +40,7 @@ const rooms = new Map<string, Room>();
 const tokens = new Map<string, Room>();
 const clients = new Map<string, Room>();
 const streams = new Map<string, Stream>();
+const commits = new Map<string, ReturnType<typeof commitCanvas>>();
 let gateway: Server<SocketData> | undefined;
 
 const peerSchema = z.string().regex(/^[a-f0-9]{16}$/);
@@ -48,20 +55,12 @@ const ping = JSON.stringify({ type: "ping" });
 const canvas = z.string().min(1).max(4096);
 const elementId = z.string().min(1).max(1024);
 const point = z.object({ x: z.number(), y: z.number() });
-// 节点和连线可以带插件自己的字段。只校验画布协议和元素定位所需的字段。
-const elements = {
-  nodes: z.array(z.looseObject({ id: elementId, position: point })),
-  edges: z.array(z.looseObject({ id: elementId, source: elementId, target: elementId })),
-};
 const canvasMessages = z.array(z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("presence"), canvas: z.string().max(4096),
     cursor: point.strict().nullable(), selected: z.array(elementId),
     connecting: z.strictObject({ node: elementId, handle: z.string(), type: z.enum(["source", "target"]) }).nullable(),
   }),
-  z.strictObject({ type: z.literal("open"), canvas }),
-  z.strictObject({ type: z.literal("snapshot"), canvas, to: z.uuid(), ...elements }),
-  z.strictObject({ type: z.literal("change"), canvas, ...elements, removedNodes: z.array(elementId), removedEdges: z.array(elementId) }),
   z.strictObject({ type: z.literal("node"), canvas, node: elementId, payload: z.json() }),
 ]));
 
@@ -323,6 +322,36 @@ function checkMembers(room: Room, sender?: Stream) {
   return room.checking;
 }
 
+// 协作实例批量检查在线项目。一次读到的多次变更只通知一次，不从文件存储轮询目录。
+async function syncFileTrees() {
+  const projects = [...rooms.keys()];
+  for (let offset = 0; offset < projects.length; offset += 500) {
+    const revisions = await fileTreeRevisions(projects.slice(offset, offset + 500));
+    for (const { projectId, revision } of revisions) {
+      const room = rooms.get(projectId);
+      if (!room || room.fileTreeRevision === revision) continue;
+      try {
+        await checkMembers(room);
+        if (rooms.get(projectId) !== room) continue;
+        emit(room, { type: "fileTree", revision });
+        room.fileTreeRevision = revision;
+      } catch {
+        // 核对暂时失败时不发送，也不推进标记，下一轮再试。
+        console.warn("暂时无法通知项目文件树更新，稍后重试");
+      }
+    }
+  }
+}
+
+if (isEnabled()) {
+  let syncing = false;
+  setInterval(() => {
+    if (syncing || !rooms.size) return;
+    syncing = true;
+    void syncFileTrees().catch(() => console.warn("暂时无法同步项目文件树，稍后重试")).finally(() => { syncing = false; });
+  }, 1000).unref();
+}
+
 export async function joinRoom(req: Request, streamId: string, reference: string, key: string) {
   const connected = streams.get(streamId);
   const member = assertAccess(req, connected);
@@ -345,8 +374,7 @@ export async function joinRoom(req: Request, streamId: string, reference: string
     write(subscriber, { type: "hello", client, peer: client, name: member.userName });
     for (const [id, other] of room.clients) {
       const peer = requestIdentity(other.stream.owner!);
-      if (!peer || peer.id === member.id) continue;
-      // 后加入的页面向已经打开画布的成员请求快照，刷新不会用刚读到的文件覆盖对方。
+      if (!peer || id === client) continue;
       write(subscriber, { type: "join", peer: id, name: peer.userName, older: true });
       write(other, { type: "join", peer: client, name: member.userName, older: false });
     }
@@ -369,21 +397,50 @@ export function leaveRoom(req: Request, client: string) {
   else if (!room.clients.size) closeRoom(room);
 }
 
-export async function sendMessages(req: Request, client: string, messages: unknown[]) {
+function roomClosed() {
+  return Object.assign(new Error("协同连接已断开，请等待重新连接"), { status: 404, code: "EROOMCLOSED" });
+}
+
+function activeClient(req: Request, client: string) {
   const room = clients.get(client);
   const subscriber = room?.clients.get(client);
   const member = assertAccess(req, subscriber?.stream);
-  if (!room || !subscriber) throw Object.assign(new Error("协同连接已断开，请等待重新连接"), { status: 404 });
+  if (!room || !subscriber) throw roomClosed();
+  return { room, subscriber, member };
+}
+
+type Commit = { directory: string; client: string; canvas: string; operationId: string; identity: string; delta: CanvasDelta };
+
+export async function commit(req: Request, { directory, client, canvas, operationId, identity, delta }: Commit) {
+  const { room, member } = activeClient(req, client);
+  if (!member || room.directory !== directory) throw Object.assign(new Error("无法确认协作项目"), { status: 403 });
+  const local = !cloudStorageRoot() && (process.platform === "win32" || process.platform === "darwin");
+  const key = JSON.stringify([directory, local ? canvas.normalize().toLowerCase() : canvas]);
+  // 同一画布的落盘和广播一起排队，刷新重建房间也不能越过已开始的提交。
+  const previous = commits.get(key) ?? Promise.resolve();
+  const pending = previous.catch(() => {}).then(async () => {
+    if (!room.clients.has(client)) throw roomClosed();
+    const result = await commitCanvas(req, directory, canvas, operationId, identity, delta, document => applyDelta(document, delta));
+    const current = rooms.get(directory);
+    if (!result.duplicate && result.revision !== result.before && current) {
+      await checkMembers(current).catch(() => closeRoom(current));
+      emit(current, { type: "commit", canvas, client, operationId, identity, before: result.before, revision: result.revision, delta });
+    }
+    return result;
+  });
+  commits.set(key, pending);
+  try { return await pending; }
+  finally { if (commits.get(key) === pending) commits.delete(key); }
+}
+
+export async function sendMessages(req: Request, client: string, messages: unknown[]) {
+  const { room, subscriber, member } = activeClient(req, client);
   if (member) {
     const batch = canvasMessages.parse(messages);
     await checkMembers(room, subscriber.stream);
-    if (!room.clients.has(client)) throw Object.assign(new Error("协同连接已断开，请等待重新连接"), { status: 404 });
-    for (const [id, other] of room.clients) {
-      if (id === client || requestIdentity(other.stream.owner!)?.id === member.id) continue;
-      for (const payload of batch) {
-        if (payload.type === "snapshot" && payload.to !== id) continue;
-        write(other, { type: "message", peer: client, name: member.userName, client, payload });
-      }
+    if (!room.clients.has(client)) throw roomClosed();
+    for (const payload of batch) {
+      emit(room, { type: "message", peer: client, name: member.userName, client, payload }, client);
     }
     return;
   }

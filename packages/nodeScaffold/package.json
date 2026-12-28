@@ -8,6 +8,8 @@
     "./readme.md": "./readme.md",
     "./runtime": "./src/runtime.ts",
     "./nodeSkeleton": "./src/nodeSkeleton.vue",
+    "./resizeGrip": "./src/resizeGrip.ts",
+    "./slotMetadata": "./src/slotMetadata.ts",
     "./connection": "./src/connection.ts",
     "./values": "./src/values.ts",
     "./nodeInputs": "./src/nodeInputs.ts",

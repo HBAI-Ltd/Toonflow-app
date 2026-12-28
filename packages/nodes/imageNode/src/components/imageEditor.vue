@@ -35,6 +35,7 @@
       @keydown.stop="handleTextKey"
       @blur="commitText" />
   </div>
+  <imageTransformDialog v-if="transformMode && sourceImage" :mode="transformMode" :image="sourceImage" :busy="busy" @close="cancel" @apply="saveEdit" />
   <teleport v-if="mode && toolbarTarget" :to="toolbarTarget">
     <div class="paintToolbar" @keydown.esc.stop.prevent="!busy && cancel()">
       <el-button class="exitButton" :icon="IconX" :disabled="busy" text :title="mode === 'mark' ? '取消标记' : '取消涂抹重画'" :aria-label="mode === 'mark' ? '取消标记' : '取消涂抹重画'" @click="cancel">{{ mode === 'mark' ? '标记' : '涂抹重画' }}</el-button>
@@ -50,7 +51,7 @@
       <el-button :icon="IconArrowBackUp" :disabled="busy || !strokeCount" text title="撤销" aria-label="撤销" @click="undo" />
       <el-button :icon="IconArrowForwardUp" :disabled="busy || strokeCount === historyLength" text title="恢复" aria-label="恢复" @click="redo" />
       <el-button :icon="IconTrash" :disabled="busy || !hasDrawing" text title="清空标记" aria-label="清空标记" @click="clear" />
-      <el-button v-if="mode === 'mark'" class="saveButton" :icon="IconDeviceFloppy" :disabled="!hasDrawing && !textDraft?.text.trim()" :loading="busy" type="primary" @click="saveMark">保存</el-button>
+      <el-button v-if="mode === 'mark'" class="saveButton" :icon="IconDeviceFloppy" :disabled="!hasDrawing && !textDraft?.text.trim()" :loading="busy" type="primary" @click="saveEdit()">保存</el-button>
     </div>
   </teleport>
 </template>
@@ -69,6 +70,8 @@ import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import type { NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useImageVariationNode } from "../useImageVariationNode";
 import { buildInpaintPrompt, type InpaintDraftInput } from "../imageInpaint";
+import type { ImageEditMode } from "./imageEditMenu.vue";
+import imageTransformDialog, { type ImageTransform } from "./imageTransformDialog.vue";
 
 // file 是 src 对应的工作区文件，用于读取与缩放相称的缩略图；不传时始终显示原图。eager 表示节点还不知道这张图的尺寸，需要读取原图得到。
 const props = defineProps<{ src: string; file?: NodeMediaValue; eager?: boolean; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
@@ -86,6 +89,7 @@ const sourceImage = ref<HTMLImageElement>();
 const imageRatio = ref(0);
 const paintCanvas = ref<HTMLCanvasElement>();
 const mode = ref<"inpaint" | "mark">();
+const transformMode = ref<ImageEditMode>();
 const busy = ref(false);
 const tool = ref<"brush" | "eraser" | "rectangle" | "circle" | "text">("brush");
 const color = ref("#ff4545");
@@ -138,7 +142,7 @@ const attended = ref(false);
 watch([blurry, visible, hovering], ([needed, shown, over]) => { attended.value = needed && shown && (over || attended.value); });
 // 开始编辑前先读原图（见 loadOriginal），之后由编辑模式保持。
 const preparingEdit = ref(false);
-const pinned = computed(() => preparingEdit.value || !!mode.value || inDocument.value);
+const pinned = computed(() => preparingEdit.value || !!mode.value || !!transformMode.value || inDocument.value);
 // 不用同步监听：“是否在视口附近”和“缩略图是否可用”先后更新时，要等两者都更新完再判断。
 // 选中的节点离开视口附近就不算：全选后视口外的节点不占额度，留给眼前的节点。
 const originalSlot = useOriginalSlot(
@@ -177,6 +181,7 @@ function imageLoaded(event: Event) {
 
 function cancel() {
   operation?.abort();
+  transformMode.value = undefined;
   mode.value = undefined;
   strokes = [];
   strokeCount.value = historyLength.value = 0;
@@ -184,18 +189,24 @@ function cancel() {
   textDraft.value = undefined;
   cancelStroke();
 }
-watch(previewSrc, cancel, { flush: "sync" });
+watch([previewSrc, () => props.file?.url], cancel, { flush: "sync" });
+watch(() => props.disabled, disabled => { if (disabled && transformMode.value) cancel(); }, { flush: "sync" });
 watch(() => getCanvas?.()?.id, cancel, { flush: "sync" });
 onBeforeUnmount(cancel);
 
-async function start(value: "inpaint" | "mark") {
-  if (props.disabled || busy.value) return;
+async function start(value: "inpaint" | "mark" | ImageEditMode) {
+  if (props.disabled || busy.value || preparingEdit.value) return;
+  const src = previewSrc.value;
   let image: HTMLImageElement | undefined;
   // 读完后由下面同步进入的编辑模式接着保持原图；没能进入时不再保持。
   try { image = await loadOriginal(); }
   finally { preparingEdit.value = false; }
-  if (!image || props.disabled || busy.value || sourceImage.value !== image) return;
+  if (!image || props.disabled || busy.value || sourceImage.value !== image || previewSrc.value !== src) return;
   cancel();
+  if (value !== "inpaint" && value !== "mark") {
+    transformMode.value = value;
+    return;
+  }
   tool.value = "brush";
   mode.value = value;
   await nextTick();
@@ -361,12 +372,12 @@ function handleTextKey(event: KeyboardEvent) {
   }
 }
 
-function createCanvas() {
+function createCanvas(edit?: ImageTransform) {
   const source = sourceImage.value;
-  if (!source?.naturalWidth || !paintCanvas.value) throw new Error("图片尚未加载完成");
+  if (!source?.naturalWidth || (!edit && !paintCanvas.value)) throw new Error("图片尚未加载完成");
   const canvas = document.createElement("canvas");
-  canvas.width = source.naturalWidth;
-  canvas.height = source.naturalHeight;
+  canvas.width = edit?.width ?? source.naturalWidth;
+  canvas.height = edit?.height ?? source.naturalHeight;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法创建绘画画布");
   return { canvas, context };
@@ -376,45 +387,64 @@ function toFile(canvas: HTMLCanvasElement) {
   return new Promise<File>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(new File([blob], "image.png", { type: "image/png" })) : reject(new Error("图片编码失败")), "image/png"));
 }
 
-async function saveMark() {
-  if (busy.value) return;
-  commitText();
-  if (!hasDrawing.value) return;
+async function renderEdit(edit?: ImageTransform) {
+  const { canvas, context } = createCanvas(edit);
+  try {
+    if (edit) edit.draw(context);
+    else {
+      context.drawImage(sourceImage.value!, 0, 0);
+      context.drawImage(paintCanvas.value!, 0, 0);
+    }
+    return { file: await toFile(canvas), width: canvas.width, height: canvas.height };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+async function saveEdit(edit?: ImageTransform) {
+  if (busy.value || props.disabled) return;
+  if (!edit) {
+    commitText();
+    if (!hasDrawing.value) return;
+  }
   if (!nodeTypes?.value?.["remote-imageNode"]) return void ElMessage.error("请先启用图片节点插件");
   const controller = operation = new AbortController();
   busy.value = true;
   const id = crypto.randomUUID();
-  let workspace: ReturnType<typeof files.getWorkspaceFiles> | undefined;
-  let committed = false;
   try {
-    workspace = files.getWorkspaceFiles();
-    const { canvas, context } = createCanvas();
-    context.drawImage(sourceImage.value!, 0, 0);
-    context.drawImage(paintCanvas.value!, 0, 0);
-    const file = await toFile(canvas);
-    canvas.width = canvas.height = 0;
+    const workspace = files.getWorkspaceFiles();
+    const { file, width, height } = await renderEdit(edit);
     controller.signal.throwIfAborted();
+    if (!file.size || file.size > 100 * 1024 * 1024) throw new Error("图片不能为空且不能超过 100 MB");
+    // 仅新建文件。工作区可能挂载在线存储，画布提交中断时保留已写入的图片。
     const path = await uploadNodeFile(workspace, id, file);
     controller.signal.throwIfAborted();
     if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageNode"]) throw new Error("画布节点已变化，请重新保存");
-    const x = node.computedPosition.x + node.dimensions.width + 80;
+    // 按结果图的比例避让，裁剪或旋转后节点宽高可能与来源完全不同。
+    const outputWidth = Math.max(160, 240 * width / height + 18);
+    const outputHeight = (outputWidth - 18) * height / width + 60;
+    const x = node.computedPosition.x + (node.dimensions.width || 320) + 80;
     let y = node.computedPosition.y;
     for (const other of [...getNodes.value].sort((left, right) => left.computedPosition.y - right.computedPosition.y)) {
-      if (other.computedPosition.x < x + node.dimensions.width && other.computedPosition.x + other.dimensions.width > x && other.computedPosition.y < y + node.dimensions.height && other.computedPosition.y + other.dimensions.height > y) y = other.computedPosition.y + other.dimensions.height + 40;
+      const position = other.computedPosition;
+      if (position.x < x + outputWidth && position.x + (other.dimensions.width || 320) > x
+        && position.y < y + outputHeight && position.y + (other.dimensions.height || 300) > y) {
+        y = position.y + (other.dimensions.height || 300) + 40;
+      }
     }
     await batchHistory(async () => {
       controller.signal.throwIfAborted();
-      addNodes([{ id, type: "remote-imageNode", position: { x, y }, data: { label: `${node.data.label || "图片"} - 标记`, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } } }]);
+      addNodes([{ id, type: "remote-imageNode", position: { x, y }, data: {
+        label: `${node.data.label || "图片"} - ${edit?.label ?? "标记"}`,
+        mediaSize: { url: path, width, height },
+        outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } },
+      } }]);
       addEdges([{ id: crypto.randomUUID(), source: node.id, sourceHandle: "image", target: id, targetHandle: "in" }]);
-      committed = true;
     });
     cancel();
   } catch (error) {
-    if (!controller.signal.aborted) showNodeError(error, "标记保存失败");
+    if (!controller.signal.aborted) showNodeError(error, "图片保存失败");
   } finally {
-    if (!committed && workspace) await workspace.remove(`assets/${id}`, true).catch(error => {
-      if (error?.response?.data?.data?.code !== "ENOENT") showNodeError(error, "标记临时文件清理失败");
-    });
     operation = undefined;
     busy.value = false;
   }

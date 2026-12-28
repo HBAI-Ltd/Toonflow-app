@@ -58,7 +58,7 @@ function describe(providers: ModelProvider[]): ManagedModelProvider[] {
     if (provider.kind === "media") {
       const metadata = validateMediaProviderSource(provider.source!);
       return { ...provider, models: metadata.models, rules: metadata.rules,
-        icon: metadata.icon, version: metadata.version, readme: metadata.readme };
+        icon: metadata.icon, version: metadata.version, readme: metadata.readme, modelsUrl: metadata.modelsUrl };
     }
     const metadata = provider.source ? validateTextProviderSource(provider.source) : undefined;
     const configuration = providerSchema.parse(provider.config);

@@ -13,7 +13,7 @@ function loadNativeLibrary(assetDir: string) {
 // ACT: Objective-C 类会注册到进程运行时；桥接库保留到退出，窗口和像素仍逐次释放。
 let nativeLibrary: ReturnType<typeof loadNativeLibrary> | undefined;
 
-export function showMacSplash(assetDir: string, onClose: () => void) {
+export function showMacSplash(assetDir: string, onClose: () => void, onError: (error: unknown) => void) {
   const library = nativeLibrary ??= loadNativeLibrary(assetDir);
   let window: ReturnType<typeof library.symbols.createNativeSplash> = null;
   let player: ReturnType<typeof createSplashPlayer> | undefined;
@@ -60,7 +60,7 @@ export function showMacSplash(assetDir: string, onClose: () => void) {
       try {
         draw();
       } catch (error) {
-        console.error("原生启动动画失败：", error);
+        onError(error);
         close();
       }
     }, 1000 / 60);

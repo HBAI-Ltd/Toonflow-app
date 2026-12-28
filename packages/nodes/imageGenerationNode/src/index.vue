@@ -1,10 +1,15 @@
 <template>
   <nodeSkeleton
     v-bind="nodeProps"
+    @pointerenter="resultUpdated = false"
+    @pointerdown.capture="resultUpdated = false"
+    @focusin="resultUpdated = false"
     :titleDetail="resolution"
-    :processing="running || uploading"
+    :processing="running ? generationText : uploading"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
+    :slotHidden="!!editor?.mode"
+    :slotDisabled="toolsDisabled || toolDialog?.busy"
     topWidth="max-content"
     :downloadUrl="previewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
@@ -13,6 +18,7 @@
     :mediaAspect="displayFile ? imageAspect : 0">
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
     <template #topActions>
+      <imageEditMenu :disabled="toolsDisabled || toolDialog?.busy || !outputFile || !previewUrl || editor?.preparingPreview || !!editor?.previewError" @select="startEditor" />
       <el-button class="panoramaButton" :icon="IconPanoramaHorizontal" :disabled="toolDialog?.busy || generating || deleting || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || panorama?.busy || !previewUrl" text title="全景图" aria-label="全景图" @click.stop="panorama?.open($event)">全景图<icon-chevron-down class="menuChevron" :size="14" /></el-button>
       <el-button :icon="IconBrush" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="涂抹重画" aria-label="涂抹重画" @click.stop="startEditor('inpaint')">涂抹重画</el-button>
       <el-button :icon="IconSun" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="调整光线" aria-label="调整光线" @click.stop="openLighting">调整光线</el-button>
@@ -25,7 +31,8 @@
     <template #topRightActions>
       <el-button :icon="IconPencil" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="标记" aria-label="标记" @click.stop="startEditor('mark')" />
     </template>
-    <mediaNodePreview :src="previewUrl || inpaintGuideUrl" class="imageContent nopan" @size="rememberSize">
+    <mediaNodePreview :src="previewUrl || inpaintGuideUrl" :updateLabel="resultUpdated && previewUrl ? '图片已更新' : undefined"
+      :referencesChanged="referencesChanged" :failureReason="!generating ? failureReason : undefined" class="imageContent nopan" @size="rememberSize">
       <imageEditor
         v-if="previewUrl"
         ref="editor"
@@ -96,20 +103,21 @@
               :model="selectedModel"
               :sizes="sizeOptions"
               :ratios="ratioOptions"
+              :adjustment="adjustment"
               :disabled="generating || deleting || !selectedModel"
-              @update:size="modelMemory.remember"
-              @update:ratio="modelMemory.remember"
+              @update:size="rememberSettings"
+              @update:ratio="rememberSettings"
               @update:other="modelMemory.remember" />
             <el-button v-if="editor?.mode === 'inpaint'" class="confirmButton" type="primary" :icon="IconCheck" :loading="editor.busy" :disabled="deleting || uploading || !generationPrompt" @click="confirmInpaint().catch(error => showNodeError(error, '重绘节点创建失败'))">确认</el-button>
             <div v-else class="generationActions">
               <mediaPrice v-if="priceInput" :quote="mediaQuote" />
-              <el-button
-                class="sendButton"
-                :icon="running ? IconPlayerStopFilled : IconArrowUp"
-                :disabled="costBlocked || toolDialog?.busy || cancelling || deleting || uploading || (!generating && (editor?.busy || (!pendingRecovery && (!generationPrompt || !selectedModel))))"
+              <generationButton
+                :running="running"
+                :pendingRecovery="pendingRecovery"
+                :promptChanged="promptChanged"
+                :disabledReason="generationState.disabledReason(toolDialog?.busy || deleting || uploading || (!generating && editor?.busy), selectedModel, !!generationPrompt)"
                 :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成图片'"
-                :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成图片'"
-                @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
+                @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch(error => reportError(error, '图片生成失败'))" />
             </div>
           </div>
         </teleport>
@@ -134,7 +142,7 @@ import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElImageViewer } from "element-plus";
-import { IconCheck, IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStopFilled, IconReplace, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconChevronDown } from "@tabler/icons-vue";
+import { IconCheck, IconPhotoAi, IconSparkles, IconReplace, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconChevronDown } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
@@ -147,14 +155,16 @@ import modelSelect from "@toonflow/node-shared/modelSelect";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
 import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { getModelFormValues, useImageModelForm, useModelMemory } from "@toonflow/node-shared/useModelForm";
+import { getModelFormValues, useImageModelForm, useModelAdjustment, useModelMemory } from "@toonflow/node-shared/useModelForm";
 import promptInput from "@toonflow/node-shared/promptInput";
 import referenceItem from "@toonflow/node-shared/referenceItem";
 import mediaHistory from "@toonflow/node-shared/mediaHistory";
 import mediaPrice from "@toonflow/node-shared/mediaPrice";
+import generationButton from "@toonflow/node-shared/generationButton";
 import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
 import imageGridSplit from "@toonflow/node-image/imageGridSplit";
 import imageEditor from "@toonflow/node-image/imageEditor";
+import imageEditMenu, { type ImageEditMode } from "@toonflow/node-image/imageEditMenu";
 import { buildInpaintRequest, useImageInpaint, type ImageInpaint } from "@toonflow/node-image/imageInpaint";
 import imageLighting from "@toonflow/node-image/imageLighting";
 import imagePanorama from "@toonflow/node-image/imagePanorama";
@@ -216,6 +226,7 @@ let modelsRequest: Promise<void> | undefined;
 let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const modelMemory = useModelMemory("image", data, ["size", "ratio"]);
+const { adjustment, applySetting } = useModelAdjustment(() => ({ ratio: data.value.ratio, size: data.value.size }));
 const { sizeOptions, ratioOptions } = useImageModelForm(data, selectedModel);
 const modelGroups = computed(() => groupNodeModels(models.value));
 const generationPrompt = computed(() =>
@@ -259,6 +270,7 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
   ai,
   models,
   quote: mediaQuote,
+  inputs: () => ({ prompt: data.value.prompt, references: refList.value }),
   async recover([results = []], [task], signal) {
     if (!task?.recoveryData) return results;
     const recovery = task.recoveryData as { input: NodeImageRequest; inpaint: ImageInpaint };
@@ -266,7 +278,7 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
     return generateInpaint(recovery.input, recovery.inpaint, signal, results.filter(result => result.mediaType === "image"));
   },
 });
-const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
+const { generating, running, resultUpdated, referencesChanged, promptChanged, failureReason, reportError, generationText, pendingRecovery, cancelling } = generationState;
 watch(generating, value => {
   if (!value && (modelsRefreshPending || !models.value.length)) void refreshProviderModels();
 });
@@ -359,7 +371,12 @@ function loadModels() {
 }
 
 function selectModel(value: string) {
-  data.value.model = value;
+  applySetting(() => { data.value.model = value; });
+  modelMemory.remember();
+}
+
+function rememberSettings() {
+  adjustment.value = "";
   modelMemory.remember();
 }
 
@@ -388,7 +405,7 @@ async function startGeneration() {
   if (editor.value?.busy || editor.value?.mode === "mark") throw new Error("请先完成图片标记");
   if (editor.value?.mode === "inpaint") throw new Error("请先确认局部重绘，再到子节点生成");
   if (pendingRecovery.value) {
-    generation = generationState.resume().catch(error => showNodeError(error, "图片任务复查失败"));
+    generation = generationState.resume().catch(error => reportError(error, "图片任务复查失败"));
     return { status: "generating" };
   }
   const input = generationInput.value;
@@ -406,9 +423,9 @@ async function startGeneration() {
       : await generationState.generate("image", { ...input, directory }, controller.signal);
     controller.signal.throwIfAborted();
     if (!result) throw new Error("供应商未返回图片");
-    outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+    return result;
   })
-    .catch((error) => showNodeError(error, "图片生成失败"))
+    .catch(error => reportError(error, "图片生成失败"))
     .finally(() => {
       generationController = undefined;
     });
@@ -458,8 +475,8 @@ function openMultiAngle() {
   multiAngleVisible.value = true;
 }
 
-function startEditor(mode: "inpaint" | "mark") {
-  if (generating.value || deleting.value || uploading.value || editor.value?.busy || lighting.value?.generating || multiAngle.value?.generating || panorama.value?.busy || gridSplit.value?.splitting) return;
+function startEditor(mode: "inpaint" | "mark" | ImageEditMode) {
+  if (toolsDisabled.value || toolDialog.value?.busy || !outputFile.value) return;
   lightingVisible.value = false;
   multiAngleVisible.value = false;
   editor.value?.start(mode);
@@ -614,19 +631,6 @@ nodeTools.register({
     align-items: center;
     gap: 8px;
     margin-left: auto;
-
-    .sendButton {
-      width: 32px;
-      height: 32px;
-      margin-left: 0;
-      padding: 0;
-      --el-button-bg-color: var(--el-text-color-primary);
-      --el-button-border-color: transparent;
-      --el-button-text-color: var(--el-bg-color);
-      --el-button-hover-bg-color: var(--el-text-color-regular);
-      --el-button-hover-border-color: transparent;
-      --el-button-hover-text-color: var(--el-bg-color);
-    }
   }
 }
 </style>

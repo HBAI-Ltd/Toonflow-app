@@ -39,6 +39,7 @@ export async function buildTenantWeb(slot: string, root: string, fields: WebFiel
     "@vue/runtime-dom": "toonflowTenantHost.vue",
     "vue-router": "toonflowTenantHost.router",
     "element-plus": "toonflowTenantHost.elementPlus",
+    "@toonflow/model-icons": "toonflowTenantHost.modelIcons",
     // 企业包由 pluginI18n 将 @toonflow/i18n/vue 转成自带字典的翻译器。
     [options.plugin ? "toonflow:i18n" : "@toonflow/i18n/vue"]: "toonflowTenantHost.i18n",
   };
@@ -57,7 +58,7 @@ export async function buildTenantWeb(slot: string, root: string, fields: WebFiel
         resolveId(id, importer) {
           if (normalizePath(id) === normalizePath(entry)) return "\0tenantWebEntry";
           if (options.plugin) checkWebImport(id, buildRoot);
-          // 共享图标库在普通站点请求独立文件，UMD 没有静态资源目录，改由 Vite 内联。
+          // UMD 没有静态资源目录，模块自带的图片由 Vite 内联。
           if (/\.(?:svg|png|webp|jpe?g|gif|avif)\?url&no-inline$/i.test(id)) return this.resolve(id.replace(/no-inline$/, "inline"), importer, { skipSelf: true });
         },
         load(id) {

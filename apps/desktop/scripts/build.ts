@@ -107,7 +107,7 @@ if (mode === "dev") {
   await $`${process.execPath} run dev:plugins`.cwd(projectDir);
 } else {
   // ACT: Bun 1.4.3 的 --filter 在 Linux 误读小驼峰工作区；修复前按实际目录构建。
-  for (const group of ["tools", "nodes", "ext"]) {
+  for (const group of ["tools", "nodes", "ext", "panel"]) {
     const groupDirectory = resolve(projectDir, "packages", group);
     rmSync(resolve(projectDir, "build", group), { recursive: true, force: true });
     for (const entry of readdirSync(groupDirectory, { withFileTypes: true })) {

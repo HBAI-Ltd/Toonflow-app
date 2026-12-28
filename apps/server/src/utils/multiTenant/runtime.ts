@@ -1,10 +1,12 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { posix } from "node:path";
+import { z } from "zod";
 import { getAppOrigin } from "@/utils/mcp/control";
-import { prepareAccounts } from "./accounts";
 import { prepareFileWrites } from "@/utils/workspace/writeStore";
-import { dataDirectory } from "./control";
+import { accessControl, accounts, dataDirectory } from "./control";
+import { readSetupPrompts } from "./inventory";
+import { setupStepsSchema, updateStartupFile } from "./startup";
 import { ensureModulePlan, startModules } from "./release";
 import { pinModule, pinRoute, currentModules, hasCapability, isModuleActive, withModules, type Snapshot } from "./registry";
 import { databaseWriteBlock } from "@/utils/database/settings";
@@ -31,9 +33,43 @@ function accessPath(req: Request) {
   return decoded.toLowerCase().replace(/\/+$/, "");
 }
 
-export async function prepareMultiTenant(webRoot?: string) {
+// 启动参数 TOONFLOW_ADMIN_USER / TOONFLOW_ADMIN_PASSWORD：尚无管理员时创建首个管理员；已有这个管理员时把密码重置为参数里的值（管理员忘记密码时的找回办法）。
+async function prepareAccounts(webRoot: string) {
+  await accounts.prepare();
+  const userName = process.env.TOONFLOW_ADMIN_USER;
+  const password = process.env.TOONFLOW_ADMIN_PASSWORD;
+  // 密码只在启动时使用一次，不留给后续加载的插件和子进程读取。
+  delete process.env.TOONFLOW_ADMIN_USER;
+  delete process.env.TOONFLOW_ADMIN_PASSWORD;
+  const configured = await accessControl(() => accounts.isConfigured());
+  if (!userName || !password) {
+    if (!configured) console.warn("[多租户] 尚未创建管理员：请设置 TOONFLOW_ADMIN_USER 与 TOONFLOW_ADMIN_PASSWORD 后重新启动");
+    return;
+  }
+  // 先校验部署清单，只有创建首个管理员时才初始化引导，找回密码不重开。
+  const steps = configured ? [] : setupStepsSchema.parse((await readSetupPrompts(webRoot)).afterLogin);
+  try {
+    if (!configured) {
+      await accessControl(() => accounts.setup(userName, password));
+      if (steps.length) await updateStartupFile(dataDirectory, saved => ({
+        mode: "standalone", ...saved, setupSteps: saved?.setupSteps ?? steps,
+      }));
+      console.log("[多租户] 已创建管理员账号");
+      return;
+    }
+    // ACT: 已有管理员时同一对参数用来找回密码，以启动参数为准：参数一直留在部署配置里时，界面上改过的管理员密码会在下次启动被改回。
+    const result = await accessControl(() => accounts.resetAdminPassword(userName, password));
+    if (result === "reset") console.log("[多租户] 已按启动参数重置管理员密码，原有登录全部失效");
+    else if (result === "notAdmin") console.warn("[多租户] TOONFLOW_ADMIN_USER 不是已有的管理员账号，未创建也未重置任何账号");
+  } catch (cause) {
+    if (!(cause instanceof z.ZodError)) throw cause;
+    throw new Error("TOONFLOW_ADMIN_USER 须为 1–64 个字符且不含空白，TOONFLOW_ADMIN_PASSWORD 须为 8–128 个字符");
+  }
+}
+
+export async function prepareMultiTenant(webRoot: string) {
   if (!isEnabled()) return;
-  await prepareAccounts();
+  await prepareAccounts(webRoot);
   await prepareFileWrites(dataDirectory);
   return startModules(webRoot, dataDirectory);
 }
@@ -66,7 +102,7 @@ async function dispatch(req: Request, res: Response, next: NextFunction, path: s
     if (blocked) throw Object.assign(new Error(blocked), { status: 503 });
     const adminSession = res.locals.adminPath && (path === "/api/multitenant/login" || path === "/api/multitenant/logout");
     let revision: string | undefined;
-    // 协作接口只向其他页面转发消息，保存另走文件接口。刷新断流不应留下“写入中断”标记。
+    // 只有加入、转发、离开不持久化。画布提交和其他文件写入一样参与停写保护。
     if (!/^\/api\/collab\/(join|send|leave)$/.test(path)) {
       trackWrite(req, res);
       revision = await admitWrite(initial.plan.site);

@@ -6,11 +6,13 @@ import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { crc32, inflateRawSync } from "node:zlib";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { panelNameFromFile, parsePanel, validatePanelSource } from "@toonflow/panel-scaffold/metadata";
 import type { PluginInstallType } from "@/types/desktop";
 import conf from "@/utils/conf";
 import { notifyModelCatalogChange } from "@/utils/localModel/events";
 import { parseTool, toolsDirectory } from "@/utils/plugins/tools";
-import { parseNodeModels, parseNodeServerTool } from "@/utils/plugins/nodes";
+import { parseNodeDeclaration, parseNodeModels, parseNodeServerTool } from "@/utils/plugins/nodes";
+import { panelDirectory, updatePanel } from "@/utils/plugins/panels";
 import { extDirectory, extFileName, extNameFromFile, extPaths, parseExt, resolveExtPath, validateExtSource } from "@/utils/plugins/ext";
 import { addMediaProvider } from "@/utils/media/provider";
 import { isSafeSegment } from "@/utils/skills/files";
@@ -149,6 +151,7 @@ export async function installNode(fileName: string, source: string, force = fals
   if (!source.includes(`toonflowNodes.${name}`)) invalid(t`文件名与节点导出名不一致：${fileName} 需要导出 toonflowNodes.${name}，请按实际节点名修改文件名`);
   try { new Bun.Transpiler({ loader: "js" }).scan(source); }
   catch { invalid("节点脚本语法无效，请重新构建并上传完整的 .umd.js 文件"); }
+  parseNodeDeclaration(source);
   parseNodeServerTool(source, name);
   parseNodeModels(source);
   const directory = resolve(dirname(conf.path), "nodes");
@@ -165,6 +168,34 @@ export async function installNode(fileName: string, source: string, force = fals
     recordInstalledAt("node", name);
   } finally { release(); }
   return { name, revision: createHash("sha256").update(source).digest("hex") };
+}
+
+export async function installPanel(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
+  const name = panelNameFromFile(fileName);
+  if (!name) invalid("面板文件名无效，请选择小驼峰命名的 .panel.js 文件");
+  if (Buffer.byteLength(source, "utf8") > maxBytes) invalid("面板文件不能超过 20 MB", 413);
+  const metadata = validatePanelSource(source, name);
+  if (marketVersion !== undefined && marketVersion.trim() !== metadata.version) invalid("面板文件版本与插件市场不一致，请刷新后重试", 409);
+  await mkdir(panelDirectory, { recursive: true });
+  return updatePanel(name, async state => {
+    const installed = state.removed ? undefined : state.file;
+    if (installed && !force) {
+      let version: string | undefined;
+      if (installed.size <= maxBytes) {
+        const previous = await readFile(state.path, "utf8");
+        try { version = parsePanel(previous, name).version; }
+        catch { /* 无有效版本的面板只允许明确强制安装。 */ }
+      }
+      requireNewerVersion(version, metadata.version, t`面板“${name}”`);
+    }
+    signal?.throwIfAborted();
+    // 新安装的面板需手动启用，更新则保留之前的启停状态。
+    if (!installed && state.enabled) await unlink(state.enabledPath);
+    await writeWorkspaceFile(state.path, source, !state.file);
+    if (state.removed) await unlink(state.removedPath);
+    recordInstalledAt("panel", name);
+    return { name, revision: createHash("sha256").update(source).digest("hex") };
+  });
 }
 
 export async function installExt(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
@@ -487,15 +518,15 @@ export async function installRemotePlugin(type: PluginInstallType, url: string, 
     try { fileName = decodeURIComponent(address.pathname.split("/").at(-1) ?? ""); }
     catch { return invalid("下载地址中的文件名编码无效，请重新生成下载链接"); }
   }
-  const patterns = { node: /^[a-z][a-zA-Z0-9]*\.umd\.js$/, ext: /^(?:[a-z][a-zA-Z0-9]*\.ext\.js|ext-[a-z][a-zA-Z0-9]*\.umd\.js)$/, tool: /^[a-z][a-zA-Z0-9]*\.tool\.js$/, skill: /\.(md|zip|tar|tar\.gz|tgz)$/i, provider: /^[a-z][a-zA-Z0-9]*\.ts$/, agent: /^[a-z][a-zA-Z0-9]*\.agent\.zip$/ };
-  const examples = { node: "audioNode.umd.js", ext: "image.ext.js", tool: "exampleTool.tool.js", skill: "example.zip、SKILL.md、example.tar、example.tar.gz 或 example.tgz", provider: "exampleProvider.ts", agent: "exampleTeam.agent.zip" };
-  if (!Object.hasOwn(patterns, type)) invalid("不支持此插件类型，可选值为 node、ext、tool、skill、provider、agent");
+  const patterns = { node: /^[a-z][a-zA-Z0-9]*\.umd\.js$/, panel: /^[a-z][a-zA-Z0-9]{0,89}\.panel\.js$/, ext: /^(?:[a-z][a-zA-Z0-9]*\.ext\.js|ext-[a-z][a-zA-Z0-9]*\.umd\.js)$/, tool: /^[a-z][a-zA-Z0-9]*\.tool\.js$/, skill: /\.(md|zip|tar|tar\.gz|tgz)$/i, provider: /^[a-z][a-zA-Z0-9]*\.ts$/, agent: /^[a-z][a-zA-Z0-9]*\.agent\.zip$/ };
+  const examples = { node: "audioNode.umd.js", panel: "myPanel.panel.js", ext: "image.ext.js", tool: "exampleTool.tool.js", skill: "example.zip、SKILL.md、example.tar、example.tar.gz 或 example.tgz", provider: "exampleProvider.ts", agent: "exampleTeam.agent.zip" };
+  if (!Object.hasOwn(patterns, type)) invalid("不支持此插件类型，可选值为 node、panel、ext、tool、skill、provider、agent");
   if (!fileName) invalid(t`下载地址缺少文件名，请使用指向文件的地址，例如 ${examples[type]}`);
   if (fileName.length > 128 || /[\\/]/.test(fileName)) invalid("插件文件名无效，不能包含目录路径或超过 128 字符");
   if (!patterns[type].test(fileName)) invalid(t`下载文件名“${fileName.slice(0, 128)}”不符合 ${type} 类型规范，文件名示例：${examples[type]}；改名后请重新生成下载链接`);
   const limit = type === "provider" ? 2 * 1024 * 1024 : maxBytes;
   const bytes = localFile ? await localFile(limit)
-    : await download(url, limit, { node: "节点", ext: "文件扩展", tool: "工具", skill: "技能", provider: "供应商", agent: "团队" }[type], signal);
+    : await download(url, limit, { node: "节点", panel: "面板", ext: "文件扩展", tool: "工具", skill: "技能", provider: "供应商", agent: "团队" }[type], signal);
   signal?.throwIfAborted();
   // ACT: 市场更新以卡片版本比较已安装文件的内部版本；其他入口沿用待安装文件版本。
   let result: { name: string; revision?: string };
@@ -504,6 +535,7 @@ export async function installRemotePlugin(type: PluginInstallType, url: string, 
   else {
     const source = decodeText(bytes);
     result = type === "node" ? await installNode(fileName, source, force, marketVersion, signal)
+      : type === "panel" ? await installPanel(fileName, source, force, marketVersion, signal)
       : type === "ext" ? await installExt(fileName, source, force, marketVersion, signal)
       : type === "tool" ? await installTool(fileName, source, force, marketVersion, signal)
       : { name: (await addMediaProvider(source, undefined, allowTerminal)).id };

@@ -5,6 +5,8 @@ import { billingUnit, type BillingOverview } from "../config";
 import type { AdminModule, OverviewStat } from "@toonflow/multi-tenant-scaffold/admin/types";
 
 const pricingAvailable = ref<boolean>();
+const loadPrices = () => import("./prices.vue");
+const setupPrices = defineAsyncComponent(loadPrices);
 
 // 账务后台包含模型定价、账户余额、充值与支付、兑换码管理、任务记录和总览。
 export default {
@@ -14,14 +16,21 @@ export default {
     { group: "billing", title: () => translate("账务与支付"), shortTitle: () => translate("账务"), order: 40 },
   ],
   routes: [
-    { path: "prices", name: "multiTenantPrices", component: () => import("./prices.vue") },
+    { path: "prices", name: "multiTenantPrices", component: loadPrices },
     { path: "balances", name: "multiTenantBalances", component: () => import("./accountBalance.vue") },
     { path: "recharge", name: "multiTenantRecharge", component: () => import("./recharge.vue") },
     { path: "redeem", name: "multiTenantRedeem", component: () => import("./redeem.vue") },
     { path: "records", name: "multiTenantRecords", component: () => import("./records.vue") },
   ],
   menu: [
-    { group: "models", order: 30, name: "multiTenantPrices", label: () => translate("模型定价"), icon: IconCoins, visible: () => pricingAvailable.value },
+    {
+      group: "models", order: 30, name: "multiTenantPrices", label: () => translate("模型定价"), icon: IconCoins, visible: () => pricingAvailable.value,
+      setupGuide: () => [{
+        title: translate("设置模型售价"),
+        description: translate("免费模型也要将售价设为 0 并保存。使用收费模型前，请在「账户余额」为成员增加余额。"),
+        component: setupPrices,
+      }],
+    },
     { group: "billing", order: 10, name: "multiTenantBalances", label: () => translate("账户余额"), icon: IconCash },
     {
       group: "billing", order: 30, name: "multiTenantRecharge", label: () => translate("充值与支付"), icon: IconWallet,
