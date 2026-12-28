@@ -1,4 +1,4 @@
-const timing = /^((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}[.,]\d{3})([^\n]*)$/;
+const timing = /^[ \t]*((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}[.,]\d{3})([^\n]*)$/;
 function seconds(value: string) { return value.replace(",", ".").split(":").reduce((n, part) => n * 60 + Number(part), 0); }
 export function timestamp(value: number) {
   const ms = Math.round(value * 1000);
