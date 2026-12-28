@@ -529,13 +529,14 @@ index c8213e0..ad7f65b 100644
        panOnDrag
      } = useVueFlow();
      const container = vue.shallowRef(null);
-@@ -8235,7 +8201,13 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8235,7 +8201,14 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
      const hasActiveSelection = vue.toRef(() => elementsSelectable.value && (__props.isSelecting || userSelectionActive.value));
      const connectionInProgress = vue.toRef(() => connectionStartHandle.value !== null);
      let selectionInProgress = false;
 -    let selectionStarted = false;
 +    let selectionPointer;
 +    let selectionOrigin;
++    const mergeBoxSelection = vue.inject("mergeBoxSelection", null);
 +    let panFrame = 0;
 +    useEventListener("blur", () => {
 +      if (selectionPointer) finishSelection(selectionPointer);
@@ -544,7 +545,7 @@ index c8213e0..ad7f65b 100644
      const deleteKeyPressed = useKeyPress(deleteKeyCode, { actInsideInputWithModifier: false });
      const multiSelectKeyPressed = useKeyPress(multiSelectionKeyCode);
      vue.watch(deleteKeyPressed, (isKeyPressed) => {
-@@ -8279,15 +8251,21 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8279,15 +8252,21 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
      }
      function onPointerDown(event) {
        var _a, _b, _c;
@@ -562,13 +563,14 @@ index c8213e0..ad7f65b 100644
 +      selectionPointer = event;
 +      selectionOrigin = pointToRendererPoint({ x, y }, viewport.value);
        selectionInProgress = false;
-       removeSelectedElements();
+-      removeSelectedElements();
 +      selectedNodeIds.value = new Set();
++      if (!mergeBoxSelection?.(selectedNodeIds.value)) removeSelectedElements();
 +      selectedEdgeIds.value = new Set();
        userSelectionRect.value = {
          width: 0,
          height: 0,
-@@ -8299,13 +8277,27 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8299,13 +8278,27 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        emits.selectionStart(event);
      }
      function onPointerMove(event) {
@@ -602,7 +604,15 @@ index c8213e0..ad7f65b 100644
        const nextUserSelectRect = {
          startX,
          startY,
-@@ -8347,13 +8339,15 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8321,6 +8314,7 @@
+           (node) => node.id
+         )
+       );
++      mergeBoxSelection?.(selectedNodeIds.value);
+       selectedEdgeIds.value = /* @__PURE__ */ new Set();
+       const edgesSelectable = ((_a = defaultEdgeOptions.value) == null ? void 0 : _a.selectable) ?? true;
+       for (const nodeId of selectedNodeIds.value) {
+@@ -8347,13 +8341,15 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        userSelectionActive.value = true;
        nodesSelectionActive.value = false;
      }
@@ -619,11 +629,11 @@ index c8213e0..ad7f65b 100644
 +      cancelAnimationFrame(panFrame);
 +      panFrame = 0;
 +      if (container.value?.hasPointerCapture(event.pointerId)) container.value.releasePointerCapture(event.pointerId);
-+      if (event.type === "pointerup" && !userSelectionActive.value && userSelectionRect.value && event.target === container.value) {
++      if (event.type === "pointerup" && !userSelectionActive.value && !selectedNodeIds.value.size && userSelectionRect.value && event.target === container.value) {
          onClick(event);
        }
        userSelectionActive.value = false;
-@@ -8363,7 +8357,6 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8363,7 +8359,6 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        if (__props.selectionKeyPressed) {
          selectionInProgress = false;
        }
@@ -631,7 +641,7 @@ index c8213e0..ad7f65b 100644
      }
      return (_ctx, _cache) => {
        return vue.openBlock(), vue.createElementBlock("div", {
-@@ -8376,7 +8369,9 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8376,7 +8371,9 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
          onPointerenter: _cache[3] || (_cache[3] = (event) => hasActiveSelection.value ? void 0 : vue.unref(emits).paneMouseEnter(event)),
          onPointerdown: _cache[4] || (_cache[4] = (event) => hasActiveSelection.value ? onPointerDown(event) : vue.unref(emits).paneMouseMove(event)),
          onPointermove: _cache[5] || (_cache[5] = (event) => hasActiveSelection.value ? onPointerMove(event) : vue.unref(emits).paneMouseMove(event)),
@@ -642,7 +652,7 @@ index c8213e0..ad7f65b 100644
          onPointerleave: _cache[7] || (_cache[7] = ($event) => vue.unref(emits).paneMouseLeave($event))
        }, [
          vue.renderSlot(_ctx.$slots, "default"),
-@@ -8576,23 +8571,14 @@ const _sfc_main$8 = /* @__PURE__ */ vue.defineComponent({
+@@ -8576,23 +8573,14 @@ const _sfc_main$8 = /* @__PURE__ */ vue.defineComponent({
          const buttonAllowed = Array.isArray(panOnDrag.value) && panOnDrag.value.includes(eventButton) || selectionKeyCode.value === true && Array.isArray(panOnDrag.value) && !panOnDrag.value.includes(0) || !eventButton || eventButton <= 1;
          return (!event.ctrlKey || panKeyPressed.value || isWheelEvent) && buttonAllowed;
        });
@@ -1205,13 +1215,14 @@ index 96b8e8d..c14ebe6 100644
        panOnDrag
      } = useVueFlow();
      const container = shallowRef(null);
-@@ -8233,7 +8199,13 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8233,7 +8199,14 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
      const hasActiveSelection = toRef(() => elementsSelectable.value && (__props.isSelecting || userSelectionActive.value));
      const connectionInProgress = toRef(() => connectionStartHandle.value !== null);
      let selectionInProgress = false;
 -    let selectionStarted = false;
 +    let selectionPointer;
 +    let selectionOrigin;
++    const mergeBoxSelection = inject("mergeBoxSelection", null);
 +    let panFrame = 0;
 +    useEventListener("blur", () => {
 +      if (selectionPointer) finishSelection(selectionPointer);
@@ -1220,7 +1231,7 @@ index 96b8e8d..c14ebe6 100644
      const deleteKeyPressed = useKeyPress(deleteKeyCode, { actInsideInputWithModifier: false });
      const multiSelectKeyPressed = useKeyPress(multiSelectionKeyCode);
      watch(deleteKeyPressed, (isKeyPressed) => {
-@@ -8277,15 +8249,21 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8277,15 +8250,21 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
      }
      function onPointerDown(event) {
        var _a, _b, _c;
@@ -1238,13 +1249,14 @@ index 96b8e8d..c14ebe6 100644
 +      selectionPointer = event;
 +      selectionOrigin = pointToRendererPoint({ x, y }, viewport.value);
        selectionInProgress = false;
-       removeSelectedElements();
+-      removeSelectedElements();
 +      selectedNodeIds.value = new Set();
++      if (!mergeBoxSelection?.(selectedNodeIds.value)) removeSelectedElements();
 +      selectedEdgeIds.value = new Set();
        userSelectionRect.value = {
          width: 0,
          height: 0,
-@@ -8297,13 +8275,27 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8297,13 +8276,27 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        emits.selectionStart(event);
      }
      function onPointerMove(event) {
@@ -1278,7 +1290,15 @@ index 96b8e8d..c14ebe6 100644
        const nextUserSelectRect = {
          startX,
          startY,
-@@ -8345,13 +8337,15 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8319,6 +8312,7 @@
+           (node) => node.id
+         )
+       );
++      mergeBoxSelection?.(selectedNodeIds.value);
+       selectedEdgeIds.value = /* @__PURE__ */ new Set();
+       const edgesSelectable = ((_a = defaultEdgeOptions.value) == null ? void 0 : _a.selectable) ?? true;
+       for (const nodeId of selectedNodeIds.value) {
+@@ -8345,13 +8339,15 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        userSelectionActive.value = true;
        nodesSelectionActive.value = false;
      }
@@ -1295,11 +1315,11 @@ index 96b8e8d..c14ebe6 100644
 +      cancelAnimationFrame(panFrame);
 +      panFrame = 0;
 +      if (container.value?.hasPointerCapture(event.pointerId)) container.value.releasePointerCapture(event.pointerId);
-+      if (event.type === "pointerup" && !userSelectionActive.value && userSelectionRect.value && event.target === container.value) {
++      if (event.type === "pointerup" && !userSelectionActive.value && !selectedNodeIds.value.size && userSelectionRect.value && event.target === container.value) {
          onClick(event);
        }
        userSelectionActive.value = false;
-@@ -8361,7 +8355,6 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8361,7 +8357,6 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        if (__props.selectionKeyPressed) {
          selectionInProgress = false;
        }
@@ -1307,7 +1327,7 @@ index 96b8e8d..c14ebe6 100644
      }
      return (_ctx, _cache) => {
        return openBlock(), createElementBlock("div", {
-@@ -8374,7 +8367,9 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8374,7 +8369,9 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
          onPointerenter: _cache[3] || (_cache[3] = (event) => hasActiveSelection.value ? void 0 : unref(emits).paneMouseEnter(event)),
          onPointerdown: _cache[4] || (_cache[4] = (event) => hasActiveSelection.value ? onPointerDown(event) : unref(emits).paneMouseMove(event)),
          onPointermove: _cache[5] || (_cache[5] = (event) => hasActiveSelection.value ? onPointerMove(event) : unref(emits).paneMouseMove(event)),
@@ -1318,7 +1338,7 @@ index 96b8e8d..c14ebe6 100644
          onPointerleave: _cache[7] || (_cache[7] = ($event) => unref(emits).paneMouseLeave($event))
        }, [
          renderSlot(_ctx.$slots, "default"),
-@@ -8574,23 +8569,14 @@ const _sfc_main$8 = /* @__PURE__ */ defineComponent({
+@@ -8574,23 +8571,14 @@ const _sfc_main$8 = /* @__PURE__ */ defineComponent({
          const buttonAllowed = Array.isArray(panOnDrag.value) && panOnDrag.value.includes(eventButton) || selectionKeyCode.value === true && Array.isArray(panOnDrag.value) && !panOnDrag.value.includes(0) || !eventButton || eventButton <= 1;
          return (!event.ctrlKey || panKeyPressed.value || isWheelEvent) && buttonAllowed;
        });

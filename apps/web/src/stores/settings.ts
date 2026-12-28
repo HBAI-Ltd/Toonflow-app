@@ -113,8 +113,6 @@ export function resolveGeneralSettings(general: Record<string, unknown>) {
     ? general.canvasShortcuts as Record<string, unknown> : {};
   const savedBindings = new Map(canvasShortcutFields.flatMap(field => {
     const value = shortcuts[field.id];
-    // 旧设置会把默认空值一起保存。新版本主动解绑后会同时保存 appendSelection。
-    if (field.id === "multiSelection" && value === "" && !Object.hasOwn(shortcuts, "appendSelection")) return [];
     const binding = typeof value === "string" ? normalizeShortcut(value) : undefined;
     return binding !== undefined && isShortcutAllowed(field, binding) ? [[field.id, binding] as const] : [];
   }));
