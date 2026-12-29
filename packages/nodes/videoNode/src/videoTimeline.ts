@@ -33,28 +33,30 @@ async function concatenate(job: VideoJob, intro: boolean) {
   const { command, attachments, duration, n, width, height } = job;
   const cmd = command();
   const { expression: rate, fps } = videoFrameRate(job.video) ?? { expression: "30", fps: 30 };
-  const inputs = [{ duration, videoDuration: Number(job.video?.duration), audio: !!job.audio }];
+  const inputs = [{ duration, audio: !!job.audio }];
   for (const path of attachments) {
     cmd.input(path);
     if (intro) {
       cmd.inputOptions("-loop", "1", "-framerate", rate, "-t", String(n("seconds")));
-      inputs.push({ duration: n("seconds"), videoDuration: n("seconds"), audio: false });
+      inputs.push({ duration: n("seconds"), audio: false });
     } else {
       const data = await job.probe(path);
       const video = data.streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
       if (!video) throw new Error("合并列表中存在没有画面的视频");
       const length = Number(data.format.duration);
       if (!Number.isFinite(length) || length <= 0) throw new Error("无法读取待合并视频的时长");
-      inputs.push({ duration: length, videoDuration: Number(video.duration), audio: data.streams.some(s => s.codec_type === "audio") });
+      inputs.push({ duration: length, audio: data.streams.some(s => s.codec_type === "audio") });
     }
   }
   const graph: string[] = [];
   const sound = inputs.some(input => input.audio);
   for (const [index, input] of inputs.entries()) {
-    // 不足一个目标帧的素材也保留一帧，对应音轨补足到相同长度。
-    const short = (input.videoDuration > 0 ? input.videoDuration : input.duration) < 1 / fps;
-    // FFmpeg 7.1 的 scale 会改变流结束时间，先转换帧率，避免每段末帧被 fps 丢弃。
-    graph.push(`[${index}:v:0]fps=${rate}${short ? ":eof_action=pass" : ""},${fitSize(Math.max(2, width - width % 2), Math.max(2, height - height % 2))},format=yuv420p,setpts=PTS-STARTPTS[v${index}]`);
+    // FFmpeg 7.1 的 scale 会改变流结束时间。先转换帧率，在 fps 的时间基下按帧编号从零计时。
+    graph.push(`[${index}:v:0]split[s${index}],fps=${rate},setpts=N[f${index}]`);
+    // 视频流时长可能缺失或包含音频尾部，直接保留一份解码首帧作为兜底。
+    graph.push(`[s${index}]trim=end_frame=1,setpts=0[b${index}]`);
+    // 时间戳为零时只取第一帧，正常输出优先。仅当 fps 没有输出时才使用兜底帧。
+    graph.push(`[f${index}][b${index}]interleave,select='not(n)+gt(pts,0)',${fitSize(Math.max(2, width - width % 2), Math.max(2, height - height % 2))},format=yuv420p[v${index}]`);
     if (sound) graph.push(audioClip(index, Math.max(input.duration, 1 / fps), input.audio));
   }
   let order = inputs.map((_, index) => `[v${index}]${sound ? `[a${index}]` : ""}`);
