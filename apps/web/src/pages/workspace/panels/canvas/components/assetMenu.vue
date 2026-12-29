@@ -152,7 +152,7 @@ async function createMoveFolder() {
     const message = member ? `新文件夹将创建在“${member.name}”的素材库中`
       : root ? `新文件夹将创建在远端文件夹“${root}”中` : "新文件夹将创建在素材库根目录";
     const { value } = await ElMessageBox.prompt(message, "新建文件夹", {
-      inputValue: "新建文件夹",
+      inputValue: translate("新文件夹"),
       inputPattern: /^[^\\/]+$/,
       inputValidator: value => !!value?.trim() || "请输入文件夹名称",
       inputErrorMessage: "名称不能包含斜杠",

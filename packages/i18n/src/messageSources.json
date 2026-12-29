@@ -8202,6 +8202,23 @@
   "该文件夹不为空，请重新选择空文件夹；已有项目请使用“新建项目”入口或点击项目列表打开。": [
     "apps/web/src/pages/home/index.vue"
   ],
+  "副本": [
+    "apps/web/src/pages/workspace/panels/document/components/extView.vue",
+    "apps/web/src/pages/workspace/panels/document/components/fileTree.vue"
+  ],
+  "新文件夹": [
+    "apps/web/src/pages/home/workspacePicker.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetLibrary.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/assetMenu.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/canvasMenu.vue",
+    "apps/web/src/pages/workspace/panels/document/components/fileTree.vue"
+  ],
+  "画布{0}": [
+    "apps/web/src/pages/workspace/panels/canvas/components/canvasMenu.vue"
+  ],
+  "{0} - 副本": [
+    "apps/web/src/pages/workspace/panels/canvas/components/selectionToolbar.vue"
+  ],
   "无法打开或创建项目，请重试": [
     "apps/web/src/pages/home/index.vue"
   ],
@@ -9909,7 +9926,9 @@
     "apps/web/src/pages/workspace/panels/canvas/components/nodeSearch.vue"
   ],
   "未命名节点": [
-    "apps/web/src/pages/workspace/panels/canvas/components/nodeSearch.vue"
+    "apps/web/src/pages/workspace/panels/canvas/components/nodeSearch.vue",
+    "apps/web/src/pages/workspace/panels/canvas/components/selectionToolbar.vue",
+    "apps/web/src/pages/workspace/panels/canvas/index.vue"
   ],
   "{0} 加载中": [
     "apps/web/src/pages/workspace/panels/canvas/components/remoteNode.vue"

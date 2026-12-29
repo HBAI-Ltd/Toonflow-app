@@ -344,7 +344,7 @@ async function startFolder() {
   searchQuery.value = "";
   expandFolder(folder.value);
   newFolderParent.value = folder.value;
-  newFolderName.value = "新建文件夹";
+  newFolderName.value = translate("新文件夹");
   await nextTick();
   await nextTick();
   folderInput.value?.select();
@@ -642,7 +642,7 @@ function dragAsset(event: DragEvent, entry: AssetEntry) {
 }
 
 async function startSaveFolder() {
-  saveFolderName.value = "新建文件夹";
+  saveFolderName.value = translate("新文件夹");
   await nextTick();
   saveFolderInput.value?.select();
 }

@@ -110,6 +110,7 @@ import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { panelTabs, usePanelTabs } from "@/stores/panelWorkspaces";
 import { brandLogo, brandName, currentUser, customLogo, publicWeb, site } from "@/stores/multiTenant";
 import { missingModelHint, modelChoices, refreshModelChoices, settingsOpener } from "@/stores/settings";
+import { ensureInitialCanvas } from "@/pages/workspace/canvasFile";
 import useWorkspaceFiles, { createProject as createServerProject } from "@/lib/workspaceFiles";
 import http from "@/lib/http";
 import { waitForControlValue } from "@/lib/mcpControl";
@@ -414,7 +415,7 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
     }
     const { directory, empty } = await useWorkspaceFiles(publicWeb.value ? (await createServerProject(translate("未命名项目"))).id : path).list();
     if (request && !empty) return ElMessage.warning("该文件夹不为空，请重新选择空文件夹；已有项目请使用“新建项目”入口或点击项目列表打开。");
-    if (empty) await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    if (empty) await ensureInitialCanvas(useWorkspaceFiles(directory));
     await workspaceStore.openProject(directory);
     if (request && (request.prompt.trim() || request.attachments?.length)) {
       workspaceStore.pendingAgentMessage = { ...request, directory: workspaceStore.project!.directory };

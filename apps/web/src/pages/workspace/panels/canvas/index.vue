@@ -539,7 +539,7 @@ provide("saveNodeToAssets", (label: string, outputs: { label: string; output: No
 function saveSelectionToAssets(selection: GraphNode[]) {
   const nodes = getSelectionTree(selection, flow.getNodes.value).flatMap(node => {
     const outputs = getAssetOutputs(node.data ?? {});
-    return outputs.length ? [{ label: String(node.data?.label || "未命名节点"), outputs }] : [];
+    return outputs.length ? [{ label: String(node.data?.label || translate("未命名节点")), outputs }] : [];
   });
   if (nodes.length) void assetLibraryRef.value?.openSave(nodes);
 }

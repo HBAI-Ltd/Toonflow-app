@@ -519,7 +519,8 @@ async function handleCommand(command: string, item = menuItem.value, source = cl
           const dot = entry.type === "directory" ? -1 : name.lastIndexOf(".");
           const stem = dot > 0 ? name.slice(0, dot) : name;
           const suffix = dot > 0 ? name.slice(dot) : "";
-          for (let index = 1; names.has(pathIdentity(name)); index++) name = `${stem} 副本${index === 1 ? "" : ` ${index}`}${suffix}`;
+          const copySuffix = translate("副本");
+          for (let index = 1; names.has(pathIdentity(name)); index++) name = `${stem} ${copySuffix}${index === 1 ? "" : ` ${index}`}${suffix}`;
         }
         const target = childPath(destination, name);
         if (!source.cut || pathIdentity(target) !== from) {
@@ -756,7 +757,7 @@ async function createEntry(folder: boolean, item = currentItem()) {
   try {
     const { identity: parentIdentity } = await useWorkspaceFiles(currentDirectory).list(destination, signal);
     if (directory.value !== currentDirectory || signal.aborted) return;
-    creation.value = { directory: currentDirectory, destination, parentIdentity, folder, name: folder ? "新建文件夹" : "文档.md", error: "", stale: false };
+    creation.value = { directory: currentDirectory, destination, parentIdentity, folder, name: folder ? translate("新文件夹") : "文档.md", error: "", stale: false };
   } catch (error) { if (!signal.aborted) showActionError(error); }
   finally { creating.value = false; }
 }

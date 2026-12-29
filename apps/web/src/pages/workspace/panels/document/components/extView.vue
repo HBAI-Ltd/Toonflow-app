@@ -35,6 +35,7 @@
 </template>
 
 <script setup lang="ts">
+import { translate } from "@toonflow/i18n/vue";
 import { computed, getCurrentScope, onErrorCaptured, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { ExtContext } from "@toonflow/ext-scaffold/runtime";
 import { unavailablePluginDB } from "@toonflow/plugin-server/pluginDB";
@@ -98,7 +99,8 @@ watch([session, () => context.value.active], () => { dialog.value = undefined; }
 function openDialog(action: "copy" | "reload") {
   const { path } = context.value.resource;
   const dot = path.lastIndexOf(".");
-  copyPath.value = dot > path.lastIndexOf("/") ? `${path.slice(0, dot)} 副本${path.slice(dot)}` : `${path} 副本`;
+  const copySuffix = translate("副本");
+  copyPath.value = dot > path.lastIndexOf("/") + 1 ? `${path.slice(0, dot)} ${copySuffix}${path.slice(dot)}` : `${path} ${copySuffix}`;
   dialogError.value = "";
   dialog.value = action;
 }

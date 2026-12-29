@@ -1,6 +1,22 @@
 import axios from "axios";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
 
+export async function ensureInitialCanvas(files: Pick<ReturnType<typeof useWorkspaceFiles>, "readText" | "writeJson">, signal?: AbortSignal) {
+  // 共享项目首次打开时，所有语言必须竞争同一路径。已有普通文件则继续尝试下一个编号。
+  for (let number = 1; ; number++) {
+    signal?.throwIfAborted();
+    const name = `Canvas ${number}`;
+    const id = `${name}.json`;
+    try {
+      await files.writeJson(id, { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    } catch (err) {
+      if (!axios.isAxiosError<{ data?: { code?: string } }>(err) || err.response?.status !== 409 || err.response.data.data?.code !== "EEXIST") throw err;
+      if (!await isCanvasFile(files, id, signal)) continue;
+    }
+    return { id, name };
+  }
+}
+
 type CanvasAssetNode = { id: string; data?: unknown };
 
 export function getCanvasAssetDirectories(nodes: CanvasAssetNode[], retainedNodes: CanvasAssetNode[]) {
