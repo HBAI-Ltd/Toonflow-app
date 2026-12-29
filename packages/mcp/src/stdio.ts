@@ -10,32 +10,38 @@ import { detectLocale, msg, translate } from "@toonflow/i18n";
 const locale = detectLocale([Intl.DateTimeFormat().resolvedOptions().locale]);
 function t(strings: TemplateStringsArray, ...values: unknown[]) { return translate(msg(strings, ...values), undefined, locale); }
 
-type Connection = { client: Client; transport: StreamableHTTPClientTransport };
+type Connection = { client: Client; transport: StreamableHTTPClientTransport; inFlight: number };
 
 class BridgeTransport extends StreamableHTTPClientTransport {
-  private pending = new Set<string | number>();
+  private pending = new Map<string | number, () => void>();
 
   override onmessage: StreamableHTTPClientTransport["onmessage"] = message => {
-    if ("id" in message && !("method" in message) && message.id != null) this.pending.delete(message.id);
+    if ("id" in message && !("method" in message) && message.id != null) this.pending.get(message.id)?.();
   };
 
   override async send(...[message, options]: Parameters<StreamableHTTPClientTransport["send"]>) {
-    if (Array.isArray(message) || !("id" in message) || !("method" in message)) return super.send(message, options);
+    if (Array.isArray(message) || !("id" in message) || !("method" in message) || message.method === "server/discover") return super.send(message, options);
     const id = message.id;
-    this.pending.add(id);
+    const cancel = () => this.pending.get(id)?.();
     try {
-      await super.send(message, {
-        ...options,
-        // SDK 在收到 SSE 响应头时已完成 send，正文中断时必须让未收到结果的请求退出等待。
-        onRequestStreamEnd: () => {
-          if (this.pending.delete(id)) void this.close();
-          options?.onRequestStreamEnd?.();
-        },
+      // 只让提前结束的 SSE 请求失败，其他响应仍由同一个客户端接收。
+      await new Promise<void>((resolve, reject) => {
+        this.pending.set(id, resolve);
+        options?.requestSignal?.addEventListener("abort", cancel, { once: true });
+        super.send(message, {
+          ...options,
+          onRequestStreamEnd: () => {
+            reject(new SdkError(SdkErrorCode.SendFailed, "MCP 响应流提前结束"));
+            options?.onRequestStreamEnd?.();
+          },
+        }).catch(reject);
       });
     } catch (error) {
-      this.pending.delete(id);
       if (error instanceof SdkError || (error instanceof Error && error.name === "AbortError")) throw error;
       throw new SdkError(SdkErrorCode.SendFailed, error instanceof Error ? error.message : String(error));
+    } finally {
+      this.pending.delete(id);
+      options?.requestSignal?.removeEventListener("abort", cancel);
     }
   }
 }
@@ -108,21 +114,25 @@ async function main() {
       await client.close();
       throw new Error("目标服务未提供 MCP 工具");
     }
-    return { client, transport };
+    return { client, transport, inFlight: 0 };
   }
 
   let active = await connectClient();
   let reconnecting: Promise<Connection> | undefined;
   let closing = false;
 
+  function closeIfDrained(connection: Connection) {
+    if (connection !== active && connection.inFlight === 0) void connection.client.close().catch(() => undefined);
+  }
+
   async function reconnect(failed: Connection): Promise<Connection> {
     if (closing) throw new Error("MCP 连接已关闭");
     if (active !== failed) return active;
     if (!reconnecting) {
       reconnecting = (async () => {
-        await failed.client.close().catch(() => undefined);
         const next = await connectClient();
         active = next;
+        closeIfDrained(failed);
         return next;
       })().finally(() => { reconnecting = undefined; });
     }
@@ -130,9 +140,12 @@ async function main() {
   }
 
   async function withReconnect<T>(run: (client: Client) => Promise<T>, signal: AbortSignal, operation: "read" | "call"): Promise<T> {
-    let current = await (reconnecting ?? (active.client.transport ? active : reconnect(active)));
     for (let attempt = 0; ; attempt++) {
+      if (reconnecting) await reconnecting;
+      else if (!active.client.transport) await reconnect(active);
       signal.throwIfAborted();
+      const current = active;
+      current.inFlight++;
       try {
         return await run(current.client);
       } catch (error) {
@@ -143,7 +156,10 @@ async function main() {
           throw new Error(t`工具调用结果未知，请先核实操作是否已执行再重试`, { cause: error });
         }
         if (attempt > 0) throw error;
-        current = await reconnect(current);
+        await reconnect(current);
+      } finally {
+        current.inFlight--;
+        closeIfDrained(current);
       }
     }
   }
