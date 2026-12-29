@@ -1,8 +1,8 @@
 import type { CodexSession, CodexEvent } from "@/utils/ai/cli/codex";
 import { createHash, randomUUID } from "node:crypto";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type Context, type Model, type SimpleStreamOptions, type Tool } from "@earendil-works/pi-ai";
-import { mkdir } from "@toonflow/file";
+import { existsSync, mkdir } from "@toonflow/file";
 import { t, translateMessage } from "@/lib/i18n";
 import { thinkingLevels, type ReasoningEfforts, type ThinkingLevel } from "@/lib/modelReasoning";
 import { getRuntimePlatform } from "@/lib/platform";
@@ -219,24 +219,40 @@ async function startProcess(adapter: CliAdapter, key: string, model: string, for
   const workspace = join(directory, "workspace");
   await mkdir(workspace, { recursive: true });
   // 从访达等图形界面启动时 PATH 很短，按适配器补上常见安装目录；补齐后的 PATH 也要交给 CLI，它可能还要找同目录下的解释器。
-  const extraPaths = process.platform === "win32" ? [] : adapter.extraPaths ?? [];
   // Windows 的变量名通常是 Path；桌面端在 Worker 里拿到的 process.env 副本区分大小写，读不到 PATH，因此按名称不分大小写查找。
-  const systemPath = Object.entries(process.env).find(([name]) => name.toUpperCase() === "PATH")?.[1];
-  const path = [systemPath, ...extraPaths].filter(Boolean).join(delimiter);
-  const command = Bun.which(adapter.command, { PATH: path });
+  const baseEnv: Record<string, string | undefined> = { ...process.env };
+  const windows = process.platform === "win32";
+  const envKey = (key: string) => windows ? Object.keys(baseEnv).find(name => name.toUpperCase() === key) ?? key : key;
+  const pathKey = envKey("PATH");
+  const appData = baseEnv[envKey("APPDATA")];
+  const programFiles = baseEnv[envKey("PROGRAMFILES")];
+  const extraPaths = windows ? [
+    appData && join(appData, "npm"),
+    programFiles && join(programFiles, "nodejs"),
+  ] : adapter.extraPaths ?? [];
+  const path = [baseEnv[pathKey], ...extraPaths].filter(Boolean).join(delimiter);
+  baseEnv[pathKey] = path;
+  const command = Bun.which(adapter.command, { PATH: path })
+    ?? (windows ? Bun.which(`${adapter.command}.cmd`, { PATH: path }) : null);
   if (!command) fail(t`未找到 ${adapter.command} 命令，请先安装 ${adapter.label} 并确认它在 PATH 中`);
-  const baseEnv = extraPaths.length ? { ...process.env, PATH: path } : undefined;
+  let launcher = [command];
+  if (windows && adapter.npmEntry && (/\.cmd$/i.test(command) || basename(command) === adapter.command)) {
+    const binDir = dirname(command);
+    const entry = join(binDir, "node_modules", adapter.npmEntry);
+    const node = Bun.which("node.exe", { PATH: [binDir, path].join(delimiter) });
+    if (node && existsSync(entry)) launcher = [node, entry];
+  }
   const output = async (args: string[], env: Record<string, string | undefined> | undefined = baseEnv) => {
-    const probe = Bun.spawn([command, ...args], { cwd: workspace, env, stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const probe = Bun.spawn([...launcher, ...args], { cwd: workspace, env, stdout: "pipe", stderr: "ignore", windowsHide: true });
     return new Response(probe.stdout).text();
   };
   const version = (await output(["--version"])).trim();
   if (!version) fail(t`无法读取 ${adapter.command} 版本，请确认 ${adapter.label} 已正确安装`);
   adapter.checkVersion(version);
   const launch: CliLaunch = adapter.connect ? { args: adapter.args } : await adapter.prepare({ directory, key, model });
-  const env = launch.env ? { ...(baseEnv ?? process.env), ...launch.env } : baseEnv;
+  const env = launch.env ? { ...baseEnv, ...launch.env } : baseEnv;
   if (!adapter.connect) await adapter.audit(launch, args => output(args, env));
-  const child = Bun.spawn([command, ...launch.args], {
+  const child = Bun.spawn([...launcher, ...launch.args], {
     cwd: workspace, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, detached: process.platform !== "win32",
   });
   children.add(child);

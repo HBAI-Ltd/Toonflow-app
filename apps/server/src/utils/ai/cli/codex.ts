@@ -136,6 +136,7 @@ const codex: CliAdapter = {
   id: "codex",
   label: "Codex",
   command: "codex",
+  npmEntry: "@openai/codex/bin/codex.js",
   catalogModel: "default",
   loginHint: "在终端运行 codex login",
   modelHint: "模型 ID 填 Codex 的模型名，例如 gpt-5.4；填 default 使用 Codex 的默认模型。",

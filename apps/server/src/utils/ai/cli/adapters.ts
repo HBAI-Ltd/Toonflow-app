@@ -21,6 +21,7 @@ type CliBase = {
   modelHint: string;
   /** 可执行文件名。 */
   command: string;
+  npmEntry?: string;
   /** 非 Windows 下从图形界面启动时 PATH 很短，需要补上的安装目录。 */
   extraPaths?: string[];
   /** 版本不在已核对的范围内时抛错，拒绝启动。version 是 `命令 --version` 的输出。 */
