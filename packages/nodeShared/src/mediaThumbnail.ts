@@ -102,16 +102,19 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
   const collab = useNodeCollab();
   const ready = useNodePreviewReady();
   const querying = ref(false);
-  const measured = shallowRef<{ url: string; width: number; height: number }>();
+  const measured = shallowRef<{ url: string; width: number; height: number; preview?: boolean }>();
   const size = computed(() => {
     const path = toValue(file)?.url;
     return savedMediaSize(node.data, path) ?? (measured.value?.url === path ? measured.value : undefined);
   });
-  function remember(width: number, height: number) {
+  function remember(width: number, height: number, preview = false) {
     const path = toValue(file)?.url;
-    if (!path || !(width > 0) || !(height > 0) || (size.value?.width === width && size.value.height === height)) return;
+    if (!path || !(width > 0) || !(height > 0)) return;
+    // 已有明确标记为原文件的尺寸时，不被兼容预览的转码尺寸覆盖。
+    if (preview && size.value?.preview === false) return;
+    if (size.value?.width === width && size.value.height === height && size.value.preview === preview) return;
     // 换素材的一方保存尺寸。接收方可能先解码完成，不能因为补齐尺寸回发整份节点。
-    const next = { url: path, width, height };
+    const next = { url: path, width, height, preview };
     if (collab?.isRemoteChange?.(node.id)) measured.value = next;
     else (node.data as { mediaSize?: unknown }).mediaSize = next;
   }
@@ -131,7 +134,7 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
   const aspect = ref(0);
   watch(size, value => { if (value) aspect.value = value.width / value.height; }, { immediate: true, flush: "sync" });
   return {
-    resolution: computed(() => size.value ? `${size.value.width}x${size.value.height}` : ""),
+    resolution: computed(() => size.value?.preview === false ? `${size.value.width}x${size.value.height}` : ""),
     aspect,
     unknown: computed(() => !size.value && !querying.value),
     remember,
@@ -140,9 +143,9 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
 
 /** 节点记住的当前文件的像素尺寸（见 useMediaSize），记的不是这个文件或没有记时为 undefined。 */
 export function savedMediaSize(data: unknown, path: string | undefined) {
-  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown } }).mediaSize;
+  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown; preview?: unknown } }).mediaSize;
   return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && Number.isSafeInteger(saved.width) && Number.isSafeInteger(saved.height) && saved.width > 0 && saved.height > 0
-    ? { width: saved.width, height: saved.height } : undefined;
+    ? { width: saved.width, height: saved.height, preview: typeof saved.preview === "boolean" ? saved.preview : undefined } : undefined;
 }
 
 // ACT: 页面上同时加载的原文件（原图、视频本身）按估算的内存合计不超过这么多：原图按解码后每像素 4 字节算，视频按 originalVideoCost 算，

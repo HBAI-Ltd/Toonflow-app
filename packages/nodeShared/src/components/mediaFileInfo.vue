@@ -3,11 +3,11 @@
     <div class="fileName"><dt>文件名</dt><dd>{{ fileName.slice(0, fileName.length - suffix.length) }}<span>{{ suffix }}</span></dd></div>
     <div><dt>格式</dt><dd>{{ format }}</dd></div>
     <div><dt>文件大小</dt><dd>{{ size == null ? readState(size) : formatSize(size) }}</dd></div>
-    <div><dt>像素尺寸</dt><dd>{{ metadata ? `${metadata.width} × ${metadata.height}` : readState(metadata) }}</dd></div>
+    <div><dt>像素尺寸</dt><dd>{{ metadata ? `${metadata.width} × ${metadata.height}${previewSuffix}` : readState(metadata) }}</dd></div>
     <div v-if="resolutionLabel"><dt>分辨率</dt><dd>{{ resolutionLabel }}</dd></div>
-    <div><dt>宽高比</dt><dd>{{ metadata ? aspectRatio(metadata.width, metadata.height) : readState(metadata) }}</dd></div>
+    <div><dt>宽高比</dt><dd>{{ metadata ? `${aspectRatio(metadata.width, metadata.height)}${previewSuffix}` : readState(metadata) }}</dd></div>
     <div v-if="mediaType === 'image'">
-      <dt>总像素</dt><dd>{{ metadata ? `${(metadata.width * metadata.height).toLocaleString('zh-CN')} 像素` : readState(metadata) }}</dd>
+      <dt>总像素</dt><dd>{{ metadata ? `${(metadata.width * metadata.height).toLocaleString('zh-CN')} 像素${previewSuffix}` : readState(metadata) }}</dd>
     </div>
     <div v-else>
       <dt>时长</dt><dd>{{ duration == null ? readState(duration) : `${Number(duration.toFixed(2))} 秒` }}</dd>
@@ -28,8 +28,16 @@ const { node } = useNode();
 const { getWorkspaceFiles } = useNodeFiles();
 const size = ref<number | null>();
 const duration = ref<number | null>();
-const dimensions = ref<{ width: number; height: number } | null>();
-const metadata = computed(() => savedMediaSize(node.data, props.file.url) ?? dimensions.value);
+const dimensions = ref<{ width: number; height: number; preview?: boolean } | null>();
+const saved = computed(() => savedMediaSize(node.data, props.file.url));
+const metadata = computed(() => {
+  if (saved.value?.preview === false) return saved.value;
+  if (dimensions.value) return dimensions.value;
+  // 无法直接读取原文件元数据时才回退到兼容预览尺寸，并保留预览标记。
+  if (dimensions.value === null && saved.value?.preview === true) return saved.value;
+  return dimensions.value;
+});
+const previewSuffix = computed(() => metadata.value?.preview ? "（兼容预览）" : "");
 const fileName = computed(() => props.file.url.split(/[\\/]/).at(-1) ?? "");
 // 扩展名与文件名末尾一起换行。
 const suffix = computed(() => fileName.value.match(/.{1,6}\.[a-z\d]{1,8}$/iu)?.[0] ?? "");
@@ -43,7 +51,7 @@ const resolutionTiers: Record<string, string> = {
   "2048x1080": "2K", "2560x1440": "1440p", "3840x2160": "4K", "4096x2160": "4K", "7680x4320": "8K", "8192x4320": "8K",
 };
 const resolutionLabel = computed(() => {
-  if (!metadata.value) return;
+  if (!metadata.value || metadata.value.preview) return;
   const { width, height } = metadata.value;
   return resolutionTiers[`${Math.max(width, height)}x${Math.min(width, height)}`];
 });
@@ -69,19 +77,20 @@ watch(() => props.src, async (src, previous, onCleanup) => {
 }, { immediate: true });
 
 watch([() => props.file.url, () => props.src, () => props.playerDuration], ([path, src, knownDuration], previous, onCleanup) => {
-  const saved = savedMediaSize(node.data, path);
-  dimensions.value = saved;
+  const cached = savedMediaSize(node.data, path);
+  const trustedSaved = cached?.preview === false ? cached : undefined;
+  dimensions.value = trustedSaved;
   duration.value = knownDuration && knownDuration > 0 && Number.isFinite(knownDuration) ? knownDuration : undefined;
   const controller = new AbortController();
   const { signal } = controller;
   onCleanup(() => controller.abort());
 
   if (props.mediaType === "image") {
-    if (saved) return;
+    if (trustedSaved) return;
     void readImageSize(path, src, signal);
     return;
   }
-  if (saved && duration.value) return;
+  if (trustedSaved && duration.value) return;
   if (!src) {
     dimensions.value ??= null;
     duration.value ??= null;
