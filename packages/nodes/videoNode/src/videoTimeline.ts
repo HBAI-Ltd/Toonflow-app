@@ -24,38 +24,46 @@ export const timelineTools = markMessages([
 ]);
 
 function audioClip(index: number, duration: number, hasAudio: boolean) {
-  const input = hasAudio ? `[${index}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad` : "anullsrc=r=48000:cl=stereo";
+  // 在重置时间戳前补齐音轨开头的静音，避免拼接时把延迟入场的声音提前到片头。
+  const input = hasAudio ? `[${index}:a:0]aresample=48000:first_pts=0,aformat=channel_layouts=stereo,apad` : "anullsrc=r=48000:cl=stereo";
   return `${input},atrim=duration=${duration},asetpts=PTS-STARTPTS[a${index}]`;
 }
 
 async function concatenate(job: VideoJob, intro: boolean) {
   const { command, attachments, duration, n, width, height } = job;
   const cmd = command();
-  const rate = videoFrameRate(job.video)?.expression ?? "30";
-  const inputs = [{ duration, audio: !!job.audio }];
+  const { expression: rate, fps } = videoFrameRate(job.video) ?? { expression: "30", fps: 30 };
+  const inputs = [{ duration, videoDuration: Number(job.video?.duration), audio: !!job.audio }];
   for (const path of attachments) {
     cmd.input(path);
     if (intro) {
       cmd.inputOptions("-loop", "1", "-framerate", rate, "-t", String(n("seconds")));
-      inputs.push({ duration: n("seconds"), audio: false });
+      inputs.push({ duration: n("seconds"), videoDuration: n("seconds"), audio: false });
     } else {
       const data = await job.probe(path);
-      if (!data.streams.some(s => s.codec_type === "video" && !s.disposition?.attached_pic)) throw new Error("合并列表中存在没有画面的视频");
+      const video = data.streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
+      if (!video) throw new Error("合并列表中存在没有画面的视频");
       const length = Number(data.format.duration);
       if (!Number.isFinite(length) || length <= 0) throw new Error("无法读取待合并视频的时长");
-      inputs.push({ duration: length, audio: data.streams.some(s => s.codec_type === "audio") });
+      inputs.push({ duration: length, videoDuration: Number(video.duration), audio: data.streams.some(s => s.codec_type === "audio") });
     }
   }
   const graph: string[] = [];
   const sound = inputs.some(input => input.audio);
   for (const [index, input] of inputs.entries()) {
-    graph.push(`[${index}:v:0]${fitSize(Math.max(2, width - width % 2), Math.max(2, height - height % 2))},fps=${rate},format=yuv420p,setpts=PTS-STARTPTS[v${index}]`);
-    if (sound) graph.push(audioClip(index, input.duration, input.audio));
+    // 不足一个目标帧的素材也保留一帧，对应音轨补足到相同长度。
+    const short = (input.videoDuration > 0 ? input.videoDuration : input.duration) < 1 / fps;
+    // FFmpeg 7.1 的 scale 会改变流结束时间，先转换帧率，避免每段末帧被 fps 丢弃。
+    graph.push(`[${index}:v:0]fps=${rate}${short ? ":eof_action=pass" : ""},${fitSize(Math.max(2, width - width % 2), Math.max(2, height - height % 2))},format=yuv420p,setpts=PTS-STARTPTS[v${index}]`);
+    if (sound) graph.push(audioClip(index, Math.max(input.duration, 1 / fps), input.audio));
   }
   let order = inputs.map((_, index) => `[v${index}]${sound ? `[a${index}]` : ""}`);
   if (intro) order = order.reverse();
-  graph.push(`${order.join("")}concat=n=${inputs.length}:v=1:a=${Number(sound)}[v]${sound ? "[a]" : ""}`);
-  return job.mp4(cmd, graph, sound ? "[a]" : "");
+  // 无声单帧片段没有帧间隔供 concat 推断长度，按输出帧序号计时，避免时间戳重叠。
+  const output = sound ? "[v][a]" : `,setpts=N/((${rate})*TB)[v]`;
+  graph.push(`${order.join("")}concat=n=${inputs.length}:v=1:a=${Number(sound)}${output}`);
+  // concat 的输出可能没有帧率，显式沿用目标帧率，避免 MP4 最后一帧时长为零。
+  return job.mp4(cmd.outputOptions("-r", rate), graph, sound ? "[a]" : "");
 }
 
 async function splitClips(job: VideoJob) {
