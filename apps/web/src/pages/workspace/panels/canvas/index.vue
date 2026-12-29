@@ -1986,12 +1986,40 @@ function updateCanvasSelection(event: MouseEvent | KeyboardEvent) {
 // 按下时固定选区和操作，拖动时只合并 Vue Flow 已算好的命中 ID，不再逐帧改写两次节点。
 let boxSelection: { ids: Set<string>; toggle: boolean; hadFrame: boolean } | undefined;
 let preservePaneClick = false;
+// 按住修饰键直接拖动未选中节点时，Vue Flow 的 startDrag 看到 multiSelectionActive 会保留原选区并把已选节点一并拖走。
+// 指针移动开始前临时关闭 multiSelectionActive，让 startDrag 清空原选区、只拖动当前节点；抬起前恢复，不影响微抖单击追加或反选。
+let unselectedDragPointer: number | undefined;
+function prepareUnselectedDrag(event: PointerEvent) {
+  if (event.pointerId !== unselectedDragPointer) return;
+  flow.multiSelectionActive.value = false;
+}
+function clearUnselectedDrag(event?: Event) {
+  if (unselectedDragPointer === undefined) return;
+  if (event instanceof PointerEvent && event.pointerId !== unselectedDragPointer) return;
+  unselectedDragPointer = undefined;
+  window.removeEventListener("pointermove", prepareUnselectedDrag, true);
+  window.removeEventListener("pointerup", clearUnselectedDrag, true);
+  window.removeEventListener("pointercancel", clearUnselectedDrag, true);
+  window.removeEventListener("blur", clearUnselectedDrag);
+  if (event instanceof PointerEvent && event.type === "pointerup") updateCanvasSelection(event);
+  else syncSelectionTool();
+}
+onScopeDispose(() => clearUnselectedDrag());
 function startCanvasSelection(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+  clearUnselectedDrag();
   preservePaneClick = false;
   if (event.target.closest(nodeControlSelector)) return;
   if (event.target.closest(".vue-flow__nodesselection-rect")) return;
   const mode = updateCanvasSelection(event);
+  const pressedNode = event.target.closest(".vue-flow__node");
+  if (flow.multiSelectionActive.value && pressedNode && !pressedNode.classList.contains("selected")) {
+    unselectedDragPointer = event.pointerId;
+    window.addEventListener("pointermove", prepareUnselectedDrag, true);
+    window.addEventListener("pointerup", clearUnselectedDrag, true);
+    window.addEventListener("pointercancel", clearUnselectedDrag, true);
+    window.addEventListener("blur", clearUnselectedDrag);
+  }
   boxSelection = mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)
     ? { ids: new Set(flow.getSelectedNodes.value.map(node => node.id)), toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
     : undefined;
