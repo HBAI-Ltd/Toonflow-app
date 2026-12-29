@@ -9,7 +9,7 @@
       v-for="group in groups"
       :key="group.id"
       ref="groupHandleRefs"
-      :nodes="[group]"
+      :node="group"
       :selectionAnchor="selectionHandleRef?.visibleAnchor"
       @start="startSelectionConnection"
       @release="(event, nodes) => openMenu(event, true, [], undefined, nodes)" />

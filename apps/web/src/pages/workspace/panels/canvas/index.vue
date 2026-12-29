@@ -2515,17 +2515,20 @@ const defaultEdgeOptions = markRaw({
   :deep(.vue-flow__nodesselection-rect) {
     box-sizing: content-box;
     border: none;
-    background: color-mix(in srgb, var(--el-color-primary) 3%, transparent);
-    padding: var(--selectionTopPadding) var(--selectionPadding) var(--selectionPadding);
-    margin: calc(-1 * var(--selectionTopPadding)) calc(-1 * var(--selectionPadding)) calc(-1 * var(--selectionPadding));
+    background: transparent;
+    padding: var(--selectionPadding);
+    margin: calc(-1 * var(--selectionPadding));
     border-radius: 4px;
   }
 
+  // 仅让不拦截指针的装饰层向上包住分组标题，保留标题原有悬停与双击热区。
   // 将虚线画在选区外侧，缩小时仍给节点轮廓留出间隙。每段约 6px，间隔约 4px。
   :deep(.vue-flow__nodesselection-rect)::before {
     content: "";
     position: absolute;
-    inset: calc(-1 * var(--selectionWidth));
+    inset: calc(-1 * (var(--selectionTopPadding) - var(--selectionPadding) + var(--selectionWidth)))
+      calc(-1 * var(--selectionWidth))
+      calc(-1 * var(--selectionWidth));
     pointer-events: none;
     border-radius: calc(4px + var(--selectionWidth));
     --dashColor: color-mix(in srgb, var(--el-color-primary) 80%, transparent);
@@ -2536,7 +2539,8 @@ const defaultEdgeOptions = markRaw({
       var(--horizontalDash) top / var(--dashPeriod) var(--selectionWidth) round no-repeat,
       var(--horizontalDash) bottom / var(--dashPeriod) var(--selectionWidth) round no-repeat,
       var(--verticalDash) left / var(--selectionWidth) var(--dashPeriod) no-repeat round,
-      var(--verticalDash) right / var(--selectionWidth) var(--dashPeriod) no-repeat round;
+      var(--verticalDash) right / var(--selectionWidth) var(--dashPeriod) no-repeat round,
+      color-mix(in srgb, var(--el-color-primary) 3%, transparent) padding-box;
   }
 
   &.multiSelectionMode :deep(.vue-flow__nodesselection-rect) {
