@@ -18,10 +18,14 @@ export function useToolDB(): PluginDB {
 }
 
 const toolWindow = window as typeof window & {
-  toonflowToolHost?: { vue: typeof vueRuntime; elementPlus: typeof elementPlusRuntime; axios: typeof axios; formCreate: typeof formCreate; i18n: { createTranslator: typeof createTranslator } };
+  toonflowToolHost?: { vue: typeof vueRuntime; elementPlus: typeof elementPlusRuntime; axios: typeof axios; formCreate: typeof formCreate; i18n: { createTranslator: typeof createTranslator }; markdown?: Component };
   toonflowToolViews?: Record<string, Record<string, Component>>;
 };
 toolWindow.toonflowToolHost = { vue: vueRuntime, elementPlus: elementPlusRuntime, axios, formCreate, i18n: { createTranslator } };
+// 宿主在加载工具界面之前注入 Markdown 组件，工具卡片无需各自打包渲染器。
+export function setToolHostMarkdown(component: Component) {
+  if (toolWindow.toonflowToolHost) toolWindow.toonflowToolHost.markdown = component;
+}
 const componentLoads = new Map<string, { name: string; pending: Promise<Record<string, Component>>; components: Map<string, Component> }>();
 let rendererRequest: Promise<ToolRenderer[]> | undefined;
 const queues = new Map<string, Promise<void>>();

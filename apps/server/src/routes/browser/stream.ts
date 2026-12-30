@@ -23,7 +23,7 @@ export default Router().get("/", validateFields(inputSchema.shape, "query"), asy
   let blocked = false;
   let disposed = false;
   let pendingState: BrowserStreamEvent | undefined;
-  let pendingFrame: BrowserStreamEvent | undefined;
+  let pendingFrame: Extract<BrowserStreamEvent, { type: "frame" }> | undefined;
   let unsubscribe: (() => void) | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   const close = () => {
@@ -44,7 +44,7 @@ export default Router().get("/", validateFields(inputSchema.shape, "query"), asy
       if (event.type === "frame") pendingFrame = event;
       else {
         pendingState = event;
-        pendingFrame = undefined;
+        if (event.type !== "state" || event.session.status !== "running" || event.session.tabId !== pendingFrame?.tabId) pendingFrame = undefined;
       }
       return;
     }

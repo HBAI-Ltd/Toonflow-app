@@ -248,6 +248,7 @@
         "@toonflow/i18n": "workspace:*",
       },
       "devDependencies": {
+        "@toonflow/node-shared": "workspace:*",
         "sass": "^1.104.0",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",

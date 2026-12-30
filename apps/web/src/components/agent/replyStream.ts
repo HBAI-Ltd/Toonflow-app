@@ -1,5 +1,4 @@
 import { reactive, type Ref } from "vue";
-import { throttle } from "lodash-es";
 import type { AgentEvent } from "@toonflow/contracts/agent/types";
 import type { AgentMessage, AgentMessagePart } from "./types";
 
@@ -45,18 +44,25 @@ export function createReplyStream(reply: AgentMessage) {
   let thinkingStartedAt = 0;
   let thinkingDuration = 0;
   const pendingContent = new Map<Exclude<AgentMessagePart, { type: "tool" }>, string>();
-  // ACT: 合并 50 ms 内的文本增量，避免 Markdown 每个 token 都重新解析全文；结束时立即补齐。
-  const flushContent = throttle(() => {
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function cancelFlush() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+  }
+
+  function flushContent() {
+    cancelFlush();
     for (const [part, content] of pendingContent) part.content = content;
     pendingContent.clear();
     if (thinkingPart) thinkingPart.duration = thinkingDuration + (performance.now() - thinkingStartedAt) / 1000;
-  }, 50);
+  }
 
   function finishThinking() {
     if (!thinkingPart) return;
-    flushContent.flush();
-    thinkingPart.duration = thinkingDuration + (performance.now() - thinkingStartedAt) / 1000;
+    flushContent();
     thinkingPart.collapsed = true;
+    thinkingPart.streaming = false;
     thinkingPart = undefined;
   }
 
@@ -69,7 +75,7 @@ export function createReplyStream(reply: AgentMessage) {
         if (part.type !== "tool") pendingContent.delete(part);
         parts.splice(index, 1);
       }
-      if (!pendingContent.size) flushContent.cancel();
+      if (!pendingContent.size) cancelFlush();
       reply.content = parts.filter(part => part.type === "text").map(part => pendingContent.get(part) ?? part.content).join("\n\n");
       reply.error = undefined;
       return;
@@ -100,21 +106,25 @@ export function createReplyStream(reply: AgentMessage) {
       part.collapsed = false;
     }
     if (part.type === "text") finishThinking();
+    // 工具执行或等待回答时，前面的文本段已经可以按完整 Markdown 显示。
+    part.streaming = !event.done;
     pendingContent.set(part, event.content ?? (pendingContent.get(part) ?? part.content) + (event.delta ?? ""));
-    flushContent();
     if (event.done) {
-      flushContent.flush();
-      if (part.type === "thinking" && thinkingPart === part) finishThinking();
+      if (part === thinkingPart) finishThinking();
+      else flushContent();
+    } else {
+      // 首次内容尽快显示。消费积压事件即使超过 50 ms，也只排一次异步提交。
+      flushTimer ??= setTimeout(flushContent, part.content ? 50 : 0);
     }
   }
 
   function finish() {
-    flushContent.flush();
-    flushContent.cancel();
-    finishThinking();
+    if (thinkingPart) finishThinking();
+    else flushContent();
     reply.content = parts.filter(part => part.type === "text").map(part => part.content).join("\n\n");
     reply.streaming = false;
     for (const part of parts) {
+      if (part.type !== "tool" && part.streaming) part.streaming = false;
       if (part.type === "tool" && part.tool.status === "running") part.tool.status = "interrupted";
     }
   }

@@ -3,8 +3,8 @@ import type { AgentToolCall, AgentStats, AgentContext, AgentSubAgent, AgentMenti
 export type AgentAttachment = { name: string; path: string; mimeType: string; file?: File };
 
 export type AgentMessagePart =
-  | { id: string; type: "text"; content: string }
-  | { id: string; type: "thinking"; content: string; collapsed?: boolean; duration?: number }
+  | { id: string; type: "text"; content: string; streaming?: boolean }
+  | { id: string; type: "thinking"; content: string; streaming?: boolean; collapsed?: boolean; duration?: number }
   | { id: string; type: "tool"; tool: AgentToolCall; collapsed?: boolean };
 
 export type AgentMessage = {

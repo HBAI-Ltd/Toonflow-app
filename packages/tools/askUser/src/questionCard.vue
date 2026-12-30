@@ -12,7 +12,10 @@
         <pre class="errorText">{{ tool.result }}</pre>
       </details>
     </template>
-    <p v-else-if="question" class="questionText">{{ question }}</p>
+    <template v-else-if="question">
+      <messageMarkdown v-if="messageMarkdown" class="questionText" :content="question" :directory="directory" questionMode />
+      <p v-else class="questionText questionPlain">{{ question }}</p>
+    </template>
     <template v-if="waiting">
       <form-create v-if="formRules.length" v-model="formValues" v-model:api="formApi" :rule="formRules" :option="formOptions" />
       <template v-else>
@@ -37,7 +40,10 @@
         <el-button :disabled="(!toolSessionId && !directory) || submitting" @click="submitAnswer(true)">跳过</el-button>
       </div>
     </template>
-    <p v-else-if="answer" class="answerText">{{ answer }}</p>
+    <template v-if="answer && tool.status !== 'error'">
+      <messageMarkdown v-if="messageMarkdown" class="answerText" :content="answer" :directory="directory" questionMode />
+      <p v-else class="answerText answerPlain">{{ answer }}</p>
+    </template>
   </el-card>
 </template>
 
@@ -71,6 +77,7 @@ import "element-plus/es/components/radio/style/css";
 import "element-plus/es/components/radio-group/style/css";
 import { IconMessageQuestion } from "@tabler/icons-vue";
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
+import messageMarkdown from "toonflow:markdown";
 
 for (const component of [
   ElForm, ElFormItem, ElRow, ElCol, ElInput, ElInputNumber, ElSwitch,
@@ -180,7 +187,16 @@ async function submitAnswer(skip: boolean) {
   }
 
   .questionText,
-  .answerText,
+  .answerText {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .questionText.questionPlain,
+  .answerText.answerPlain {
+    white-space: pre-wrap;
+  }
+
   .errorText {
     white-space: pre-wrap;
     overflow-wrap: anywhere;

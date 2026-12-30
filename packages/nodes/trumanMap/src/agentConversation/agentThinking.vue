@@ -6,7 +6,7 @@
       <span v-if="part.duration !== undefined" class="thinkingDuration">· {{ part.duration.toFixed(1) }} 秒</span>
       <span v-else-if="part.streaming" class="thinkingDuration">中…</span>
     </summary>
-    <agentMarkdown :content="part.content" :streaming="!!part.streaming" />
+    <agentMarkdown v-if="!collapsed" :content="part.content" :streaming="!!part.streaming" />
   </details>
 </template>
 

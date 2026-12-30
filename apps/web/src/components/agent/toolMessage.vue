@@ -34,7 +34,7 @@
 <script setup lang="ts">
 import { computed, getCurrentScope, onErrorCaptured, ref, shallowRef, watch, type Component } from "vue";
 import { toolViews } from "./toolViews";
-import { getCachedToolComponent, loadToolComponent } from "@toonflow/tools-scaffold/client";
+import { getCachedToolComponent, loadToolComponent, setToolHostMarkdown } from "@toonflow/tools-scaffold/client";
 import { createPluginDB } from "@/lib/pluginDB";
 import http, { adminPath } from "@/lib/http";
 import { IconChevronDown, IconChevronRight, IconCopy, IconTool } from "@tabler/icons-vue";
@@ -43,6 +43,9 @@ import type { AgentToolCall } from "@toonflow/contracts/agent/types";
 import type { PanelConversationTool, PanelReplyImage, PanelToolProps } from "@toonflow/panel-scaffold/runtime";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import marketInstallApproval from "./marketInstallApproval.vue";
+
+// 工具插件卡片通过 toonflow:markdown 复用宿主 Markdown 渲染（含工作区图片解析）。
+setToolHostMarkdown(messageMarkdown);
 
 const { tool, directory, toolSessionId, panelTool, panelImages } = defineProps<{
   tool: AgentToolCall; directory?: string; toolSessionId?: string; panelTool?: PanelConversationTool; panelImages?: PanelReplyImage[];

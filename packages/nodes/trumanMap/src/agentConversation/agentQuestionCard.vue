@@ -5,7 +5,7 @@
       <span class="questionTitle">{{ title }}</span>
       <el-tag size="small" :type="answered && !skipped ? 'success' : 'info'" disable-transitions>{{ statusText }}</el-tag>
     </header>
-    <p v-if="questionText" class="questionText">{{ questionText }}</p>
+    <agentMarkdown v-if="questionText" class="questionText" :content="questionText" questionMode />
     <form v-if="waiting" class="questionForm" @submit.prevent="submit(false)">
       <template v-if="fields.length">
         <label v-for="field in fields" :key="field.field" class="questionField">
@@ -37,7 +37,7 @@
         <el-button size="small" :disabled="submitting" @click="submit(true)">跳过</el-button>
       </div>
     </form>
-    <p v-else-if="answerText" class="answerText">{{ answerText }}</p>
+    <agentMarkdown v-else-if="answerText" class="answerText" :content="answerText" questionMode />
   </section>
 </template>
 
@@ -47,6 +47,7 @@ import { ElButton, ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElOption
 import { IconMessageQuestion } from "@tabler/icons-vue";
 import { answerAgentQuestion, type AgentQuestionAnswer } from "../singleAgent";
 import type { AgentToolCall } from "../agentConversation";
+import agentMarkdown from "./agentMarkdown.vue";
 
 /**
  * 与宿主提问器（askUser）的提问卡同构：单选题给选项 + 自行填写，多个问题按字段出表单；提交回答或跳过。
@@ -135,7 +136,7 @@ async function submit(skip: boolean) {
     > svg { flex-shrink: 0; color: var(--el-color-primary); }
     .questionTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   }
-  .questionText, .answerText { margin: 0; color: var(--el-text-color-regular); font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+  .questionText, .answerText { margin: 0; color: var(--el-text-color-regular); font-size: 12px; line-height: 1.7; }
   .answerText { color: var(--el-text-color-primary); }
   .questionForm { display: flex; flex-direction: column; gap: 8px; }
   .questionField { display: flex; flex-direction: column; gap: 4px; font-size: 12px; .fieldTitle { color: var(--el-text-color-regular); em { margin-left: 2px; color: var(--el-color-danger); font-style: normal; } } }
