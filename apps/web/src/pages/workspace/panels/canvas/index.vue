@@ -2513,11 +2513,12 @@ const defaultEdgeOptions = markRaw({
   }
 
   :deep(.vue-flow__nodesselection-rect) {
+    --selectionTopHitPadding: 8px;
     box-sizing: content-box;
     border: none;
     background: transparent;
-    padding: var(--selectionPadding);
-    margin: calc(-1 * var(--selectionPadding));
+    padding: var(--selectionTopHitPadding) var(--selectionPadding) var(--selectionPadding);
+    margin: calc(-1 * var(--selectionTopHitPadding)) calc(-1 * var(--selectionPadding)) calc(-1 * var(--selectionPadding));
     border-radius: 4px;
   }
 
@@ -2526,7 +2527,7 @@ const defaultEdgeOptions = markRaw({
   :deep(.vue-flow__nodesselection-rect)::before {
     content: "";
     position: absolute;
-    inset: calc(-1 * (var(--selectionTopPadding) - var(--selectionPadding) + var(--selectionWidth)))
+    inset: calc(-1 * (var(--selectionTopPadding) - var(--selectionTopHitPadding) + var(--selectionWidth)))
       calc(-1 * var(--selectionWidth))
       calc(-1 * var(--selectionWidth));
     pointer-events: none;
