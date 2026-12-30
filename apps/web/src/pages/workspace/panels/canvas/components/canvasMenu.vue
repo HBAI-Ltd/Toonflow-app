@@ -72,7 +72,7 @@
 
 <script setup lang="ts">
 import axios from "axios";
-import { translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from "vue";
 import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
 import { debounce } from "lodash-es";
@@ -83,7 +83,7 @@ import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { mobileConnection } from "@/lib/mobile";
 import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
 import type { RoomDraft } from "@/lib/canvasDelta";
-import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
+import { ensureInitialCanvas, getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
 import { findRemainingCanvas } from "../canvasFiles";
 import { useCanvasActivity } from "../useCanvasActivity";
 import { lockCanvas, renameWithCanvasLocks } from "../canvasLocks";
@@ -424,22 +424,9 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
     }
     if (cancelled) return;
     if (!canvases.value.length) {
-      try {
-        const canvas = await createCanvasFile(directory, "画布1", controller.signal);
-        checkCanvasDirectory(directory, controller.signal);
-        mergeCanvases([canvas]);
-      } catch (err) {
-        if (!axios.isAxiosError<{ data?: { code?: string } }>(err) || err.response?.status !== 409 || err.response.data.data?.code !== "EEXIST") throw err;
-        // 同时打开工作区时，读取另一请求刚创建的默认画布，不覆盖同名文件。
-        loadedDirectories.value = loadedDirectories.value.filter(path => path !== "");
-        await loadDirectory("");
-        // 画布1.json 若被其他 JSON 占用，则使用下一个空闲名称，保留原文件。
-        if (!canvases.value.length) {
-          const canvas = await createCanvasFile(directory, undefined, controller.signal);
-          checkCanvasDirectory(directory, controller.signal);
-          mergeCanvases([canvas]);
-        }
-      }
+      const canvas = await ensureInitialCanvas(useWorkspaceFiles(directory), controller.signal);
+      checkCanvasDirectory(directory, controller.signal);
+      mergeCanvases([canvas]);
     }
     if (cancelled) return;
     const first = canvases.value.find(canvas => canvas.id === preferred) ?? canvases.value[0];
@@ -650,7 +637,7 @@ async function createCanvasFile(directory: string, name?: string, signal?: Abort
   const flow = { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
   for (let number = 1; ; number++) {
     checkCanvasDirectory(directory, signal);
-    const canvasName = name ?? `画布${number}`;
+    const canvasName = name ?? suggestedCanvasName(number);
     const id = `${canvasName}.json`;
     try {
       await files.writeJson(id, { toonflowCanvas: true, ...flow }, true);
@@ -744,7 +731,7 @@ async function startFolder() {
   if (pickerBusy.value || editingId.value !== null || folderDraft.value !== null) return;
   searchQuery.value = "";
   renameError.value = "";
-  folderDraft.value = "新建文件夹";
+  folderDraft.value = translate("新文件夹");
   await nextTick();
   folderInput.value?.focus();
   folderInput.value?.select();
@@ -825,7 +812,7 @@ async function createMoveFolder() {
   itemMenu.value?.handleClose();
   try {
     const { value } = await ElMessageBox.prompt("新文件夹将创建在画布根目录", "新建文件夹", {
-      inputValue: "新建文件夹", confirmButtonText: "创建并移动", cancelButtonText: "取消",
+      inputValue: translate("新文件夹"), confirmButtonText: "创建并移动", cancelButtonText: "取消",
       inputValidator: name => { try { normalizeFolderName(name); return true; } catch (error) { return (error as Error).message; } },
     });
     if (directory !== props.directory) return;
@@ -877,6 +864,14 @@ async function finishEdit() {
   const createdId = newCanvasId.value;
   newCanvasId.value = null;
   if (createdId) await handleSwitchCanvas(createdId);
+}
+
+function suggestedCanvasName(number: number) {
+  const suggestion = t`画布${number}`;
+  const fallback = `Canvas ${number}`;
+  if (!suggestion.includes(String(number))) return fallback;
+  try { return normalizeCanvasName(suggestion); }
+  catch { return fallback; }
 }
 
 function normalizeCanvasName(name: string, label = "画布") {
