@@ -20,14 +20,14 @@
     <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" :stage="!!data.retake" /></template>
     <template #titleActions>
       <el-button v-if="logPath" :icon="IconInfoCircle" text title="视频详细信息" aria-label="视频详细信息" @click.stop="openGenerationInfo" />
-      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="outputDuration" />
+      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
       <el-button :icon="IconMusic" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
       <el-button :icon="IconLayersSubtract" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('separate')">分离音视频</el-button>
       <el-button :icon="IconScissors" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('trim')">截取片段</el-button>
-      <mediaHistory mediaType="video" :current="outputFile" :disabled="toolbarDisabled" @select="outputs.video = { dataType: 'VIDEO', value: $event }" />
+      <mediaHistory mediaType="video" :current="outputFile" :disabled="toolbarDisabled" @select="selectHistoryOutput" />
       <el-button :icon="IconReplace" :loading="uploading" :disabled="toolbarDisabled" text title="替换视频" aria-label="替换视频" @click.stop="toolMenu?.replaceSource('替换视频')">替换视频</el-button>
       <mediaToolMenu ref="toolMenu" :tools="actions?.tools ?? []" :source="outputFile" sourceKind="video" :importSource="setVideoFile" :disabled="toolbarDisabled || player?.capturing" @select="actions?.openTool($event)" />
     </template>
@@ -173,7 +173,9 @@
   <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
   <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading || slotBusy" />
   <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file" :src="infoSrc"
-    :playerDuration="outputFile?.url === info.file.url ? outputDuration : undefined" />
+    :detached="pinnedSlot !== activeSlot"
+    :playerDuration="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDuration : undefined"
+    :playerDurationPreview="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDurationPreview : undefined" />
 </template>
 
 <script setup lang="ts">
@@ -832,11 +834,11 @@ const previewUrl = computed(() => slotUrls[activeSlot.value].value);
 const infoSrc = computed(() => pinnedSlot.value === undefined ? "" : slotUrls[pinnedSlot.value].value);
 const sameMedia = (left?: NodeMediaValue, right?: NodeMediaValue) => left?.url === right?.url && left?.mimeType === right?.mimeType;
 
-watch(outputFile, next => {
+function syncOutputSlot(next: NodeMediaValue | undefined, refresh = false) {
   const current = activeSlot.value;
-  if (sameMedia(slotFiles[current].value, next) && !slotFailed[current]) return;
+  if (!refresh && sameMedia(slotFiles[current].value, next) && !slotFailed[current]) return;
   const pinned = pinnedSlot.value;
-  if (pinned !== undefined && next && sameMedia(slotFiles[pinned].value, next) && !slotFailed[pinned]) {
+  if (!refresh && pinned !== undefined && next && sameMedia(slotFiles[pinned].value, next) && !slotFailed[pinned]) {
     activeSlot.value = pinned;
     if (current !== pinned) slotFiles[current].value = undefined;
     return;
@@ -844,8 +846,17 @@ watch(outputFile, next => {
   const target: 0 | 1 = pinned === current ? (current === 0 ? 1 : 0) : current;
   activeSlot.value = target;
   slotFailed[target] = false;
-  slotFiles[target].value = next;
-}, { immediate: true });
+  slotFiles[target].value = next ? { ...next } : undefined;
+}
+
+watch(outputFile, next => syncOutputSlot(next), { immediate: true });
+
+function selectHistoryOutput(value: NodeMediaValue) {
+  const next = { ...value };
+  if (outputFile.value?.url === next.url) (node.data as { mediaSize?: unknown }).mediaSize = undefined;
+  outputs.value.video = { dataType: "VIDEO", value: next };
+  syncOutputSlot(next, true);
+}
 
 const info = shallowRef<{ path: string; file: NodeMediaValue }>();
 const infoVisible = ref(false);
@@ -890,7 +901,8 @@ watch(clipPlaying, (playing, _previous, onCleanup) => {
 });
 const displayUrl = computed(() => previewMode.value === "result" ? previewUrl.value || sourceUrl.value : sourceUrl.value);
 const displayFile = computed(() => previewMode.value === "result" && outputFile.value ? outputFile.value : sourceFile.value);
-const outputDuration = computed(() => player.value?.sourceSrc() === previewUrl.value ? player.value.duration : undefined);
+const outputDuration = computed(() => player.value?.sourceSrc() === previewUrl.value && player.value.duration > 0 ? player.value.duration : undefined);
+const outputDurationPreview = computed(() => outputDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
 // 节点记住正在显示的视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
 const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(displayFile);
 watch(videoAspect, async () => {

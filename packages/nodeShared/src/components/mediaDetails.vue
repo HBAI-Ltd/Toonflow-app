@@ -15,7 +15,7 @@ import { IconInfoCircle } from "@tabler/icons-vue";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaFileInfo from "./mediaFileInfo.vue";
 
-defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; playerDuration?: number }>();
+defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; playerDuration?: number; playerDurationPreview?: boolean }>();
 const visible = ref(false);
 const dialog = ref<InstanceType<typeof ElDialog>>();
 const dialogTransition = { name: "mediaDetailsFade" };

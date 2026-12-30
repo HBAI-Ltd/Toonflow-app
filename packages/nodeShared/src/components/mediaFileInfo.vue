@@ -10,7 +10,7 @@
       <dt>总像素</dt><dd>{{ metadata ? `${(metadata.width * metadata.height).toLocaleString('zh-CN')} 像素${previewSuffix}` : readState(metadata) }}</dd>
     </div>
     <div v-else>
-      <dt>时长</dt><dd>{{ duration == null ? readState(duration) : `${Number(duration.toFixed(2))} 秒` }}</dd>
+      <dt>时长</dt><dd>{{ duration == null ? readState(duration) : `${Number(duration.value.toFixed(2))} 秒${duration.preview ? '（兼容预览）' : ''}` }}</dd>
     </div>
   </dl>
 </template>
@@ -23,26 +23,25 @@ import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import { acquireMediaLoad, savedMediaSize } from "../mediaThumbnail";
 import { getMediaMimeType, mediaMimeTypes } from "../mediaTypes";
 
-const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; playerDuration?: number }>();
+const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; detached?: boolean; playerDuration?: number; playerDurationPreview?: boolean }>();
 const { node } = useNode();
 const { getWorkspaceFiles } = useNodeFiles();
 const size = ref<number | null>();
-const duration = ref<number | null>();
+const duration = ref<{ value: number; preview?: boolean } | null>();
 const dimensions = ref<{ width: number; height: number; preview?: boolean } | null>();
 // 节点切换历史输出后会覆盖 node.data.mediaSize；组件按当前文件保留最后一次有效尺寸，换文件时重置。
 const saved = computed<{ url: string; width: number; height: number; preview?: boolean } | undefined>(previous => {
   const path = props.file.url;
-  const current = savedMediaSize(node.data, path);
   const retained = previous?.url === path ? previous : undefined;
+  const current = props.detached ? undefined : savedMediaSize(node.data, path);
   if (!current) return retained;
   if (retained?.preview === false && current.preview !== false) return retained;
   return { url: path, ...current };
 });
 const metadata = computed(() => {
-  if (saved.value?.preview === false) return saved.value;
   if (dimensions.value) return dimensions.value;
-  // 无法直接读取原文件元数据时才回退到兼容预览尺寸，并保留预览标记。
-  if (dimensions.value === null && saved.value?.preview === true) return saved.value;
+  // 无法直接读取原文件元数据时才回退到已缓存的原片或兼容预览尺寸，并保留预览标记。
+  if (dimensions.value === null && saved.value?.preview !== undefined) return saved.value;
   return dimensions.value;
 });
 const previewSuffix = computed(() => metadata.value?.preview ? "（兼容预览）" : "");
@@ -84,29 +83,36 @@ watch(() => props.src, async (src, previous, onCleanup) => {
   }
 }, { immediate: true });
 
-watch([() => props.file.url, () => props.src, () => props.playerDuration], ([path, src, knownDuration], previous, onCleanup) => {
-  const cached = saved.value;
-  const trustedSaved = cached?.preview === false ? cached : undefined;
-  dimensions.value = trustedSaved;
-  duration.value = knownDuration && knownDuration > 0 && Number.isFinite(knownDuration) ? knownDuration : undefined;
+watch([() => props.file.url, () => props.src, () => props.playerDuration, () => props.playerDurationPreview], ([path, src, knownDuration, durationPreview], previous, onCleanup) => {
   const controller = new AbortController();
   const { signal } = controller;
   onCleanup(() => controller.abort());
 
   if (props.mediaType === "image") {
-    if (trustedSaved) return;
+    // 图片可能被同路径替换，打开详情时总是重新读取当前文件尺寸，失败时再回退缓存。
+    dimensions.value = undefined;
+    duration.value = undefined;
     void readImageSize(path, src, signal);
     return;
   }
-  if (trustedSaved && duration.value) return;
+
+  const cached = saved.value;
+  const trustedSaved = cached?.preview === false ? cached : undefined;
+  const hasPlayerDuration = !!knownDuration && knownDuration > 0 && Number.isFinite(knownDuration);
+  const trustedDuration = hasPlayerDuration && !durationPreview ? { value: knownDuration, preview: false } : undefined;
+  const previewDuration = hasPlayerDuration && durationPreview ? { value: knownDuration, preview: true } : undefined;
+  dimensions.value = trustedSaved;
+  duration.value = trustedDuration;
+  if (trustedSaved && trustedDuration) return;
   if (!src) {
     dimensions.value ??= null;
-    duration.value ??= null;
+    duration.value ??= previewDuration ?? null;
     return;
   }
   const slot = acquireMediaLoad();
   const video = document.createElement("video");
   let timer: ReturnType<typeof setTimeout>;
+  let metadataLoaded = false;
   function release() {
     clearTimeout(timer);
     slot.release();
@@ -118,13 +124,14 @@ watch([() => props.file.url, () => props.src, () => props.playerDuration], ([pat
   signal.addEventListener("abort", release, { once: true });
   function finish() {
     dimensions.value ??= null;
-    duration.value ??= null;
+    duration.value ??= previewDuration ?? null;
     controller.abort();
   }
-  function readVideo() {
+  function readVideo(event: Event) {
+    if (event.type === "loadedmetadata") metadataLoaded = true;
     if (video.videoWidth && video.videoHeight) dimensions.value = { width: video.videoWidth, height: video.videoHeight };
-    if (Number.isFinite(video.duration) && video.duration > 0) duration.value = video.duration;
-    if (dimensions.value && duration.value) finish();
+    if (Number.isFinite(video.duration) && video.duration > 0) duration.value = { value: video.duration, preview: false };
+    if (duration.value && (dimensions.value || (metadataLoaded && (!video.videoWidth || !video.videoHeight)))) finish();
   }
   void slot.granted.then(() => {
     if (signal.aborted) return;

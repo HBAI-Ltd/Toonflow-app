@@ -14,7 +14,7 @@
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
     <template #titleActions>
-      <mediaDetails v-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="player?.sourceSrc() === previewUrl ? player.duration : undefined" />
+      <mediaDetails v-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="playerDuration" :playerDurationPreview="playerDurationPreview" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
@@ -127,6 +127,8 @@ const previewUrl = files.useFileUrl(
   previewFile,
   (error) => showError(error, "视频读取失败")
 );
+const playerDuration = computed(() => player.value?.sourceSrc() === previewUrl.value && player.value.duration > 0 ? player.value.duration : undefined);
+const playerDurationPreview = computed(() => playerDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
 // 节点记住视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
 const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(previewFile);
 watch(videoAspect, async () => {
