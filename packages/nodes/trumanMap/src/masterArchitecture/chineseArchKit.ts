@@ -1,8 +1,9 @@
+import { builtCourse } from "./architectureProfiles";
 import { part, type ModelPart } from "../assetModelParts";
-import { roofKitParts, Soup, type RoofKitInput } from "./chineseRoofKit";
+import { lanternPaper, meshBatchSize, paperLantern, roofKitParts, Soup, type RoofKitInput } from "./chineseRoofKit";
 
 // 古建筑装配件：同色小构件合并进少量 mesh，墙体、柱枋、门窗、栏杆和屋面套件拼成整栋。
-export const palette = { wall: "#d9d1bb", wood: "#8a6a4b", trim: "#b59d78", tile: "#66756f", stone: "#b4ae9a", door: "#5d4a3a", glass: "#6c747d", lantern: "#f2e3b7" };
+export const palette = { wall: "#e0d9c7", wood: "#7e492b", trim: "#995b35", tile: "#49545b", stone: "#99978c", door: "#4c2d20", glass: "#6c747d", lantern: lanternPaper.color };
 
 type Group = { name: string; color: string; soups: Soup[]; extra: Partial<ModelPart> };
 
@@ -10,27 +11,40 @@ export class Builder {
   private groups = new Map<string, Group>();
   readonly extras: ModelPart[] = [];
   group(key: string, name: string, color: string, extra: Partial<ModelPart> = {}) { this.groups.set(key, { name, color, soups: [], extra }); return this; }
-  protected soup(key: string, vertices: number) {
+  protected soup(key: string) {
     const group = this.groups.get(key);
     if (!group) throw new Error(`未登记构件组 ${key}`);
     let soup = group.soups[group.soups.length - 1];
-    if (!soup || soup.vertices.length + vertices > 500) group.soups.push(soup = new Soup());
+    if (!soup || soup.vertices.length >= meshBatchSize) group.soups.push(soup = new Soup());
     return soup;
   }
-  box(key: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) { this.soup(key, 24).box(cx, cy, cz, sx, sy, sz); }
-  boxYaw(key: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, yawDeg: number) { this.soup(key, 24).boxYaw(cx, cy, cz, sx, sy, sz, yawDeg); }
+  box(key: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) { this.boxYaw(key, cx, cy, cz, sx, sy, sz, 0); }
+  boxYaw(key: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, yawDeg: number) {
+    const soup = this.soup(key), name = this.groups.get(key)!.name;
+    if (/^(柱梁|台基|石础台基|楼梯|天花板|地板底层|踢脚线与顶线|檐枋|连廊承重柱梁|墙根勒脚|墙面线脚与窗台|室内踢脚线|室内腰线|肌理压顶|檐口线脚与壁柱|窗台与门楣|柱础与柱头)$/.test(name) && builtCourse(soup, name, cx, cy, cz, sx, sy, sz, yawDeg)) return;
+    soup.boxYaw(cx, cy, cz, sx, sy, sz, yawDeg);
+  }
   // 上下不封口的四面小柱（栏柱），16 顶点；上下端都被横栏盖住。
   post(key: string, cx: number, y0: number, y1: number, cz: number, size: number) {
-    const soup = this.soup(key, 16), h = size / 2;
+    const soup = this.soup(key), h = size / 2;
     for (const s of [-1, 1]) {
       soup.quad(soup.vertex([cx + s * h, y0, cz - h]), soup.vertex([cx + s * h, y1, cz - h]), soup.vertex([cx + s * h, y1, cz + h]), soup.vertex([cx + s * h, y0, cz + h]), [s, 0, 0]);
       soup.quad(soup.vertex([cx - h, y0, cz + s * h]), soup.vertex([cx + h, y0, cz + s * h]), soup.vertex([cx + h, y1, cz + s * h]), soup.vertex([cx - h, y1, cz + s * h]), [0, 0, s]);
     }
   }
-  sphere(key: string, center: [number, number, number], radius: number) { this.soup(key, 32).sphere(center, radius, 7, 4); }
-  sweep(key: string, path: [number, number, number][], radii: number[]) { this.soup(key, path.length * 5).sweep(path, radii, 5); }
+  sphere(key: string, center: [number, number, number], radius: number) {
+    this.soup(key).sphere(center, radius);
+  }
+  lanternGroup() {
+    return this.group("lantern", "宫灯", palette.lantern, lanternPaper.finish);
+  }
+  lantern(center: [number, number, number], radius: number, cord: number) {
+    paperLantern(this.soup("lantern"), this.soup(this.groups.has("lampFrame") ? "lampFrame" : "door"), center, radius, cord);
+  }
+  sweep(key: string, path: [number, number, number][], radii: number[]) {
+    this.soup(key).sweep(path, radii);
+  }
   add(...parts: ModelPart[]) { this.extras.push(...parts); }
-  partCount() { let count = this.extras.length; for (const group of this.groups.values()) count += group.soups.filter(soup => soup.indices.length >= 3).length; return count; }
   parts(): ModelPart[] {
     const result: ModelPart[] = [];
     for (const group of this.groups.values()) for (const soup of group.soups) { const value = soup.toPart(group.name, group.color, { roughness: .85, ...group.extra }); if (value) result.push(value); }
@@ -66,14 +80,20 @@ export function fillOpening(b: Builder, axis: "x" | "z", fixed: number, outward:
   put("trim", hole.c - hole.w / 2 - frame / 2 + .01, mid, frame, hole.h + frame * 2, .1, face + .02);
   put("trim", hole.c + hole.w / 2 + frame / 2 - .01, mid, frame, hole.h + frame * 2, .1, face + .02);
   put("trim", hole.c, top + frame / 2 - .01, hole.w + frame * 2, frame, .1, face + .02);
-  if (kind === "window") {
-    put("trim", hole.c, bottom - frame / 2 + .01, hole.w + frame * 2 + .1, frame, .16, face + .05);
-    put("trim", hole.c, mid, .05, hole.h, .05, face - .05);
-    put("trim", hole.c, mid, hole.w, .05, .05, face - .05);
-  } else {
-    put("trim", hole.c, mid, .05, hole.h, .05, face - .06);
-    put("trim", hole.c, mid + hole.h * .18, hole.w, .05, .05, face - .06);
+  // 双扇中挺高于格心。门下留裙板，窗棂上下以短格收边，进深错开避免交叉处闪烁。
+  const sill = kind === "door" ? bottom + hole.h * .36 : bottom;
+  if (kind === "window") put("trim", hole.c, bottom - frame / 2 + .01, hole.w + frame * 2 + .1, frame, .16, face + .05);
+  else {
+    for (const y of [bottom + .12, sill]) put("trim", hole.c, y, hole.w, .095, .065, face - .06);
+    for (const side of [-1, 1]) put("trim", hole.c + side * .085, sill - .14, .048, .18, .095, face - .04);
   }
+  put("trim", hole.c, mid, .065, hole.h, .075, face - .055);
+  const divisions = Math.max(2, Math.round(hole.w / .46));
+  for (let k = 1; k < 2 * divisions; k++) {
+    if (k === divisions) continue;
+    put("trim", hole.c + hole.w * (k / (2 * divisions) - .5), (sill + top) / 2, .028, top - sill, .036, face - .078);
+  }
+  for (const t of [.16, .8]) put("trim", hole.c, sill + (top - sill) * t, hole.w, .043, .052, face - .067);
 }
 
 // 轴向栏杆一段：上横栏、下横栏、等距栏柱，端头由 postAt 补望柱。
@@ -106,17 +126,16 @@ export function railRect(b: Builder, x0: number, x1: number, z0: number, z1: num
 
 // 方柱落地：石础、柱身、栌斗式柱头，立面上形成浅色木构节奏。
 export function pillar(b: Builder, x: number, z: number, y0: number, y1: number, size = .34) {
-  b.box("stone", x, y0 + .09, z, size + .16, .18, size + .16);
+  b.box("stone", x, y0 + .05, z, size + .16, .1, size + .16);
+  b.box("stone", x, y0 + .135, z, size + .1, .07, size + .1);
+  b.box("stone", x, y0 + .19, z, size + .13, .04, size + .13);
   b.box("trim", x, (y0 + y1) / 2 + .02, z, size, y1 - y0 - .14, size);
   b.box("trim", x, y1 - .1, z, size + .16, .14, size + .16);
 }
 
-// 檐角与门前宫灯：灯罩加细吊绳。
+// 灯骨按建筑合批，和需要沿长轴铺木纹的门扇窗格分开。
 export function lantern(b: Builder, x: number, y: number, z: number, radius = .2, cord = .35) {
-  if (cord > 0) b.box("door", x, y + radius + cord / 2, z, .03, cord, .03);
-  b.sphere("lantern", [x, y, z], radius);
-  b.box("door", x, y + radius * .95, z, radius * .8, .05, radius * .8);
-  b.box("door", x, y - radius * .95, z, radius * .5, .05, radius * .5);
+  b.lantern([x, y, z], radius, cord);
 }
 
 export function standardGroups(b: Builder) {
@@ -127,7 +146,8 @@ export function standardGroups(b: Builder) {
     .group("rail", "栏杆", palette.trim)
     .group("baluster", "栏柱", palette.trim)
     .group("stone", "石础台基", palette.stone, { roughness: .95 })
-    .group("lantern", "宫灯", palette.lantern, { emissive: "#f0c878", emissiveIntensity: .55, roughness: .6 });
+    .group("lampFrame", "灯骨与流苏", "#61291d", { roughness: .52 })
+    .lanternGroup();
 }
 
 // 屋面套件按局部坐标生成：脊线沿 z。ridgeAlongX 时整体绕 y 转 90°，原点平移到屋面基线。

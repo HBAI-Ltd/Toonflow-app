@@ -10,7 +10,7 @@
       </panelScope>
     </main>
   </teleport>
-  <workspacePicker ref="picker" hideTrigger existingOnly />
+  <workspacePicker ref="picker" hideTrigger />
 </template>
 
 <script setup lang="ts">
@@ -19,7 +19,9 @@ import * as elementPlus from "element-plus";
 import "element-plus/theme-chalk/index.css";
 import { Zip, ZipPassThrough } from "fflate";
 import { createBrowserFfmpeg } from "@toonflow/ffmpeg/browser";
-import { analyzeVideoSamples } from "@toonflow/node-frame-analysis/videoAnalysis";
+import { analysisPath, analyzeVideoSamples, saveSceneAsset } from "@toonflow/node-frame-analysis/videoAnalysis";
+import { composeVideo, maxComposeClips, validCompositionPaths } from "@toonflow/node-video/videoJobs";
+import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
 import { panelContextKey, type PanelDirectory, type PanelFiles, type PanelProjectCardProps } from "@toonflow/panel-scaffold/runtime";
 import { findNodeModel, useNodeAi, type NodeMediaPrice } from "@toonflow/nodes-scaffold/nodeAi";
 import type { ConfirmMediaCost } from "@toonflow/node-shared/useNodeGeneration";
@@ -28,9 +30,11 @@ import { sumMediaPrices } from "@toonflow/node-shared/useMediaPrice";
 import { getQuoteTotal, getVideoRatios } from "@toonflow/providers";
 import { pcmToWav } from "@toonflow/node-shared/pcmPreview";
 import { browserOnly, disabledReason } from "@toonflow2/webHook/features";
+import { translate } from "@toonflow/i18n/vue";
 import videoPlayer from "@/components/videoPlayer.vue";
 import saveFile from "@/lib/saveFile";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { createProject, projectNameError, promptProjectName } from "@/lib/workspaceProjects";
 import { createPluginDB } from "@/lib/pluginDB";
 import { useTenantFeature } from "@/pages/multiTenant/tenantUi";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
@@ -196,12 +200,27 @@ function providePanel(fixed?: PanelDirectory) {
   provideWorkspaceProject(vue.computed(() => workspace.value ? boundProject(workspace.value) : null));
   let selecting = false;
 
-  async function chooseDirectory() {
+  async function createDirectory(name?: string) {
+    checkActive();
+    if (fixed || !publicWeb.value || selecting) throw new Error("当前面板不能新建项目");
+    selecting = true;
+    try {
+      const requested = name ?? await promptProjectName(translate("新建项目"), translate("创建项目"));
+      checkActive();
+      const message = projectNameError(requested);
+      if (message) throw new Error(message);
+      const project = await createProject(requested.trim());
+      checkActive();
+      return { directory: project.id, directoryLabel: project.name };
+    } finally { selecting = false; }
+  }
+
+  async function chooseDirectory(onCreate?: () => void) {
     if (fixed) throw new Error("当前标签已绑定工作目录，请返回面板选择其他目录");
     if (selecting || controller.signal.aborted) return null;
     selecting = true;
     try {
-      const selected = await picker.value?.chooseDirectory();
+      const selected = await picker.value?.chooseDirectory(onCreate);
       if (!selected || controller.signal.aborted) return null;
       workspace.value = await bindDirectory(selected);
       return workspace.value.directory;
@@ -216,6 +235,22 @@ function providePanel(fixed?: PanelDirectory) {
     return workspace.value.files;
   }
 
+  async function prepareVideo(signal: AbortSignal, folder?: "clips" | "exports") {
+    if (!workspace.value) throw new Error("请先选择工作目录");
+    const { directory } = boundProject(workspace.value);
+    const active = AbortSignal.any([signal, lifetime.signal, controller.signal]);
+    active.throwIfAborted();
+    const ffmpeg = browserOnly ? await createBrowserFfmpeg(directory, active) : { directory };
+    const files = useWorkspaceFiles(directory);
+    if (browserOnly && folder) {
+      for (const path of ["assets", "assets/" + folder]) {
+        active.throwIfAborted();
+        await files.mkdir(path).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+      }
+    }
+    return { ffmpeg, workspace: files, signal: active };
+  }
+
   const conversation = vue.computed(() => {
     if (!directory.value || disabledReason("agent")) return;
     if (publicWeb.value && (!agentPanel.value || !modelCatalog.value)) return;
@@ -223,24 +258,54 @@ function providePanel(fixed?: PanelDirectory) {
   });
   vue.provide(panelContextKey, {
     db, openWorkspace, closeWorkspace,
-    files: { directory, directoryLabel, chooseDirectory, bindDirectory, getWorkspaceFiles },
+    files: { directory, directoryLabel, chooseDirectory, bindDirectory, getWorkspaceFiles,
+      createDirectory: publicWeb.value && !fixed ? createDirectory : undefined },
     media: {
       maxSourceBytes: 100 * 1024 * 1024,
+      maxComposeClips,
       async analyzeVideo({ source, signal, onProgress }) {
-        checkActive();
-        if (!workspace.value) throw new Error("请先选择工作目录");
-        const { directory } = boundProject(workspace.value);
-        const active = AbortSignal.any([signal, lifetime.signal]);
-        active.throwIfAborted();
-        const ffmpeg = browserOnly ? await createBrowserFfmpeg(directory, active) : { directory };
+        const job = await prepareVideo(signal);
         const result = await analyzeVideoSamples({
-          ffmpeg, workspace: useWorkspaceFiles(directory), source, signal: active,
+          ...job, source,
           onProgress: (percent, label) => onProgress?.(percent, label),
         });
-        active.throwIfAborted();
+        job.signal.throwIfAborted();
         checkActive();
         onProgress?.(100, "拆镜完成");
         return result;
+      },
+      async clipVideo({ source, start, end, signal }) {
+        const input = analysisPath(source);
+        const path = `assets/clips/${crypto.randomUUID()}.mp4`;
+        const job = await prepareVideo(signal, "clips");
+        await saveSceneAsset(job.ffmpeg, input, path, { action: "sceneReference", start, end }, job.signal);
+        job.signal.throwIfAborted();
+        checkActive();
+        return { path, mimeType: "video/mp4" };
+      },
+      async composeVideo({ clips, signal, onProgress }) {
+        if (!Array.isArray(clips) || !clips.length || clips.length > maxComposeClips) throw new Error(`每次可合成 1 至 ${maxComposeClips} 段视频`);
+        const paths = Array.from(clips, clip => clip?.path);
+        const path = `assets/exports/${crypto.randomUUID()}.mp4`;
+        if (!validCompositionPaths(paths, path)) throw new Error("请选择当前项目生成的视频片段");
+        const job = await prepareVideo(signal, "exports");
+        const progress = (done: number, total: number) => {
+          const percent = Math.floor(done * 100 / total);
+          onProgress?.(percent, percent < 10 ? "检查片段" : percent < 99 ? "合成视频" : "保存成片");
+        };
+        progress(0, 100);
+        if (typeof job.ffmpeg === "function") {
+          await composeVideo(job.ffmpeg, paths, path, job.signal, progress);
+        } else {
+          await runMediaJob("/api/workspaces/processMedia", {
+            directory: job.ffmpeg.directory, source: paths[0], output: path,
+            options: { action: "compose", attachments: paths.slice(1) },
+          }, job.signal, progress);
+        }
+        job.signal.throwIfAborted();
+        checkActive();
+        onProgress?.(100, "合成完成");
+        return { path, mimeType: "video/mp4" };
       },
     },
     ai: {

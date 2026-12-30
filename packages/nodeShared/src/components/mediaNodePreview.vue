@@ -5,28 +5,34 @@
     @loadedmetadata.capture="readSize"
     @resize.capture="readSize">
     <slot />
-    <div v-if="failureReason || referencesChanged || updateLabel" class="resultMarks">
-      <el-tooltip v-if="failureReason" :content="failureReason" :trigger="['hover', 'focus', 'click']" :persistent="false" :popperStyle="detailStyle">
-        <button type="button" class="failureMark nodrag nopan" :aria-label="`生成失败，${failureReason}`" @pointerdown.stop @click.stop @dblclick.stop>
-          <icon-alert-circle-filled :size="20" />
-        </button>
-      </el-tooltip>
-      <el-tooltip v-if="referencesChanged" content="参考素材已变化，当前结果仍使用之前的素材" :trigger="['hover', 'focus', 'click']" :persistent="false">
-        <button type="button" class="referenceMark nodrag nopan" aria-label="参考素材已变化，当前结果仍使用之前的素材" @pointerdown.stop @click.stop @dblclick.stop />
-      </el-tooltip>
-      <span v-if="updateLabel" class="updateDot" role="img" :aria-label="updateLabel" />
+    <div v-if="notice?.stopped.value" class="stoppedNotice nodrag nopan" role="status" @pointerdown.stop @click.stop @dblclick.stop>
+      <span>已停止等待</span>
+      <button v-if="notice.charge.value" type="button" :disabled="notice.checking.value" title="查询原任务费用，不会重新生成"
+        @click="notice.review()">{{ notice.checking.value ? '正在查询…' : notice.charge.value }}</button>
     </div>
+    <el-tooltip v-if="referenceNotice" :content="referenceNotice" :trigger="['hover', 'focus', 'click']" :persistent="false"
+      :popperStyle="detailStyle" @show="highlightChanges(true)" @hide="highlightChanges(false)">
+      <button type="button" class="referenceMark nodrag nopan" :aria-label="referenceNotice" @pointerdown.stop @click.stop @dblclick.stop />
+    </el-tooltip>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, inject, watch } from "vue";
 import { ElTooltip } from "element-plus";
-import { IconAlertCircleFilled } from "@tabler/icons-vue";
+import { generationNoticeKey, referenceChangesKey } from "../generationChanges";
 
 const detailStyle = { maxWidth: "min(360px, 80vw)", maxHeight: "40vh", overflow: "auto", overflowWrap: "anywhere", whiteSpace: "pre-wrap" } as const;
 // 原图或视频加载后报告它的像素尺寸，由节点用 useMediaSize 的 remember 记住；缩略图不经过这里。
-const props = defineProps<{ src: string; updateLabel?: string; referencesChanged?: boolean; failureReason?: string }>();
+const props = defineProps<{ src: string; hideReferenceNotice?: boolean }>();
 const emit = defineEmits<{ size: [width: number, height: number] }>();
+const references = inject(referenceChangesKey, undefined);
+const notice = inject(generationNoticeKey, undefined);
+const referenceNotice = computed(() => props.hideReferenceNotice ? undefined : references?.changes.value?.message);
+function highlightChanges(active: boolean) {
+  if (references) references.active.value = active;
+}
+if (references) watch(referenceNotice, notice => { if (!notice) highlightChanges(false); });
 
 function readSize(event: Event) {
   const media = event.target;
@@ -41,32 +47,36 @@ function readSize(event: Event) {
 
 <style scoped lang="scss">
 .mediaNodePreview {
-  .resultMarks {
+  .stoppedNotice {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    background: var(--el-bg-color-overlay);
+    color: var(--el-text-color-regular);
+    font-size: 12px;
+    button { border: 0; padding: 0; background: none; color: var(--el-color-primary); cursor: pointer; font: inherit; }
+  }
+  .referenceMark {
     position: absolute;
     top: 3px;
     right: 3px;
     z-index: 1;
-    display: flex;
-    align-items: center;
-    pointer-events: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: help;
 
-    button {
-      display: grid;
-      place-items: center;
-      width: 24px;
-      height: 24px;
-      padding: 0;
-      border: 0;
-      background: transparent;
-      pointer-events: auto;
-      cursor: help;
-    }
-    .failureMark svg {
-      border-radius: 50%;
-      background: #fff;
-      color: var(--el-color-danger);
-    }
-    .referenceMark::before, .updateDot {
+    &::before {
       content: "";
       width: 9px;
       height: 9px;
@@ -74,7 +84,6 @@ function readSize(event: Event) {
       background: var(--el-color-warning);
       box-shadow: 0 0 0 2px #fff, 0 1px 4px 1px #0004;
     }
-    .updateDot { margin: 5px; background: var(--el-color-danger); }
   }
 }
 </style>

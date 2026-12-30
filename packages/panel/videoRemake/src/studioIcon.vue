@@ -7,6 +7,9 @@
 
 <script setup lang="ts">
 const icons = {
+  image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 5-5 4 4 4-5 5 5M15 7.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z",
+  send: "M12 20V4m-7 7 7-7 7 7",
+  plus: "M4 12h16M12 4v16",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.6M3 12h.6M3 18h.6",
   summary: "M3 4h5v6H3zM3 14h5v6H3zM12 5h9m-9 4h7m-7 6h9m-9 4h7",
   film: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 3v18M17 3v18M3 8h4m10 0h4M3 16h4m10 0h4M7 12h10",

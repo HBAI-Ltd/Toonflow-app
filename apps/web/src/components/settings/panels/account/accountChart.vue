@@ -174,12 +174,14 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 .accountChart {
   position: relative;
+  flex: 1;
   width: 100%;
   min-width: 0;
+  min-height: 194px;
   border-radius: var(--el-border-radius-base);
 
   &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 3px; }
-  .chartCanvas { width: 100%; height: 236px; }
+  .chartCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .chartPlaceholder {
     position: absolute;
     inset: 0;

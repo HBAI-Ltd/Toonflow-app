@@ -8,15 +8,28 @@ import { measureCollisionBounds } from "./sceneCollision";
 import { disposeObject } from "./sceneResources";
 import type { SceneAsset, SceneObject } from "./sceneDocument";
 
+export const maxSceneDraftBytes = 8 * 1024 * 1024;
 const identifier = z.string().trim().min(1).max(160);
 const partFields = modelSchema.shape.parts.element.shape;
 const generatedPart = z.strictObject({
   ...partFields,
   repeat: z.strictObject({
-    count: z.number().int().min(2).max(120).describe("含原件的总数"),
+    count: z.number().int().min(2).describe("含原件的总数"),
     step: partFields.position.removeDefault().refine(step => Math.hypot(step.x, step.y, step.z) >= 0.00001, "重复部件的步长不能为零"),
   }).optional().describe("等距排列，例如三个按键用 {count:3,step:{x:0.08,y:0,z:0}}。step 是模型局部坐标的位移（米）。"),
 });
+
+// 在按 count 分配数组前先算展开后的最小字节数。每份坐标可能长短不同，完整草稿提交时再精确校验。
+function fitsSceneDraft(parts: z.infer<typeof generatedPart>[]) {
+  const encoder = new TextEncoder();
+  let bytes = 1;
+  for (const { repeat, ...part } of parts) {
+    if (repeat) part.position = { x: 0, y: 0, z: 0 };
+    bytes += (encoder.encode(JSON.stringify(part)).byteLength + 1) * (repeat?.count ?? 1);
+    if (bytes > maxSceneDraftBytes) return false;
+  }
+  return true;
+}
 
 function expandGeneratedPart({ repeat, ...part }: z.infer<typeof generatedPart>) {
   if (!repeat) return [part];
@@ -30,8 +43,8 @@ function expandGeneratedPart({ repeat, ...part }: z.infer<typeof generatedPart>)
 // 仅在创建时展开阵列，每件仍有自己的 partIndex，存档、局部修改与导出共用原有部件定义。
 export const createModelSchema = z.strictObject({
   name: modelSchema.shape.name,
-  parts: z.array(generatedPart).min(1).max(120)
-    .refine(parts => parts.reduce((sum, part) => sum + (part.repeat?.count ?? 1), 0) <= 120, "展开重复部件后最多120件")
+  parts: z.array(generatedPart).min(1)
+    .refine(fitsSceneDraft, { message: "展开部件后场景草稿超过8 MB，请减少重复部件或简化模型", abort: true })
     .transform((parts): z.input<typeof modelSchema>["parts"] => softenGeneratedParts(parts.flatMap(expandGeneratedPart))),
 }).pipe(modelSchema);
 
@@ -43,7 +56,7 @@ export const readModelPartsSchema = z.strictObject({ id: identifier });
 export const updateModelPartsSchema = z.strictObject({
   id: identifier,
   assetRevision: z.string().regex(/^[a-f\d]{64}$/),
-  patches: z.array(z.strictObject({ partIndex: z.number().int().min(0).max(119), changes: partPatchSchema })).min(1).max(32),
+  patches: z.array(z.strictObject({ partIndex: z.number().int().min(0), changes: partPatchSchema })).min(1).max(32),
 }).refine(value => new Set(value.patches.map(patch => patch.partIndex)).size === value.patches.length, "同一批不能重复修改同一部件");
 
 async function modelSource(object: SceneObject) {

@@ -1,18 +1,19 @@
 import { markMessages } from "@toonflow/i18n/vue";
 import type { SceneDocument, SceneLighting, SceneObject, SceneTime, SceneWeather } from "./sceneDocument";
-import { type WeatherLayerKey, weatherLayerKeys } from "./weatherModel";
+import { getWeatherCondition, type WeatherLayerKey, weatherLayerKeys } from "./weatherModel";
 import { coveragePrefix, scriptHeading } from "./shotCoverage";
 import { getSunTimes } from "./worldTime";
 
 export const defaultWeather: SceneWeather = { condition: "clear", timeOfDay: "day", intensity: 0.6, wind: 0.25, windDirection: 45 };
 
-// ACT: 光线氛围：一键设好时间、天气和光照（日戏、黄昏、夜戏、阴天、雨夜），一次提交可撤销；之后仍可在下面的滑杆上细调。
+// ACT: 光线氛围一键设好时间、天气和光照，一次提交可撤销，之后仍可在滑杆上细调。
 // 夜戏按影视“月光夜景”布光：冷蓝主光当月光、提高环境补光和曝光，暗而看得清，不是一片黑。
-export type MoodPreset = { name: string; title: string; hour: number; layers: Partial<Record<WeatherLayerKey, number>>; lighting?: SceneLighting; indoor?: boolean };
+export type MoodPreset = { name: string; title: string; hour: number; hoursBeforeSunset?: number; layers: Partial<Record<WeatherLayerKey, number>>; intensity?: number; lighting?: SceneLighting; indoor?: boolean };
 const moonlight: SceneLighting = { sunIntensity: 1.4, sunAzimuth: 200, sunElevation: 35, sunColor: "#a9bdf0", ambientIntensity: 0.9, ambientColor: "#7f93c9", skyIntensity: 0.6, exposure: 1.5, weatherInfluence: 1 };
 export const moodPresets: MoodPreset[] = markMessages([
   { name: "日戏", title: "上午10点、晴、自然光", hour: 10, layers: {} },
-  { name: "黄昏", title: "日落前的暖光", hour: 18.17, layers: {} },
+  { name: "黄昏", title: "日落前的暖光", hour: 18.17, hoursBeforeSunset: 0.48, layers: {} },
+  { name: "火烧云", title: "日落前十分钟，霞光照亮体积云", hour: 18.17, hoursBeforeSunset: 10 / 60, layers: { clouds: 0.5, volumetricClouds: 1 }, intensity: 0.7 },
   { name: "夜戏", title: "晚上21点月光夜景：冷蓝月光加补光，暗而看得清", hour: 21, layers: {}, lighting: moonlight },
   { name: "阴天", title: "午后13点浓云、柔光", hour: 13, layers: { clouds: 0.85 }, lighting: { sunIntensity: 1.85, sunAzimuth: 145, sunElevation: 48, sunColor: "#fff3e8", ambientColor: "#d6dfea", ambientIntensity: 0.55, skyIntensity: 1.65, exposure: 1.12, weatherInfluence: 0.7 } },
   { name: "雨夜", title: "晚上21点下雨、云层，月光补光", hour: 21, layers: { clouds: 0.8, rain: 0.7 }, lighting: moonlight },
@@ -29,12 +30,15 @@ export function isIndoorSet({ asset }: SceneObject) {
 export function moodPatch(document: SceneDocument, mood: MoodPreset, clock: SceneTime, paused = clock.paused) {
   const layers = Object.fromEntries(weatherLayerKeys.map(key => [key, mood.layers[key] ?? 0])) as NonNullable<SceneWeather["layers"]>;
   if (mood.indoor && layers.rain && !document.objects.some(object => object.visible && isIndoorSet(object))) layers.rain = 0;
-  const condition: SceneWeather["condition"] = layers.rain ? "rain" : layers.clouds ? "cloudy" : "clear";
+  const condition = layers.rain ? "rain" : getWeatherCondition(layers);
   const { lighting: _lighting, ...current } = { ...defaultWeather, ...document.weather };
-  // 太阳高度取决于日期和经纬度。把黄昏放在渲染器仍有直射光的日落前，极昼极夜沿用预设时间。
-  const sunset = mood.name === "黄昏" ? getSunTimes(clock).sunset : undefined;
-  const hour = sunset == null ? mood.hour : (sunset + 24 - 0.48) % 24;
-  const time = { ...clock, hour, paused };
+  if (mood.intensity !== undefined) current.intensity = mood.intensity;
+  // 用场景日期和经纬度计算当地日落，极昼极夜沿用预设时刻。
+  const time = { ...clock, hour: mood.hour, paused };
+  if (mood.hoursBeforeSunset !== undefined) {
+    const { sunset } = getSunTimes(clock);
+    if (sunset !== null) time.hour = (sunset + 24 - mood.hoursBeforeSunset) % 24;
+  }
   return { time, weather: { ...current, layers, condition, ...(mood.lighting ? { lighting: { ...mood.lighting } } : {}) } };
 }
 

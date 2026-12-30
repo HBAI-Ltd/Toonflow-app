@@ -9,14 +9,12 @@ import { bodyHoles, clipRect } from "./shellRegistry";
 // 只处理名称带石、砖、岩、土墙、塔身的竖直长方体，名称带台阶、栏杆、地面的不处理。
 const STONE = /石|砖|岩|垒|夯土|土墙|土藏|塔身|墙体|城墙|墙垛|墙身/, NOT_MASONRY = /地|台阶|阶|踏|栏|灯|水面|池|屋顶|瓦|门扇|窗|柱础|础|基础|凳|桌|椅|碑|像|兽|雕/;
 
-export function dressMasonry(parts: ModelPart[], room: number, maxQuads = 220): ModelPart[] {
-  if (room < 1) return [];
+export function dressMasonry(parts: ModelPart[]): ModelPart[] {
   const b = new FacadeBuilder();
   b.group("mortarStone", "石墙砌缝", "#6f6b62", { roughness: 1 }).group("mortarBrick", "砖墙勾缝", "#cfc8b6", { roughness: 1 });
-  let quads = 0, any = false;
-  const flat = (key: string, x: number, y: number, z: number, w: number, h: number, dir: number) => { if (quads >= maxQuads) return; quads++; any = true; b.rect(key, x, y, z, w, h, dir); };
+  let any = false;
+  const flat = (key: string, x: number, y: number, z: number, w: number, h: number, dir: number) => { any = true; b.rect(key, x, y, z, w, h, dir); };
   for (const value of parts) {
-    if (quads >= maxQuads) break;
     if (value.shape !== "box" || !STONE.test(value.name) || NOT_MASONRY.test(value.name)) continue;
     const yaw = yawOf(value);
     if (yaw === undefined) continue;
@@ -52,20 +50,17 @@ export function dressMasonry(parts: ModelPart[], room: number, maxQuads = 220): 
       }
     }
   }
-  return any ? b.parts().slice(0, room) : [];
+  return any ? b.parts() : [];
 }
 
 // 石、砖、土、墩、柱、墙一类大块的上下加压顶和底座线脚：压顶出挑 6cm，底座出挑 4cm。
 // 只在其余细化都没改动模型时作为兜底，让门墩、桥墩、石台这类造型件也有收边。
 const EDGE_NAME = /石|砖|土|台|柱|墩|墙|座|碑|塔|门|拱|桥|阶|基/, NOT_EDGE = /地面|水面|池|屋顶|瓦|门扇|窗|灯|栏杆|扶手|梯|旗|绳|索|帐|棚|草/;
 
-export function dressEdges(parts: ModelPart[], room: number, maxBoxes = 60): ModelPart[] {
-  if (room < 1) return [];
+export function dressEdges(parts: ModelPart[]): ModelPart[] {
   const b = new ShapeBuilder();
   const groups = new Map<string, string>();
-  let count = 0;
   for (const value of parts) {
-    if (count >= maxBoxes) break;
     if (value.shape !== "box" || !EDGE_NAME.test(value.name) || NOT_EDGE.test(value.name)) continue;
     const yaw = yawOf(value);
     if (yaw === undefined) continue;
@@ -76,7 +71,6 @@ export function dressEdges(parts: ModelPart[], room: number, maxBoxes = 60): Mod
     const base = value.position.y - sy / 2, top = value.position.y + sy / 2;
     b.boxYaw(key, value.position.x, top + .04, value.position.z, sx + .12, .08, sz + .12, yaw);
     if (sy >= .9) b.boxYaw(key, value.position.x, base + .07, value.position.z, sx + .08, .14, sz + .08, yaw);
-    count += sy >= .9 ? 2 : 1;
     // 高大的墩柱四个立面各压一圈凹板线（四条细线）
     if (sy >= 1.8 && Math.min(sx, sz) >= .4) {
       const xf = new Xf(value, false), line = `${key}l`;
@@ -92,12 +86,11 @@ export function dressEdges(parts: ModelPart[], room: number, maxBoxes = 60): Mod
       }
     }
   }
-  return count ? b.parts().slice(0, room) : [];
+  return b.parts();
 }
 
 // 逐级收分的台塔（金字塔、阶梯神庙）：中心对齐、边长逐级缩小的一叠方台，正面（+z）补一道通到顶的中央踏道。
-export function dressTiers(parts: ModelPart[], room: number): ModelPart[] {
-  if (room < 1) return [];
+export function dressTiers(parts: ModelPart[]): ModelPart[] {
   const tiers = parts.filter(value => value.shape === "box" && yawOf(value) === 0 && value.scale.y >= .3 && Math.abs(value.scale.x - value.scale.z) < .05 && value.scale.x >= 2);
   const groups: ModelPart[][] = [];
   for (const tier of tiers) {
@@ -118,5 +111,5 @@ export function dressTiers(parts: ModelPart[], room: number): ModelPart[] {
     b.box("stair", bottom.position.x, y0 + h / 2, z, width, h, depth + .02);
   }
   for (const side of [-1, 1]) b.boxYaw("stairEdge", bottom.position.x + side * (width / 2 + .12), y0 + rise / 2 - .1, (zFront0 + zFront1) / 2 + .04, .24, rise * .96, run, 0);
-  return b.parts().slice(0, room);
+  return b.parts();
 }

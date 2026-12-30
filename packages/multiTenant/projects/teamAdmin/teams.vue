@@ -45,7 +45,7 @@
         :disabled="loading" :pagerCount="5" layout="total, prev, pager, next" @currentChange="load" />
     </section>
     <el-dialog v-model="visible" :title="t`${selected?.name ?? ''} · 成员用量`" width="min(620px, 92vw)" destroyOnClose @close="close">
-      <p class="memberNote">{{ translate("单位为 Credits。进行中任务的预占也计入限额。") }}</p>
+      <p v-if="unit" class="memberNote">{{ t`单位为 ${unit}。进行中任务的预占也计入限额。` }}</p>
       <el-alert v-if="memberError" :title="memberError" type="error" :closable="false" showIcon>
         <el-button link type="primary" @click="visible = false; load(page)">{{ translate("返回并刷新团队列表") }}</el-button>
       </el-alert>
@@ -100,6 +100,7 @@ const visible = ref(false);
 const memberPage = ref(1);
 const memberTotal = ref(0);
 const members = ref<TeamMember[]>([]);
+const unit = ref("");
 const loadingMembers = ref(false);
 const memberError = ref("");
 const controller = new AbortController();
@@ -161,12 +162,13 @@ async function loadMembers(target: number) {
   loadingMembers.value = true;
   memberError.value = "";
   try {
-    const result = await props.request<TeamPage<TeamMember>>({
+    const result = await props.request<TeamPage<TeamMember> & { unit: string }>({
       method: "GET", url: "/api/multiTenant/team/adminMembers", signal,
       params: { teamId: team.id, revision: team.revision, page: target, pageSize },
     });
     if (signal.aborted) return;
     members.value = result.items;
+    unit.value = result.unit;
     memberPage.value = result.page;
     memberTotal.value = result.total;
   } catch (cause) {
@@ -177,6 +179,7 @@ function close() {
   detail?.abort();
   selected.value = undefined;
   members.value = [];
+  unit.value = "";
   loadingMembers.value = false;
 }
 onMounted(() => void load(1));

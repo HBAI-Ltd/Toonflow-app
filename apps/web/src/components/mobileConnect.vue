@@ -8,17 +8,17 @@
       </el-segmented>
       <div class="connectionBody">
       <section v-if="deviceHubEnabled" class="connectionInfo" aria-label="本机共享状态">
-        <icon-device-desktop :size="40" aria-hidden="true" />
+        <icon-devices :size="40" aria-hidden="true" />
         <el-tag type="success">共享中</el-tag>
         <h3>本机已开启共享</h3>
         <p class="description">其他设备可使用本机的项目与配置。<br />如需连接其他设备，请先在“设置 → 设备互联”中关闭共享。</p>
       </section>
       <section v-else-if="!deviceConnectionSupported" class="connectionInfo" aria-label="设备互联说明">
-        <icon-device-desktop :size="40" aria-hidden="true" />
+        <icon-devices :size="40" aria-hidden="true" />
         <p class="description">请使用 Toonflow 桌面端或 Android 客户端连接其他设备。<br />本机共享可在“设置 → 设备互联”中管理。</p>
       </section>
       <section v-else-if="view === 'current'" class="connectionInfo" aria-label="当前连接">
-        <icon-device-desktop :size="40" aria-hidden="true" />
+        <icon-devices :size="40" aria-hidden="true" />
         <el-tag :type="mobileConnection.online === true ? mobileConnectionVersionWarning ? 'warning' : 'success' : mobileConnection.online === false ? 'danger' : 'info'">{{ mobileConnectionLabel }}</el-tag>
         <h3>{{ mobileConnection.name || 'Toonflow' }}</h3>
         <code>{{ mobileConnection.url }}</code>
@@ -30,7 +30,7 @@
         </div>
       </section>
       <section v-else-if="view === 'confirm' && candidate" class="connectionInfo" aria-label="连接目标">
-        <icon-device-desktop :size="40" aria-hidden="true" />
+        <icon-devices :size="40" aria-hidden="true" />
         <el-tag>已识别设备</el-tag>
         <h3>{{ candidate.name }}</h3>
         <code>{{ candidate.url }}</code>
@@ -42,9 +42,9 @@
         </div>
       </section>
       <section v-else-if="view === 'manual'" class="manualPanel" aria-label="手动连接">
-        <p class="description">在对方“设备互联”中展开“手动连接信息”，查看地址和配对码。</p>
+        <p class="description">在对方手机或电脑的“设置 → 设备互联”中开启共享，查看连接地址和配对码。</p>
         <el-form labelPosition="top" size="large" :disabled="submitting" @submit.prevent="connectManually">
-          <el-form-item label="服务器地址">
+          <el-form-item label="连接地址">
             <el-input v-model="manualUrl" placeholder="192.168.1.10:43123 或 https://example.com" inputmode="url" autocomplete="off" autocapitalize="none" :spellcheck="false" aria-label="服务器地址" />
           </el-form-item>
           <el-form-item label="12 位配对码">
@@ -59,7 +59,7 @@
       </section>
       <section v-else class="scanPanel" aria-label="扫描二维码">
         <div class="scanInfo">
-          <h3>扫描另一台设备上的二维码</h3>
+          <h3>扫描对方手机或电脑上的二维码</h3>
           <p class="description">在对方“设置 → 设备互联”中开启共享。<br />局域网连接时，请使用同一 Wi-Fi。</p>
         </div>
         <div class="scannerView">
@@ -89,7 +89,7 @@ import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
 import jsQR from "jsqr";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { IconCamera, IconPhoto, IconQrcode, IconDeviceDesktop, IconKeyboard } from "@tabler/icons-vue";
+import { IconCamera, IconPhoto, IconQrcode, IconDevices, IconKeyboard } from "@tabler/icons-vue";
 import { changeDeviceConnection, deviceConnectionSupported, deviceHubEnabled, getDeviceVersionWarning, mobileConnection, mobileConnectionLabel, mobileConnectionVersionWarning, refreshMobileConnection } from "@/lib/mobile";
 import { isDesktop } from "@/lib/platform";
 

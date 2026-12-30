@@ -16,7 +16,12 @@ export function head(parts: ModelPart[], root: Triple, size: Triple, muzzle: num
 export function fourFeet(parts: ModelPart[], front: Triple, rear: Triple, spread: number, thickness: number, claws = false, hoof = false) {
   for (const root of [front, rear]) for (const side of [-1, 1]) {
     const p: Triple = [root[0] + side * spread, thickness * 0.5, root[2] + thickness * (root === front ? 0.4 : -0.3)];
-    parts.push(tapered("分节承重四肢", fur, [[root[0] + side * spread * 0.6, root[1], root[2]], [root[0] + side * spread, root[1] * 0.55, root[2] - thickness * 0.35], p], [thickness, thickness * 0.7, thickness * 0.42]));
+    const joint = (height: number, offset: number): Triple => [p[0], p[1] + (root[1] - p[1]) * height, root[2] + thickness * offset];
+    const fore = root === front;
+    parts.push(tapered(fore ? "前肢肩肘与腕部" : "后肢髋膝与跗部", fur,
+      [[root[0] + side * spread * .6, root[1], root[2]], joint(.76, fore ? -.32 : .18), joint(.54, fore ? -.85 : .85),
+        joint(.28, fore ? .08 : -.97), joint(.13, fore ? .14 : -.78), p],
+      [1.05, fore ? 1.25 : 1.51, .85, .58, .45, .42].map(r => r * thickness)));
     if (hoof) for (const toe of [-1, 1]) parts.push(lobe("有真实趾间隙的分趾蹄壳", dark, [p[0] + toe * thickness * 0.48, thickness * 0.38, p[2] + thickness * 0.25], [thickness * 0.95, thickness * 0.85, thickness * 2.6]));
     else parts.push(lobe("接地足掌", dark, [p[0], thickness * 0.38, p[2] + thickness * 0.25], [thickness * 2.1, thickness * 0.85, thickness * 2.6]));
     if (claws) { const toes: ModelPart[] = []; for (let i = 0; i < 4; i++) toes.push(needle("外露掘土趾爪", pale, [p[0] + (i - 1.5) * thickness * 0.36, thickness * 0.35, p[2] + thickness], [p[0] + (i - 1.5) * thickness * 0.4, thickness * 0.1, p[2] + thickness * 2], thickness * 0.2)); parts.push(combineMeshes("单足完整爪列", pale, toes)); }

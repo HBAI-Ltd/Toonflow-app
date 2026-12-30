@@ -64,6 +64,7 @@ function save() {
   font-size: 12px;
   .goalHeader, .goalActions { display: flex; align-items: center; gap: 6px; }
   .goalHeader {
+    flex-wrap: wrap;
     color: var(--el-text-color-regular);
     .goalStatus, .roundCount { color: var(--el-text-color-secondary); font-size: 11px; }
     .roundCount { margin-inline-start: auto; font-variant-numeric: tabular-nums; }

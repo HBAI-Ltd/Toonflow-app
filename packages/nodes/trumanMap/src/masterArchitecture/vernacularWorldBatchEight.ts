@@ -90,6 +90,7 @@ function stockfishDryingRack(): ModelPart[] {
   for (let i = 0; i < 9; i++) {
     const z = -12 + i * 3;
     for (const side of [-1, 1]) { frames.push(meshBeam("从双列石脚交接到高脊的整根斜晒架木", [side * 3.1, .2, z], [0, 5.3, z], .19, wood)); feet.push(solidBox("整排三角晒架下真实落地的独立石脚", side * 3.1, .1, z, .65, .2, .65, stone)); }
+    for (const side of [-1, 1]) frames.push(meshBeam("柱脚与横撑之间的斜向托木", [side * 2.16, 1.75, z], [side * .78, 2.8, z], .108, wood));
     frames.push(meshBeam("晒架中部把两条斜木锁定的短横撑", [-1.52, 2.8, z], [1.52, 2.8, z], .13, wood));
   }
   for (let i = 0; i < frames.length; i += 16) p.push(combineMeshes("完整保留九榀倒V交接木主框", wood, frames.slice(i, i + 16)));

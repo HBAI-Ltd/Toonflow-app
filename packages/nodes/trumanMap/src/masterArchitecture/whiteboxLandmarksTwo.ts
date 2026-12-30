@@ -15,9 +15,25 @@ const hs = (i: number) => Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
 export const whiteLandmarkTwoDesigns: ArchitecturePrototype[] = [
   lm("摩天轮·轮径56m·三十六轿厢·高62m", "游乐园摩天轮：两圈各 36 段的轮缘（半径 28、管径 0.3、两圈相距 5m）、每圈 36 根辐条连到轮毂、每个轮缘点一根 5m 长的连杆和一只 2.2m×2.4m×2.6m 的轿厢（共 36 只），一根 10m 长的主轴，两侧各一对 A 字形支腿（脚距 28m、顶到 32m 的轮心，带一道横撑），总高约 62m，游乐园、约会、追逐和惊悚戏", b => {
     const R = 28, hy = 32, N = 36, P = (i: number): [number, number] => [R * Math.sin(i * 10 * DEG), hy + R * Math.cos(i * 10 * DEG)];
-    for (const zz of [-2.5, 2.5]) for (let i = 0; i < N; i++) { const [x0, y0] = P(i), [x1, y1] = P(i + 1); b.strut("struct", [x0, y0, zz], [x1, y1, zz], .3, .3); b.strut("struct", [0, hy, zz], [x0, y0, zz], .15, .15); }
+    for (const zz of [-2.5, 2.5]) {
+      // 内外轮缘之间用交错腹杆传力，辐条落到内轮圈和轮毂外围。
+      const rim = (i: number, radius: number): [number, number, number] => {
+        const [x, y] = P(i);
+        return [x * radius / R, hy + (y - hy) * radius / R, zz];
+      };
+      for (const radius of [R, R - 1.35, 2.3]) {
+        const path = Array.from({ length: N * 2 + 1 }, (_, i) => rim(i / 2, radius));
+        b.sweep("struct", path, path.map(() => radius === R ? .15 : .11));
+      }
+      for (let i = 0; i < N; i++) {
+        b.segment("struct", rim(i, R), rim(i + .5, R - 1.35), .12, .12);
+        b.segment("struct", rim(i + .5, R - 1.35), rim(i + 1, R), .12, .12);
+        b.segment("struct", rim(i, 2.3), rim(i + .5, R - 1.35), .15, .15);
+        if (i % 3 === 0) b.segment("struct", [0, hy, zz], rim(i, 2.3), .24, .24);
+      }
+    }
     for (let i = 0; i < N; i++) { const [x, y] = P(i); b.box("struct", x, y, 0, .25, .25, 5); b.box("equip", x, y - 1.6, 0, 2.2, 2.4, 2.6); }
-    b.box("struct", 0, hy, 0, .8, .8, 10); for (const zz of [-4.5, 4.5]) { b.strut("struct", [-14, 0, zz], [0, hy, zz], .8, .8); b.strut("struct", [14, 0, zz], [0, hy, zz], .8, .8); b.box("struct", 0, 12, zz, 12, .5, .5); }
+    b.box("struct", 0, hy, 0, .8, .8, 10); for (const zz of [-4.5, 4.5]) { b.strut("struct", [-14, 0, zz], [0, hy, zz], .8, .8); b.strut("struct", [14, 0, zz], [0, hy, zz], .8, .8); b.box("struct", 0, 12, zz, 17.5, .5, .5); }
   }, ["摩天轮", "游乐园", "约会", "惊悚"]),
 
   sc("马戏大篷·圆顶帐篷·径36m·高14m·含看台", "马戏团大帐篷：径 36m 的圆形篷（24 面）、帐篷墙高 5m（正面留一个 3.6m 宽的入口）、篷顶从 5m 收到 12m 的锥顶再加 2m 高的小锥顶（帐篷布是实体面），中心四根径 0.6 高 13m 的撑杆，篷内三圈斜坡看台（r7–17m 升到 3.6m、正对入口的一条 3.6m 宽过道不设看台、直通表演圈）和一个径 12m 的表演圈地板，马戏、游乐园、复古和恐怖戏", b => {
@@ -73,7 +89,21 @@ export const whiteLandmarkTwoDesigns: ArchitecturePrototype[] = [
 
   sc("露天集市·棚架摊位·三排二十四个·36m×14m", "露天集市：三排共 24 个 3m×2.4m 的棚架摊位（四根 0.08m 立柱高 2.4、一块 8° 倾斜的彩色遮阳篷板、一张 3m×0.8m 高 0.9 的摊台），红、蓝、黄、绿四种篷色，排间 2.5m 过道，集市、逃亡、追逐和异国风情戏", b => {
     for (const [k, n, c] of [["a1", "篷红", "#c0392b"], ["a2", "篷蓝", "#2f6db3"], ["a3", "篷黄", "#e0b030"], ["a4", "篷绿", "#3f8a4f"]] as [string, string, string][]) b.group(k, n, c, { roughness: .9 });
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 8; c++) { const x = -15.75 + c * 4.5, z = -5.5 + r * 5.5, key = `a${(r * 3 + c) % 4 + 1}`; for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box("struct", x + sx * 1.45, 1.2, z + sz * 1.1, .08, 2.4, .08); b.tilt(key, [x, 2.55, z], [3.4, .06, 2.8], 0, 8); b.box("furn", x, .45, z + .4, 3, .9, .8); }
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 8; c++) {
+      const x = -15.75 + c * 4.5, z = -5.5 + r * 5.5, key = `a${(r * 3 + c) % 4 + 1}`;
+      for (const side of [-1, 1]) {
+        const h = 2.5 - side * .15, v = z + side * 1.1;
+        b.box("struct", x, h, v, 3.2, .085, .085);
+        for (const sx of [-1, 1]) {
+          const u = x + sx * 1.45;
+          b.box("struct", u, h / 2, v, .08, h, .08);
+          b.segment("struct", [u, h - .47, v], [u - sx * .48, h, v], .065, .065);
+        }
+      }
+      for (const u of [-1.45, 0, 1.45]) b.segment("struct", [x + u, 2.7, z - 1.35], [x + u, 2.32, z + 1.35], .055, .065);
+      b.tilt(key, [x, 2.55, z], [3.4, .06, 2.8], 0, 8);
+      b.box("furn", x, .45, z + .4, 3, .9, .8);
+    }
   }, ["集市", "摊位", "异国", "逃亡"]),
 
   sc("墓园·铁门·小礼拜堂·家族陵墓·碑林·40m×30m", "墓园：围墙 40m×30m 厚 0.4 高 2.0（正面 5m 宽的铁栅门、中间一扇半开着，加两根 1.0m 见方高 3m 的门柱），园内一座两开间的石砌小礼拜堂（9m×6m、硬山屋面）、两座单间家族陵墓（带山花）、六排每排八块的墓碑（0.6m×0.9m×0.12m、略有错落）和 8 个十字架，恐怖、葬礼、悬疑和哥特戏", b => {

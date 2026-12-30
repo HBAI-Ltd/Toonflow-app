@@ -10,6 +10,14 @@
     nodeColor="var(--el-fill-color-dark)"
     maskColor="var(--el-mask-color-extra-light)"
     @click="({ position }) => setCenter(position.x, position.y, { zoom: viewport.zoom, duration: 250 })" />
+  <panel class="canvasResultPanel" position="top-right">
+    <el-card v-if="unread.length" class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: 0 }">
+      <el-button class="resultButton" text title="查看下一个更新的节点"
+        :aria-label="`查看下一个更新的节点，还有 ${unread.length} 个新结果`" :disabled="!ready" @click="visitResult">
+        <span class="resultDot" aria-hidden="true" />{{ unread.length }} 个新结果
+      </el-button>
+    </el-card>
+  </panel>
   <panel class="canvasControlsPanel" :position="canvasLayout.centerControls ? 'bottom-center' : 'bottom-left'">
     <el-card ref="controlsCard" class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="canvasControls">
@@ -140,11 +148,13 @@ import { nodeTarget, workspaceTarget } from "@/pages/workspace/tenantTarget";
 import { generalSettings } from "@/stores/settings";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { arrangeCanvas } from "../arrangeCanvas";
+import { selectCanvasNode, useFitCanvasView } from "../useCanvasView";
 
 const props = defineProps<{
   active: boolean;
   ready: boolean;
   canvasId: string;
+  updatedResults: ReadonlyMap<string, () => void>;
   directory: string | undefined;
   batchHistory: (action: () => Promise<void>) => Promise<void>;
 }>();
@@ -174,7 +184,8 @@ const propertiesTarget = computed(() => {
   const canvas = workspaceTarget(props.directory, props.canvasId);
   if (canvas) return nodeTarget(canvas, flow.getSelectedNodes.value);
 });
-const { viewport, zoomTo, zoomIn, zoomOut, fitView, setCenter, getNodes, updateNode } = flow;
+const { viewport, zoomTo, zoomIn, zoomOut, setCenter, getNodes, updateNode } = flow;
+const fitView = useFitCanvasView();
 const zoomPercent = computed(() => Math.round(viewport.value.zoom * 100));
 const layoutSnapshot = ref<{ id: string; position: XYPosition }[]>();
 const undoPopoverVisible = ref(false);
@@ -193,6 +204,26 @@ const canArrange = computed(() => {
 });
 // 只记本画布最近一次主动聚焦前的视口，返回时保持选区和编辑历史。
 const previousView = ref<ViewportTransform>();
+const unread = computed(() => Array.from(props.updatedResults.keys()).filter(id => {
+  const node = flow.findNode(id);
+  return node && !node.hidden;
+}));
+
+async function visitResult() {
+  const id = unread.value[0];
+  const read = id && props.updatedResults.get(id);
+  if (!id || !read || !props.active || !props.ready) return;
+  const node = flow.findNode(id);
+  if (!node || node.hidden || !node.dimensions.width || !node.dimensions.height) return;
+  const before = { ...viewport.value };
+  selectCanvasNode(flow, node);
+  // 连续查看时直接定位，避免过渡被下一次点击或滚轮打断后收不到完成事件。
+  const located = await fitView({ nodes: [id], padding: 0.4, maxZoom: 1.4, duration: 0 });
+  if (!located || !props.active || !props.ready || flow.findNode(id) !== node) return;
+  previousView.value = before;
+  if (props.updatedResults.get(id) === read) read();
+}
+
 function rememberView() {
   if (props.ready) previousView.value = { ...viewport.value };
 }
@@ -228,7 +259,7 @@ async function arrangeNodes() {
   arranging.value = true;
   try {
     await props.batchHistory(async () => {
-      const { snapshot, arrangedNodeIds } = await arrangeCanvas(flow, controller.signal);
+      const { snapshot, arrangedNodeIds } = await arrangeCanvas(flow, fitView, controller.signal);
       controller.signal.throwIfAborted();
       if (!arrangedNodeIds.length) return;
       layoutSnapshot.value = snapshot;
@@ -300,6 +331,26 @@ async function undoArrange() {
 
 @media (any-pointer: coarse) {
   .canvasControlsCard { height: 42px; }
+}
+
+.canvasResultPanel {
+  zoom: var(--uiZoom, 1);
+
+  .resultButton {
+    height: 28px;
+    padding-inline: 12px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    @media (any-pointer: coarse) { height: 40px; }
+
+    .resultDot {
+      width: 7px;
+      height: 7px;
+      margin-inline-end: 6px;
+      border-radius: 50%;
+      background: var(--el-color-danger);
+    }
+  }
 }
 
 .canvasControls {

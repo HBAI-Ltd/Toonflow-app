@@ -23,6 +23,7 @@ export default {
         title: translate("设置站点外观"),
         description: translate("为团队设置站点名称、标识和登录页图片。保留默认外观可直接进入下一步。"),
         component: setupSite,
+        flow: { group: "launch", role: "option", order: 10 },
       }],
       searchLinks: () => [
         { label: translate("站点外观"), query: { section: "brand" }, keywords: [translate("登录页图片"), translate("站点名称"), translate("站点标识"), "logo"] },

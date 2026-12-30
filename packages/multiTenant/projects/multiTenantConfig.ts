@@ -66,7 +66,7 @@ export default [
   }, import.meta.url),
   createMultiTenantConfig({
     name: "team",
-    version: "2.5.0",
+    version: "2.5.1",
     dataVersion: { writeVersion: 6, readRange: "6" },
     contract: { methods: ["resolveSponsor", "canUseSharedProject", "assetTeam", "verifyAssetAccess"] },
     memberUi: { points: ["home.page"], actions: [] },

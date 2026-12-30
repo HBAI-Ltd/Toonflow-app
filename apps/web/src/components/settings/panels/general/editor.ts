@@ -1,11 +1,10 @@
 import { omit } from "lodash-es";
 import { computed, type Ref } from "vue";
 import type { SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
-import { resolveUiSettings } from "@/lib/appearance";
-import { isMobile } from "@/lib/platform";
+import { resolveUiSettings, scaleField } from "@/lib/appearance";
 import { generalSettings, resetPreferenceFields, resolveGeneralSettings, uiSettings, updateGeneralSettings, updateUiSettings } from "@/stores/settings";
 
-export const scaleField = isMobile ? "mobileScale" : "desktopScale";
+export { scaleField };
 // 主题复原和成员的单项恢复共用字段清单，避免遗漏收起或暂时隐藏的选项。
 export const themeOptions = {
   ui: {

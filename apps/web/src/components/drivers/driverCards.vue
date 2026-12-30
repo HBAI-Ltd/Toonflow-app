@@ -25,6 +25,7 @@
           <span v-else>未使用</span>
         </div>
         <div v-if="!locked" class="driverActions">
+          <slot v-if="!item.builtin" name="actions" :item="item" />
           <el-popconfirm v-if="!item.builtin" :title="`确定卸载“${item.displayName}”吗？`" width="240" confirmButtonText="卸载" cancelButtonText="取消" @confirm="emit('uninstall', item.name)">
             <template #reference>
               <el-button class="uninstallButton" size="small" :loading="removing === item.name" :disabled="!!removing">卸载</el-button>

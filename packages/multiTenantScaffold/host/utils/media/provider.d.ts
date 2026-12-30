@@ -17,7 +17,7 @@ export const mediaModelsSchema: z.ZodType<MediaModel[]>;
 export function parseAccountProviderSources(sources: ProviderSources): {
   language: TextProvider & { token?: string }; mediaSource: string; mediaModels: MediaModel[]; mediaToken?: string;
 };
-export function validateMediaProviderSource(source: string, saving?: boolean): ProviderMetadata;
+export function validateMediaProviderSource(source: string, saving?: boolean, pricing?: boolean): ProviderMetadata;
 export function validateTextProviderSource(source: string): ProviderMetadata & { configuration: TextProvider };
 export function replaceMediaProviderModels(source: string, models: MediaModel[]): string;
 export function normalizeMediaApiKey(value: unknown): string;

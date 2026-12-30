@@ -55,13 +55,13 @@ function localBounds(value: ModelPart): { min: Vector3; max: Vector3 } | undefin
 }
 
 /** 把部件拆成可投影的图元：网格按三角形，其余按整体包围盒；变换含位置、旋转、缩放。 */
-export function primitivesOf(parts: ModelPart[], limit = 90000): Prim[] {
-  const result: Prim[] = []; let budget = limit;
+export function primitivesOf(parts: ModelPart[]): Prim[] {
+  const result: Prim[] = [];
   for (const value of parts) {
     const q = new Quaternion().setFromEuler(new Euler(value.rotation.x * DEG, value.rotation.y * DEG, value.rotation.z * DEG)), origin = new Vector3(value.position.x, value.position.y, value.position.z);
     if (value.shape === "mesh" && value.vertices && value.indices) {
       const world = value.vertices.map(v => new Vector3(v.x * value.scale.x, v.y * value.scale.y, v.z * value.scale.z).applyQuaternion(q).add(origin));
-      for (let i = 0; i + 2 < value.indices.length && budget > 0; i += 3, budget--) {
+      for (let i = 0; i + 2 < value.indices.length; i += 3) {
         const a = world[value.indices[i]!]!, b = world[value.indices[i + 1]!]!, c = world[value.indices[i + 2]!]!;
         result.push({ y0: Math.min(a.y, b.y, c.y), y1: Math.max(a.y, b.y, c.y), rects: [[Math.min(a.x, b.x, c.x), Math.min(a.z, b.z, c.z), Math.max(a.x, b.x, c.x), Math.max(a.z, b.z, c.z)]] });
       }

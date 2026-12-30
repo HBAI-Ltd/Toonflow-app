@@ -166,7 +166,9 @@ export interface PanelContext {
     readonly directory: ComputedRef<string | undefined>;
     readonly directoryLabel: ComputedRef<string | undefined>;
     /** 在用户操作中调用。取消选择保留之前的目录。 */
-    chooseDirectory(): Promise<string | null>;
+    chooseDirectory(onCreate?: () => void): Promise<string | null>;
+    /** 宿主管理项目时可用。未传名称时宿主先询问，确认后返回实际登记的编号和名称。 */
+    createDirectory?(name?: string): Promise<{ directory: string; directoryLabel: string }>;
     /** 校验目录并取得固定的文件接口，不改变当前选择。 */
     bindDirectory(directory: string): Promise<PanelDirectory>;
     /** 固定到调用时的工作目录，切换项目不会改变已取得的文件接口。 */
@@ -176,12 +178,27 @@ export interface PanelContext {
   media: {
     /** 通过工作区导入的单个原视频大小上限。 */
     readonly maxSourceBytes?: number;
+    /** 单次可以合成的生成片段数上限。 */
+    readonly maxComposeClips: number;
     /** 按镜头保存 1 至 3 张参考画面，不生成视频片段。 */
     analyzeVideo(input: {
       source: string;
       signal: AbortSignal;
       onProgress?: (percent: number, label: string) => void;
     }): Promise<PanelVideoAnalysis>;
+    /** 按原文件时间 [start, end) 截取静音参考视频。分镜时间须加 sourceVideoOffset，不足一秒的镜头放慢到一秒。 */
+    clipVideo(input: {
+      source: string;
+      start: number;
+      end: number;
+      signal: AbortSignal;
+    }): Promise<{ path: string; mimeType: "video/mp4" }>;
+    /** 按顺序合成当前项目 assets/videos 中的生成视频，保留片段自然时长，独占写入 assets/exports。 */
+    composeVideo(input: {
+      clips: readonly { path: string }[];
+      signal: AbortSignal;
+      onProgress?: (percent: number, label: string) => void;
+    }): Promise<{ path: string; mimeType: "video/mp4" }>;
   };
   components: {
     /** 文本模型可选思考强度，图片和视频同时选择分辨率、比例。 */
@@ -189,7 +206,7 @@ export interface PanelContext {
     /** 与生成节点共用的提示词编辑器。引用只按 ID 回传，预览地址不进入正文。 */
     promptInput: Component<PanelPromptInputProps>;
     videoPlayer: Component<{ src: string; label?: string; poster?: string; active?: boolean; autoplay?: boolean; muted?: boolean; loop?: boolean; startTime?: number; onError?: (error: unknown) => void }>;
-    projectLaunchCard: Component<{ disabled?: boolean; loading?: boolean; createOnly?: boolean; onCreate?: (trigger: HTMLElement) => void }>;
+    projectLaunchCard: Component<{ disabled?: boolean; loading?: boolean; createOnly?: boolean; onCreate?: (trigger: HTMLElement) => void; onChoose?: (trigger: HTMLElement) => void }>;
     /** 导出、打开文件夹由宿主处理，移除仅触发 remove，由面板更新自己的列表。 */
     projectCard: Component<PanelProjectCardProps>;
     /** 未选择目录或宿主不支持项目对话时为 undefined。 */
@@ -209,11 +226,14 @@ export function usePanel(): PanelContext {
 /** 只有主动选择的目录可以新建。最近项目即使缺少清单也必须走原来的读取和校验。 */
 export function useProjectLaunch(projectFile: string) {
   const { files } = usePanel();
-  const draft = shallowRef<{ directory: string; directoryLabel: string; trigger: HTMLElement }>();
+  const draft = shallowRef<{ directory?: string; directoryLabel?: string; trigger: HTMLElement }>();
 
-  async function selectProject(trigger: HTMLElement, entry?: { directory: string }) {
+  async function selectProject(trigger: HTMLElement, entry?: { directory: string }, create = false) {
     if (entry) return files.bindDirectory(entry.directory);
-    const directory = await files.chooseDirectory();
+    // 入口卡片和项目选择器都先填写名称，取消新建不留下空项目。
+    const startDraft = files.createDirectory ? () => { draft.value = { trigger }; } : undefined;
+    if (create && startDraft) return startDraft();
+    const directory = await files.chooseDirectory(startDraft);
     if (!directory) return;
     const directoryLabel = files.directoryLabel.value || directory;
     const { entries } = await files.getWorkspaceFiles().list();
@@ -223,5 +243,16 @@ export function useProjectLaunch(projectFile: string) {
     draft.value = { directory, directoryLabel, trigger };
   }
 
-  return { draft, selectProject };
+  async function bindDraft(name?: string) {
+    const folder = draft.value;
+    if (!folder) throw new Error("请先选择项目");
+    if (folder.directory) return files.bindDirectory(folder.directory);
+    if (!files.createDirectory) throw new Error("请先选择工作目录");
+    const created = await files.createDirectory(name);
+    // 后续绑定或写入失败时复用同一项目，避免重试再次登记。
+    draft.value = { ...created, trigger: folder.trigger };
+    return files.bindDirectory(created.directory);
+  }
+
+  return { draft, selectProject, bindDraft };
 }

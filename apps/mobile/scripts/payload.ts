@@ -1,6 +1,6 @@
 import { cp, existsSync, mkdir, readFile, readdir, realpath, rm, writeAtomic } from "@toonflow/file";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { appVersion } from "../../../appVersion";
+import { version } from "../../../package.json";
 
 const mobileRoot = resolve(import.meta.dir, "..");
 const projectRoot = resolve(mobileRoot, "../..");
@@ -30,7 +30,7 @@ export async function buildPayload(staging: string, target: PayloadTarget) {
     entrypoints, target: "bun", format: "esm", splitting: !bundleName, outdir: bundleName ? staging : payload,
     naming: bundleName ?? "[name].js", minify: true,
     external: ["@silvia-odwyer/photon-node", "@firecrawl/anydoc", "@firecrawl/anydoc-wasm", "just-bash"],
-    define: { "process.env.appVersion": JSON.stringify(appVersion) },
+    define: { "process.env.appVersion": JSON.stringify(process.env.appVersion?.trim() || version) },
   });
   if (!result.success) throw new AggregateError(result.logs, "构建移动端服务失败");
   for (const directory of ["web", "nodes", "tools", "ext", "panel", "skills"]) {

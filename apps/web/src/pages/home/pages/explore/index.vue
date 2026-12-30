@@ -235,11 +235,14 @@ onUnmounted(() => {
 
     .toolbarActions {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      margin-left: auto;
+      max-width: 100%;
+      margin-inline-start: auto;
 
-      .searchInput { width: 216px; }
+      .searchInput { flex: 1 1 216px; width: 216px; min-width: 0; }
+      .el-button { margin: 0; }
     }
   }
 
@@ -291,14 +294,6 @@ onUnmounted(() => {
     padding: 20px 0;
     color: var(--el-text-color-secondary);
     font-size: 13px;
-  }
-
-  @media (max-width: 480px) {
-    .exploreToolbar .toolbarActions {
-      width: 100%;
-
-      .searchInput { flex: 1; width: 0; }
-    }
   }
 }
 </style>

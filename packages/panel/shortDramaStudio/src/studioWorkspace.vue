@@ -113,7 +113,7 @@ import { textModelHint, videoModelHint, type Episode } from "./studioTypes";
 const props = defineProps<{ session: Session; active: boolean }>();
 const { docs, ctx, reviews } = props.session;
 const modelsCollapsed = ref(false);
-const selected = ref<string>();
+const selected = ref(ctx.episodes[0]?.id);
 const episode = computed(() => ctx.episodes.find(item => item.id === selected.value));
 const pageSize = 30;
 const { list: episodeList, page, items: visibleEpisodes, reveal } = useAssetPage(computed(() => ctx.episodes), pageSize);
@@ -197,12 +197,17 @@ async function run(item?: Episode) {
   }, { kind: "run", episodes, batch: !item });
 }
 
-async function parseRule(script: string) {
+async function parseRule(script: string, signal: AbortSignal) {
   let result: string | undefined;
   await ctx.run(async job => {
-    if (!job.models.prompt) throw new Error(textModelHint);
-    if (!await job.confirmText("AI 解析正则", "剧本开头 " + script.length + " 字", "识别成功后会替换当前拆分规则。")) return;
-    result = await job.generate("episodeRegex", script);
+    // 解析独立于本集生成队列，关闭导入窗口只中止这次调用。
+    job.signal = signal;
+    try {
+      if (!await job.confirmText("AI 解析正则", "剧本开头 " + script.length + " 字", "识别成功后会替换当前拆分规则。")) return;
+      result = await job.generate("episodeRegex", script);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    }
   }, "independent");
   return result;
 }
@@ -222,9 +227,13 @@ async function removeEpisode(item: Episode) {
   await ctx.run(async () => {
     const index = ctx.episodes.indexOf(item);
     if (index < 0) return;
+    if (item.clips.some(clip => ctx.unsavedPrompts.has(clip))) throw new Error("本集有尚未保存的提示词，请先保存再移除剧集");
     await docs.detach(item.id);
     ctx.episodes.splice(index, 1);
-    if (selected.value === item.id) selected.value = undefined;
+    if (selected.value === item.id) {
+      selected.value = ctx.episodes[index]?.id ?? ctx.episodes[index - 1]?.id;
+      void reveal(episode.value);
+    }
     notify("success", "已从项目移除剧集，原文件已保留");
   });
 }
@@ -419,7 +428,7 @@ async function removeEpisode(item: Episode) {
           overflow-wrap: anywhere; margin-bottom: 12px; line-height: 1.5;
         }
         .summary {
-          --overviewHeight: clamp(236px, calc(var(--appContentHeight, 100dvh) * 0.35), 350px);
+          --overviewHeight: clamp(264px, calc(var(--appContentHeight, 100dvh) * 0.35), 350px);
           display: grid;
           grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.6fr);
           grid-template-rows: minmax(144px, auto);

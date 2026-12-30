@@ -1,5 +1,5 @@
 import axios from "axios";
-import { defaultUiSettings, resolveUiSettings } from "@/lib/appearance";
+import { defaultUiSettings, resolveUiSettings, scaleField } from "@/lib/appearance";
 import { resolveThemeFile, type ThemeFile } from "@/lib/themeFile";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
@@ -72,7 +72,13 @@ export const savedThemeFile = computed(() => {
   const ui = settings.value.ui;
   return isSettingsRecord(ui) ? resolveThemeFile(ui.themeFile) : undefined;
 });
-export const uiSettings = computed(() => resolveUiSettings(effectiveSettings("ui"), savedThemeFile.value));
+// 预览只参与渲染，不进入自动保存的设置快照。刷新、离开或超时仍使用已确认的倍率。
+export const previewScale = ref<number>();
+export const uiSettings = computed(() => {
+  const ui = effectiveSettings("ui");
+  if (previewScale.value !== undefined) ui[scaleField] = previewScale.value;
+  return resolveUiSettings(ui, savedThemeFile.value);
+});
 
 export function updateUiSettings(patch: Partial<typeof defaultUiSettings> & { themeFile?: ThemeFile }) {
   const current = settings.value.ui;
@@ -129,14 +135,14 @@ export function resolveGeneralSettings(general: Record<string, unknown>) {
     canvasDarkBackground: colorSetting(general.canvasDarkBackground, defaultCanvasColors.canvasDarkBackground),
     canvasDarkPattern: resolveCanvasPattern(general.canvasDarkPattern),
     canvasDarkPatternColor: colorSetting(general.canvasDarkPatternColor, defaultCanvasColors.canvasDarkPatternColor),
-    canvasEdgeStyle: general.canvasEdgeStyle === "glow" ? "glow" as const : "dashed" as const,
+    canvasEdgeStyle: general.canvasEdgeStyle === "dashed" ? "dashed" as const : "glow" as const,
     canvasEdgeAnimationEnabled: general.canvasEdgeAnimationEnabled !== false,
-    canvasEdgeGlowStyle: general.canvasEdgeGlowStyle === "meteor" ? "meteor" as const : "smooth" as const,
+    canvasEdgeGlowStyle: general.canvasEdgeGlowStyle === "smooth" ? "smooth" as const : "meteor" as const,
     canvasEdgeGlowColor: colorSetting(general.canvasEdgeGlowColor, defaultEdgeGlowColor),
-    canvasEdgeGlowSize: integerSetting(general.canvasEdgeGlowSize, 1, 16, 6),
-    canvasEdgeTrailLength: integerSetting(general.canvasEdgeTrailLength, 5, 80, 45),
+    canvasEdgeGlowSize: integerSetting(general.canvasEdgeGlowSize, 1, 16, 1),
+    canvasEdgeTrailLength: integerSetting(general.canvasEdgeTrailLength, 5, 80, 50),
     canvasEdgeFlowSpeed: integerSetting(general.canvasEdgeFlowSpeed, 25, 300, 100),
-    canvasEdgeDensity: integerSetting(general.canvasEdgeDensity, 1, 6, 1),
+    canvasEdgeDensity: integerSetting(general.canvasEdgeDensity, 1, 6, 2),
     canvasConnectedNodeHighlightEnabled: general.canvasConnectedNodeHighlightEnabled !== false,
     canvasDimUnrelatedEnabled: general.canvasDimUnrelatedEnabled === true,
     canvasDimUnrelatedOpacity: integerSetting(general.canvasDimUnrelatedOpacity, 0, 100, 30),

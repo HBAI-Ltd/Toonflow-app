@@ -1,4 +1,9 @@
-import formCreate, { type Rule } from "@toonflow/forms";
+import formCreate, { type Options, type Rule } from "@toonflow/forms";
+
+export function providerFormOptions(disabled: boolean): Options {
+  const form = { labelPosition: "top", disabled, scrollToError: true, scrollIntoViewOptions: { block: "center" } };
+  return { form, submitBtn: false, resetBtn: false };
+}
 
 export function copyProviderRules(provider?: { id: string; rules?: readonly Record<string, unknown>[] }) {
   const rules = formCreate.copyRules([...(provider?.rules ?? [])] as Rule[]) as Rule[];

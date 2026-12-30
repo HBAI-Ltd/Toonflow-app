@@ -1,6 +1,6 @@
 import { copyFile, cp, existsSync, mkdir, readFile, writeAtomic } from "@toonflow/file";
 import { dirname, join, resolve } from "node:path";
-import { appVersion } from "../../appVersion";
+import rootPackage from "../../package.json";
 import { installAbortSignalAny } from "../abortSignal";
 import { installBrowserCompatibility } from "./browserCompatibility";
 
@@ -17,7 +17,7 @@ const readelf = join(sdk, "native/llvm/bin/llvm-readelf.exe");
 const setup = process.argv[2] === "setup";
 const runtimePath = resolve(process.env.ohosBunPath || join(buildRoot, "runtime/libbun.so"));
 const abi = process.env.ohosArch || "arm64-v8a";
-const version = appVersion;
+const version = process.env.appVersion?.trim() || rootPackage.version;
 if (process.argv.length > (setup ? 3 : 2)) throw new Error("用法：bun compat/ohos/build.ts [setup]");
 if (process.platform !== "win32") throw new Error("当前 OHOS 打包使用 Windows DevEco Studio SDK。");
 if (!["arm64-v8a", "x86_64"].includes(abi)) throw new Error("ohosArch 必须为 arm64-v8a 或 x86_64。");

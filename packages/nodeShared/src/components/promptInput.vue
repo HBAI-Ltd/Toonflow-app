@@ -525,7 +525,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
     placeholder: props.placeholder ?? "描述一下生成风格提示词，输入 @ 引用参考",
     chatStyle: props.embedded
       ? { minHeight: "100%", maxHeight: "100%", fontSize: "0.875rem", lineHeight: "1.7" }
-      : { minHeight: "70px", maxHeight: "180px", fontSize: "14px", lineHeight: "1.6" },
+      : { minHeight: "var(--promptMinHeight, 70px)", maxHeight: "var(--promptMaxHeight, 180px)", fontSize: "14px", lineHeight: "1.6" },
     getPopupContainer: () => popup,
     // ACT: XSender 1.4.6 不支持分组候选渲染，扩展引用菜单由 Vue 管理，标签仍走编辑器公开 API。
     ...(!useReferenceMenu.value ? { mentionConfig: { dialogTitle: "选择参考", callEvery: false, options: props.references } } : {}),
@@ -538,7 +538,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
     highlightTag();
     instance.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
     closeMentionMenu();
-    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "70px", maxHeight: visible ? "100%" : "180px", fontSize: visible ? `${size}px` : "14px" } });
+    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "var(--promptMinHeight, 70px)", maxHeight: visible ? "100%" : "var(--promptMaxHeight, 180px)", fontSize: visible ? `${size}px` : "14px" } });
     if (!visible || !target) return paintMatches();
     await nextTick();
     if (sender !== instance || !expanded.value) return;
@@ -905,7 +905,7 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
 <style scoped lang="scss">
 .promptInputWrap {
   position: relative;
-  margin: 12px 0 16px;
+  margin: var(--promptMargin, 12px 0 16px);
 
   .expandButton {
     position: absolute;
@@ -957,10 +957,11 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
 :global(.promptEditorDialog) {
   display: flex;
   flex-direction: column;
-  height: 80vh;
+  height: 80%;
+  overflow-y: auto;
 }
 
-:global(.promptEditorDialog .el-dialog__body) { flex: 1; min-height: 0; }
+:global(.promptEditorDialog .el-dialog__body) { flex: 1; min-height: 160px; }
 
 .iconButton {
   display: inline-flex;
@@ -995,15 +996,19 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
 }
 
 .dialogHeader {
+  container-type: inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
 
   .headerTools {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    margin-left: auto;
+    max-width: 100%;
+    margin-inline-start: auto;
 
     .fontZoom {
       display: flex;
@@ -1033,6 +1038,8 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
       height: 16px;
       margin: 0 8px;
       background: var(--el-border-color);
+
+      @container (max-width: 300px) { display: none; }
     }
   }
 }
@@ -1047,6 +1054,7 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
   .expandedFooter:not(:empty) { margin-top: 12px; }
 
   .editorArea {
+    container-type: inline-size;
     position: relative;
     display: flex;
     flex: 1;
@@ -1152,6 +1160,16 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
         &:disabled { opacity: 0.5; cursor: default; }
       }
     }
+
+    @container (max-width: 400px) {
+      position: static;
+      width: 100%;
+      max-width: none;
+
+      .findRows { grid-template-columns: minmax(0, 1fr); }
+      .rowActions { flex-wrap: wrap; justify-content: flex-end; }
+      .rowActions .matchCount { margin-inline-end: auto; }
+    }
   }
 
   .promptExpandedTarget {
@@ -1175,6 +1193,13 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
     &.replaceOpen .promptInput {
       :deep(.chat-rich-text),
       :deep(.chat-placeholder-wrap) { padding-top: 84px; }
+    }
+
+    @container (max-width: 400px) {
+      &.findOpen .promptInput {
+        :deep(.chat-rich-text),
+        :deep(.chat-placeholder-wrap) { padding-top: var(--chat-rect-padding); }
+      }
     }
   }
 }

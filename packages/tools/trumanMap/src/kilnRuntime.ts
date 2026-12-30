@@ -6,6 +6,7 @@ import { validateSourcePolicy } from "./sourcePolicy";
 
 export type KilnRenderResult = { glb: Buffer; tris: number; meta: Record<string, unknown>; warnings: string[]; artifactGlbSha256: string; buildCache?: { key: string; hit: boolean }; [key: string]: unknown };
 type KilnControls = { deadlineMs?: number; maxGlbBytes?: number; maxResponseBytes?: number; signal?: AbortSignal };
+type KilnTransportControls = { deadlineMs: number; maxResponseBytes: number; signal?: AbortSignal };
 type KilnContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 export type KilnHost = {
   defs: { name: string; description: string; inputSchema: unknown }[];
@@ -16,8 +17,9 @@ type KilnRuntime = {
   cache: { createCachedEvaluatorPort(evaluator: { render: typeof evaluateKiln }, options: { cache: { get(key: string): Promise<KilnRenderResult | undefined>; put(key: string, result: KilnRenderResult): Promise<void> }; identity(): string }): { render: typeof evaluateKiln } };
   views: { MemoryCaptureCache: new (maxBytes: number) => unknown };
   evaluator: {
+    MAX_EVALUATOR_CODE_BYTES: number;
     sanitizedEvaluatorEnv(): NodeJS.ProcessEnv;
-    decodeEvaluatorResultV2(json: string, maxBytes: number, requestId: string): { ok: true; render: KilnRenderResult } | { ok: false; error: { message: string } };
+    createEvaluatorPortV2(transport: (request: string, controls: KilnTransportControls) => Promise<string>): { render: typeof evaluateKiln };
   };
   helperNames: ReadonlySet<string>;
   nodePath: string;
@@ -26,33 +28,22 @@ const toolDirectory = dirname(fileURLToPath(import.meta.url));
 const resourceDirectory = join(toolDirectory, "pluginResources", "trumanMap");
 const bridgePath = join(resourceDirectory, "evaluatorBridge.mjs");
 const runtimePackage = { private: true, type: "module", dependencies: { "@instruktlabs/kiln": "1.6.0" } };
-const bridgeSource = `import {createInterface} from "node:readline";
-import {renderGLBViaSubprocess,encodeRenderResultV2} from "@instruktlabs/kiln/evaluator";
-const controller = new AbortController();
-const lines = createInterface({input:process.stdin,crlfDelay:Infinity});
-let started = false;
+// Kiln 1.6.0 官方 V2 协议允许的最大规格。内置 worker 未转发响应预算，改用同一官方处理器在独立受限进程中接收预算。
+export const kilnGlbBytes = 64 * 1024 * 1024;
+export const kilnRequestBytes = 1024 * 1024;
+const kilnResponseBytes = 96 * 1024 * 1024;
+const bridgeSource = `import {evaluateEvaluatorRequestV2} from "@instruktlabs/kiln/evaluator";
+const deadlineMs = Number(process.argv[2]);
+const maxResponseBytes = Number(process.argv[3]);
 let inputBytes = 0;
-lines.on("line", line => {
-  inputBytes += Buffer.byteLength(line);
-  if(inputBytes > 1024*1024){controller.abort();process.exitCode=1;lines.close();process.stdin.destroy();return;}
-  let input;
-  try {input=JSON.parse(line);} catch {controller.abort();process.exitCode=1;lines.close();process.stdin.destroy();return;}
-  if(input.cancel===true){controller.abort();return;}
-  if(started){controller.abort();return;}
-  started=true;
-  void (async()=>{
-    try {
-      const result=await renderGLBViaSubprocess(input.code,input.options,{...input.controls,signal:controller.signal,maxHeapMb:512});
-      if(result.tris>50000) throw new Error("模型超过 50000 个三角形，请降低几何细分或拆分资产");
-      process.stdout.write(JSON.stringify(encodeRenderResultV2("toonflowKiln",result)));
-    } catch(error) {
-      process.exitCode=1;
-      process.stderr.write(error instanceof Error?error.message:"Kiln 编译失败");
-    } finally {lines.close();process.stdin.destroy();}
-  })();
-});
-lines.on("close",()=>{if(!started)process.exitCode=1;});
-process.once("SIGTERM",()=>controller.abort());
+let request = "";
+for await (const chunk of process.stdin.setEncoding("utf8")) {
+  inputBytes += Buffer.byteLength(chunk);
+  if (inputBytes > ${kilnRequestBytes}) throw new Error("Kiln 编译请求超过安全预算");
+  request += chunk;
+}
+const reply = await evaluateEvaluatorRequestV2(request, {}, {deadlineMs, maxResponseBytes});
+process.stdout.end(reply);
 `;
 let runtime: Promise<KilnRuntime> | undefined;
 let preparation: Promise<KilnRuntime> | undefined;
@@ -142,51 +133,57 @@ export async function prepareKiln(signal?: AbortSignal) {
   finally { if (preparation === pending) preparation = undefined; }
 }
 
+function runEvaluator(loaded: KilnRuntime, request: string, { deadlineMs, maxResponseBytes, signal }: KilnTransportControls) {
+  signal?.throwIfAborted();
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(loaded.nodePath, ["--max-old-space-size=512", "--disable-proto=delete", bridgePath, String(deadlineMs), String(maxResponseBytes)], {
+      env: loaded.evaluator.sanitizedEvaluatorEnv(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+    });
+    let response = "";
+    let bytes = 0;
+    let failure: Error | undefined;
+    const cancel = (reason: Error) => {
+      failure ??= reason;
+      child.kill("SIGKILL");
+    };
+    const abort = () => cancel(signal?.reason instanceof Error ? signal.reason : new Error("Kiln 编译已取消"));
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => cancel(new Error("Kiln 编译超过 45 秒，请简化模型后重试")), deadlineMs);
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (failure) return;
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > maxResponseBytes) { cancel(new Error("Kiln 返回内容超过上限")); return; }
+      response += chunk;
+    });
+    child.stdout.on("error", cancel);
+    child.stdin.on("error", cancel);
+    child.on("error", error => { failure ??= error; });
+    child.on("close", exitCode => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (failure) return reject(failure);
+      if (exitCode !== 0) return reject(new Error("Kiln 执行进程未正常完成"));
+      resolve(response);
+    });
+    child.stdin.end(request);
+    if (signal?.aborted) abort();
+  });
+}
+
 export async function evaluateKiln(code: string, options: Record<string, unknown> = {}, controls: KilnControls = {}): Promise<KilnRenderResult> {
   controls.signal?.throwIfAborted();
   const loaded = await getKilnRuntime();
-  validateSourcePolicy(code, loaded.helperNames);
-  const deadlineMs = Math.min(45000, controls.deadlineMs ?? 45000);
-  const maxGlbBytes = Math.min(16 * 1024 * 1024, controls.maxGlbBytes ?? Infinity);
-  const maxResponseBytes = Math.min(28 * 1024 * 1024, controls.maxResponseBytes ?? Infinity);
+  validateSourcePolicy(code, loaded.helperNames, loaded.evaluator.MAX_EVALUATOR_CODE_BYTES);
   const turn = waitCompileTurn(controls.signal);
-  try { await turn.ready; return await new Promise<KilnRenderResult>((resolve, reject) => {
-    const child = spawn(loaded.nodePath, ["--max-old-space-size=512", "--disable-proto=delete", bridgePath], { env: loaded.evaluator.sanitizedEvaluatorEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    let stderr = "";
-    let failure: Error | undefined;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = (reason: Error) => {
-      failure ??= reason;
-      // ACT: 先经 stdin 取消官方 evaluator 子进程，再限时结束桥；普通进程不是系统沙箱。
-      child.stdin?.write('{"cancel":true}\n');
-      killTimer ??= setTimeout(() => child.kill("SIGKILL"), 2000);
-    };
-    const abort = () => cancel(controls.signal?.reason instanceof Error ? controls.signal.reason : new Error("Kiln 编译已取消"));
-    controls.signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(() => cancel(new Error("Kiln 编译超过 45 秒，请简化模型后重试")), deadlineMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      bytes += chunk.byteLength;
-      if (bytes > maxResponseBytes) { cancel(new Error("Kiln 返回内容超过上限")); return; }
-      chunks.push(Buffer.from(chunk));
+  try {
+    await turn.ready;
+    // 官方端口严格校验输入、超时、取消、响应大小、GLB 哈希、材质和 QA 绑定，不在宿主进程执行模型源码。
+    const port = loaded.evaluator.createEvaluatorPortV2((request, limits) => runEvaluator(loaded, request, limits));
+    return await port.render(code, { ...options, instance: "off", geometryPolicy: "strict" }, {
+      signal: controls.signal,
+      deadlineMs: Math.min(45000, controls.deadlineMs ?? Infinity),
+      maxGlbBytes: Math.min(kilnGlbBytes, controls.maxGlbBytes ?? Infinity),
+      maxResponseBytes: Math.min(kilnResponseBytes, controls.maxResponseBytes ?? Infinity),
     });
-    child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 16000) stderr += chunk.toString("utf8").slice(0, 16000 - stderr.length); });
-    child.stdin.on("error", () => {});
-    child.on("error", error => { failure ??= error; });
-    child.on("close", exitCode => {
-      clearTimeout(timer); clearTimeout(killTimer);
-      controls.signal?.removeEventListener("abort", abort);
-      if (failure) return reject(failure);
-      if (exitCode !== 0) return reject(new Error(stderr.slice(-2000) || "Kiln 执行进程未正常完成"));
-      try {
-        const result = loaded.evaluator.decodeEvaluatorResultV2(Buffer.concat(chunks).toString("utf8"), maxGlbBytes, "toonflowKiln");
-        if (!result.ok) throw new Error(result.error.message);
-        if (result.render.tris > 50000) throw new Error("模型超过 50000 个三角形，请降低几何细分或拆分资产");
-        resolve(result.render);
-      } catch (error) { reject(error); }
-    });
-    child.stdin.write(`${JSON.stringify({ code, options: { ...options, instance: "off", geometryPolicy: "strict" }, controls: { deadlineMs, maxGlbBytes, maxResponseBytes } })}\n`);
-    if (controls.signal?.aborted) abort();
-  }); } finally { turn.release(); }
+  } finally { turn.release(); }
 }

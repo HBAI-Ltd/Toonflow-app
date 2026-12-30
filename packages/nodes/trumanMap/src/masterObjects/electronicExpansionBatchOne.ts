@@ -3,7 +3,24 @@ import { box, cylinder, loop, rod, ball, cord, bars, plate, piercedPanel, materi
 
 function lens(name: string, position: Triple, radius: number, depth: number): ModelPart[] {
   const [x, y, z] = position;
-  return [part(name, "lathe", material.dark, position, [1, 1, 1], [90, 0, 0], { profile: [{ x: radius * .82, y: -depth / 2 }, { x: radius, y: -depth / 2 }, { x: radius, y: depth / 2 }, { x: radius * .82, y: depth / 2 }, { x: radius * .82, y: -depth / 2 }] }), cylinder("镜筒内凹的光学前玉", [x, y, z - depth / 2 + .004], [radius * 1.58, .003, radius * 1.58], material.glass, [90, 0, 0])];
+  const turned = (label: string, color: string, profile: [number, number][], roughness: number, metalness = 0) =>
+    part(label, "lathe", color, position, [radius, depth, radius], [90, 0, 0], {
+      profile: profile.map(([x, y]) => ({ x, y })), roughness, metalness,
+    });
+  const bezel = turned(name, material.dark, [
+    [.71, -.47], [.74, -.5], [.89, -.5], [.92, -.47], [.92, -.32], [.96, -.3], [.96, -.14],
+    [.9, -.12], [.9, .04], [1, .09], [1, .33], [.95, .36], [.95, .5], [.64, .5], [.64, -.36], [.71, -.4], [.71, -.47],
+  ], .34, .42);
+  const glass = turned("镜筒内凸透镜", material.glass, [
+    [0, -.459], [.19, -.455], [.36, -.442], [.52, -.42], [.66, -.39], [.7, -.36], [.7, -.26], [0, -.26],
+  ], .14, .21);
+  const ring = turned("镜口金属压圈", material.steel, [[.75, -.505], [.84, -.505], [.85, -.49], [.75, -.49], [.75, -.505]], .28, .67);
+  const grip = Array.from({ length: 32 }, (_, i) => {
+    const a = i * Math.PI / 16;
+    return box("调焦环滚花", [x + Math.cos(a) * radius * .971, y + Math.sin(a) * radius * .971, z - depth * .22],
+      [radius * .048, radius * .065, depth * .14], material.dark, [0, 0, i * 11.25]);
+  });
+  return [bezel, glass, ring, ...grip];
 }
 
 function buttons(count: number, position: Triple, span: number, size: Triple): ModelPart[] {
@@ -27,10 +44,23 @@ export const electronicExpansionBatchOneObjects: MasterPrototype[] = [
     box("镜头旁话筒托耳", [0, .24, -.095], [.045, .06, .035]), box("侧仓活动扣", [-.085, .12, .1], [.008, .04, .04]),
   ] },
   { name: "双镜头反光照相机", theme: "现代", build: () => [
-    box("上下光路分离的立式机身", [0, .105, .022], [.115, .2, .095], material.dark), box("机前镜板", [0, .11, -.032], [.105, .18, .015]),
+    part("上下光路分离的立式机身", "box", material.dark, [0, .105, .022], [.115, .2, .095], [0, 0, 0], { bevel: .012 }),
+    part("机前镜板", "box", material.steel, [0, .11, -.032], [.105, .18, .015], [0, 0, 0], { bevel: .006 }),
+    box("镜板内嵌蒙皮", [0, .11, -.039], [.096, .17, .003], material.dark),
+    ...[-1, 1].flatMap(side => [
+      box("侧盖包边", [side * .057, .105, .022], [.004, .174, .076], material.steel),
+      box("侧盖蒙皮", [side * .059, .105, .022], [.003, .167, .07], material.dark),
+      ...[.035, .184].map(y => cylinder("镜板固定螺钉", [side * .043, y, -.041], [.005, .003, .005], material.steel, [90, 0, 0])),
+      cylinder("取景罩铰链", [side * .046, .211, .019], [.009, .081, .009], material.steel, [90, 0, 0]),
+    ]),
+    box("底座滑轨", [0, .009, .022], [.109, .018, .09], material.steel),
+    box("腰平取景框压条", [0, .204, .02], [.111, .008, .093], material.steel),
+    box("快门速度指示窗", [0, .118, -.042], [.052, .009, .003], material.ivory),
+    ...bars("刻度", 9, [0, .118, -.044], .042, [.0012, .0045, .0012], 0, material.dark),
     ...lens("上方独立取景镜头", [0, .16, -.06], .032, .05), ...lens("下方独立成像镜头", [0, .075, -.063], .035, .056),
-    box("腰平取景器磨砂玻璃", [0, .209, .02], [.085, .004, .07], material.glass), ...[-1, 1].map(side => box("弹起的取景器侧遮光板", [side * .047, .25, .02], [.006, .08, .08], material.dark)),
-    box("取景罩后板", [0, .25, .061], [.1, .08, .006], material.dark), box("取景罩前折板", [0, .233, -.027], [.1, .044, .006], material.dark),
+    box("腰平取景器磨砂玻璃", [0, .209, .02], [.085, .004, .07], material.glass), ...[-1, 1].map(side => plate("斜切取景罩侧折板", [side * .047, .21, .02], [[-.041, 0], [.041, 0], [.041, .075], [.033, .08], [-.024, .058], [-.041, .034]], .004, material.dark, [0, -90, 0])),
+    box("取景罩后板", [0, .25, .061], [.1, .08, .006], material.dark), box("取景罩前折板", [0, .233, -.023], [.1, .044, .006], material.dark),
+    box("取景罩折叠拉片", [0, .255, -.025], [.038, .007, .009], material.steel),
     cylinder("右侧卷片旋钮", [.067, .145, .035], [.035, .02, .035], material.dark, [0, 0, 90]), cylinder("左侧调焦手轮", [-.068, .08, .028], [.045, .022, .045], material.dark, [0, 0, 90]),
     cylinder("前侧快门释放钮", [.044, .048, -.05], [.012, .016, .012], material.red, [90, 0, 0]), ...[-1, 1].map(side => loop("背带系耳", [side * .064, .185, .03], .009, .003, [90, 0, 0])),
   ] },

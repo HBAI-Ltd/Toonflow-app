@@ -51,6 +51,7 @@ export async function moduleImports(): Promise<Readonly<Record<string, unknown>>
     "utils/workspace/archive": await import("@/utils/workspace/archive"),
     "utils/fileHttp": await import("@/utils/fileHttp"),
     "utils/channel": await import("@/utils/channel"),
+    "utils/ai/assistant": await import("@/utils/ai/assistant"),
     "utils/ai/platformModels": await import("@/utils/ai/platformModels"),
     "utils/ai/provider": await import("@/utils/ai/provider"),
     "utils/media/builtin": await import("@/utils/media/builtin"),

@@ -80,9 +80,15 @@
         <settingRow tag="summary" title="连线与辉光" titleId="canvasEdgeTitle" :icon="IconVectorBezier2">
           {{ glowEnabled ? "实线＋辉光" : "虚线" }}
         </settingRow>
-        <settingRow title="连线样式" titleId="canvasEdgeStyleTitle" :icon="IconVectorBezier2" wide
-          description="选中或拖动节点时，高亮与它直接相连的线条。">
+        <settingRow title="连线样式" titleId="canvasEdgeStyleTitle" :icon="IconVectorBezier2" wide>
+          <template #description>
+            <span :id="edgeStyleHintId">
+              选中或拖动节点时，高亮与它直接相连的线条。<br />
+              虚线更省资源，实线＋辉光对设备性能要求更高。
+            </span>
+          </template>
           <el-segmented class="edgeStyles" :options="edgeStyles" :modelValue="generalSettings.canvasEdgeStyle" ariaLabel="连线样式"
+            :aria-describedby="edgeStyleHintId"
             @change="value => updateGeneralSettings({ canvasEdgeStyle: value === 'glow' ? 'glow' : 'dashed' })">
             <template #default="{ item }">
               <span class="styleLabel">
@@ -234,7 +240,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watchEffect } from "vue";
 import { ElMessage, type ButtonInstance } from "element-plus";
 import {
   IconRocket, IconWindowMinimize, IconBell, IconFolderOpen, IconUserCircle, IconFileSettings, IconLayoutGrid, IconBolt,
@@ -304,6 +310,7 @@ function previewStyle(theme: keyof typeof canvasBackgroundFields) {
   };
 }
 
+const edgeStyleHintId = useId();
 const edgeStyles = [{ value: "dashed", label: "虚线" }, { value: "glow", label: "实线＋辉光" }];
 const glowStyles = [{ value: "smooth", label: "平滑" }, { value: "meteor", label: "流星" }];
 const glowEnabled = computed(() => generalSettings.value.canvasEdgeStyle === "glow");

@@ -9,8 +9,8 @@
     </div>
     <section v-show="setupStep || section === 'registration'" class="settingSection" :aria-labelledby="setupStep ? undefined : 'adminRegistrationTab'">
       <el-alert v-if="!setupStep && policyError" :title="policyError" type="error" :closable="false" showIcon />
-      <div class="settingCard">
-        <registrationPolicy ref="policy" :request="request" :disabled="!!setupStep && (mutationBusy || checkingMembers)" @error="policyError = $event" @sessionExpired="emit('sessionExpired')" />
+      <div :class="{ settingCard: !inSetupFlow }">
+        <registrationPolicy ref="policy" :request="request" :inSetupFlow="inSetupFlow" :disabled="!!setupStep && (mutationBusy || checkingMembers)" @error="policyError = $event" @sessionExpired="emit('sessionExpired')" />
         <div v-if="closedForSetup" class="settingRow" :aria-busy="checkingMembers">
           <div class="settingInfo">
             <span class="rowTitle">{{ translate("成员账号") }}</span>
@@ -110,7 +110,7 @@ import "element-plus/es/components/tag/style/css";
 // 用户管理：是否允许注册、新增账号、重置密码、启用或禁用。账号的搜索、分页和“账号”一列用基座的账号列表骨架。
 // 空间上限、余额等按账号做的事不在这一页，在各自模块的页面里。
 type UserStatus = "all" | "enabled" | "disabled";
-const props = defineProps<{ enabled: boolean; saving: boolean; creationUrl: string; request: AdminRequest; setupStep?: string }>();
+const props = defineProps<{ enabled: boolean; saving: boolean; creationUrl: string; request: AdminRequest; setupStep?: string; inSetupFlow?: boolean }>();
 const emit = defineEmits<{ openCreation: []; sessionExpired: [] }>();
 const list = ref<InstanceType<typeof accountList>>();
 const { section, selectSection } = useAdminSection(["list", "registration"] as const);

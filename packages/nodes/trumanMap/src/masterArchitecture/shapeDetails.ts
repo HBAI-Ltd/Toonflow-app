@@ -460,10 +460,10 @@ export function hutDetails(parts: ModelPart[]): ModelPart[] {
   return b.parts();
 }
 
-/** 造型件细化入口：按资产名称和部件名称分派，返回要追加的部件（不超过 room 个）。 */
-export function dressShapes(parts: ModelPart[], theme: string | undefined, name: string, room: number): ModelPart[] {
+/** 造型件细化入口：按资产名称和部件名称分派，返回要追加的部件。 */
+export function dressShapes(parts: ModelPart[], theme: string | undefined, name: string): ModelPart[] {
   const out: ModelPart[] = [];
-  const run = (fn: () => ModelPart[]) => { try { for (const value of fn()) if (out.length < room) out.push(value); } catch { /* 跳过这一项 */ } };
+  const run = (fn: () => ModelPart[]) => { try { out.push(...fn()); } catch { /* 跳过这一项 */ } };
   run(() => stoneSilhouettes(parts));
   if (/桥/.test(name)) run(() => bridgeDetails(parts, theme));
   run(() => awningDetails(parts));

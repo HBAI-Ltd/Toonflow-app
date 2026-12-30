@@ -23,8 +23,7 @@ if (process.platform === "win32") {
 // 在加载桌面依赖前记录启动环境，入口模块本身出错时也有日志可查。
 startupLog(`桌面进程启动 ${process.platform} ${release()} ${process.arch} Bun ${process.versions.bun}`);
 if (getStartupLogPath()) console.info("启动日志", getStartupLogPath());
-try { await import("./index"); }
-catch (error) {
+void import("./index").catch(error => {
   startupLog("桌面入口加载失败", error);
   process.exit(1);
-}
+});

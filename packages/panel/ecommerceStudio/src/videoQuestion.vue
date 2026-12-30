@@ -5,13 +5,6 @@
       <el-button v-if="!busy && !answered && !running.has(callId)" text type="primary" @click="reportResult">回传结果</el-button>
     </div>
     <div v-else class="videoFields">
-      <strong>用哪个模型生成商品视频？</strong>
-      <div class="parameters">
-        <modelPicker kind="video" label="视频模型" :modelValue="choice" :disabled="busy" @change="selectModel" />
-        <el-select v-if="durations.length" v-model="duration" aria-label="视频时长" :disabled="busy || durations.length === 1">
-          <el-option v-for="seconds in durations" :key="seconds" :value="seconds" :label="seconds + ' 秒'" />
-        </el-select>
-      </div>
       <section>
         <h3>视频提示词</h3>
         <div ref="promptEditor" class="promptEditor" tabindex="-1">
@@ -35,6 +28,15 @@
           <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="addImages" />
         </div>
       </section>
+      <strong>用哪个模型生成商品视频？</strong>
+      <div class="parameters">
+        <modelPicker kind="video" label="视频模型" :modelValue="choice" :disabled="busy" @change="selectModel" />
+        <el-select v-if="durations.length" v-model="duration" aria-label="视频时长" :disabled="busy || durations.length === 1"
+          @change="preferred.duration = $event">
+          <el-option v-for="seconds in durations" :key="seconds" :value="seconds" :label="seconds + ' 秒'" />
+        </el-select>
+      </div>
+      <p v-if="specHint" role="status">{{ specHint }}</p>
       <p v-if="problem" role="alert">{{ problem }}</p>
       <p v-else>确认后将提示词和所选图片提交给模型，按供应商实际用量计费。</p>
       <footer>
@@ -49,7 +51,7 @@
 import { computed, inject, nextTick, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElMessage, ElMessageBox, ElOption, ElSelect } from "element-plus";
 import { usePanel, type PanelModelChoice, type PanelPromptPart, type PanelReplyImage, type PanelToolProps } from "@toonflow/panel-scaffold/runtime";
-import { imageFields, selectedVideoModel, videoDurations, videoMode, type VideoModel } from "./videoInput";
+import { imageFields, matchVideoChoice, selectedVideoModel, videoDurations, videoMode, videoPreferences, type VideoModel } from "./videoInput";
 import { videoTasksKey, type VideoRequest } from "./videoTasks";
 
 const props = defineProps<PanelToolProps>();
@@ -76,6 +78,7 @@ const promptEditor = ref<HTMLElement>();
 const parts = shallowRef<PanelPromptPart[]>([props.prompt]);
 const model = shallowRef<VideoModel>();
 const choice = shallowRef<PanelModelChoice>();
+const preferred = videoPreferences(props.prompt);
 const duration = ref<number>();
 const modelError = ref("");
 const durations = computed(() => model.value && choice.value ? videoDurations(ai, model.value, choice.value) : []);
@@ -93,6 +96,15 @@ const references = computed(() => products.value.map(({ id, url }, index) => ({
 })));
 const prompt = computed(() => parts.value.map(part => typeof part === "string" ? part
   : "{{ref " + (products.value.findIndex(item => item.id === part.referenceId) + 1) + "}}").join("").trim());
+const specHint = computed(() => {
+  if (!model.value || !choice.value) return "";
+  const { ratio, size, duration: seconds } = videoPreferences(prompt.value);
+  const differences = [];
+  if (ratio && choice.value.ratio !== ratio) differences.push(ratio);
+  if (size && choice.value.size?.toLowerCase() !== size) differences.push(size);
+  if (seconds && duration.value !== seconds) differences.push(seconds + " 秒");
+  return differences.length ? "当前规格与提示词中的 " + differences.join("、") + " 不一致，请核对后再确认。" : "";
+});
 const mode = computed(() => model.value && videoMode(model.value, products.value.length));
 const frameHint = computed(() => {
   if (mode.value === "startFrameOptional" && products.value.length === 1) return "用作尾帧";
@@ -199,15 +211,42 @@ function removeImage(index: number) {
   parts.value = parts.value.filter(part => typeof part === "string" || part.referenceId !== removed!.id);
 }
 
+function applyModel(selected: VideoModel, next: PanelModelChoice) {
+  model.value = selected;
+  choice.value = next;
+  const options = durations.value;
+  duration.value = preferred.duration && options.includes(preferred.duration) ? preferred.duration : options[0];
+}
+
+async function initializeModel() {
+  try {
+    const models = await ai.getMediaModels(signal);
+    if (signal.aborted || choice.value || reply.value || record.value) return;
+    const initial = matchVideoChoice(ai, models, products.value.length, preferred);
+    if (initial) applyModel(initial.model, initial.choice);
+    else modelError.value = "暂无可用的视频模型，请检查模型配置或访问权限";
+  } catch {
+    if (!signal.aborted && !choice.value) modelError.value = "读取视频模型失败，请打开模型列表重试";
+  }
+}
+if (!record.value) void initializeModel();
+
 async function selectModel(next: PanelModelChoice) {
+  const previous = choice.value;
+  const changedModel = previous?.providerId !== next.providerId || previous.modelId !== next.modelId;
+  // 换模型时选择器会带上上一模型的可用值，只有用户直接改规格才更新偏好。
+  if (!changedModel) {
+    if (previous.size !== next.size) preferred.size = next.size?.toLowerCase();
+    if (previous.ratio !== next.ratio) preferred.ratio = next.ratio;
+  }
   choice.value = next;
   model.value = undefined;
   modelError.value = "";
   try {
     const selected = await selectedVideoModel(ai, next, signal);
     if (choice.value !== next || signal.aborted) return;
-    model.value = selected;
-    if (!duration.value || !durations.value.includes(duration.value)) duration.value = durations.value[0];
+    const matched = changedModel && matchVideoChoice(ai, [selected], products.value.length, preferred);
+    applyModel(selected, matched ? matched.choice : next);
   } catch (error) {
     if (choice.value === next && !signal.aborted) modelError.value = error instanceof Error ? error.message : "读取模型失败";
   }

@@ -1,9 +1,16 @@
 <template>
-  <el-button :icon="IconHistory" :disabled="disabled" text title="历史记录" aria-label="历史记录" @click.stop="visible = true">历史记录</el-button>
-  <el-dialog v-model="visible" :title="`${mediaType === 'image' ? '图片' : '视频'}历史记录`" width="min(760px, calc(100vw - 32px))" appendToBody destroyOnClose>
+  <el-button class="historyTrigger" :icon="IconHistory" :disabled="disabled" text title="历史记录" aria-label="历史记录" @click.stop="visible = true">历史记录</el-button>
+  <el-dialog v-model="visible" :title="`${mediaType === 'image' ? '图片' : mediaType === 'audio' ? '音频' : '视频'}历史记录`" width="min(760px, calc(100vw - 32px))" appendToBody destroyOnClose>
     <div v-loading="loading" class="mediaHistory nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
+      <details v-if="notice?.failures.value.length" class="failedHistory">
+        <summary>本次打开期间的失败记录（{{ notice.failures.value.length }}）</summary>
+        <p v-for="item in notice.failures.value" :key="item.taskId">
+          {{ item.message }}
+          <small>任务编号 {{ item.taskId }}</small>
+        </p>
+      </details>
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
-      <el-empty v-else-if="!loading && !items.length" description="暂无历史记录" />
+      <el-empty v-else-if="!loading && !items.length" description="暂无可用的历史文件" />
       <template v-else-if="items.length">
         <div class="historyContent">
           <div ref="historyList" class="historyList" aria-label="历史文件">
@@ -27,7 +34,9 @@
           <div class="historyPreview" v-loading="!!selected && !previewError && (mediaType === 'image' ? !previewReady : !previewUrl)" :aria-busy="preparingPreview">
             <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
             <img v-else-if="mediaSrc && mediaType === 'image'" :src="mediaSrc" alt="历史图片预览" @load="readPreview" @error="previewFailed" />
-            <component :is="videoPlayer" v-else-if="previewUrl && videoPlayer" class="historyPlayer" :src="previewUrl" readOnly label="历史视频预览" @ready="setVideoReady" />
+            <audio v-else-if="mediaSrc && mediaType === 'audio'" :key="mediaSrc" :src="mediaSrc" controls preload="metadata"
+              aria-label="历史音频预览" @loadedmetadata="readPreview" @error="previewFailed" />
+            <component :is="videoPlayer" v-else-if="mediaType === 'video' && previewUrl && videoPlayer" class="historyPlayer" :src="previewUrl" readOnly label="历史视频预览" @ready="setVideoReady" />
           </div>
         </div>
         <el-pagination v-model:currentPage="page" :pageSize="pageSize" :total="items.length" layout="prev, pager, next" hideOnSinglePage />
@@ -48,14 +57,16 @@ import { IconHistory } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import { useMediaPreview } from "../mediaPreview";
+import { generationNoticeKey } from "../generationChanges";
 import { getMediaMimeType, isThumbnailName, thumbnailKind, thumbnailSizes } from "../mediaTypes";
 import mediaChoicePreview from "./mediaChoicePreview.vue";
 
-const props = defineProps<{ mediaType: "image" | "video"; current?: NodeMediaValue; disabled?: boolean }>();
+const props = defineProps<{ mediaType: "image" | "video" | "audio"; current?: NodeMediaValue; disabled?: boolean }>();
 const emit = defineEmits<{ select: [value: NodeMediaValue] }>();
 const vLoading = ElLoading.directive;
 const { id } = useNode();
 const files = useNodeFiles();
+const notice = inject(generationNoticeKey, undefined);
 const visible = ref(false);
 const loading = ref(false);
 const loadError = ref("");
@@ -156,7 +167,16 @@ function selectOutput() {
 </script>
 
 <style scoped lang="scss">
+.historyTrigger { order: -1; }
 .mediaHistory {
+  .failedHistory {
+    max-height: 20dvh;
+    overflow: auto;
+    margin-bottom: 10px;
+    overflow-wrap: anywhere;
+    summary { cursor: pointer; }
+    small { display: block; margin-top: 4px; color: var(--el-text-color-secondary); }
+  }
   min-height: 300px;
 
   .historyContent {
@@ -203,6 +223,7 @@ function selectOutput() {
       img { width: 100%; max-height: 360px; object-fit: contain; }
       // 播放器撑满预览区，留边处露出预览区的底色。
       .historyPlayer { --nodeMediaHeight: 100%; background: transparent; cursor: default; }
+      audio { max-width: 100%; }
     }
 
     @media (max-width: 540px) {

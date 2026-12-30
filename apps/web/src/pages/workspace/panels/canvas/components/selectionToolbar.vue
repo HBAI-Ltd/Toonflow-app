@@ -35,7 +35,7 @@
             :key="color.value"
             type="button"
             class="colorSwatch"
-            :style="{ background: color.value }"
+            :style="{ backgroundColor: color.value }"
             :title="color.label"
             :aria-label="color.label"
             :aria-pressed="selectedColors.every(item => item.value === color.value && item.opacity === 25)"
@@ -577,8 +577,13 @@ defineExpose({ operate, startDragCopy, busy });
     border-radius: 50%;
     cursor: pointer;
 
-    &[aria-pressed="true"],
     &:focus-visible {
+      border: 2px dashed var(--el-text-color-primary);
+      background-clip: padding-box;
+      outline: none;
+    }
+
+    &[aria-pressed="true"] {
       outline: 2px solid var(--el-text-color-primary);
       outline-offset: 3px;
     }

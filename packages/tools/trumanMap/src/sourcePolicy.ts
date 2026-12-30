@@ -68,8 +68,9 @@ function requireBoundedArray(node: AstNode | undefined, name: string) {
   if (!isLiteralArray(node) && !boundedArray) throw new Error(`${name} 仅支持无展开的直接字面数组或受限 new 类型数组，不能传数字长度或未验证变量`);
 }
 
-export function validateSourcePolicy(code: string, helperNames: ReadonlySet<string>) {
-  if (!code.trim() || Buffer.byteLength(code, "utf8") > 64 * 1024) throw new Error("Kiln 源码须为非空且不超过 64 KiB 的 JavaScript");
+export function validateSourcePolicy(code: string, helperNames: ReadonlySet<string>, sourceBytes: number) {
+  if (!code.trim()) throw new Error("Kiln 源码不能为空");
+  if (Buffer.byteLength(code, "utf8") > sourceBytes) throw new Error(`Kiln 源码超过执行器的 ${sourceBytes / 1024} KiB 安全预算`);
   if (Buffer.from(code, "utf8").toString("utf8") !== code) throw new Error("Kiln 源码必须是可完整保存的 Unicode 文本");
   const tree = parse(code, { ecmaVersion: 2022, sourceType: "script" }) as unknown as AstNode;
   const scopes = new WeakMap<AstNode, LexicalScope>();

@@ -7,13 +7,14 @@
     <p v-if="errorMessage && !editing" class="nodeError" role="alert">{{ errorMessage }}</p>
   </nodeSkeleton>
   <!-- ACT: 全屏 WebGL 忙时，离场动画等两帧就可能耗时数秒。关闭直接卸载，停止渲染并释放画布。 -->
-  <el-dialog v-if="editing" :modelValue="true" class="trumanMapDialog" fullscreen appendToBody :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" :beforeClose="closeEditor">
-    <sceneStudio ref="editor" v-model="document" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="getPlatformName() ? undefined : generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="closeEditor" />
-  </el-dialog>
+  <component v-if="editing" :is="project ? Teleport : ElDialog"
+    v-bind="project ? { to: project.target } : { modelValue: true, class: 'trumanMapDialog', fullscreen: true, appendToBody: true, showClose: false, closeOnClickModal: false, closeOnPressEscape: false, beforeClose: closeEditor }">
+    <sceneStudio ref="editor" v-model="document" :active="project?.active" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="getPlatformName() ? undefined : generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="closeEditor" />
+  </component>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, Teleport, toRaw, watch } from "vue";
 import { ElDialog } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
@@ -25,6 +26,7 @@ import { useNodeCollab, useNodeDocumentState, useNodePersistence, useNodeProject
 import sceneStudio from "./sceneStudio.vue";
 import { imageTypes } from "./promptImages";
 import { builtinAssets, downloadAsset, validateModel } from "./assetLibrary";
+import { glbLength } from "@toonflow/node-shared/glb";
 import { resolveAssetModel } from "./assetModelResolver";
 import { createSceneDocument, type SceneDocument, type SceneAsset, type SceneAnchor } from "./sceneDocument";
 import { sceneToolNames, snapshotSceneAnchor } from "./aiScene";
@@ -401,7 +403,7 @@ async function validateWorldAsset(asset: SceneAsset, targetFiles: WorkspaceFiles
     if (await sha256(content) !== asset.kiln.glbSha256) throw new Error("Kiln GLB与已审阅的模型内容不一致");
     const source = await targetFiles.read(asset.kiln.sourcePath);
     signal.throwIfAborted();
-    if (!source.byteLength || source.byteLength > 1024 * 1024) throw new Error("Kiln源码为空或超过1 MB");
+    if (!source.byteLength) throw new Error("Kiln 源码为空");
     const hash = await sha256(source);
     if (hash !== asset.kiln.revisionId) throw new Error("Kiln源码与交付修订不一致");
     const receiptBytes = await targetFiles.read(asset.kiln.deliveryPath);
@@ -917,15 +919,16 @@ async function prepareAsset(asset: SceneAsset, signal: AbortSignal): Promise<Sce
 async function importModel(file: File, signal: AbortSignal): Promise<SceneAsset> {
   const targetFiles = workspace;
   if (!targetFiles) throw new Error("请先选择工作目录");
-  if (!/\.glb$/i.test(file.name) || file.size > 50 * 1024 * 1024) throw new Error("请选择不超过 50 MB 的自包含 GLB 模型");
-  const content = await file.arrayBuffer();
-  validateModel(content);
+  if (!/\.glb$/i.test(file.name) || !file.size) throw new Error("请选择非空的自包含 GLB 模型");
+  if (glbLength(new Uint8Array(await file.slice(0, 12).arrayBuffer())) !== file.size) throw new Error("GLB 文件长度与实际内容不一致");
+  signal.throwIfAborted();
+  validateModel(await file.arrayBuffer());
   signal.throwIfAborted();
   controller.signal.throwIfAborted();
-  const path = await uploadNodeFile(targetFiles, id, new File([content], "model.glb", { type: "model/gltf-binary" }));
+  const path = await uploadNodeFile(targetFiles, id, file);
   signal.throwIfAborted();
   controller.signal.throwIfAborted();
-  return { id: crypto.randomUUID(), name: file.name.replace(/\.glb$/i, "").slice(0, 160) || "模型", category: "本地", kind: "model", path, bytes: content.byteLength };
+  return { id: crypto.randomUUID(), name: file.name.replace(/\.glb$/i, "").slice(0, 160) || "模型", category: "本地", kind: "model", path, bytes: file.size };
 }
 
 async function saveAi() {
@@ -983,6 +986,7 @@ watch(saving, value => { if (!value && saveAfterClose && !disposed) void saveSce
 
 // 宿主保存画布、删除节点前都会等这里：把还在防抖里的场景写进文件，写失败就让宿主的保存也报错。
 nodeEvent.on("save", async () => {
+  if (project && sceneSave) await sceneSave;
   if (!saving.value) editor.value?.flushView();
   await flushSceneWrite();
 });

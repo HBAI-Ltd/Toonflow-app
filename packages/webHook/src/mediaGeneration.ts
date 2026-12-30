@@ -233,6 +233,7 @@ export function registerMediaGeneration(app: Express) {
     const { directory, taskIds } = batch.parse(req.body);
     res.json(success(taskIds.map(taskId => {
       const task = tasks.get(directory + "/" + taskId);
+      if (req.body.inspectOnly === true) return { taskId, state: task?.state };
       if (task) return { taskId, state: task.state, resumable: false, result: task.result };
       return { taskId, state: "failed", resumable: false, result: { code: 404, data: null, message: "当前页面无法恢复此任务，请先核实生成结果" } };
     })));

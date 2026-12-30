@@ -86,6 +86,7 @@ export interface StudioContext {
   prompts: StudioPrompts;
   busy: boolean;
   running: Map<Episode, EpisodeJob>;
+  unsavedPrompts: WeakMap<Clip, { prompt: string; conflict: boolean }>;
   jobs: Record<ClipJob["kind"], Map<Clip, ClipJob>>;
   batchResults: Record<"prompt" | "video", WeakMap<Episode, ClipBatchResult>>;
   imageJobs: Map<number, ImageJob>;

@@ -4,8 +4,7 @@ import { shade } from "./chineseRoofKit";
 import { DEG } from "./partMath";
 
 // 实心体量建筑的立面细化：窗（窗框、玻璃、窗棂、窗台、过梁、百叶窗）、门（门框、门扇、台阶、雨棚）、
-// 勒脚、层间带、檐口线脚、墙角壁柱。窗框、玻璃、窗棂用单面四边形（每扇窗约 50 顶点），
-// 窗台、线脚、门用长方体；全部按颜色合并进少量 mesh，调用方给出体量、可见面和已有洞口。
+// 勒脚、层间带、檐口线脚、墙角壁柱。玻璃用单面四边形，窗框和窗棂有实际厚度，构件按材质合并。
 export type FacadeLook = "house" | "classical" | "shop" | "industrial" | "modern" | "tech";
 
 export type FacadeStyle = {
@@ -64,8 +63,35 @@ export class FacadeBuilder extends Builder {
     if (!this.known.has(key)) { this.known.add(key); this.group(key, name, color, extra); }
     return this;
   }
+  /** 以墙面为起点向外挤出，外缘可收窄或落坡。用于飘窗的台板和店面雨篷。 */
+  canopy(key: string, x: number, y: number, z: number, yaw: number, width: number, height: number, depth: number, taper: number, drop: number) {
+    const c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG);
+    this.soup(key).boxFaces([width, height, depth], (u, v, n) => {
+      const d = n + depth / 2, t = u * (1 - taper * d / depth);
+      return [x + c * t + s * d, y + v - drop * d / depth, z - s * t + c * d];
+    }, (u, v, n) => [c * u + s * n, v, -s * u + c * n]);
+  }
+  /** 弧形窗楣贴住墙面，外缘、底面和内弧均有厚度。 */
+  arch(x: number, y: number, z: number, yaw: number, span: number) {
+    const c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG), soup = this.soup("fTrim");
+    const point = (u: number, h: number, d: number) => soup.vertex([x + c * u + s * d, y + h, z - s * u + c * d]);
+    const section = (u: number) => {
+      const h = .225 * (1 - u * u), t = u * span / 2;
+      return [point(t, h, 0), point(t, h, .21), point(t, h + .095, .21), point(t, h + .095, 0)] as const;
+    };
+    let a = section(-1);
+    soup.quad(...a, [-c, 0, s]);
+    for (let i = 1; i <= 12; i++) {
+      const end = section(i / 6 - 1);
+      soup.quad(a[0], a[1], end[1], end[0], [0, -1, 0]);
+      soup.quad(a[1], a[2], end[2], end[1], [s, 0, c]);
+      soup.quad(a[2], a[3], end[3], end[2], [0, 1, 0]);
+      a = end;
+    }
+    soup.quad(...a, [c, 0, -s]);
+  }
   rect(key: string, cx: number, cy: number, cz: number, w: number, h: number, dirDeg: number) {
-    const a = dirDeg * DEG, tx = Math.cos(a), tz = -Math.sin(a), hw = w / 2, hh = h / 2, soup = this.soup(key, 4);
+    const a = dirDeg * DEG, tx = Math.cos(a), tz = -Math.sin(a), hw = w / 2, hh = h / 2, soup = this.soup(key);
     const v = (sx: number, sy: number) => soup.vertex([cx + tx * hw * sx, cy + hh * sy, cz + tz * hw * sx]);
     soup.quad(v(-1, -1), v(1, -1), v(1, 1), v(-1, 1), [Math.sin(a), 0, Math.cos(a)]);
   }
@@ -83,11 +109,11 @@ export function facadeGroups(b: Builder, style: FacadeStyle) {
   if (style.accent) b.group("fAccent", "立面灯带", style.accent.color, { emissive: style.accent.emissive, emissiveIntensity: style.accent.intensity, roughness: .4 });
 }
 
-/** 在体量的可见面上补门窗与线脚。返回新增的窗数与门数；maxBoxes 限制总盒数（含四边形），避免挤占部件预算。 */
-export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], style: FacadeStyle, opts: { door: boolean; seed: number; maxBoxes: number; plinth?: boolean; /** 墙体是空壳：玻璃缩进洞内、门洞敞开 */ hollow?: boolean; /** 记录补出的门窗洞口 */ collect?: Opening[]; /** 已有的门洞（拆掉门扇后）只补门框 */ extraDoors?: Opening[] }): { windows: number; doors: number } {
+/** 在体量的可见面上补门窗与线脚。返回新增的窗数与门数。 */
+export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], style: FacadeStyle, opts: { door: boolean; seed: number; plinth?: boolean; /** 墙体是空壳：玻璃缩进洞内、门洞敞开 */ hollow?: boolean; /** 记录补出的门窗洞口 */ collect?: Opening[]; /** 已有的门洞（拆掉门扇后）只补门框 */ extraDoors?: Opening[] }): { windows: number; doors: number } {
   const H = v.y1 - v.y0, storeys = Math.max(1, v.storeys ?? Math.round(H / style.storey)), sh = H / storeys;
   const c = Math.cos(v.yaw * DEG), s = Math.sin(v.yaw * DEG);
-  let boxes = 0, windows = 0, doors = 0;
+  let windows = 0, doors = 0;
   const FACE_DIR = [0, 180, 90, 270];
   const info = (id: number) => id < 2 ? { len: 2 * v.hx, half: v.hz, sign: id === 0 ? 1 : -1, alongX: true } : { len: 2 * v.hz, half: v.hx, sign: id === 2 ? 1 : -1, alongX: false };
   // 面内局部点 (t, n) → 世界 xz；n 为离墙面的外凸距离
@@ -97,31 +123,77 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
   };
   // 长方体：n 为盒心离墙面的外凸距离
   const place = (id: number, key: string, t: number, y: number, n: number, w: number, h: number, d: number) => {
-    if (boxes >= opts.maxBoxes) return;
-    boxes++;
     const [x, z] = world(id, t, n), f = info(id);
     b.boxYaw(key, x, y, z, f.alongX ? w : d, h, f.alongX ? d : w, v.yaw);
   };
+  // 窗框延伸到玻璃面，带形窗与独立窗共用尺寸规则。
+  const frame = (id: number, t: number, y: number, front: number, w: number, h: number) => {
+    const back = opts.hollow ? -.1 : .018;
+    place(id, "fFrame", t, y, (front + back) / 2, w, h, front - back);
+  };
   // 四边形：n 为离墙面的外凸距离（单面，朝外）
   const flat = (id: number, key: string, t: number, y: number, n: number, w: number, h: number) => {
-    if (boxes >= opts.maxBoxes) return;
-    boxes++;
     const [x, z] = world(id, t, n);
     b.rect(key, x, y, z, w, h, v.yaw + FACE_DIR[id]!);
   };
   const hits = (face: FaceSpec, t0: number, t1: number, y0: number, y1: number, margin: number) => face.occupied.some(o => t1 + margin > o.t0 && t0 - margin < o.t1 && y1 + margin > o.y0 && y0 - margin < o.y1);
 
+  // 保留原有洞口尺寸，玻璃从洞口折向外侧，台板、顶板封住两侧斜窗。
+  const bayWindow = (id: number, t: number, yc: number, w: number, h: number, ft: number) => {
+    const [x, z] = world(id, t, 0), yaw = v.yaw + FACE_DIR[id]!, depth = Math.min(.48, w * .43);
+    const pane = opts.hollow ? "fGlass" : "fPane", front = w * .7;
+    b.canopy("fTrim", x, yc - h / 2 - .055, z, yaw, w + .27, .11, depth + .1, .29, 0);
+    b.canopy("fTrim", x, yc + h / 2 + .082, z, yaw, w + .32, .12, depth + .13, .29, .028);
+    place(id, pane, t, yc, depth, front, h, .018);
+    place(id, "fFrame", t, yc + h * .2, depth, front, .045, .065);
+    for (const side of [-1, 1]) {
+      const outer = t + side * front / 2, inner = t + side * w / 2;
+      const [xa, za] = world(id, inner, .01), [xb, zb] = world(id, outer, depth);
+      const turn = Math.atan2(za - zb, xb - xa) / DEG, length = Math.hypot(xb - xa, zb - za);
+      b.boxYaw(pane, (xa + xb) / 2, yc, (za + zb) / 2, length, h, .018, turn);
+      b.boxYaw("fFrame", (xa + xb) / 2, yc + h * .2, (za + zb) / 2, length, .045, .065, turn);
+      place(id, "fFrame", outer, yc, depth, ft, h, ft);
+      frame(id, inner, yc, .065, ft, h);
+    }
+  };
+  // 法式长窗的花台与护栏随弧线外鼓，栏杆两端回到窗侧，室内仍可透过窗扇取景。
+  const balconette = (id: number, t: number, floor: number, width: number) => {
+    const half = width / 2 + .18, segments = 12;
+    const points = Array.from({ length: segments + 1 }, (_, i) => {
+      const u = i * 2 / segments - 1;
+      return world(id, t + u * half, .13 + .29 * (1 - u * u));
+    });
+    for (const side of [-1, 1]) {
+      place(id, "fTrim", t + side * half, floor + .6, .09, .09, .96, .18);
+    }
+    points.forEach(([x, z], i) => {
+      b.post("fFrame", x, floor + .18, floor + 1.07, z, .034);
+      if (i === 0) return;
+      const [a, c] = points[i - 1]!, length = Math.hypot(x - a, z - c), turn = Math.atan2(c - z, x - a) / DEG;
+      for (const h of [.18, 1.07]) b.boxYaw("fFrame", (x + a) / 2, floor + h, (z + c) / 2, length + .009, .052, .065, turn);
+    });
+  };
   // 一扇窗：外框四条、玻璃、窗棂，加窗台、过梁、百叶窗
-  const windowUnit = (id: number, t: number, yc: number, w: number, h: number, step: number) => {
+  const windowUnit = (id: number, t: number, yc: number, w: number, h: number, step: number, bay: boolean) => {
     const ft = Math.min(.09, Math.max(.05, Math.min(w, h) * .06));
-    flat(id, opts.hollow ? "fGlass" : "fPane", t, yc, opts.hollow ? -.1 : .02, w, h);
     opts.collect?.push({ face: id, t0: t - w / 2, t1: t + w / 2, y0: yc - h / 2, y1: yc + h / 2, kind: "window" });
-    flat(id, "fFrame", t, yc + h / 2 + ft / 2, .045, w + ft * 2, ft); flat(id, "fFrame", t, yc - h / 2 - ft / 2, .045, w + ft * 2, ft);
-    flat(id, "fFrame", t - w / 2 - ft / 2, yc, .045, ft, h); flat(id, "fFrame", t + w / 2 + ft / 2, yc, .045, ft, h);
-    if (w >= .8) flat(id, "fFrame", t, yc, .035, .05, h);
-    if (h >= 1.1) flat(id, "fFrame", t, yc + h * .12, .035, w, .05);
-    if (style.sillLintel) { place(id, "fTrim", t, yc - h / 2 - ft - .035, .1, w + .34, .07, .22); place(id, "fTrim", t, yc + h / 2 + ft + .05, .07, w + .3, .1, .14); }
-    if (style.shutter && step >= (w + .06) * 2 + .1) for (const side of [-1, 1]) flat(id, "fShutter", t + side * (w / 2 + ft + w * .25), yc, .03, w * .5, h + ft * 2);
+    if (bay) return bayWindow(id, t, yc, w, h, ft);
+    flat(id, opts.hollow ? "fGlass" : "fPane", t, yc, opts.hollow ? -.1 : .02, w, h);
+    frame(id, t, yc + h / 2 + ft / 2, .045, w + ft * 2, ft); frame(id, t, yc - h / 2 - ft / 2, .045, w + ft * 2, ft);
+    frame(id, t - w / 2 - ft / 2, yc, .045, ft, h); frame(id, t + w / 2 + ft / 2, yc, .045, ft, h);
+    if (w >= .8) frame(id, t, yc, .035, .05, h);
+    if (h >= 1.1) frame(id, t, yc + h * .12, .032, w, .05);
+    if (style.sillLintel) {
+      const lintel = yc + h / 2 + ft;
+      place(id, "fTrim", t, yc - h / 2 - ft - .05, .145, w + .34, .1, .29);
+      place(id, "fTrim", t, lintel + .05, .085, w + .3, .1, .17);
+      if (style.look === "classical" && lintel + .46 < v.y1 && h > .9) {
+        const [x, z] = world(id, t, 0);
+        b.arch(x, lintel + .085, z, v.yaw + FACE_DIR[id]!, w + .25);
+        place(id, "fTrim", t, lintel + .32, .12, .145, .2, .24);
+      }
+    }
+    if (style.shutter && step >= (w + .06) * 2 + .1) for (const side of [-1, 1]) place(id, "fShutter", t + side * (w / 2 + ft + w * .25), yc, .015, w * .5, h + ft * 2, .03);
     if (style.accent) place(id, "fAccent", t, yc + h / 2 + ft + .08, .06, w + .2, .04, .06);
   };
 
@@ -129,14 +201,14 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
   // 三分之一的门虚掩着绕合页向室内转开，宽门洞做成对开门；hinge 为合页所在侧（-1 在切向起点，+1 在终点）。
   const leaf = (id: number, a: number, z: number, y0: number, y1: number, key: string, hinge: -1 | 1, swing: number) => {
     const W = z - a - .03, H = y1 - y0, T = .055, n0 = -.09, yc = (y0 + y1) / 2;
-    if (W < .3 || H < 1 || boxes + 8 > opts.maxBoxes) return;
+    if (W < .3 || H < 1) return;
     const hu = hinge < 0 ? a + .015 : z - .015, rad = swing * DEG;
     // 门扇长轴在面内的方向：(切向, 外凸)；关着时沿切向，转开后向室内（外凸为负）转
     const du = -hinge * Math.cos(rad), dn = -Math.sin(rad);
     const o = world(id, 0, 0), e = world(id, du, dn), yaw = Math.atan2(-(e[1] - o[1]), e[0] - o[0]) / DEG;
     const at = (s: number, side = 0): [number, number] => world(id, hu + du * s + hinge * dn * side, n0 + dn * s - hinge * du * side);
     const [cx, cz] = at(W / 2);
-    b.boxYaw(key, cx, yc, cz, W, H, T, yaw); boxes++;
+    b.boxYaw(key, cx, yc, cz, W, H, T, yaw);
     if (swing === 0) {
       // 关着的门扇：外面一侧画四块镶板的板缝和上下两条合页带
       const nf = n0 + T / 2 + .008, tc = hu + du * W / 2;
@@ -146,7 +218,7 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
     }
     // 把手：穿过门扇的一个小方块，离开启边 .12m
     const [hx, hz] = at(W - .12);
-    b.boxYaw("fDoorHw", hx, yc - .05, hz, .05, .05, T + .1, yaw); boxes++;
+    b.boxYaw("fDoorHw", hx, yc - .05, hz, .05, .05, T + .1, yaw);
   };
   const doorLeaves = (id: number, a: number, z: number, y0: number, y1: number, color: string | undefined, variant: number) => {
     const own = color && color !== style.door, key = own ? `fLeaf${color}` : "fDoor";
@@ -183,7 +255,19 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
     const f = info(id), half = f.len / 2;
     // 带出挑的线脚：±z 面向两端各多伸出一个出挑量盖住墙角，±x 面不伸，墙角处两块盒子不共面叠合
     const run = (p: number) => f.len + (id < 2 ? 2 * p : 0);
-    if (opts.plinth !== false) place(id, "fPlinth", 0, v.y0 + .2, .06, run(.12), .4, .12);
+    if (opts.plinth !== false) {
+      // 勒脚在新门洞和原有入口处断开，避免立面饰带穿过门扇。
+      const gaps = face.occupied.filter(o => o.kind === "door" && o.y0 < v.y0 + .4).map(o => [o.t0, o.t1] as const);
+      if (doorFace === id) gaps.push([doorT - doorW / 2, doorT + doorW / 2]);
+      const end = run(.12) / 2;
+      let start = -end;
+      for (const [a, z] of gaps.sort((p, q) => p[0] - q[0])) {
+        const stop = Math.min(end, a);
+        if (stop > start + .01) place(id, "fPlinth", (start + stop) / 2, v.y0 + .2, .06, stop - start, .4, .12);
+        start = Math.max(start, z);
+      }
+      if (end > start + .01) place(id, "fPlinth", (start + end) / 2, v.y0 + .2, .06, end - start, .4, .12);
+    }
     if (style.band && storeys > 1) for (let k = 1; k < storeys; k++) place(id, "fTrim", 0, v.y0 + k * sh, .035, run(.07), .1, .07);
     if (style.cornice) { place(id, "fTrim", 0, v.y1 - .16, .06, run(.12), .3, .12); place(id, "fTrim", 0, v.y1 + .02, .13, run(.26), .1, .26); }
     else if (style.look !== "house") place(id, "fTrim", 0, v.y1 - .08, .05, run(.1), .16, .1);
@@ -207,10 +291,20 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
           const w = z - a, t = (a + z) / 2, bars = Math.max(1, Math.round(w / 1.3)), ft = .06;
           flat(id, opts.hollow ? "fGlass" : "fPane", t, yc, opts.hollow ? -.1 : .02, w, wh);
           opts.collect?.push({ face: id, t0: a, t1: z, y0: y0w, y1: y0w + wh, kind: "window" });
-          flat(id, "fFrame", t, yc + wh / 2 + ft / 2, .045, w + ft * 2, ft); flat(id, "fFrame", t, yc - wh / 2 - ft / 2, .045, w + ft * 2, ft);
-          flat(id, "fFrame", a - ft / 2, yc, .045, ft, wh); flat(id, "fFrame", z + ft / 2, yc, .045, ft, wh);
-          for (let i = 1; i < bars; i++) flat(id, "fFrame", a + w * i / bars, yc, .035, .05, wh);
-          if (style.accent) place(id, "fAccent", t, y0w + wh + .09, .05, w + .1, .05, .06);
+          frame(id, t, yc + wh / 2 + ft / 2, .045, w + ft * 2, ft); frame(id, t, yc - wh / 2 - ft / 2, .045, w + ft * 2, ft);
+          frame(id, a - ft / 2, yc, .045, ft, wh); frame(id, z + ft / 2, yc, .045, ft, wh);
+          for (let i = 1; i < bars; i++) frame(id, a + w * i / bars, yc, .035, .05, wh);
+          const shade = style.look === "industrial" ? .48 : .36;
+          const [shadeX, shadeZ] = world(id, t, 0);
+          b.canopy("fTrim", shadeX, y0w + wh + .21, shadeZ, v.yaw + FACE_DIR[id]!, w + .28, .085, shade + .19, .032, .1);
+          if (style.look !== "industrial" && w > 2.4) {
+            place(id, "fFrame", t, yc + wh * .24, .027, w, .037, .06);
+          }
+          const stride = style.look === "industrial" ? 3 : 2;
+          for (let i = 0; i <= bars; i++) if (i % stride === 0 || i === bars) {
+            place(id, "fFrame", a + w * i / bars, yc + .035, shade * .42, .075, wh + .24, shade * .84);
+          }
+          if (style.accent) place(id, "fAccent", t, y0w + wh + .11, shade + .197, w + .1, .044, .04);
           else place(id, "fTrim", t, y0w - .045, .09, w + .14, .07, .18);
           windows++;
         }
@@ -226,17 +320,45 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
         const t = -half + margin + step * (i + .5);
         if (hits(face, t - w / 2 - .15, t + w / 2 + .15, yc - wh / 2 - .1, yc + wh / 2 + .12, .05)) continue;
         if (ground && doorFace === id && Math.abs(t - doorT) < doorW / 2 + w / 2 + .35) continue;
-        windowUnit(id, t, yc, w, wh, step);
+        const feature = !ground && id < 2 && style.look === "house" && sh > 2.55 && step > 2.03;
+        const tall = feature && (i + opts.seed + id) % 2 !== 0;
+        const display = ground && style.look === "shop" && sh > 2.65;
+        const width = Math.min(step - .55, display ? 2.4 : tall ? 1.62 : feature ? 1.43 : w);
+        const bottom = tall ? .22 : display ? .34 : sill, height = tall || display ? Math.min(2.16, sh - bottom - .37) : wh;
+        const center = floor + bottom + height / 2;
+        const clear = !hits(face, t - width / 2 - .18, t + width / 2 + .18, floor + bottom - .09, center + height / 2 + .15, .04)
+          && !(ground && doorFace === id && Math.abs(t - doorT) < (doorW + width) / 2 + .36);
+        const bay = !tall && style.look === "house" && id < 2 && w >= .8 && wh >= 1 && (i + opts.seed + id) % 2 === 0;
+        if (clear) windowUnit(id, t, center, width, height, step, bay);
+        else windowUnit(id, t, yc, w, wh, step, bay);
+        if (clear && tall) balconette(id, t, floor, width);
         windows++;
       }
     }
 
     // 墙角壁柱（只做在 ±z 面，端头盖住墙角）
-    if (style.quoins && id < 2) for (const side of [-1, 1]) place(id, "fTrim", side * (half + .01), v.y0 + H / 2, .015, .3, H, .1);
+    if (style.quoins && id < 2) for (const side of [-1, 1]) {
+      const u = side * (half - .08);
+      place(id, "fTrim", u, v.y0 + H / 2, .076, .32, H, .165);
+      place(id, "fPlinth", u, v.y0 + .25, .105, .42, .5, .215);
+      place(id, "fTrim", u, v.y1 - .32, .112, .43, .18, .23);
+      for (let level = 1; level < storeys; level++) place(id, "fTrim", u, v.y0 + level * sh, .105, .38, .13, .21);
+    }
 
     // 门
     if (doorFace === id) {
       const dw = doorW, dh = doorH, t = doorT;
+      // 窄翼正中只有一个开间时，在门洞两侧另开条窗，按余墙宽度退让墙角及已占用区域。
+      if (Math.abs(t) < .01 && f.len < 2 * style.win.spacing + 1.2 && style.windows === "punched" && dh >= 2.05) {
+        for (const side of [-1, 1]) {
+          const width = Math.min(.9, half - t * side - dw / 2 - .91);
+          if (width < .35) continue;
+          const u = t + side * (dw / 2 + .51 + width / 2);
+          if (hits(face, u - width / 2, u + width / 2, v.y0 + .3, v.y0 + dh, .16)) continue;
+          windowUnit(id, u, v.y0 + (dh + .35) / 2, width, dh - .55, 0, false);
+          windows++;
+        }
+      }
       // 空壳：记下洞口（门槛与室内地面齐平），门扇嵌在洞里；实心体量把门扇贴在墙面上
       if (opts.hollow) {
         opts.collect?.push({ face: id, t0: t - dw / 2, t1: t + dw / 2, y0: v.y0 + .1, y1: v.y0 + dh, kind: "door" });
@@ -245,11 +367,31 @@ export function dressVolume(b: FacadeBuilder, v: Volume, faces: FaceSpec[], styl
       place(id, "fTrim", t - dw / 2 - .07, v.y0 + dh / 2 + .04, .06, .14, dh + .08, .14);
       place(id, "fTrim", t + dw / 2 + .07, v.y0 + dh / 2 + .04, .06, .14, dh + .08, .14);
       place(id, "fTrim", t, v.y0 + dh + .11, .07, dw + .42, .16, .16);
-      if (dw >= 1.2 && !opts.hollow) flat(id, "fFrame", t, v.y0 + dh / 2, .085, .05, dh);
+      if (dw >= 1.2 && !opts.hollow) frame(id, t, v.y0 + dh / 2, .085, .05, dh);
       place(id, "fPlinth", t, v.y0 + .09, .34, dw + .7, .18, .6);
-      if (style.awning) { place(id, "fAwning", t, v.y0 + dh + .55, .55, dw + 1.4, .1, 1.1); place(id, "fTrim", t - (dw / 2 + .6), v.y0 + dh + .3, .12, .06, .5, .06); place(id, "fTrim", t + (dw / 2 + .6), v.y0 + dh + .3, .12, .06, .5, .06); }
-      else if (style.look !== "industrial") place(id, "fTrim", t, v.y0 + dh + .3, .4, dw + .9, .1, .8);
-      if (style.accent) place(id, "fAccent", t, v.y0 + dh + .2, .1, dw + .5, .05, .05);
+      const [x, z] = world(id, t, 0), yaw = v.yaw + FACE_DIR[id]!;
+      const reach = Math.min(half - Math.abs(t) - dw / 2, .6);
+      if (style.awning) {
+        const width = dw + reach * 2, top = v.y0 + dh + Math.min(.68, sh - dh - .1);
+        b.canopy("fAwning", x, top, z, yaw, width, .07, 1.18, 0, .36);
+        place(id, "fAwning", t, top - .44, 1.16, width, .15, .055);
+        for (const side of [-1, 1]) place(id, "fFrame", t + side * (width / 2 - .1), top - .42, .56, .045, .05, 1.12);
+      } else if (opts.plinth !== false && (style.look === "house" || style.look === "classical")) {
+        const depth = style.look === "classical" ? 1.24 : .94, top = v.y0 + dh + .21;
+        b.canopy("fTrim", x, top + .13, z, yaw, dw + .93, .115, depth, 0, .09);
+        place(id, "fTrim", t, top - .055, depth - .1, dw + .84, .145, .17);
+        for (const side of [-1, 1]) {
+          const post = t + side * (dw / 2 + .23);
+          place(id, "fTrim", post, v.y0 + dh / 2 + .04, depth - .1, .135, dh + .08, .135);
+          place(id, "fPlinth", post, v.y0 + .19, depth - .1, .23, .38, .23);
+          place(id, "fTrim", post, top - .18, depth - .1, .23, .13, .24);
+        }
+      } else {
+        const depth = style.look === "industrial" ? 1.48 : 1.05;
+        place(id, "fTrim", t, v.y0 + dh + .25, depth / 2, dw + .9, .13, depth);
+        for (const side of [-1, 1]) place(id, "fFrame", t + side * (dw / 2 + .17), v.y0 + dh + .12, depth * .45, .09, .14, depth * .9);
+      }
+      if (style.accent) place(id, "fAccent", t, v.y0 + dh + .16, .23, dw + .5, .05, .05);
       doors++;
     }
   });

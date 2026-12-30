@@ -12,21 +12,21 @@
     <el-scrollbar class="libraryScroll" maxHeight="min(440px, calc(100dvh - 198px))">
       <el-tree ref="assetTree" :key="revealVersion" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name', class: (data: TreeNodeData) => ({ picked: pickedPaths.has(data.path) }) }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent :emptyText="loading ? '' : searchQuery.trim() ? '没有找到匹配的素材' : '暂无素材'" @nodeClick="clickEntry" @nodeExpand="(entry: AssetEntry) => expandFolder(entry.path)" @nodeCollapse="(entry: AssetEntry) => collapseFolder(entry.path)">
         <template #default="{ data, node }">
-          <div class="assetEntry" :title="data.error ? data.name + '：' + data.error : data.name" :draggable="data.type === 'file'" @dragstart.stop="dragAsset($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
+          <div class="assetEntry" :title="data.error ? data.name + '：' + data.error : data.name" :draggable="data.type === 'file'" @dragstart.stop="dragAsset($event, data)" @dblclick.stop="openPreview(data, undefined, $event)" @contextmenu="openItemMenu($event, data)">
             <span v-if="data.type === 'directory'" class="fileIcon">
               <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" />
               <component :is="data.error ? IconCloudOff : IconCloud" v-if="data.remote" class="remoteBadge" :class="{ unavailable: data.error }" :size="11" role="img" :aria-label="data.error ? '远端文件夹无法访问' : '远端文件夹'" />
             </span>
-            <mentionThumbnail v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: getMediaMimeType({ name: data.path, type: '' }) }" globalAsset @click.exact.stop="openPreview(data)"><icon-photo :size="18" /></mentionThumbnail>
-            <mentionThumbnail v-else-if="mediaKind(data) === 'video'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: mentionAssetType(data.path).mimeType }" globalAsset @click.exact.stop="openPreview(data)"><icon-video :size="18" /></mentionThumbnail>
+            <mentionThumbnail v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: getMediaMimeType({ name: data.path, type: '' }) }" globalAsset @click.exact.stop="openPreview(data, undefined, $event)"><icon-photo :size="18" /></mentionThumbnail>
+            <mentionThumbnail v-else-if="mediaKind(data) === 'video'" class="assetThumbnail" @loadedmetadata.capture="readDuration(data, $event)" @durationchange.capture="readDuration(data, $event)" :thumbnail="{ url: data.path, mimeType: mentionAssetType(data.path).mimeType }" globalAsset @click.exact.stop="openPreview(data)"><icon-video :size="18" /></mentionThumbnail>
             <span v-else class="fileIcon">
               <icon-music v-if="mediaKind(data) === 'audio'" :size="18" />
               <icon-file v-else :size="18" />
             </span>
             <el-input v-if="data.draft" ref="folderInput" v-model="newFolderName" class="folderNameInput" size="small" aria-label="文件夹名称" :disabled="folderSaving" @click.stop @keydown.stop @keydown.enter.prevent="saveFolder" @keydown.esc.prevent="cancelFolder" @blur="saveFolder" />
-            <span v-else class="assetName">{{ data.name }}</span>
-            <el-button v-if="mediaKind(data)" class="moreButton" text :icon="IconEye" :aria-label="'预览 ' + data.name" title="预览（也可双击素材）" @click.stop="openPreview(data)" />
-            <el-button v-if="!data.draft && !data.member" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + data.name" title="更多" @click.stop="openItemMenu($event, data)" />
+            <span v-else class="assetName">{{ assetDisplayName(data) }}</span>
+            <el-button v-if="mediaKind(data)" class="moreButton" text :icon="IconEye" :aria-label="'预览 ' + assetDisplayName(data)" title="预览（也可双击素材）" @click.stop="openPreview(data, undefined, $event)" />
+            <el-button v-if="!data.draft && !data.member" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + assetDisplayName(data)" title="更多" @click.stop="openItemMenu($event, data)" />
           </div>
         </template>
       </el-tree>
@@ -46,13 +46,32 @@
   <assetMenu v-if="visible && ready" :key="membership" ref="assetMenuRef" :entries="entries" :insert="canSelect ? undefined : insertCanvasAsset" @changed="refreshAssets" />
 
   <teleport v-if="previewAsset?.kind === 'image'" to="body">
-    <div class="imageGallery" @touchstart.capture="startSwipe" @touchend="finishSwipe" @touchcancel="swipe = undefined">
-      <el-image-viewer ref="viewer" :urlList="viewerUrls" :initialIndex="imageIndex" :showProgress="imageUrls.length > 1"
-        @switch="switchImage" @error="handleError" @close="previewAsset = undefined" />
-    </div>
+    <dialog ref="gallery" class="imageGallery" :aria-label="'图片预览 ' + imageName" @cancel.prevent="previewAsset = undefined"
+      @keydown.capture="galleryKey" @touchstart.capture="startSwipe" @touchend="finishSwipe" @touchcancel="swipe = undefined">
+      <el-image-viewer ref="viewer" :urlList="viewerUrls" :initialIndex="imageIndex" :showProgress="imageUrls.length > 1" :closeOnPressEscape="false"
+        @switch="switchImage" @error="handleError" @close="previewAsset = undefined">
+        <template #toolbar="{ actions, reset }">
+          <button type="button" title="缩小" aria-label="缩小" @click="actions('zoomOut')"><icon-zoom-out :size="20" /></button>
+          <button type="button" title="放大" aria-label="放大" @click="actions('zoomIn')"><icon-zoom-in :size="20" /></button>
+          <button type="button" title="切换原始大小和适应窗口" aria-label="切换原始大小和适应窗口" @click="reset()"><icon-arrows-maximize :size="20" /></button>
+          <button type="button" title="向左旋转" aria-label="向左旋转" @click="actions('anticlockwise')"><icon-rotate :size="20" /></button>
+          <button type="button" title="向右旋转" aria-label="向右旋转" @click="actions('clockwise')"><icon-rotate-clockwise :size="20" /></button>
+        </template>
+        <button type="button" class="galleryClose" aria-label="关闭图片预览" title="关闭图片预览" @click="previewAsset = undefined"><icon-x :size="22" /></button>
+        <template v-if="images.length > 1">
+          <button type="button" class="galleryPrevious" aria-label="上一张图片" @click="viewer?.setActiveItem(imageIndex - 1)"><icon-chevron-left :size="22" /></button>
+          <button type="button" class="galleryNext" aria-label="下一张图片" @click="viewer?.setActiveItem(imageIndex + 1)"><icon-chevron-right :size="22" /></button>
+        </template>
+        <el-button v-if="canSelect" class="selectPreview" type="primary" round :loading="selecting" :disabled="!canSelectPreview"
+          :title="previewEntry?.name" :aria-pressed="selectionOrder ? !!previewOrder : undefined"
+          @keydown.space.stop @keydown.enter.stop @click.stop="selectPreview">
+          {{ !selectionOrder ? '引用这张' : previewOrder ? t`取消选择（第 ${previewOrder} 项）` : '加入已选' }}
+        </el-button>
+      </el-image-viewer>
+    </dialog>
   </teleport>
 
-  <el-dialog :modelValue="previewAsset?.kind === 'video'" :title="previewAsset?.name" width="min(800px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
+  <el-dialog :modelValue="previewAsset?.kind === 'video'" class="assetVideoDialog" :title="previewAsset?.name" width="min(800px, calc(100% - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
     <videoPlayer v-if="previewAsset?.kind === 'video'" :src="previewAsset.url" :label="previewAsset.name" />
   </el-dialog>
 
@@ -156,13 +175,13 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } f
 import axios from "axios";
 import { t, translate } from "@toonflow/i18n/vue";
 import { ElImageViewer, ElMessage, ElTree, type InputInstance, type RenderContentContext, type TreeNodeData } from "element-plus";
-import { IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
+import { IconArrowsMaximize, IconChevronLeft, IconRotate, IconRotateClockwise, IconZoomIn, IconZoomOut, IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
 import { mentionAssetType } from "@toonflow/contracts/agent/mentionSources";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
 import videoPlayer from "@/components/videoPlayer.vue";
 import { startAssetDrag } from "../canvasDrop";
-import { assetPathLabel, assetUrl, type AssetEntry } from "@/lib/assetUrl";
+import { assetPathLabel, assetUrl, matchesAssetName, useAssetLabels, type AssetEntry } from "@/lib/assetUrl";
 import { selectFileName } from "@/lib/fileNameInput";
 import { showActionMessage } from "@/lib/actionMessage";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
@@ -201,6 +220,7 @@ const saveLocationLabel = computed(() => !saveDirectory.value ? "" : saveDirecto
 const saveExpandedKeys = computed(() => [saveDirectory.value]);
 const expandedFolders = ref<string[]>([]);
 const searchQuery = ref("");
+const { assetDisplayName, readDuration } = useAssetLabels();
 const assetTree = ref<InstanceType<typeof ElTree>>();
 const pickedPaths = shallowRef(new Set<string>());
 let pickAnchor: string | undefined;
@@ -237,8 +257,64 @@ function mediaKind(entry: AssetEntry) {
 }
 
 const viewer = ref<InstanceType<typeof ElImageViewer>>();
-const imageUrls = shallowRef<string[]>([]);
+const images = shallowRef<{ path: string; url: string }[]>([]);
+const imageUrls = computed(() => images.value.map(image => image.url));
 const imageIndex = ref(0);
+const imageName = computed(() => {
+  const image = images.value[imageIndex.value];
+  if (!image) return previewAsset.value?.name ?? "";
+  const entry = findEntry(entries.value, image.path);
+  return entry ? assetDisplayName(entry) : image.path.split("/").at(-1) ?? "";
+});
+const gallery = ref<HTMLDialogElement>();
+let previewTrigger: HTMLElement | undefined;
+watch(gallery, (element, previous) => {
+  if (element) {
+    element.showModal();
+    element.querySelector<HTMLElement>(".el-image-viewer__wrapper")?.focus({ preventScroll: true });
+  } else {
+    previous?.close();
+    const trigger = previewTrigger;
+    previewTrigger = undefined;
+    void nextTick(() => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); });
+  }
+}, { flush: "post" });
+
+function galleryKey(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    previewAsset.value = undefined;
+    return;
+  }
+  if (event.key === " ") {
+    // 预览器在 document 上处理空格，聚焦按钮时只保留按钮的原生操作。
+    if (event.target instanceof HTMLButtonElement) return event.stopPropagation();
+    event.preventDefault();
+    if (event.repeat) event.stopPropagation();
+    return;
+  }
+  if (event.key === "Enter") event.stopPropagation();
+  if (event.key !== "Tab") return;
+  event.preventDefault();
+  event.stopPropagation();
+  const buttons = [...gallery.value?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []];
+  const index = buttons.findIndex(button => button === document.activeElement);
+  const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
+  buttons[next]?.focus();
+}
+// 翻页顺序以打开时为准，引用时按原路径核对最新素材，不能从兼容预览的 Blob 地址反推。
+const previewEntry = computed(() => {
+  const image = images.value[imageIndex.value];
+  if (props.canSelect && visible.value && ready.value && image) return findEntry(entries.value, image.path);
+});
+const previewOrder = computed(() => previewEntry.value && props.selectionOrder?.get(previewEntry.value.path));
+const canSelectPreview = computed(() => !!previewEntry.value && !props.selecting && !preparing.value && !previewError.value && props.canSelect?.(previewEntry.value));
+
+function selectPreview() {
+  if (previewEntry.value && canSelectPreview.value) emit("select", previewEntry.value);
+}
+
 // 查看器按索引只加载当前图。需要兼容预览时，只替换这一张的显示地址。
 const viewerUrls = computed(() => {
   if (mediaSrc.value === imageUrls.value[imageIndex.value]) return imageUrls.value;
@@ -247,27 +323,35 @@ const viewerUrls = computed(() => {
   return urls;
 });
 let swipe: Touch | undefined;
+// Element Plus 会在翻页或切换兼容预览时重新创建图片，目前未提供 alt 属性入口。
+watch([gallery, viewerUrls, imageName], () => {
+  const image = gallery.value?.querySelector<HTMLImageElement>(".el-image-viewer__img");
+  if (image) image.alt = imageName.value;
+}, { flush: "post" });
 watch(previewAsset, asset => {
   if (asset?.kind !== "image") {
-    imageUrls.value = [];
+    images.value = [];
     swipe = undefined;
   }
 });
 
-function openPreview(entry: AssetEntry, visibleEntries?: AssetEntry[]) {
+function openPreview(entry: AssetEntry, visibleEntries?: AssetEntry[], event?: MouseEvent) {
   const kind = mediaKind(entry);
   if (!kind) return;
   const url = assetUrl("/api/assets/read", entry.path);
   if (kind === "image") {
+    const target = event?.currentTarget;
+    previewTrigger = target instanceof HTMLButtonElement ? target :
+      (target instanceof Element ? target.closest(".assetEntry")?.querySelector<HTMLButtonElement>("button.moreButton") : undefined) ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
     const files = visibleEntries?.filter(item => item.type === "file").map(item => item.path) ?? visibleFiles();
-    const urls = files.filter(name => getMediaMimeType({ name, type: "" }).startsWith("image/"))
-      .map(path => assetUrl("/api/assets/read", path));
-    const index = urls.indexOf(url);
-    imageUrls.value = index === -1 ? [url] : urls;
+    const paths = files.filter(name => getMediaMimeType({ name, type: "" }).startsWith("image/"));
+    const index = paths.indexOf(entry.path);
+    images.value = (index === -1 ? [entry.path] : paths).map(path => ({ path, url: assetUrl("/api/assets/read", path) }));
     imageIndex.value = Math.max(0, index);
   }
   previewError.value = "";
-  previewAsset.value = { name: entry.name, url, kind };
+  previewAsset.value = { name: assetDisplayName(entry), url, kind };
 }
 
 function switchImage(index: number) {
@@ -334,7 +418,7 @@ const displayEntries = computed(() => {
 });
 
 function filterEntry(query: string, entry: TreeNodeData) {
-  return !!entry.draft || entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  return !!entry.draft || matchesAssetName(entry as AssetEntry, query);
 }
 
 watch(searchQuery, query => assetTree.value?.filter(query));
@@ -803,8 +887,65 @@ async function saveAsset() {
 defineExpose({ openSave, chooseFolder });
 </script>
 
+<style lang="scss">
+.el-dialog.assetVideoDialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 24px);
+  > .el-dialog__header {
+    flex: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  > .el-dialog__body {
+    min-height: 0;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+  }
+}
+</style>
+
 <style lang="scss" scoped>
-.imageGallery { display: contents; }
+.imageGallery {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  &::backdrop { background: transparent; }
+  :deep(.el-image-viewer__close), :deep(.el-image-viewer__prev), :deep(.el-image-viewer__next) { display: none; }
+  button:not(.selectPreview) {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: white;
+    cursor: pointer;
+    &:focus-visible { outline: 3px solid white; outline-offset: 1px; }
+    &.galleryClose, &.galleryPrevious, &.galleryNext { position: absolute; z-index: 1; background: rgb(0 0 0 / 58%); }
+    &.galleryClose { top: 40px; right: 32px; }
+    &.galleryPrevious, &.galleryNext { top: calc(50% - 20px); }
+    &.galleryPrevious { left: 16px; }
+    &.galleryNext { right: 16px; }
+    &:hover { background: rgb(0 0 0 / 70%); }
+  }
+
+  .selectPreview {
+    position: absolute;
+    z-index: 1;
+    top: 40px;
+    right: 96px;
+    min-height: 44px;
+  }
+}
 
 .assetLibrary {
   width: min(320px, calc(100vw - 30px));

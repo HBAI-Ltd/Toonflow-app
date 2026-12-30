@@ -7,6 +7,7 @@ export const defaultSceneOptions = { method: "adaptive", threshold: 3, minSceneS
 export type SceneAssetOptions =
   | { action: "sceneFrame" | "sceneSample"; time: number }
   | { action: "sceneClip"; start: number; end: number }
+  | { action: "sceneReference"; start: number; end: number }
   | { action: "sceneAudio" };
 
 export function videoInfo(media: FfprobeData) {
@@ -113,6 +114,20 @@ export async function renderSceneAsset(ffmpeg: BrowserFfmpegFactory, source: str
   const command = ffmpeg(source);
   if (options.action === "sceneAudio") {
     command.noVideo().audioCodec("libmp3lame").audioBitrate(192).format("mp3").outputOptions("-map", "0:a:0");
+  } else if (options.action === "sceneReference") {
+    const { start, end } = options;
+    const duration = end - start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || duration < 0.000001 || end > 86400) {
+      throw new Error("参考视频时间范围无效");
+    }
+    // 在原时间轴截断后再拉伸。极短镜头只用本镜末帧补足尾部，避免带入下一镜的画面和原片声音。
+    const filters = [`trim=end=${duration.toFixed(6)}`, "setpts=PTS-STARTPTS"];
+    if (duration < 1) filters.push(`setpts=PTS/${duration.toFixed(6)}`, "tpad=stop_mode=clone:stop_duration=1", "fps=30");
+    command.seekInput(Math.max(0, start - 0.000001).toFixed(6)).duration(Math.max(1, duration))
+      .noAudio().videoCodec("libx264").format("mp4")
+      .videoFilters([...filters, "pad=ceil(iw/2)*2:ceil(ih/2)*2"])
+      .outputOptions("-map", stream, "-map_metadata", "-1", "-preset", "fast", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart");
   } else if (options.action === "sceneClip") {
     // ACT: 重编码用于按检测帧边界切割，避免 stream copy 只能在关键帧附近切开的误差。
     command.seekInput(options.start).duration(options.end - options.start)
@@ -130,6 +145,11 @@ export async function renderSceneAsset(ffmpeg: BrowserFfmpegFactory, source: str
   const { streams, format } = await probeMedia(ffmpeg, output, signal);
   if (options.action === "sceneAudio") {
     if (!streams.some(stream => stream.codec_type === "audio") || !(Number(format.duration) > 0)) throw new Error("原音轨生成失败");
+  } else if (options.action === "sceneReference") {
+    const video = streams.find(stream => stream.codec_type === "video");
+    if (!video?.width || !video.height || Number(video.nb_frames) === 0 || !(Number(format.duration) > 0)
+      || streams.some(stream => stream.codec_type === "audio")) throw new Error("未能截取有效的镜头参考视频");
+    if (Number(format.size) > 100 * 1024 * 1024) throw new Error("截取后的参考视频超过 100 MB");
   } else if (options.action === "sceneClip") {
     if (!streams.some(stream => stream.codec_type === "video") || !(Number(format.duration) > 0)) throw new Error("视频片段生成失败");
   } else if (!streams.some(stream => stream.codec_type === "video" && stream.width && stream.height)) {

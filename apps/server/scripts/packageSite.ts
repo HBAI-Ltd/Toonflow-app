@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { dirname, relative, resolve } from "node:path";
 import { chmod, copyFile, mkdir, rm, writeAtomic } from "@toonflow/file";
 import { file } from "@toonflow/file/bun";
-import { appVersion } from "../../../appVersion";
+import { version } from "../../../package.json";
 import runtimeInfo from "../../desktop/runtimeInfo.json";
 import { stageModules } from "./stageModules";
 
@@ -13,6 +13,7 @@ async function sha256(path: string) {
 }
 
 const [folder, ...extra] = process.argv.slice(2);
+const appVersion = process.env.appVersion?.trim() || version;
 if (!folder || extra.length) throw new Error("用法：bun apps/server/scripts/packageSite.ts <发布目录>");
 if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error("发布版本号必须为 X.Y.Z");
 

@@ -1,4 +1,5 @@
 import type { PanelAi } from "@toonflow/panel-scaffold/runtime";
+import { hasMention } from "./mentions";
 import { imageModelHint, modelTool, type Episode, type ImageSlot, type StudioContext } from "./studioTypes";
 import type { Screenshot } from "./video";
 
@@ -17,6 +18,7 @@ export type Asset = Voice & Partial<AssetImage> & {
   imageError?: string;
 };
 export type Character = Voice & { name: string; description: string; outfits: Asset[]; rootId?: number };
+export const assetFolders = { outfit: "characters", scene: "scenes", prop: "props" } as const;
 export type AssetPool = {
   toonflowShortDramaAssets: true;
   version: 1;
@@ -325,6 +327,7 @@ export function planAssetReplacement(ctx: StudioContext, episode: Episode, from:
     return { ...clip, prompt: template.innerHTML, promptHistory };
   });
   function conflict(target: Voice) {
+    if (episode.clips.some(clip => ctx.unsavedPrompts.has(clip))) return "本集有尚未保存的提示词，请先保存再替换资产";
     if (busy) return "片段 " + busy + " 的任务尚未完成，请稍后替换";
     if (needsAudio && !target.audioPath) return "分镜引用了原人物的音频，请先为目标人物绑定音频";
     return "";
@@ -443,6 +446,16 @@ export function characterOf(pool: AssetPool, id: number) {
   return pool.characters.find(role => role.outfits.some(item => item.id === id));
 }
 
+export function audioRemovalWarning(ctx: StudioContext, role: Character) {
+  const references = new Set(role.outfits.map(asset => "T" + asset.id));
+  if (!references.size) return "";
+  for (const episode of ctx.episodes) {
+    const index = episode.clips.findIndex(clip => clip.prompt.includes("T") && hasMention(clip.prompt, id => references.has(id)));
+    if (index !== -1) return `「${episode.name}」片段 ${index + 1} 仍在使用「${role.name}」的音频，请先移除分镜引用或直接更换音频。`;
+  }
+  return "";
+}
+
 export function saveCharacter(ctx: StudioContext, draft: Character, original?: Character) {
   const role = { ...draft, name: draft.name.trim(), description: draft.description.trim(), voice: draft.voice?.trim() };
   if (!role.name) throw new Error("请填写文件夹名称");
@@ -450,6 +463,10 @@ export function saveCharacter(ctx: StudioContext, draft: Character, original?: C
     const list = ctx.pool.characters;
     const current = original && list.find(item => item.name === original.name);
     if (original && !current) throw new Error("人物文件夹已变更，请重新打开");
+    if (current?.audioPath && !role.audioPath) {
+      const warning = audioRemovalWarning(ctx, current);
+      if (warning) throw new Error(warning);
+    }
     if (list.some(item => item !== current && item.name === role.name)) throw new Error("已有同名人物文件夹");
     const characters = current ? list.map(item => item === current
       ? { ...role, rootId: role.rootId ?? current.rootId, outfits: current.outfits } : item) : [...list, role];
@@ -583,7 +600,7 @@ async function confirmImages(ctx: StudioContext, entries: ImageEntry[], inSlot: 
       if (reference && !model.mode.some(mode => mode === "singleImage" || mode === "multiReference")) throw new Error("当前图片模型不支持参考图");
       if (!reference && !model.mode.includes("text")) throw new Error("当前图片模型需要参考图");
     }
-    const folder = { outfit: "characters", scene: "scenes", prop: "props" }[asset.kind];
+    const folder = assetFolders[asset.kind];
     plans.set(asset.id, {
       ...image, prompt: asset.prompt?.trim() || "", ratio, size, directory: ctx.directory,
       outputDirectory: `assets/${folder}`, images: reference ? [{ path: reference.path, mimeType: reference.mimeType }] : [],

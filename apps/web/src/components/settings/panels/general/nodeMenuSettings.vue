@@ -484,7 +484,6 @@ onBeforeUnmount(() => {
           outline: none;
 
           &:hover, &.selectedItem { background: var(--el-fill-color); }
-          &:focus-within { box-shadow: inset 0 0 0 2px var(--el-color-primary); }
           &.draggingItem { opacity: 0.35; }
           &.hiddenItem {
             .itemIcon, .itemLabel, .submenuArrow { opacity: 0.4; }
@@ -527,7 +526,8 @@ onBeforeUnmount(() => {
             cursor: inherit;
 
             .itemIcon { flex-shrink: 0; }
-            .itemLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+            .itemLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
+            &:focus-visible .itemLabel { opacity: 1; text-decoration: underline 2px; text-underline-offset: 2px; }
             .itemStatus { flex-shrink: 0; color: var(--el-text-color-placeholder); font-size: 10px; }
           }
           .rowActions {

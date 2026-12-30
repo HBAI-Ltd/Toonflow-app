@@ -19,6 +19,7 @@
   "dependencies": {
     "@tabler/icons-vue": "^3.46.0",
     "@toonflow/i18n": "workspace:*",
+    "@toonflow/model-icons": "workspace:*",
     "@toonflow/multi-tenant-scaffold": "workspace:*",
     "@toonflow/file": "workspace:*",
     "@toonflow/forms": "workspace:*",

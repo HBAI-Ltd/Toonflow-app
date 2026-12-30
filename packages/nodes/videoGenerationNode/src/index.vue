@@ -5,6 +5,7 @@
     @pointerdown.capture="resultUpdated = false"
     @focusin="resultUpdated = false"
     :titleDetail="resolution"
+    :updateLabel="resultUpdated && previewMode === 'result' && previewUrl ? '视频已更新' : undefined"
     :processing="nodeProcessing"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -16,6 +17,7 @@
     @fullscreen="player?.enterFullscreen()"
     :bottomWidth="660"
     :mediaAspect="displayFile ? videoAspect : 0">
+    <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" :stage="!!data.retake" /></template>
     <template #titleActions>
       <el-button v-if="logPath" :icon="IconInfoCircle" text title="生成信息" aria-label="生成信息" @click.stop="openGenerationInfo" />
     </template>
@@ -40,8 +42,8 @@
         </template>
       </el-dropdown>
     </template>
-    <mediaNodePreview :src="displayUrl" :updateLabel="resultUpdated && previewMode === 'result' && previewUrl ? '视频已更新' : undefined"
-      :referencesChanged="referencesChanged && previewMode === 'result'" :failureReason="!generating ? failureReason : undefined" class="videoContent nopan" @size="rememberSize">
+    <mediaNodePreview :src="displayUrl" :inert="running || !!failureReason"
+      :hideReferenceNotice="previewMode !== 'result'" class="videoContent nopan" @size="rememberSize">
       <videoPlayer
         v-if="displayUrl"
         :key="displayUrl"
@@ -57,9 +59,10 @@
         <icon-camera-ai :size="48" stroke="1.25" aria-hidden="true" />
       </div>
     </mediaNodePreview>
+    <generationFailure v-if="failureReason && !uploading" :message="failureReason" @close="generationState.dismissFailure" />
     <template #bottom>
-      <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
-        <teleport :to="promptEditor?.headerTarget || 'body'" :disabled="!promptEditor?.headerTarget">
+      <generationCard :editor="promptEditor">
+        <template #header>
           <div v-if="data.retake" class="retakeEditor nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
             <span v-if="!sourceFile">请连接一个原视频</span>
             <span v-else-if="sourceDuration < 4">{{ sourceDuration ? '原视频不足 4 秒，无法重拍' : '等待原视频时长' }}</span>
@@ -97,74 +100,73 @@
           <div v-if="frameMode" class="referenceHint">
             {{ selectedMode === "startFrameOptional" ? "仅一张图片时作为尾帧；两张图片按顺序作为首帧、尾帧" : "图片引用按顺序作为首帧、尾帧" }}
           </div>
-        </teleport>
+        </template>
         <promptInput v-if="!data.retake || (sourceFile && trackClips.length)" ref="promptEditor" v-model="editorModel" :text="data.retake ? combinedPromptText : data.prompt" @update:text="value => { if (!data.retake) data.prompt = value; }" :references="promptReferences" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" />
-        <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
-          <div class="promptFooter">
-            <modelSelect
-              modelType="video"
-              :empty="!models.length"
-              :modelValue="selectedModel ? data.model : ''"
-              :missing="!!data.model && !selectedModel && modelsLoaded"
-              class="modelSelect"
-              filterable
-              :loading="modelsLoading"
-              :disabled="generating || deleting"
-              placeholder="选择模型"
-              aria-label="生成模型"
-              noDataText="请先在设置中添加视频模型"
-              placement="top-start"
-              @update:modelValue="selectModel"
-              @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
-              <template v-if="!selectedModel" #prefix><icon-sparkles :size="17" /></template>
-              <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
-              <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
-                <el-option
-                  v-for="item in provider.models"
-                  :key="item.modelId"
-                  :label="item.label"
-                  :value="getNodeModelKey(item)">
-                  <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" :tags="item.tags" :icon="item.icon" />
-                </el-option>
-              </el-option-group>
-            </modelSelect>
-            <generationSettings
-              :duration="data.duration"
-              :resolution="data.resolution"
-              :ratio="data.ratio"
-              :adjustment="adjustment"
-              v-model:mode="data.mode"
-              v-model:generateAudio="data.generateAudio"
-              v-model:other="data.other"
-              :ratios="ratioOptions"
-              :getModeDisabledReason="getModeDisabledReason"
-              :retake="data.retake"
-              :model="selectedModel"
-              :disabled="generating || deleting || !selectedModel"
-              @update:duration="value => selectSetting('duration', value)"
-              @update:resolution="value => selectSetting('resolution', value)"
-              @update:ratio="value => selectSetting('ratio', value)"
-              @update:generateAudio="rememberSettings"
-              @update:other="rememberSettings" />
-            <div v-if="pendingApply" class="generationActions">
-              <el-button text :disabled="cancelling || deleting || uploading || actionsBusy"
-                @click="generationState.cancel().catch(error => showNodeError(error, '放弃拼接失败'))">放弃拼接</el-button>
-              <el-button :disabled="cancelling || deleting || uploading || actionsBusy"
-                @click="generationState.resume().catch(error => reportError(error, '视频拼接失败'))">重试拼接</el-button>
-            </div>
-            <div v-else class="generationActions">
-              <mediaPrice v-if="priceInput" :quote="mediaQuote" />
-              <generationButton
-                :running="running"
-                :pendingRecovery="pendingRecovery"
-                :promptChanged="promptChanged"
-                :disabledReason="generationDisabled"
-                :title="running ? '停止生成' : pendingRecovery ? '复查任务' : data.retake ? '重拍所选片段' : '生成视频'"
-                @click="toggleGeneration" />
-            </div>
+        <template #footer>
+          <modelSelect
+            modelType="video"
+            :empty="!models.length"
+            :modelValue="selectedModel ? data.model : ''"
+            :missing="!!data.model && !selectedModel && modelsLoaded"
+            class="modelSelect"
+            filterable
+            :loading="modelsLoading"
+            :disabled="generating || deleting"
+            placeholder="选择模型"
+            aria-label="生成模型"
+            noDataText="请先在设置中添加视频模型"
+            placement="top-start"
+            @update:modelValue="selectModel"
+            @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
+            <template v-if="!selectedModel" #prefix><icon-sparkles :size="17" /></template>
+            <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" :tags="selectedModel?.tags" :icon="selectedModel?.icon" /></template>
+            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
+              <el-option
+                v-for="item in provider.models"
+                :key="item.modelId"
+                :label="item.label"
+                :value="getNodeModelKey(item)">
+                <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" :tags="item.tags" :icon="item.icon" />
+              </el-option>
+            </el-option-group>
+          </modelSelect>
+          <generationSettings
+            :duration="data.duration"
+            :resolution="data.resolution"
+            :ratio="data.ratio"
+            :adjustment="adjustment"
+            v-model:mode="data.mode"
+            v-model:generateAudio="data.generateAudio"
+            v-model:other="data.other"
+            :ratios="ratioOptions"
+            :getModeDisabledReason="getModeDisabledReason"
+            :retake="data.retake"
+            :model="selectedModel"
+            :disabled="generating || deleting || !selectedModel"
+            @update:duration="value => selectSetting('duration', value)"
+            @update:resolution="value => selectSetting('resolution', value)"
+            @update:ratio="value => selectSetting('ratio', value)"
+            @update:generateAudio="rememberSettings"
+            @update:other="rememberSettings" />
+          <div v-if="pendingApply" class="generationActions">
+            <el-button text :disabled="cancelling || deleting || uploading || actionsBusy"
+              @click="generationState.cancel().catch(error => showNodeError(error, '放弃拼接失败'))">放弃拼接</el-button>
+            <el-button :disabled="cancelling || deleting || uploading || actionsBusy"
+              @click="generationState.resume().catch(error => reportError(error, '视频拼接失败'))">重试拼接</el-button>
           </div>
-        </teleport>
-      </el-card>
+          <div v-else class="generationActions">
+            <mediaPrice v-if="priceInput && !running && !pendingRecovery" :quote="mediaQuote" />
+            <generationButton
+              :running="running"
+              :pendingRecovery="pendingRecovery"
+              :promptChanged="promptChanged"
+              :changedParameters="changedParameters"
+              :disabledReason="generationDisabled"
+              :title="data.retake ? '重拍所选片段' : '生成视频'"
+              @click="running ? generationState.requestStop() : requestGeneration()" />
+          </div>
+        </template>
+      </generationCard>
     </template>
   </nodeSkeleton>
   <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
@@ -177,7 +179,7 @@ import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { computed, inject, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
+import { ElButton, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconInfoCircle, IconSparkles, IconPlayerPlay, IconPlayerPause, IconTrash, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMagnet, IconMagnetOff } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { getNodeModelLabel, getPlatformName, groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
@@ -189,6 +191,9 @@ import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
 import { getModelFormValues, useModelAdjustment, useModelForm, useModelMemory } from "@toonflow/node-shared/useModelForm";
 import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
 import { getPromptText } from "@toonflow/node-shared/promptText";
+import generationCard from "@toonflow/node-shared/generationCard";
+import generationMask from "@toonflow/node-shared/generationMask";
+import generationFailure from "@toonflow/node-shared/generationFailure";
 import promptInput from "@toonflow/node-shared/promptInput";
 import videoPlayer from "@toonflow/node-video/videoPlayer";
 import videoFilmstrip from "@toonflow/node-video/videoFilmstrip";
@@ -341,10 +346,12 @@ const trackClips = computed<(TrackClip & { id: string })[]>(() => !data.value.re
 ].sort((left, right) => left.start - right.start));
 const promptSections = computed(() => trackClips.value.map(clip => clip.saved ?? data.value));
 const combinedPromptText = computed(() => promptSections.value.map(section => section.prompt).join("\n"));
+const retakeText = computed(() => promptSections.value.map(section =>
+  getPromptText(sectionLines(section).map(line => line.filter(tag => !isRetakeTime(tag)))).trim()));
 // 每个片段一个任务，时间标签后的文字归该片段；只有时间标签视为未填写。
 const retakeReady = computed(() => !!sourceFile.value && trackClips.value.length > 0 && trackClips.value.every((clip, index) =>
   clip.length >= 4 && clip.length <= 30 && clip.start + clip.length <= sourceDuration.value + 0.05
-  && !!getPromptText(sectionLines(promptSections.value[index]!).map(line => line.filter(tag => !isRetakeTime(tag)))).trim()));
+  && !!retakeText.value[index]));
 function sectionLines(section: Pick<RetakeClip, "promptModel" | "prompt">): PromptModel {
   return section.promptModel.length ? section.promptModel : section.prompt.split("\n").map(text => [{ type: "Write", text }]);
 }
@@ -691,7 +698,16 @@ const priceInput = computed(() => !data.value.retake ? generationInput.value
 const mediaQuote = useMediaPrice(ai, "video", () => priceInput.value, selectedModel);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), {
   ai, models, quote: mediaQuote,
-  inputs: () => ({ prompt: data.value.retake ? combinedPromptText.value : data.value.prompt, references: refList.value }),
+  modelsLoaded,
+  inputs: () => ({
+    prompt: data.value.retake ? JSON.stringify(retakeText.value) : data.value.prompt, references: refList.value, retake: data.value.retake,
+    parameters: {
+      模型: data.value.model, 比例: data.value.ratio, 分辨率: data.value.resolution,
+      时长: data.value.retake ? undefined : data.value.duration,
+      重拍片段: data.value.retake ? JSON.stringify(trackClips.value.map(clip => [clip.start, clip.length])) : undefined,
+      生成模式: data.value.mode, 生成音频: data.value.generateAudio, 自定义配置: JSON.stringify(data.value.other),
+    },
+  }),
   retryApply: data.value.retake && getPlatformName()
     ? task => task.providerId === "multiTenant" && typeof (task.recoveryData as RetakeRecovery | undefined)?.source === "string"
     : undefined,
@@ -701,7 +717,7 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
     return clips.every(clip => typeof clip?.source === "string") ? applyRetake(tasks[0]!.directory, results, clips as RetakeRecovery[], signal) : Promise.resolve(results[0] ?? []);
   },
 });
-const { generating, running, resultUpdated, referencesChanged, promptChanged, failureReason, reportError, generationText, pendingRecovery, pendingApply, cancelling } = generationState;
+const { generating, running, resultUpdated, changedParameters, promptChanged, failureReason, reportError, generationText, startedAt, pendingRecovery, pendingApply, cancelling } = generationState;
 const toolbarDisabled = computed(() => actionsBusy.value || generating.value || deleting.value || uploading.value);
 const submissionInputs = computed(() => data.value.retake ? retakeInputs.value : [generationInput.value]);
 function inputError(choice: NodeMediaModel) {
@@ -735,10 +751,14 @@ const generationDisabled = computed(() => {
 // 重拍从点击开始到拼接完成都遮罩节点并说明当前阶段；遮罩时底部面板隐藏，改由标题栏停止。
 const retakeStage = ref("");
 watch(generating, value => { if (!value) retakeStage.value = ""; });
-const nodeProcessing = computed(() => !data.value.retake || !generating.value ? (running.value ? generationText.value : uploading.value) : {
-  text: generationState.remoteLocked.value ? "其他成员正在重拍片段…" : retakeStage.value || "正在重拍片段…",
-  cancelling: cancelling.value,
-  cancel: generationState.remoteLocked.value ? undefined : () => void generationState.cancel().catch(error => showNodeError(error, "停止生成失败")),
+const nodeProcessing = computed(() => {
+  if (!data.value.retake || !generating.value) return generationText.value || uploading.value;
+  if (generationState.remoteLocked.value) return { text: "其他成员正在重拍片段…" };
+  return {
+    text: retakeStage.value || "正在重拍片段…",
+    cancelling: cancelling.value,
+    cancel: generationState.requestStop,
+  };
 });
 watch(generating, value => {
   if (!value && (modelsRefreshPending || !models.value.length)) void refreshProviderModels();
@@ -830,6 +850,11 @@ watch(videoAspect, async () => {
 });
 const playRange = computed(() => previewMode.value === "clip" && clipReady.value ? { start: clipStart.value, end: clipEnd.value } : undefined);
 let pendingPreview: { time: number; play: boolean } | undefined;
+watch(() => data.value.retake ? generating.value : running.value, active => {
+  if (!active) return;
+  pendingPreview = undefined;
+  player.value?.pause();
+});
 watch([sourceUrl, previewUrl], () => { pendingPreview = undefined; previewMode.value = previewUrl.value ? "result" : "full"; }, { immediate: true });
 async function startPreview() {
   await nextTick();
@@ -955,8 +980,7 @@ function rememberSettings() {
   if (!data.value.retake) modelMemory.remember();
 }
 
-function toggleGeneration() {
-  if (running.value) return generationState.cancel().catch(error => showNodeError(error, "停止生成失败"));
+function requestGeneration() {
   const choice = selectedModel.value;
   return startGeneration(choice).catch(error => reportError(error, "视频生成失败", choice && getNodeModelLabel(choice)));
 }
@@ -968,7 +992,7 @@ async function startGeneration(choice = selectedModel.value) {
   if (uploading.value) throw new Error("视频正在替换，请等待完成");
   if (deleting.value) throw new Error("节点正在删除");
   if (pendingRecovery.value) {
-    generation = generationState.resume().catch(error => reportError(error, "视频任务复查失败"));
+    generation = generationState.resume().catch(error => reportError(error, pendingRecovery.value ? "视频任务仍待复查" : "视频任务复查失败"));
     return { status: "generating" };
   }
   if (!choice) throw new Error("请先选择视频模型");
@@ -1015,7 +1039,7 @@ async function startGeneration(choice = selectedModel.value) {
     if (!result) throw new Error("视频拼接未返回结果");
     return result;
   })
-    .catch(error => reportError(error, "视频生成失败", getNodeModelLabel(choice)))
+    .catch(error => reportError(error, pendingRecovery.value ? "视频任务待复查" : "视频生成失败", getNodeModelLabel(choice)))
     .finally(() => {
       generationController = undefined;
     });
@@ -1153,7 +1177,7 @@ nodeTools.register({
 
 nodeTools.register({
   name: "generateVideo",
-  description: "启动此节点的后台视频生成，使用当前提示词、模型、模式、时长、分辨率、比例和参考素材；立即返回已开始，用 getGenerationStatus 查询完成结果，cancelGeneration 停止生成",
+  description: "启动此节点的后台视频生成，使用当前提示词、模型、模式、时长、分辨率、比例和参考素材；立即返回已开始，用 getGenerationStatus 查询完成结果，cancelGeneration 停止等待，已提交的任务仍可能继续生成并扣费",
   parameters: z.strictObject({}),
   execute(_args, { signal }) {
     signal?.throwIfAborted();
@@ -1163,6 +1187,8 @@ nodeTools.register({
 </script>
 
 <style scoped lang="scss">
+
+
 .videoContent {
   .nodeSkeleton.resized & {
     height: 100%;
@@ -1321,29 +1347,4 @@ nodeTools.register({
   font-size: 12px;
 }
 
-.promptFooter {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-
-  .modelSelect {
-    width: 280px;
-    min-width: 0;
-
-    &:deep(.el-select__wrapper) {
-      gap: 6px;
-      padding: 0;
-      box-shadow: none;
-      background: transparent;
-    }
-  }
-
-  .generationActions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: auto;
-  }
-}
 </style>

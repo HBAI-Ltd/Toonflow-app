@@ -1,5 +1,5 @@
 <template>
-  <div class="adminWeb" :class="{ authenticated: authenticated && !welcomeStep, sidebarCollapsed: compact, drawerOpen }">
+  <div ref="adminWeb" class="adminWeb" :class="{ authenticated: authenticated && !welcomeStep, sidebarCollapsed: compact, narrow, drawerOpen }">
     <main v-if="loading || !authenticated" class="authMain">
       <div v-if="loading" class="loginPanel" aria-busy="true">
         <el-skeleton :rows="4" animated />
@@ -27,24 +27,30 @@
     <component :is="setupLayout" v-else-if="welcomeStep" guided
       :aria-label="translate('开通引导')" :aria-busy="setupSaving || setupStatus?.busy">
       <template #configuration>
-        <div :key="welcomeStep.id" class="pageContent guideContent">
+        <div :key="activeFlow?.group || welcomeStep.id" class="pageContent guideContent">
           <div class="contentInner">
-            <header class="guideHeading">
-              <div v-if="setupGuides.size > 1" class="guideProgress">
-                {{ t`开通引导 · 第 ${stepNumber} 步，共 ${setupGuides.size} 步` }}
+            <setupFlow v-if="activeFlow" :flow="activeFlow" :pageProps="pageProps"
+              :saving="setupSaving" :error="setupError || requestError" @finish="advanceSetup('flow')">
+              <template v-if="activeFlow.items.length === setupQueue.length" #support><slot name="setupSupport" /></template>
+            </setupFlow>
+            <template v-else>
+              <header class="guideHeading">
+                <div v-if="setupGuides.size > 1" class="guideProgress">
+                  {{ t`开通引导 · 第 ${stepNumber} 步，共 ${setupGuides.size} 步` }}
+                </div>
+                <h1 id="welcomeTitle" ref="guideTitle" tabindex="-1" aria-live="polite">{{ welcomeStep.title }}</h1>
+                <p>{{ welcomeStep.description }}</p>
+              </header>
+              <div :inert="setupSaving">
+                <component :is="welcomeStep.component" ref="setupPage" v-bind="pageProps" :setupStep="welcomeStep.key" />
               </div>
-              <h1 id="welcomeTitle" ref="guideTitle" tabindex="-1" aria-live="polite">{{ welcomeStep.title }}</h1>
-              <p>{{ welcomeStep.description }}</p>
-            </header>
-            <div :inert="setupSaving">
-              <component :is="welcomeStep.component" ref="setupPage" v-bind="pageProps" :setupStep="welcomeStep.key" />
-            </div>
-            <div v-if="!setupQueue[1]" class="guideSupport"><slot name="setupSupport" /></div>
+              <div v-if="!setupQueue[1]" class="guideSupport"><slot name="setupSupport" /></div>
+            </template>
           </div>
         </div>
       </template>
       <template #footer>
-        <div class="guideFooter">
+        <div v-if="!activeFlow" class="guideFooter">
           <p v-if="setupError || requestError" class="guideError" role="alert">{{ setupError || requestError }}</p>
           <p v-else-if="setupStatus?.message" role="status">{{ setupStatus.message }}</p>
           <nav :aria-label="translate('开通引导')">
@@ -129,6 +135,7 @@
             </button>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item v-if="!setupQueue.length && replaySteps.length" command="guide" :icon="IconRocket">{{ translate("开通引导") }}</el-dropdown-item>
                 <el-dropdown-item command="preferences" :icon="IconSettings">{{ translate("个人设置") }}</el-dropdown-item>
                 <el-dropdown-item command="password" :icon="IconLock">{{ translate("修改密码") }}</el-dropdown-item>
                 <el-dropdown-item command="logout" :icon="IconLogout" :disabled="loggingOut" divided>{{ translate("退出登录") }}</el-dropdown-item>
@@ -159,8 +166,9 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import routeLink from "./routeLink.vue";
+import setupFlow from "./setupFlow.vue";
 import captchaField from "../member/captchaField.vue";
-import { IconChevronDown, IconSearch, IconLayoutDashboard, IconLock, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconSelector, IconSettings } from "@tabler/icons-vue";
+import { IconChevronDown, IconSearch, IconLayoutDashboard, IconLock, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconRocket, IconSelector, IconSettings } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElForm, ElFormItem, ElInput, ElSkeleton, type InputInstance } from "element-plus";
 import { adminShellKey } from "./types";
 import type { AdminMenuGroup, AdminModule, AdminRequest, AdminSetupStatus, AdminSetupStep, SiteInfo } from "./types";
@@ -194,8 +202,8 @@ const route = useRoute();
 const router = useRouter();
 const brandName = computed(() => props.siteName || "Toonflow");
 const sidebarCollapsed = ref(false);
-const narrowScreen = window.matchMedia("(max-width: 760px)");
-const narrow = ref(narrowScreen.matches);
+const adminWeb = ref<HTMLElement>();
+const narrow = ref(false);
 const drawerOpen = ref(false);
 const sidebarToggle = ref<HTMLButtonElement>();
 const groupList = ref<HTMLElement>();
@@ -318,11 +326,14 @@ const displayName = computed(() => props.accountName || userName.value || transl
 const pageProps = computed(() => route.meta.hostPage ? {}
   : { request: props.request, enabled: enabled.value, saving: setupSaving.value, creationUrl: props.creationUrl, onSessionExpired: sessionExpired });
 const controller = new AbortController();
-narrowScreen.addEventListener("change", event => {
+// 界面缩放不会触发视口断点，抽屉开关和侧栏样式都按后台实际宽度切换。
+const layoutObserver = new ResizeObserver(([entry]) => {
+  const compactWidth = entry.contentRect.width <= 760;
+  if (compactWidth === narrow.value) return;
   query.value = "";
-  narrow.value = event.matches;
+  narrow.value = compactWidth;
   drawerOpen.value = false;
-}, { signal: controller.signal });
+});
 
 watch([() => route.name, authenticated], closeDrawer);
 watch([() => route.name, () => currentGroup.value?.group], ([, group]) => {
@@ -357,6 +368,7 @@ provide(adminShellKey, {
 watch([userName, password], () => { userNameError.value = ""; passwordError.value = ""; requestError.value = ""; });
 
 function sessionExpired() {
+  replaying.value = false;
   authenticated.value = false;
   requestError.value = props.loggedOutSinceLoad?.() ? "" : translate("账号登录已失效，请重新登录");
 }
@@ -386,21 +398,45 @@ const setupGuides = computed(() => {
   }
   return guides;
 });
-const setupQueue = computed(() => setupSteps.value.flatMap(id => {
+// 主动重开只使用当前可见的完整引导，不向宿主补写已完成的步骤。
+const replaying = ref(false);
+const replaySteps = computed(() => {
+  const steps = [...setupGuides.value];
+  const group = steps.find(([, step]) => step.flow?.role === "start")?.[1].flow?.group;
+  if (!group || !steps.some(([, step]) => step.flow?.group === group && step.flow.role === "finish")) return [];
+  return steps.filter(([, step]) => step.flow?.group === group).map(([id]) => id);
+});
+const setupQueue = computed(() => (replaying.value ? replaySteps.value : setupSteps.value).flatMap(id => {
   const step = setupGuides.value.get(id);
   return step ? [{ ...step, id, key: step.key ?? "default" }] : [];
 }));
 const stepNumber = computed(() => setupGuides.value.size - setupQueue.value.length + 1);
 const welcomeStep = computed(() => route.name === "multiTenantOverview" ? setupQueue.value[0] : undefined);
+const activeFlow = computed(() => {
+  const group = welcomeStep.value?.flow?.group;
+  if (!group) return;
+  const items = setupQueue.value.filter(item => item.flow?.group === group);
+  const start = items.find(item => item.flow?.role === "start")?.flow;
+  const finish = items.find(item => item.flow?.role === "finish")?.flow;
+  if (start?.role !== "start" || finish?.role !== "finish") return;
+  return { group, items, start, finish };
+});
 watch(() => welcomeStep.value?.id, () => guideTitle.value?.focus({ preventScroll: true }), { flush: "post" });
 
 let setupRevision = 0;
-async function advanceSetup(action: "next" | "skip" | "end") {
+async function advanceSetup(action: "next" | "skip" | "end" | "flow") {
   if (!welcomeStep.value || setupLocked.value || (action === "next" && !canContinue.value)) return;
   setupSaving.value = true;
   setupError.value = "";
   try {
-    const remaining = action === "end" ? [] : setupQueue.value.slice(1).map(item => item.id);
+    if (replaying.value) {
+      replaying.value = false;
+      await loadState();
+      return;
+    }
+    const remaining = (action === "end" ? [] : action === "flow"
+      ? setupQueue.value.filter(item => item.flow?.group !== activeFlow.value?.group)
+      : setupQueue.value.slice(1)).map(item => item.id);
     const result = await props.request<{ setupSteps: string[] }>({
       method: "POST", url: "/api/multiTenant/host/setup", data: { remaining }, signal: controller.signal,
     });
@@ -477,6 +513,14 @@ async function login() {
 
 async function handleAccount(command: string) {
   closeDrawer();
+  if (command === "guide") {
+    if (route.name !== "multiTenantOverview") await router.push({ name: "multiTenantOverview" });
+    if (route.name === "multiTenantOverview") {
+      setupError.value = "";
+      replaying.value = true;
+    }
+    return;
+  }
   if (command === "preferences") { void router.push({ name: "multiTenantPreferences" }); return; }
   if (command === "password") { emit("changePassword"); return; }
   if (command !== "logout" || loggingOut.value) return;
@@ -490,9 +534,13 @@ async function handleAccount(command: string) {
   } finally { loggingOut.value = false; }
 }
 
-onMounted(loadState);
+onMounted(() => {
+  layoutObserver.observe(adminWeb.value!);
+  return loadState();
+});
 watch(() => props.modules, loadState);
 onBeforeUnmount(() => {
+  layoutObserver.disconnect();
   controller.abort();
   authenticated.value = false;
   userName.value = "";
@@ -785,6 +833,7 @@ onBeforeUnmount(() => {
   }
 
   .pageContent {
+    container: adminContent / inline-size;
     min-width: 0;
     min-height: 0;
     overflow: auto;
@@ -808,7 +857,7 @@ onBeforeUnmount(() => {
           font-size: 14px;
           font-weight: 400;
           span { padding-inline: 6px; color: var(--el-text-color-placeholder); }
-          @media (max-width: 1000px) { display: none; }
+          @container adminContent (max-width: 760px) { display: none; }
         }
       }
       .requestError { margin-bottom: 16px; }
@@ -883,7 +932,8 @@ onBeforeUnmount(() => {
           > .el-alert { margin: 12px 16px 0; width: auto; }
           .el-table {
             --el-table-bg-color: transparent;
-            --el-table-tr-bg-color: transparent;
+            // 固定操作列继承行背景，横向滚动时要遮住底下的文字。
+            --el-table-tr-bg-color: var(--el-bg-color-overlay);
             --el-table-header-bg-color: var(--el-fill-color-light);
             border-radius: 0;
           }
@@ -945,8 +995,10 @@ onBeforeUnmount(() => {
   }
 
   .pageContent.guideContent {
+    // Hello 外层负责整页滚动，内层沿用后台的滚动隔离会截住卡片上的滚轮。
+    overflow: visible;
+    overscroll-behavior: auto;
     background: transparent;
-    scrollbar-width: thin;
     .contentInner {
       padding: 2px;
       .guideHeading {
@@ -986,7 +1038,7 @@ onBeforeUnmount(() => {
   }
 
   // 窄窗口和带展开侧栏的小尺寸平板都需要给操作区留出换行空间。
-  @media (max-width: 900px) {
+  @container adminContent (max-width: 760px) {
     .pageContent .contentInner {
       padding: 16px 16px 32px;
 
@@ -1012,26 +1064,24 @@ onBeforeUnmount(() => {
       }
     }
   }
-  @media (max-width: 760px) {
-    &.authenticated {
-      --sidebarWidth: 60px;
-      transition: none;
+  &.authenticated.narrow {
+    --sidebarWidth: 60px;
+    transition: none;
 
-      .sidebar {
-        padding-block: 10px 8px;
-        .sidebarHeader { margin-bottom: 8px; }
-        .sidebarNav {
-          .sidebarItem { min-height: 42px; }
-          .groupList .groupItems .sidebarItem { min-height: 42px; }
-        }
-      }
-      &.drawerOpen {
-        .sidebar { z-index: 2; width: min(272px, calc(100vw - 40px)); box-shadow: var(--el-box-shadow); }
-        .pageContent { z-index: 0; }
+    .sidebar {
+      padding-block: 10px 8px;
+      .sidebarHeader { margin-bottom: 8px; }
+      .sidebarNav {
+        .sidebarItem { min-height: 42px; }
+        .groupList .groupItems .sidebarItem { min-height: 42px; }
       }
     }
+    &.drawerOpen {
+      .sidebar { z-index: 2; width: min(272px, calc(100vw / var(--uiZoom, 1) - 40px)); box-shadow: var(--el-box-shadow); }
+      .pageContent { z-index: 0; }
+    }
   }
-  @media (min-width: 365px) and (max-width: 900px) {
+  @container adminContent (min-width: 340px) and (max-width: 760px) {
     &.authenticated .pageContent .contentInner :deep(.adminPage .pageActions.inlineActions) {
       position: absolute;
       top: 16px;

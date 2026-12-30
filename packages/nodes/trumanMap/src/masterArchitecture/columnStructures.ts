@@ -35,9 +35,9 @@ function hull(points: { x: number; z: number }[]) {
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
 }
 
-export function dressColumns(parts: ModelPart[], theme: string | undefined, room: number, opts: { bases?: boolean; rails?: boolean; roofs?: Box3[] } = {}): ModelPart[] {
+export function dressColumns(parts: ModelPart[], theme: string | undefined, opts: { bases?: boolean; rails?: boolean; roofs?: Box3[] } = {}): ModelPart[] {
   const columns = columnsOf(parts);
-  if (columns.length < 2 || room < 2) return [];
+  if (columns.length < 2) return [];
   // 按水平距离和柱顶高度聚成一组一组的承重结构
   const group = columns.map((_, i) => i), find = (i: number): number => group[i] === i ? i : (group[i] = find(group[i]!));
   // 每根立柱归属头顶最近的一块屋面；同一块屋面下的立柱成组，屋面之外的按 3.0m 邻近聚类
@@ -110,5 +110,5 @@ export function dressColumns(parts: ModelPart[], theme: string | undefined, room
     b.box("bracket", column.x, column.top - .22, column.z, column.size * .8, .1, column.size * 2.2);
     if (opts.bases) b.box("base", column.x, column.bottom + .07, column.z, column.size * 2, .14, column.size * 2);
   }
-  return b.parts().slice(0, room);
+  return b.parts();
 }

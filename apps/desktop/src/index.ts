@@ -3,6 +3,7 @@ import { readStartup } from "@toonflow/server/startup";
 import { setRuntimeHost } from "@toonflow/server/platform";
 import { selectMacDirectory, selectMacProviderFile } from "@toonflow/server/desktop/macFileDialog";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
+import { useFileCatalogs } from "@toonflow/i18n/node";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { homedir } from "node:os";
@@ -21,6 +22,7 @@ import createLinuxDebUpdater from "./update/linuxDebUpdater";
 import createMacPkgUpdater from "./update/macPkgUpdater";
 import createWindowsUpdater, { confirmWindowsUpdateStartup } from "./update/windowsUpdater";
 import showWindowsNotification from "./windowsNotification";
+import confirmWindowsTrayQuit from "./windowsTrayQuit";
 import registerWindowAppearance from "./windowAppearance";
 import registerTitleBar from "@toonflow/title-bar/host";
 import { getStartupLogPath, startupLog } from "./startupLog";
@@ -140,6 +142,8 @@ async function start() {
 
   try {
     // Linux 安装目录由包管理器管理，数据使用 XDG 用户目录；Windows/macOS 保留原位置。
+    const webRoot = resolve(PATHS.VIEWS_FOLDER, "mainview");
+    useFileCatalogs(resolve(webRoot, "locales"));
     const installDirectory = resolve(PATHS.RESOURCES_FOLDER, process.platform === "darwin" ? "../../.." : "../..");
     const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? (process.platform === "linux"
       ? resolve(Utils.paths.appData, "toonflow/data") : resolve(installDirectory, "data"));
@@ -212,7 +216,7 @@ async function start() {
     if (typeof hash !== "string" || !hash) throw new Error(t`应用构建标识缺失，无法同步内置插件`);
     startupLog(`初始化应用 ${version} ${channel} 构建 ${hash}`);
     const app = await createApp({
-      webRoot: resolve(PATHS.VIEWS_FOLDER, "mainview"),
+      webRoot,
       appVersion: typeof version === "string" ? version : "",
       dataDirectory,
       startup,
@@ -403,12 +407,13 @@ async function start() {
       if (approval) quitAfterApproval(approval, code);
     }
     let isConfirmingQuit = false;
-    async function confirmQuit(windowClose = false) {
+    type QuitSource = "window" | "tray" | "app";
+    async function confirmQuit(source: QuitSource = "app") {
       if (isClosing) return true;
       if (isConfirmingQuit) return false;
       isConfirmingQuit = true;
       try {
-        const behavior = windowClose && !splash ? getCloseBehavior() : "quit";
+        const behavior = source === "window" && !splash ? getCloseBehavior() : "quit";
         const offerTray = behavior !== "quit" && tray?.visible && (process.platform !== "linux" || await hasLinuxTrayHost());
         if (offerTray && behavior === "tray") {
           hideMainWindow();
@@ -417,11 +422,18 @@ async function start() {
         let message = t`退出后，正在运行的任务将被中断。确定要退出吗？`;
         if (offerTray) message = t`最小化到托盘后，任务会继续运行。退出将中断正在运行的任务。`;
         else if (behavior !== "quit") message = t`系统托盘不可用，无法隐藏主窗口。退出将中断正在运行的任务，确定要退出吗？`;
+        const title = offerTray ? t`关闭主窗口` : t`退出 Toonflow`;
+        const cancel = t`取消`;
+        const quit = t`退出`;
+        if (source === "tray" && process.platform === "win32") {
+          try { return confirmWindowsTrayQuit(title, message, cancel, quit); }
+          catch (error) { console.error("托盘退出确认框无法居中，改用系统提示：", error); }
+        }
         const result = await Utils.showMessageBox({
           type: "warning",
-          title: offerTray ? t`关闭主窗口` : t`退出 Toonflow`,
+          title,
           message,
-          buttons: offerTray ? [t`取消`, t`最小化到托盘`, t`退出`] : [t`取消`, t`退出`],
+          buttons: offerTray ? [cancel, t`最小化到托盘`, quit] : [cancel, quit],
           defaultId: 0,
           cancelId: 0,
         });
@@ -434,15 +446,15 @@ async function start() {
         isConfirmingQuit = false;
       }
     }
-    function requestQuit(event: { response?: { allow: boolean } }, windowClose = false) {
+    function requestQuit(source: QuitSource, event?: { response?: { allow: boolean } }) {
       if (isClosing || quitApproval.getStore()) return;
-      event.response = { allow: false };
-      void confirmQuit(windowClose).then(confirmed => {
+      if (event) event.response = { allow: false };
+      void confirmQuit(source).then(confirmed => {
         if (confirmed) quitConfirmed();
       }).catch(error => console.error("退出确认失败：", error));
     }
-    Electrobun.events.on(`will-close-${mainWindow.id}`, event => requestQuit(event, true));
-    Electrobun.events.on("before-quit", requestQuit);
+    Electrobun.events.on(`will-close-${mainWindow.id}`, event => requestQuit("window", event));
+    Electrobun.events.on("before-quit", event => requestQuit("app", event));
     let isControlHeld = () => false;
     let scheduleWindowAlignment: (() => void) | undefined;
     let navigationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -784,7 +796,11 @@ async function start() {
           releaseTray();
         });
       }
-      tray = createTray({ show: showMainWindow, hide: hideMainWindow, getCloseBehavior, setCloseBehavior: app.locals.setDesktopCloseBehavior });
+      tray = createTray({
+        show: showMainWindow, hide: hideMainWindow,
+        quit: process.platform === "win32" ? () => requestQuit("tray") : Utils.quit,
+        getCloseBehavior, setCloseBehavior: app.locals.setDesktopCloseBehavior,
+      });
     } catch (error) {
       console.error("系统托盘不可用，保留退出确认：", error);
     }

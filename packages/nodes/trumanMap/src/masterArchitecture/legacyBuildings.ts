@@ -1,3 +1,5 @@
+import { finishArchitecture } from "./architectureProfiles";
+import { dressSourceStructures } from "./legacyStructures";
 import { Box3, Vector3 } from "three";
 import type { ModelPart } from "../assetModelParts";
 import { addBuildingDetails } from "./buildingDetailing";
@@ -13,7 +15,7 @@ import { worldBox } from "./chineseWallDressing";
 import { dressVolume, FacadeBuilder, facadeGroups, facadeStyle, type FaceSpec, type FacadeLook, type Occupant, type Opening, type Volume } from "./facadeKit";
 import { applyHollows, furnishHollows, type HollowPlan } from "./hollowing";
 import { bodyHoles } from "./shellRegistry";
-import { DEG, triangles, yawOf } from "./partMath";
+import { DEG, yawOf } from "./partMath";
 import { pitchedRoofs } from "./roofRegistry";
 
 // 旧素材库里手写的建筑（几个实心体量加门窗贴片）：先把拉伸屋面的缩放烘进轮廓，让屋面套件能认出来，
@@ -132,9 +134,9 @@ export function canHollow(body: Body, bodies: Body[]) {
 }
 
 /** 实心体量补立面；返回新增部件和空壳计划。chimney 等小件一并处理。 */
-function dressBodies(parts: ModelPart[], theme: string | undefined, name: string, room: number): { made: ModelPart[]; plans: HollowPlan[] } {
+function dressBodies(parts: ModelPart[], theme: string | undefined, name: string): { made: ModelPart[]; plans: HollowPlan[] } {
   const bodies = findBodies(parts), plans: HollowPlan[] = [];
-  if (!bodies.length || room < 6) return { made: [], plans };
+  if (!bodies.length) return { made: [], plans };
   let minY = Infinity;
   for (const value of parts) { const box = worldBox(value); if (box) minY = Math.min(minY, box.min.y); }
   const wallColor = dominantWallColor(parts), seed = [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
@@ -149,8 +151,8 @@ function dressBodies(parts: ModelPart[], theme: string | undefined, name: string
   const sorted = [...bodies].sort((p, q) => q.vol.hx * q.vol.hz * (q.vol.y1 - q.vol.y0) - p.vol.hx * p.vol.hz * (p.vol.y1 - p.vol.y0));
   for (const body of sorted) {
     const { faces, elevated } = facesOf(body, parts, bodies, minY);
-    // 空壳：体量够大、不压住别的体量，且部件预算还够造墙板（每个体量约 3 个部件）
-    const hollow = !tower && canHollow(body, bodies) && room >= 16 + plans.length * 3;
+    // 空壳：体量够大、不压住别的体量
+    const hollow = !tower && canHollow(body, bodies);
     const collect: Opening[] = [], extraDoors: Opening[] = [], existing: Opening[] = [], remove: ModelPart[] = [], glass: ModelPart[] = [];
     if (hollow) faces.forEach((face, id) => {
       for (const occ of face.occupied) {
@@ -162,22 +164,22 @@ function dressBodies(parts: ModelPart[], theme: string | undefined, name: string
         if (/玻璃/.test(occ.part.name)) glass.push(occ.part); else { remove.push(occ.part); extraDoors.push(door); }
       }
     });
-    const result = dressVolume(b, body.vol, faces, style, { door: hollow || (first && !elevated), seed, maxBoxes: 220, plinth: !elevated, hollow, collect, extraDoors });
+    const result = dressVolume(b, body.vol, faces, style, { door: hollow || (first && !elevated), seed, plinth: !elevated, hollow, collect, extraDoors });
     windows += result.windows; doors += result.doors;
     if (result.doors) first = false;
     if (hollow) {
       const openings = [...existing, ...collect];
-      // 洞口太多（幕墙一类）墙板会碎成一大堆，保持实心
-      if (openings.length <= 60) { plans.push({ body, storeys: Math.max(1, Math.round((body.vol.y1 - body.vol.y0) / style.storey)), openings, removeParts: remove, glassParts: glass, style }); bodyHoles.set(body.part, openings); }
+      plans.push({ body, storeys: Math.max(1, Math.round((body.vol.y1 - body.vol.y0) / style.storey)), openings, removeParts: remove, glassParts: glass, style });
+      bodyHoles.set(body.part, openings);
     }
   }
   void wallColor;
-  const made = b.parts().slice(0, Math.max(0, room - 3));
+  const made = b.parts();
   // 烟囱：顶上加压顶和一圈砖带
   const chimneys = parts.filter(value => value.shape === "box" && /烟囱|烟筒/.test(value.name) && value.scale.y >= .8 && yawOf(value) !== undefined);
-  if (chimneys.length && made.length < room - 1) {
+  if (chimneys.length) {
     const c = new Builder().group("chim", "烟囱压顶", "#8b8478", { roughness: .9 });
-    for (const chimney of chimneys.slice(0, 3)) {
+    for (const chimney of chimneys) {
       const top = chimney.position.y + chimney.scale.y / 2, { x, z } = chimney.position;
       c.boxYaw("chim", x, top + .05, z, chimney.scale.x + .16, .1, chimney.scale.z + .16, yawOf(chimney) ?? 0);
       c.boxYaw("chim", x, top - .35, z, chimney.scale.x + .08, .1, chimney.scale.z + .08, yawOf(chimney) ?? 0);
@@ -188,56 +190,52 @@ function dressBodies(parts: ModelPart[], theme: string | undefined, name: string
   return { made, plans };
 }
 
-/** 旧库建筑的统一细化入口：调用方传入深拷贝后的部件；任何一步出错保持原样。maxParts 给变体和状态变化留余量。 */
-export function refineLegacyBuilding(parts: ModelPart[], theme: string | undefined, name: string, maxParts: number) {
+/** 旧库建筑的统一细化入口：调用方传入深拷贝后的部件；任何一步出错保持原样。 */
+export function refineLegacyBuilding(parts: ModelPart[], theme: string | undefined, name: string) {
   const fingerprint = JSON.stringify(parts);
   try { normalizeRoofs(parts); } catch { /* 保持原样 */ }
   const roofBoxes = parts.filter(value => pitchedRoofs.has(value)).map(value => worldBox(value)).filter((box): box is Box3 => !!box);
-  try { addBuildingDetails(parts, theme, undefined, "建筑", name, maxParts, 2.2); } catch { /* 保持原样 */ }
-  try { parts.push(...dressColumns(parts, theme, maxParts - parts.length - 2, { bases: theme === "中式", rails: !parts.some(value => /栏|凳|座椅|扶手|美人靠|护/.test(value.name)) && /亭|榭|廊|棚|阁/.test(name), roofs: roofBoxes })); } catch { /* 保持原样 */ }
+  try { addBuildingDetails(parts, theme, undefined, "建筑", name, 2.2); } catch { /* 保持原样 */ }
+  try { parts.push(...dressColumns(parts, theme, { bases: theme === "中式", rails: !parts.some(value => /栏|凳|座椅|扶手|美人靠|护/.test(value.name)) && /亭|榭|廊|棚|阁/.test(name), roofs: roofBoxes })); } catch { /* 保持原样 */ }
   try {
-    const glass = facadeStyle(theme, "house", "#999999", 0), room = maxParts - parts.length - 2;
-    if (room >= 3) parts.push(...dressRoundTowers(parts, theme, room, { pane: glass.pane, frame: glass.frame }));
+    const glass = facadeStyle(theme, "house", "#999999", 0);
+    parts.push(...dressRoundTowers(parts, theme, { pane: glass.pane, frame: glass.frame }));
   } catch { /* 保持原样 */ }
   let plans: HollowPlan[] = [];
   try {
-    const budget = 48000 - parts.reduce((sum, value) => sum + triangles(value), 0);
-    if (budget > 6000) {
-      const result = dressBodies(parts, theme, name, maxParts - parts.length);
-      plans = result.plans;
-      let used = 0;
-      for (const value of result.made) { used += triangles(value); if (used > budget - 2000 || parts.length >= maxParts) break; parts.push(value); }
-    }
+    const result = dressBodies(parts, theme, name);
+    plans = result.plans;
+    parts.push(...result.made);
   } catch { plans = []; }
   // 石墙、砖墙砌缝：最后做，立面门窗在它前面
   try {
-    const budget = 48000 - parts.reduce((sum, value) => sum + triangles(value), 0);
-    if (budget > 3000) for (const value of dressMasonry(parts, maxParts - parts.length)) { if (parts.length >= maxParts) break; parts.push(value); }
+    parts.push(...dressMasonry(parts));
   } catch { /* 保持原样 */ }
   // 逐级收分的台塔补中央踏道
-  try { for (const value of dressTiers(parts, maxParts - parts.length)) { if (parts.length >= maxParts) break; parts.push(value); } } catch { /* 保持原样 */ }
+  try { parts.push(...dressTiers(parts)); } catch { /* 保持原样 */ }
   // 金属外壳面板、木板缝
   try {
-    const budget = 48000 - parts.reduce((sum, value) => sum + triangles(value), 0), seed = [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-    if (budget > 3000) for (const value of dressPanels(parts, theme, maxParts - parts.length, seed)) { if (parts.length >= maxParts) break; parts.push(value); }
+    const seed = [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+    parts.push(...dressPanels(parts, theme, seed));
   } catch { /* 保持原样 */ }
   // 造型件（拱桥、门、塔、井、帐篷、科幻舱体等）的专用细化
-  try { for (const value of dressShapes(parts, theme, name, maxParts - parts.length)) { if (parts.length >= maxParts) break; parts.push(value); } } catch { /* 保持原样 */ }
-  // 实心体量改成空壳（墙上开真的门窗洞）并布置室内；预算不够就保持实心
+  try { parts.push(...dressShapes(parts, theme, name)); } catch { /* 保持原样 */ }
+  // 实心体量改成空壳（墙上开真的门窗洞）并布置室内
   try {
-    const shell = applyHollows(parts, plans, theme, maxParts);
-    if (shell) furnishHollows(parts, theme, name, maxParts, shell);
+    const shell = applyHollows(parts, plans, theme);
+    if (shell) furnishHollows(parts, theme, name, shell);
   } catch { /* 保持原样 */ }
   // 以上都没改动模型（门、拱、桥一类造型件）：给石、砖、土大块补压顶和底座线脚作兜底
-  try { if (JSON.stringify(parts) === fingerprint) for (const value of dressEdges(parts, maxParts - parts.length)) { if (parts.length >= maxParts) break; parts.push(value); } } catch { /* 保持原样 */ }
+  try { if (JSON.stringify(parts) === fingerprint) parts.push(...dressEdges(parts)); } catch { /* 保持原样 */ }
 }
 
-/** 旧库手写建筑的入口：深拷贝部件后细化；部件数或三角形超出预算时退回原模型。cap 给款式和状态变化留余量。 */
-export function refineSourceModel<T extends { name: string; parts: ModelPart[] }>(model: T, theme: string | undefined, name: string, cap = 100): T {
+/** 旧库手写建筑的入口：深拷贝部件后细化。 */
+export function refineSourceModel<T extends { name: string; parts: ModelPart[] }>(model: T, theme: string | undefined, name: string): T {
   try {
     const parts = structuredClone(model.parts);
-    refineLegacyBuilding(parts, theme, name, cap);
-    if (parts.length > cap || parts.reduce((sum, value) => sum + triangles(value), 0) > 48000) return model;
+    refineLegacyBuilding(parts, theme, name);
+    parts.push(...dressSourceStructures(name));
+    finishArchitecture(parts);
     return { ...model, parts };
   } catch { return model; }
 }

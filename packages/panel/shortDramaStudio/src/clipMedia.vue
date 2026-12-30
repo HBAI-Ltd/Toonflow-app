@@ -82,7 +82,10 @@ defineExpose({ pauseFrame });
     cursor: pointer;
     video { position: absolute; width: 100%; height: 100%; object-fit: contain; }
     svg { position: relative; font-size: 34px; fill: currentColor; filter: drop-shadow(0 2px 4px #0009); }
-    &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+    &:focus-visible {
+      outline: none;
+      svg { border-radius: 50%; background: #101114bf; outline: 2px solid currentColor; outline-offset: 2px; }
+    }
     &:hover svg { transform: scale(1.1); }
   }
 }

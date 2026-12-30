@@ -4,12 +4,51 @@ import type { VideoRequest } from "./videoTasks";
 export type VideoModel = Awaited<ReturnType<PanelAi["getMediaModels"]>>[number];
 type ImageReference = NonNullable<VideoRequest["firstFrame"]>;
 
+function videoModelId(model: VideoModel) {
+  return model.providerId === "multiTenant" ? model.routeId ?? model.modelId : model.modelId;
+}
+
 export async function selectedVideoModel(ai: PanelAi, choice: PanelModelChoice, signal: AbortSignal) {
   const models = await ai.getMediaModels(signal);
   const model = models.find(item => item.type === "video" && item.providerId === choice.providerId
-    && (item.providerId === "multiTenant" ? item.routeId ?? item.modelId : item.modelId) === choice.modelId);
+    && videoModelId(item) === choice.modelId);
   if (!model) throw new Error("视频模型不可用，请重新选择");
   return model;
+}
+
+export function videoPreferences(prompt: string) {
+  // ACT: 面板工具只传提示词，只读首行成片规格，避免把后续分镜的时间码当成总时长。
+  const header = prompt.trim().split(/\r?\n/, 1)[0] ?? "";
+  const aspect = /(?:^|[^\d])([1-9]\d?)\s*[:：]\s*([1-9]\d?)(?!\d)/.exec(header);
+  const ratio = aspect ? aspect[1] + ":" + aspect[2] : header.includes("横屏") ? "16:9" : header.includes("竖屏") ? "9:16" : undefined;
+  const seconds = /(?:总时长|时长|^|[，,、·\s])\s*[:：]?\s*(\d{1,4})\s*(?:秒|s\b)/i.exec(header);
+  const size = /(?:^|[^\d])(\d{3,4}p|\d{1,2}k)(?![a-z\d])/i.exec(header)?.[1]?.toLowerCase();
+  return { ratio, duration: Number(seconds?.[1]) || undefined, size };
+}
+
+export function matchVideoChoice(ai: PanelAi, models: VideoModel[], count: number, preferred: ReturnType<typeof videoPreferences>) {
+  const videos = models.filter(model => model.type === "video");
+  const compatible = videos.filter(model => !model.mode?.length || videoMode(model, count));
+  let best: { model: VideoModel; choice: PanelModelChoice; matches: number } | undefined;
+  // 同一行才是可同时使用的规格。匹配数相同保留目录顺序，均不支持时展示具体的素材限制。
+  for (const model of compatible.length ? compatible : videos) {
+    const rows = model.durationResolutionMap?.length ? model.durationResolutionMap : [undefined];
+    for (const row of rows) {
+      if (row && !row.duration.length) continue;
+      const sizes = [...(row?.resolution ?? [])].sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b));
+      const ratios = ai.getVideoRatios(row ? [row] : undefined);
+      const size = sizes.find(item => item.toLowerCase() === preferred.size) ?? sizes[0];
+      const ratio = preferred.ratio && ratios.includes(preferred.ratio) ? preferred.ratio
+        : ratios.includes("9:16") ? "9:16" : ratios[0];
+      const matches = Number(!!preferred.duration && !!row?.duration.includes(preferred.duration))
+        + Number(!!preferred.ratio && ratio === preferred.ratio)
+        + Number(!!preferred.size && size?.toLowerCase() === preferred.size);
+      if (!best || matches > best.matches) {
+        best = { model, choice: { providerId: model.providerId, modelId: videoModelId(model), size, ratio }, matches };
+      }
+    }
+  }
+  return best;
 }
 
 export function videoDurations(ai: PanelAi, model: VideoModel, choice: PanelModelChoice) {

@@ -1,7 +1,116 @@
-import { type ModelPart } from "../assetModelParts";
+import { ring, type ModelPart, type Triple } from "../assetModelParts";
 import { polygon } from "../masterNature/shared";
-import { box, cylinder, strut, surface, transportColors, wheel, type TransportDefinition } from "./parts";
+import { ball, box, cylinder, strut, transportColors, wheel, type TransportDefinition } from "./parts";
+import { panel } from "./everydayPassengerVehicleBatchOne";
 import { periodBody, periodCabin, periodFenders, periodGear, periodSides, periodSteering, periodTrim } from "./periodRoadVehicleBatchOne";
+
+function roadsterPanels(color: string) {
+  // 长发动机盖中央隆起，两侧翼子板在前后轮上方各自抬高，车门处收腰。
+  const crest = (t: number) => Math.exp(-t * t);
+  const arches = (z: number) => crest((z + 1.17) / 0.59) + crest((z - 1.17) / 0.53);
+  const halfWidth = (z: number) => 0.672 + 0.069 * arches(z);
+  const deckHeight = (x: number, z: number) => {
+    const belt = z < -0.35 ? 0.89 + 0.078 * (z + 0.35) : z < 0.85 ? 0.89 : 0.89 - 0.111 * (z - 0.85);
+    const fender = 0.114 * arches(z) * crest((Math.abs(x) - 0.81) / 0.205);
+    const scoop = 0.052 * crest(x / 0.29) * crest((z + 1.16) / 0.52);
+    return belt + fender + scoop - 0.038 * x ** 8;
+  };
+  const hood = (x: number, v: number, lift = 0): Triple => {
+    const z = -0.35 - (1.7 - 0.19 * x ** 4) * (1 - v);
+    return [x * halfWidth(z), deckHeight(x, z) + lift, z];
+  };
+  const parts = [
+    periodBody("窄底车架与下沉式座舱地板", [[-2.01, 0.46, 0.42, 0.53], [-1.54, 0.55, 0.37, 0.61], [-0.35, 0.58, 0.37, 0.69], [0.85, 0.58, 0.37, 0.69], [1.62, 0.54, 0.37, 0.58], [1.98, 0.46, 0.42, 0.52]], color),
+    panel("与尖收船尾不同的长平机罩及短宽平尾车体", color, 24, 14, (u, v) => hood(2 * u - 1, v)),
+    panel("双座后方短尾行李厢盖", color, 20, 9, (u, v) => {
+      const x = 2 * u - 1, z = 0.85 + v * (1.15 - 0.14 * x ** 4);
+      return [x * halfWidth(z), deckHeight(x, z), z];
+    }),
+    box("接合后甲板与座舱地板的后隔板", [0, 0.78, 0.87], [1.32, 0.21, 0.058], color),
+  ];
+  for (const end of [-1, 1]) {
+    parts.push(panel(end < 0 ? "圆收低鼻进气前围" : "短尾行李厢垂直后围", color, 24, 6, (u, v) => {
+      const x = 2 * u - 1, z = end < 0 ? -2.05 + 0.19 * x ** 4 : 2 - 0.14 * x ** 4;
+      return [x * (halfWidth(z) - 0.052 * (1 - v) ** 3), 0.37 + (deckHeight(x, z) - 0.37) * v, z - end * 0.045 * (1 - v) ** 2];
+    }));
+    parts.push(panel("沿车头车尾包角的镀铬保险杠", transportColors.trim, 20, 3, (u, v) => {
+      const x = 2 * u - 1;
+      return [x * 0.704, 0.417 + 0.063 * v, end * (2.065 + 0.023 * Math.sin(Math.PI * v) - 0.21 * x ** 4) - (end < 0 ? 0.05 : 0)];
+    }));
+  }
+  const stations: [number, number][] = [[-1.86, 0.37]];
+  for (const center of [-1.17, 1.17]) {
+    for (let i = 0; i <= 20; i++) {
+      const angle = (i / 20 - 0.5) * Math.PI;
+      stations.push([center + 0.36 * Math.sin(angle), 0.37 + 0.285 * Math.cos(angle)]);
+    }
+    if (center < 0) stations.push([-0.35, 0.37], [0, 0.37], [0.44, 0.37]);
+  }
+  stations.push([1.86, 0.37]);
+  for (const side of [-1, 1]) {
+    parts.push(
+      panel("低腰敞篷跑车整体门槛和真实轮拱侧围", color, stations.length - 1, 6, (u, v) => {
+        const [z, low] = stations[Math.round(u * (stations.length - 1))]!;
+        const y = low + (deckHeight(1, z) - low) * v;
+        const level = (y - 0.37) / (deckHeight(1, z) - 0.37);
+        return [side * (halfWidth(z) + 0.026 * Math.sin(level * Math.PI) - 0.052 * (1 - level) ** 3), y, z];
+      }),
+      panel("座舱开口两侧圆滑回折的车门肩线", color, 12, 3, (u, v) => {
+        const z = -0.35 + 1.2 * u, x = 1 - 0.14 * v;
+        return [side * x * halfWidth(z), deckHeight(x, z), z];
+      }),
+      box("座椅外侧的软包内门板", [side * 0.596, 0.77, 0.25], [0.056, 0.24, 1.2], transportColors.dark),
+    );
+    for (let i = 0; i < 6; i++) {
+      parts.push(panel("机盖两侧分列的散热百叶", "#384f49", 4, 1, (u, v) =>
+        hood(side * (0.31 + 0.2 * u), 0.58 + i * 0.041 + 0.017 * v, 0.007 + 0.012 * v)));
+    }
+  }
+  return parts;
+}
+
+function classicRoadster(): ModelPart[] {
+  const color = "#5c7464", trim = transportColors.trim;
+  const glass = (u: number, v: number): Triple => {
+    const x = 2 * u - 1;
+    return [x * (0.56 - 0.04 * v), 0.91 + 0.44 * v, -0.35 + 0.3 * v - 0.047 * (1 - x * x)];
+  };
+  const parts = [
+    ...periodGear(0.29, 1.40, -1.17, 1.17),
+    ...roadsterPanels(color),
+    ...periodSteering([-0.30, 1.14, 0.0], [-0.30, 0.90, -0.30], 0.15),
+    cylinder("横置椭圆进气口深色格栅", [0, 0.604, -2.046], [0.795, 0.068, 0.215], "#233036", [90, 0, 0]),
+    ring("椭圆散热格栅镀铬外圈", trim, 0.5, 0.043, 0, 0.05, { position: { x: 0, y: 0.604, z: -2.075 }, rotation: { x: 90, y: 0, z: 0 }, scale: { x: 0.83, y: 0.65, z: 0.247 } }),
+    { ...box("开放座舱与前风挡根部实际相接的窄仪表台", [0, 0.838, -0.33], [1.2, 0.18, 0.2], transportColors.dark), bevel: 0.043 },
+    { ...panel("低位敞篷座舱前方整幅后倾前风挡", transportColors.glass, 14, 3, glass), opacity: 0.4, roughness: 0.15 },
+    panel("两根斜边柱之间连续承接玻璃的风挡上横梁", trim, 14, 1, (u, v) => glass(u, 0.965 + v * 0.06)),
+  ];
+  for (let i = -6; i <= 6; i++) parts.push(box("格栅内置镀铬竖条", [0.057 * i, 0.604, -2.084], [0.012, 0.21 * Math.sqrt(1 - (i / 6.8) ** 2), 0.014], trim));
+  for (const side of [-1, 1]) {
+    const x = side * 0.3;
+    parts.push(
+      ball("与前翼子板融合的圆形灯罩", [side * 0.543, 0.735, -1.85], [0.301, 0.281, 0.436], color),
+      cylinder("前照灯镀铬灯圈", [side * 0.543, 0.735, -2.032], [0.243, 0.09, 0.243], trim, [90, 0, 0]),
+      ball("前照灯微凸玻璃", [side * 0.543, 0.735, -2.078], [0.203, 0.069, 0.203], "#efe8d1"),
+      cylinder("圆形琥珀转向灯", [side * 0.54, 0.553, -1.991], [0.085, 0.081, 0.085], "#d28c4e", [90, 0, 0]),
+      cylinder("短尾双圆刹车灯", [side * 0.49, 0.622, 1.96], [0.133, 0.083, 0.133], "#a14740", [90, 0, 0]),
+      box("前保险杠连接支座", [side * 0.4, 0.446, -2.024], [0.055, 0.06, 0.2], transportColors.dark),
+      box("后保险杠连接支座", [side * 0.4, 0.446, 1.977], [0.055, 0.06, 0.2], transportColors.dark),
+      strut("从仪表台承接到风挡上横框的短斜边柱", [side * 0.57, 0.89, -0.35], [side * 0.53, 1.36, -0.05], 0.035, trim),
+      strut("风挡外侧的圆镜支臂", [side * 0.592, 0.9, -0.32], [side * 0.715, 1.008, -0.3], 0.018, trim),
+      cylinder("双侧圆形后视镜", [side * 0.715, 1.008, -0.3], [0.117, 0.044, 0.117], trim, [90, side * -14, 0]),
+      box("双座下方独立滑轨座架", [x, 0.747, 0.43], [0.34, 0.121, 0.38], transportColors.dark),
+      { ...box("与乘员舱底部实际相接的单独桶形座垫", [x, 0.864, 0.43], [0.46, 0.165, 0.55], "#855437"), bevel: 0.066 },
+      { ...box("接在各自座垫后缘的独立短靠背", [x, 1.126, 0.67], [0.445, 0.534, 0.14], "#855437", [12, 0, 0]), bevel: 0.064 },
+      panel("皮面座椅两侧包裹腰肩的立体衬垫", "#a37150", 12, 6, (u, v) => {
+        const t = 2 * u - 1;
+        return [x + t * (0.205 - 0.044 * v), 0.935 + 0.415 * v - 0.024 * t ** 4, 0.556 + 0.088 * v - 0.084 * t ** 4];
+      }),
+      box("贴合低腰双门实体的外开门把手", [side * 0.72, 0.823, 0.62], [0.06, 0.03, 0.15], trim),
+    );
+  }
+  return parts;
+}
 
 export const periodRoadVehicleBatchTwo: TransportDefinition[] = [
   { name: "双尖尾鳍宽体四门轿车", theme: "现代", tags: ["汽车", "影视", "生活常见", "年代车", "尾鳍四门轿车", "宽大前后围", "后翼子板上扬尾鳍", "长三厢乘员车体"], create: () => {
@@ -34,25 +143,7 @@ export const periodRoadVehicleBatchTwo: TransportDefinition[] = [
     for (const side of [-1, 1]) parts.push(box("短双门侧围实体上的单独外把手", [side * 0.72, 0.85, 0.30], [0.07, 0.035, 0.16], transportColors.trim));
     return parts;
   } },
-  { name: "短平尾长机罩古典双座敞篷跑车", theme: "现代", tags: ["汽车", "影视", "生活常见", "年代车", "古典双座敞篷跑车", "短平后行李箱", "低腰长机罩", "独立双座低前风挡"], create: () => {
-    const color = "#5c7464", parts: ModelPart[] = [
-      ...periodGear(0.29, 1.40, -1.17, 1.17),
-      ...periodSides("低腰敞篷跑车整体门槛和真实轮拱侧围", [[-2.05, 0.78], [-0.45, 0.88], [1.0, 0.92], [2.0, 0.76]], [-1.17, 1.17], 0.29, 0.68, color),
-      periodBody("与尖收船尾不同的长平机罩及短宽平尾车体", [[-2.05, 0.52, 0.42, 0.78], [-0.45, 0.59, 0.42, 0.88], [1.0, 0.59, 0.42, 0.92], [2.0, 0.54, 0.42, 0.76]], color),
-      box("开放座舱与前风挡根部实际相接的窄仪表台", [0, 0.88, -0.33], [1.13, 0.10, 0.12], color),
-      ...periodTrim(-2.05, 2.0, 0.71, 0.75, 0.35, 0.66),
-      ...periodSteering([-0.30, 1.14, 0.0], [-0.30, 0.90, -0.30], 0.15),
-    ];
-    const glass = surface("低位敞篷座舱前方整幅后倾前风挡", transportColors.glass, [[-0.56, 0.91, -0.35], [0.56, 0.91, -0.35], [0.52, 1.35, -0.05], [-0.52, 1.35, -0.05]], [0, 1, 2, 0, 2, 3]); glass.opacity = 0.4; parts.push(glass);
-    for (const side of [-1, 1]) parts.push(
-      strut("从仪表台承接到风挡上横框的短斜边柱", [side * 0.57, 0.89, -0.35], [side * 0.53, 1.36, -0.05], 0.035, transportColors.trim),
-      box("与乘员舱底部实际相接的单独桶形座垫", [side * 0.30, 0.96, 0.43], [0.44, 0.16, 0.55], transportColors.dark),
-      box("接在各自座垫后缘的独立短靠背", [side * 0.30, 1.20, 0.69], [0.44, 0.40, 0.10], transportColors.dark),
-      box("贴合低腰双门实体的外开门把手", [side * 0.70, 0.83, 0.62], [0.06, 0.03, 0.15], transportColors.trim),
-    );
-    parts.push(strut("两根斜边柱之间连续承接玻璃的风挡上横梁", [-0.53, 1.36, -0.05], [0.53, 1.36, -0.05], 0.035, transportColors.trim));
-    return parts;
-  } },
+  { name: "短平尾长机罩古典双座敞篷跑车", theme: "现代", tags: ["汽车", "影视", "生活常见", "年代车", "古典双座敞篷跑车", "短平后行李箱", "低腰长机罩", "独立双座低前风挡"], create: classicRoadster },
   { name: "长机罩短尾斜背肌肉双门轿跑车", theme: "现代", tags: ["汽车", "影视", "生活常见", "年代车", "肌肉双门轿跑车", "长鼻短尾", "后移低矮乘员舱", "宽肩斜背后窗"], create: () => {
     const color = "#9a7656", parts: ModelPart[] = [
       ...periodGear(0.33, 1.65, -1.48, 1.32),

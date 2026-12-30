@@ -1,5 +1,4 @@
-import { Euler, Matrix4 } from "three";
-import { part, beam, createTubeGeometry, type ModelPart, type Triple } from "./assetModelParts";
+import { part, beam, groundModelParts, type ModelPart, type Triple } from "./assetModelParts";
 import type { ModelDefinition } from "./modelGeometry";
 
 export const objectColors = { body: "#929da3", frame: "#38454d", wood: "#987653", edge: "#c4c1ac", glass: "#8ca9b2", light: "#f1dba0", accent: "#bd7752" };
@@ -38,34 +37,21 @@ export function objectFrame(parts: ModelPart[], mode: number, width: number, dep
 }
 
 export function objectPanel(parts: ModelPart[], name: string, center: Triple, width: number, height: number, columns: number, color = objectColors.frame) {
-  objectBox(parts, `${name}背板`, center[0], center[1], center[2], width, height, 0.07, color);
-  for (let index = 0; index < columns; index++) objectBox(parts, `${name}功能单元`, center[0] + (index - (columns - 1) / 2) * width / columns, center[1], center[2] - 0.055, width / columns * 0.7, height * 0.65, 0.04, objectColors.glass);
+  const [x, y, z] = center;
+  const pitch = width / columns, surround = Math.min(pitch, height) * .085;
+  parts.push(part(name + "外壳", "box", color, center, [width, height, .07], [0, 0, 0], { bevel: Math.min(.022, surround) }));
+  for (let i = 0; i < columns; i++) {
+    const cx = x + (i - (columns - 1) / 2) * pitch;
+    parts.push(part(name + "嵌边", "box", objectColors.frame, [cx, y, z - .041], [pitch * .86, height * .8, .021], [0, 0, 0], { bevel: Math.min(.008, surround) }),
+      part(name + "功能单元", "box", objectColors.glass, [cx, y, z - .053], [pitch * .86 - surround, height * .8 - surround, .006], [0, 0, 0], { roughness: .22, bevel: .002 }));
+  }
 }
 
-export function finishObjectModel(name: string, parts: ModelPart[]): ModelDefinition {
-  let lowest = Infinity;
-  for (const value of parts) {
-    const matrix = new Matrix4().makeRotationFromEuler(new Euler(value.rotation.x * Math.PI / 180, value.rotation.y * Math.PI / 180, value.rotation.z * Math.PI / 180)).elements;
-    const heightAt = (x: number, y: number, z: number) => value.position.y + matrix[1]! * x * value.scale.x + matrix[5]! * y * value.scale.y + matrix[9]! * z * value.scale.z;
-    if (value.shape === "tube") {
-      const geometry = createTubeGeometry(value);
-      try {
-        const positions = geometry.getAttribute("position");
-        for (let index = 0; index < positions.count; index++) lowest = Math.min(lowest, heightAt(positions.getX(index), positions.getY(index), positions.getZ(index)));
-      } finally { geometry.dispose(); }
-    } else if (value.shape === "mesh") for (const point of value.vertices!) lowest = Math.min(lowest, heightAt(point.x, point.y, point.z));
-    else if (value.shape === "lathe") for (const point of value.profile!) for (let index = 0; index < 24; index++) { const angle = index / 24 * Math.PI * 2; lowest = Math.min(lowest, heightAt(Math.sin(angle) * point.x, point.y, Math.cos(angle) * point.x)); }
-    else if (value.shape === "extrude") for (const point of value.profile!) for (const end of [-1, 1]) lowest = Math.min(lowest, heightAt(point.x, point.y, end * (value.depth ?? 0.2) / 2));
-    else if (value.shape === "cylinder" || value.shape === "cone") {
-      for (let index = 0; index < 16; index++) { const angle = index / 16 * Math.PI * 2; lowest = Math.min(lowest, heightAt(Math.sin(angle) * 0.5, -0.5, Math.cos(angle) * 0.5)); if (value.shape === "cylinder") lowest = Math.min(lowest, heightAt(Math.sin(angle) * 0.5, 0.5, Math.cos(angle) * 0.5)); }
-      if (value.shape === "cone") lowest = Math.min(lowest, heightAt(0, 0.5, 0));
-    } else if (value.shape === "torus" || value.shape === "capsule") {
-      const x = matrix[1]! * value.scale.x, y = matrix[5]! * value.scale.y, z = matrix[9]! * value.scale.z;
-      const support = value.shape === "torus" ? Math.hypot(x, y) * 0.35 + Math.hypot(x, y, z) * 0.15 : Math.abs(y) * 0.25 + Math.hypot(x, y, z) * 0.25;
-      lowest = Math.min(lowest, value.position.y - support);
-    } else if (value.shape === "sphere") lowest = Math.min(lowest, value.position.y - 0.5 * Math.hypot(matrix[1]! * value.scale.x, matrix[5]! * value.scale.y, matrix[9]! * value.scale.z));
-    else lowest = Math.min(lowest, value.position.y - (Math.abs(matrix[1]! * value.scale.x) + Math.abs(matrix[5]! * value.scale.y) + Math.abs(matrix[9]! * value.scale.z)) / 2);
-  }
-  for (const value of parts) value.position.y -= lowest;
-  return { name, parts };
+export function finishObjectModel(name: string, parts: ModelPart[], finishEdges = false): ModelDefinition {
+  if (finishEdges) parts = parts.map(item => {
+    if (item.shape !== "box" || item.bevel !== undefined || item.opacity !== undefined) return item;
+    const thickness = Math.min(item.scale.x, item.scale.y, item.scale.z);
+    return thickness < .005 ? item : { ...item, bevel: Math.min(.018, thickness * .065) };
+  });
+  return { name, parts: groundModelParts(parts) };
 }

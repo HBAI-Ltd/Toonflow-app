@@ -25,7 +25,8 @@ export function surface(name: string, color: string, points: Triple[], faces: nu
 }
 
 export function helicalFlight(position: Triple, innerRadius: number, outerRadius: number, height: number, turns: number, handedness: 1 | -1 = 1, thickness = 0.04): ModelPart {
-  const count = Math.min(100, Math.max(24, turns * 8));
+  // 每圈 32 段，首尾各有完整截面。
+  const count = Math.max(64, Math.ceil(turns * 32)) + 1;
   const vertices: { x: number; y: number; z: number }[] = [], indices: number[] = [];
   for (let index = 0; index < count; index++) {
     const angle = index / (count - 1) * turns * Math.PI * 2 * handedness, y = index / (count - 1) * height;
@@ -41,7 +42,22 @@ export function helicalFlight(position: Triple, innerRadius: number, outerRadius
 }
 
 export function wheel(position: Triple, radius: number, width = 0.12): ModelPart[] {
-  return [cylinder("轮胎", position, [radius * 2, width, radius * 2], transportColors.dark, [0, 0, 90]), cylinder("轮毂", [position[0] - width * 0.06, position[1], position[2]], [radius * 0.8, width * 1.15, radius * 0.8], transportColors.trim, [0, 0, 90])];
+  // 轮轴沿 X，胎肩和轮缘沿宽度对称。统一剖面让不同轮径共享同一份几何。
+  const turned = (name: string, color: string, half: [number, number][]) => {
+    const profile = half.map(([x, y]) => ({ x, y: -y }));
+    for (const [x, y] of half.toReversed()) profile.push({ x, y });
+    if (profile[0]!.x > 0) profile.push(profile[0]!);
+    return part(name, "lathe", color, position, [radius, width, radius], [0, 0, 90], { profile });
+  };
+  return [
+    turned("轮胎", transportColors.dark, [
+      [.62, .41], [.67, .47], [.74, .495], [.8, .5], [.87, .48], [.93, .445], [.972, .4], [.994, .35],
+      [1, .29], [1, .19], [.974, .18], [.974, .14], [1, .13],
+    ]),
+    turned("轮辋", transportColors.trim, [[.55, .39], [.57, .455], [.63, .455], [.65, .435], [.62, .4], [.62, .34]]),
+    turned("轮毂", transportColors.trim, [[0, .55], [.135, .55], [.16, .52], [.16, .42], [.21, .41], [.23, .36]]),
+    ...[0, 45, 90, 135].map(angle => box("轮辐", position, [width * .56, radius * 1.16, radius * .095], transportColors.trim, [angle, 0, 0])),
+  ];
 }
 export function axles(width: number, positions: number[], radius: number): ModelPart[] {
   return positions.flatMap(z => [cylinder("横向轮轴", [0, radius, z], [0.08, width, 0.08], transportColors.dark, [0, 0, 90]), ...[-1, 1].flatMap(side => wheel([side * width / 2, radius, z], radius, 0.18))]);

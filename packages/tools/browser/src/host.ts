@@ -4,16 +4,30 @@ import { homedir } from "node:os";
 import type { ChildProcess } from "node:child_process";
 import puppeteer, { type Browser, type BrowserContext, type CDPSession, type ElementHandle, type KeyInput, type Page, type Protocol, type SerializedAXNode } from "puppeteer-core";
 import type { ToolDefinition } from "@toonflow/tools-scaffold/runtime";
-import { browserActionSchema, browserConfigSchema, browserInputSchema, type BrowserAction, type BrowserSessionState, type BrowserStreamEvent } from "./protocol";
+import { browserActionSchema, browserConfigSchema, browserInputSchema, type BrowserAction, type BrowserInput, type BrowserSessionState, type BrowserStreamEvent } from "./protocol";
+import { connectImportPage } from "./externalBrowser";
+import { installPlatformLinks } from "./platformLinks";
+
+export type { Browser, Page, HTTPResponse } from "puppeteer-core";
+
+const launchOptions = { timeout: 15000, protocolTimeout: 20000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
+// 保持网页布局和输入坐标使用 CSS 像素，按 1.5 倍密度绘制文字、二维码和细线。
+const browserViewport = { width: 1280, height: 800, deviceScaleFactor: 1.5 };
+const frameWidth = browserViewport.width * browserViewport.deviceScaleFactor;
+const frameHeight = browserViewport.height * browserViewport.deviceScaleFactor;
+const frameInterval = 50;
 
 type ToolResult = Awaited<ReturnType<ToolDefinition["execute"]>>;
 type ToolUpdate = Parameters<ToolDefinition["execute"]>[3];
 type FrameEvent = Extract<BrowserStreamEvent, { type: "frame" }>;
-type Tab = { id: string; page: Page; navigationVersion: number; inputVersion: number; inputKeys: Set<KeyInput>; inputButtons: Set<"left" | "right" | "middle"> };
-type Subscriber = { listener: (event: BrowserStreamEvent) => void; frame?: FrameEvent; scheduled: boolean };
+type Tab = { id: string; page: Page; openerId?: string; closeOnBack?: boolean; navigationVersion: number; inputVersion: number; inputKeys: Set<KeyInput>; inputButtons: Set<"left" | "right" | "middle"> };
+type Subscriber = { listener: (event: BrowserStreamEvent) => void; frame?: FrameEvent; timer?: ReturnType<typeof setTimeout>; lastSent: number };
+export type ImportBrowserOptions = { profileDirectory: string } | { browserWSEndpoint: string };
 type BrowserSession = {
-  cwd: string;
-  ownerKey: string;
+  owner?: { cwd: string; key: string };
+  external: boolean;
+  onClose?: () => void;
+  platform?: { origin: string; onPage: (page: Page) => void; freeBrowsing: boolean };
   browser: Browser;
   context: BrowserContext;
   state: BrowserSessionState;
@@ -25,7 +39,7 @@ type BrowserSession = {
   queue: Promise<void>;
   subscribers: Set<Subscriber>;
   frame?: FrameEvent;
-  stream?: { tabId: string; client: CDPSession };
+  stream?: { tabId: string; client: CDPSession; poll?: ReturnType<typeof setTimeout> };
   streamQueue: Promise<void>;
   closed: boolean;
   closing?: Promise<void>;
@@ -42,6 +56,11 @@ function isWebUrl(value: string) {
 function isBrowserPageUrl(value: string) {
   // Chromium 为失败的 HTTP 导航生成此错误页；输入地址与导航请求仍仅允许 isWebUrl。
   return isWebUrl(value) || value === "chrome-error://chromewebdata/";
+}
+
+function importOrigin(page: Page) {
+  const url = page.url();
+  return /^https?:\/\//.test(url) ? new URL(url).origin : "";
 }
 
 async function findExecutables(configured: string) {
@@ -126,17 +145,17 @@ export function createBrowserRuntime() {
         try { subscriber.listener(event); } catch { session.subscribers.delete(subscriber); }
         continue;
       }
-      // ACT: 每个订阅者只保留最新一帧；HTTP 写入背压由宿主流接口继续合并。
+      // ACT: 向每个面板最多传送 20 帧/秒。合并高频动画，保留停止滚动后的最终画面。
       subscriber.frame = event;
-      if (subscriber.scheduled) continue;
-      subscriber.scheduled = true;
-      queueMicrotask(() => {
-        subscriber.scheduled = false;
+      if (subscriber.timer) continue;
+      subscriber.timer = setTimeout(() => {
+        subscriber.timer = undefined;
         const frame = subscriber.frame;
         subscriber.frame = undefined;
-        if (!frame || session.closed || !session.subscribers.has(subscriber) || frame.tabId !== session.state.tabId) return;
+        if (!frame || frame !== session.frame || session.closed || !session.subscribers.has(subscriber) || frame.tabId !== session.state.tabId) return;
+        subscriber.lastSent = performance.now();
         try { subscriber.listener(frame); } catch { session.subscribers.delete(subscriber); }
-      });
+      }, Math.max(0, frameInterval - (performance.now() - subscriber.lastSent)));
     }
   }
 
@@ -181,11 +200,17 @@ export function createBrowserRuntime() {
     const navigationVersion = tab.navigationVersion;
     const client = await tab.page.createCDPSession();
     try {
-      const [title, history] = await Promise.all([tab.page.title().catch(() => ""), client.send("Page.getNavigationHistory")]);
+      const [title, history] = await Promise.all([session.owner ? tab.page.title().catch(() => "") : "", client.send("Page.getNavigationHistory")]);
       if (session.closed || session.state.tabId !== tab.id || tab.navigationVersion !== navigationVersion) return session.state;
       const url = tab.page.url() === "chrome-error://chromewebdata/" ? history.entries[history.currentIndex]?.url : tab.page.url();
       if (!url || !isWebUrl(url)) throw new Error("浏览器仅允许 HTTP/HTTPS 网页和空白页");
-      session.state = { ...session.state, url, title: title.slice(0, 1000), canGoBack: history.currentIndex > 0, canGoForward: history.currentIndex < history.entries.length - 1 };
+      // 导入状态不传递登录页的标题、路径或查询参数。弹窗没有可后退的页面时，允许返回到原画布。
+      tab.closeOnBack = !session.owner && session.tabs.values().next().value !== tab
+        && (history.currentIndex <= 0 || history.entries[history.currentIndex - 1]?.url === "about:blank");
+      session.state = {
+        ...session.state, url: session.owner ? url : importOrigin(tab.page), title: title.slice(0, 1000),
+        canGoBack: history.currentIndex > 0 || tab.closeOnBack, canGoForward: history.currentIndex < history.entries.length - 1,
+      };
       emit(session, { type: "state", session: session.state });
       return session.state;
     } finally { await client.detach().catch(() => {}); }
@@ -204,6 +229,7 @@ export function createBrowserRuntime() {
     session.stream = undefined;
     session.frame = undefined;
     if (!stream) return;
+    clearTimeout(stream.poll);
     await stream.client.send("Page.stopScreencast").catch(() => {});
     await stream.client.detach().catch(() => {});
   }
@@ -216,22 +242,58 @@ export function createBrowserRuntime() {
       if (session.closed || !session.subscribers.size || !tab || tab.page.isClosed()) return;
       const client = await tab.page.createCDPSession();
       if (session.closed || !session.subscribers.size || session.state.tabId !== tab.id) { await client.detach(); return; }
-      const stream = { tabId: tab.id, client };
+      const stream: NonNullable<BrowserSession["stream"]> = { tabId: tab.id, client };
       session.stream = stream;
-      client.on("Page.screencastFrame", event => {
-        void client.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => {});
+      let lastFrame = 0;
+      const publish = (data: string, width: number, height: number) => {
         if (session.closed || session.stream !== stream || session.state.tabId !== tab.id || !isBrowserPageUrl(tab.page.url())) return;
+        if (!data || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
+        lastFrame = Date.now();
         const frame: FrameEvent = {
-          type: "frame", sessionId: session.state.browserSessionId, tabId: tab.id, data: event.data, mimeType: "image/jpeg",
-          width: Math.round(event.metadata.deviceWidth), height: Math.round(event.metadata.deviceHeight),
+          type: "frame", sessionId: session.state.browserSessionId, tabId: tab.id, data, mimeType: "image/jpeg",
+          width: Math.round(width), height: Math.round(height),
         };
         session.frame = frame;
         emit(session, frame);
+      };
+      client.on("Page.screencastFrame", event => {
+        void client.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => {});
+        publish(event.data, event.metadata.deviceWidth, event.metadata.deviceHeight);
       });
-      await client.send("Page.startScreencast", { format: "jpeg", quality: 65, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 });
+      try {
+        await client.send("Page.startScreencast", { format: "jpeg", quality: 88, maxWidth: frameWidth, maxHeight: frameHeight, everyNthFrame: 1 });
+      } catch (error) {
+        if (!session.external) throw error;
+      }
+      if (session.external) {
+        // 外接浏览器可能暂停后台标签的推帧。直接按该页的实际视口截图，避免裁剪时改变网页布局。
+        let failures = 0;
+        const sample = async () => {
+          if (session.closed || session.stream !== stream) return;
+          if (Date.now() - lastFrame >= 500) {
+            const version = tab.navigationVersion;
+            const previous = lastFrame;
+            try {
+              const view = tab.page.viewport() ?? browserViewport;
+              const { data } = await client.send("Page.captureScreenshot", {
+                format: "jpeg", quality: 93, captureBeyondViewport: false,
+              });
+              failures = 0;
+              if (version === tab.navigationVersion && previous === lastFrame && data !== session.frame?.data) publish(data, view.width, view.height);
+            } catch {
+              if (++failures >= 3 && previous === lastFrame && !session.closed && session.stream === stream) {
+                emit(session, { type: "error", message: "无法读取浏览器后台画面" });
+                return;
+              }
+            }
+          }
+          if (!session.closed && session.stream === stream) stream.poll = setTimeout(sample, 500);
+        };
+        stream.poll = setTimeout(sample, 500);
+      }
     }).catch(async error => {
       await stopStream(session);
-      if (!session.closed) emit(session, { type: "error", message: error instanceof Error ? error.message : "浏览器画面连接失败" });
+      if (!session.closed) emit(session, { type: "error", message: session.owner && error instanceof Error ? error.message : "浏览器画面连接失败" });
     });
   }
 
@@ -240,20 +302,35 @@ export function createBrowserRuntime() {
     session.closed = true;
     session.state = { ...session.state, status: "closed" };
     sessions.delete(session.state.browserSessionId);
-    void owners.get(session.ownerKey)?.then(current => { if (current === session) owners.delete(session.ownerKey); }).catch(() => {});
+    const ownerKey = session.owner?.key;
+    if (ownerKey) void owners.get(ownerKey)?.then(current => { if (current === session) owners.delete(ownerKey); }).catch(() => {});
     clearRefs(session);
     emit(session, { type: "state", session: session.state });
     emit(session, { type: "closed", sessionId: session.state.browserSessionId });
     session.subscribers.clear();
     session.closing = (async () => {
-      await session.context.close().catch(error => {
-        if (session.browser.connected) throw error;
-      });
-      await session.streamQueue;
-      await stopStream(session);
-      session.tabs.clear();
-      session.pages.clear();
+      try {
+        if (session.owner) await session.context.close();
+        else if (session.browser.connected) {
+          const pages = [...session.pages.keys()];
+          await Promise.allSettled(pages.map(page => page.close()));
+          if (pages.some(page => !page.isClosed())) throw new Error("未能关闭导入页面，请检查浏览器");
+        }
+      } catch (error) {
+        if (session.browser.connected) {
+          // 进程内还有其他会话，只能关闭本上下文的页面。
+          await Promise.allSettled([...session.tabs.values()].map(tab => tab.page.close()));
+          throw error;
+        }
+      } finally {
+        await session.streamQueue;
+        await stopStream(session);
+        if (session.external && session.browser.connected) await session.browser.disconnect();
+        session.tabs.clear();
+        session.pages.clear();
+      }
     })();
+    session.onClose?.();
     return session.closing;
   }
 
@@ -266,7 +343,7 @@ export function createBrowserRuntime() {
       session.frame = undefined;
       session.state = { ...session.state, tabId: tab.id };
     }
-    await tab.page.bringToFront();
+    if (!session.external) await tab.page.bringToFront();
     await updateState(session);
     refreshStream(session);
   }
@@ -279,18 +356,28 @@ export function createBrowserRuntime() {
     return activation;
   }
 
-  function watchPage(session: BrowserSession, page: Page): Promise<Tab> {
+  function returnTab(session: BrowserSession, tab: Tab) {
+    // 登录弹窗可能由画布子页打开，关闭后优先回到同一会话里打开它的页面。
+    const opener = tab.openerId && session.tabs.get(tab.openerId);
+    return opener && !opener.page.isClosed() ? opener : session.tabs.values().next().value;
+  }
+
+  function watchPage(session: BrowserSession, page: Page, openerId?: string): Promise<Tab> {
     const existing = session.pages.get(page);
     if (existing) return existing;
     const pending = (async () => {
       if (session.closed) throw new Error("浏览器会话已关闭");
       if (!isBrowserPageUrl(page.url())) { await page.close(); throw new Error("浏览器仅允许 HTTP/HTTPS 网页和空白页"); }
-      const tab: Tab = { id: crypto.randomUUID(), page, navigationVersion: 0, inputVersion: 0, inputKeys: new Set(), inputButtons: new Set() };
+      const tab: Tab = { id: crypto.randomUUID(), page, openerId, navigationVersion: 0, inputVersion: 0, inputKeys: new Set(), inputButtons: new Set() };
       session.tabs.set(tab.id, tab);
+      // popup 可能在初始化视口期间就开始加载画布，在首个异步操作前挂载采集器。
+      const platform = session.platform;
+      platform?.onPage(page);
       page.setDefaultTimeout(15000);
       page.setDefaultNavigationTimeout(20000);
-      await page.setUserAgent(userAgents.get(session.browser)!);
-      await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+      if (!session.external) await page.setUserAgent(userAgents.get(session.browser)!);
+      // 外接浏览器也只为本次会话创建的页面设置视口，不改变用户窗口和其他标签页。
+      await page.setViewport(browserViewport);
       await page.setRequestInterception(true);
       page.on("request", request => {
         if (request.isInterceptResolutionHandled()) return;
@@ -312,42 +399,71 @@ export function createBrowserRuntime() {
           void page.close().catch(() => {});
           return;
         }
-        if (session.state.tabId === tab.id) void updateState(session).catch(() => {});
+        if (session.state.tabId !== tab.id) return;
+        if (!session.owner) {
+          // 先更新地址再显示新来源的帧，避免登录跳转时沿用上一个站点的来源。
+          session.frame = undefined;
+          session.state = { ...session.state, url: importOrigin(page) };
+          emit(session, { type: "state", session: session.state });
+        }
+        void updateState(session).catch(() => {});
       });
       page.on("domcontentloaded", () => {
         if (session.state.tabId === tab.id) void updateState(session).catch(() => {});
       });
       page.on("popup", popup => {
-        if (popup && session.state.tabId === tab.id) void watchPage(session, popup).then(next => queueTabActivation(session, next, tab.id)).catch(() => {});
+        if (!popup || popup.target().opener() !== page.target()) return;
+        if (session.closed) return void popup.close().catch(() => {});
+        void watchPage(session, popup, session.owner ? undefined : tab.id).then(next => queueTabActivation(session, next, tab.id)).catch(() => {});
       });
       page.once("close", () => {
+        const primary = !session.owner && session.tabs.values().next().value === tab;
         session.tabs.delete(tab.id);
         session.pages.delete(page);
-        if (session.closed || session.state.tabId !== tab.id) return;
-        const next = session.tabs.values().next().value;
+        if (session.closed) return;
+        if (primary) return void closeSession(session).catch(() => {});
+        if (session.state.tabId !== tab.id) return;
+        const next = returnTab(session, tab);
         if (next) void queueTabActivation(session, next, tab.id).catch(() => {});
         else void closeSession(session).catch(() => {});
       });
+      if (platform) {
+        try { await installPlatformLinks(page, platform.origin, platform.freeBrowsing); }
+        catch (error) {
+          if (!session.closed && !page.isClosed()) {
+            emit(session, { type: "error", message: "无法打开新的画布页面，请重新打开平台。" });
+            await page.close().catch(() => {});
+          }
+          throw error;
+        }
+      }
       return tab;
     })();
     session.pages.set(page, pending);
     return pending;
   }
 
-  async function getBrowser(executables: string[], signal: AbortSignal) {
+  async function getBrowser(executables: string[], signal: AbortSignal, profileDirectory?: string) {
     const failures: string[] = [];
+    if (profileDirectory !== undefined && !isAbsolute(profileDirectory)) throw new Error("导入浏览器资料目录必须是绝对路径");
+    // 导入独占持久资料目录。浏览器自行维护登录状态，不从用户的浏览器或 Agent 读写登录凭据。
+    const profileKey = profileDirectory && "import:" + resolve(profileDirectory);
     // 优先复用已经启动的浏览器，避免每个新会话都重试刚刚失败的候选。
     executables.sort((left, right) => Number(browsers.has(right)) - Number(browsers.has(left)));
     for (const executablePath of executables) {
       signal.throwIfAborted();
       if (shuttingDown) throw new Error("浏览器运行时正在关闭");
-      let pending = browsers.get(executablePath);
+      const key = profileKey || executablePath;
+      let pending = browsers.get(key);
       if (!pending) {
         pending = puppeteer.launch({
-          executablePath, headless: true, defaultViewport: { width: 1280, height: 800, deviceScaleFactor: 1 },
-          timeout: 15000, protocolTimeout: 20000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
-          ignoreDefaultArgs: ["--enable-automation"],
-          args: ["--no-first-run", "--no-default-browser-check", "--disable-blink-features=AutomationControlled", "--window-size=1280,800", "--screen-info={1280x800}"],
+          ...launchOptions, executablePath, headless: true, defaultViewport: browserViewport,
+          ...(profileDirectory && { userDataDir: profileDirectory, downloadBehavior: { policy: "deny" as const } }),
+          // 持久资料沿用系统钥匙串，不使用 Puppeteer 为临时资料设置的明文存储或模拟钥匙串。
+          ignoreDefaultArgs: profileDirectory ? ["--enable-automation", "--password-store=basic", "--use-mock-keychain"] : ["--enable-automation"],
+          args: ["--no-first-run", "--no-default-browser-check", "--disable-blink-features=AutomationControlled",
+            `--window-size=${browserViewport.width},${browserViewport.height}`, `--screen-info={${frameWidth}x${frameHeight}}`,
+            `--force-device-scale-factor=${browserViewport.deviceScaleFactor}`],
         }).then(async browser => {
           const child = browser.process();
           if (child) {
@@ -355,15 +471,15 @@ export function createBrowserRuntime() {
             child.once("exit", () => processes.delete(child));
           }
           browser.once("disconnected", () => {
-            browsers.delete(executablePath);
+            if (browsers.get(key) === pending) browsers.delete(key);
             for (const session of sessions.values()) if (session.browser === browser) void closeSession(session).catch(() => {});
           });
           try { userAgents.set(browser, await readUserAgent(browser)); }
           catch (error) { await browser.close(); throw error; }
           return browser;
         });
-        browsers.set(executablePath, pending);
-        void pending.catch(() => { if (browsers.get(executablePath) === pending) browsers.delete(executablePath); });
+        browsers.set(key, pending);
+        void pending.catch(() => { if (browsers.get(key) === pending) browsers.delete(key); });
       }
       try { return await pending; }
       catch (error) {
@@ -374,33 +490,34 @@ export function createBrowserRuntime() {
     throw new Error(`浏览器暂时没能启动，请更新 Chrome 或 Edge 后重试，也可以在工具设置中指定其他浏览器程序。\n\n${failures.join("\n\n")}`);
   }
 
-  async function createSession(cwd: string, ownerKey: string, executablePath: string, signal: AbortSignal) {
-    signal.throwIfAborted();
-    const executables = await findExecutables(executablePath);
-    signal.throwIfAborted();
-    const browser = await getBrowser(executables, signal);
+  async function createSession(executablePath: string, signal: AbortSignal, options: ImportBrowserOptions | { owner: NonNullable<BrowserSession["owner"]> }) {
     signal.throwIfAborted();
     if (shuttingDown) throw new Error("浏览器运行时正在关闭");
-    const context = await browser.createBrowserContext();
-    if (signal.aborted || shuttingDown) {
-      await context.close().catch(() => {});
-      signal.throwIfAborted();
-      throw new Error("浏览器运行时正在关闭");
-    }
+    const owner = "owner" in options ? options.owner : undefined;
+    const profileDirectory = "profileDirectory" in options ? options.profileDirectory : undefined;
+    const external = "browserWSEndpoint" in options ? await connectImportPage(options.browserWSEndpoint, signal) : undefined;
+    const browser = external?.browser ?? await getBrowser(await findExecutables(executablePath), signal, profileDirectory);
+    const context = owner ? await browser.createBrowserContext() : browser.defaultBrowserContext();
     const session: BrowserSession = {
-      cwd, ownerKey, browser, context,
+      owner, browser, context, external: !!external,
       state: { browserSessionId: crypto.randomUUID(), tabId: "", url: "about:blank", title: "", canGoBack: false, canGoForward: false, status: "running" },
       tabs: new Map(), pages: new Map(), refs: new Map(), snapshot: [], snapshotVersion: 0,
       queue: Promise.resolve(), subscribers: new Set(), streamQueue: Promise.resolve(), closed: false,
     };
     sessions.set(session.state.browserSessionId, session);
-    context.on("targetcreated", target => {
+    if (external) browser.once("disconnected", () => void closeSession(session).catch(() => {}));
+    // 仅 Agent 的私有上下文可以监听所有标签页。导入只监听已知页面的 popup。
+    if (owner) context.on("targetcreated", target => {
       if (target.type() === "page") void target.page().then(page => page ? watchPage(session, page) : undefined).catch(() => {});
     });
     try {
+      if (!external) {
+        signal.throwIfAborted();
+        if (shuttingDown) throw new Error("浏览器运行时正在关闭");
+      }
+      const tab = await watchPage(session, external?.page ?? await context.newPage());
       signal.throwIfAborted();
-      const tab = await watchPage(session, await context.newPage());
-      signal.throwIfAborted();
+      if (shuttingDown) throw new Error("浏览器运行时正在关闭");
       await activateTab(session, tab);
       return session;
     } catch (error) {
@@ -517,66 +634,12 @@ export function createBrowserRuntime() {
     return toolResult(session, data, image);
   }
 
-  return {
-    async execute(cwd: string, ownerSessionId: string, args: Record<string, unknown>, config: Record<string, unknown>, signal?: AbortSignal, onUpdate?: ToolUpdate): Promise<ToolResult> {
-      const action = browserActionSchema.parse(args);
-      const settings = browserConfigSchema.parse(config);
-      if (shuttingDown) throw new Error("浏览器运行时正在关闭");
-      if (!ownerSessionId) throw new Error("浏览器操作缺少 Agent 会话身份");
-      const directory = resolve(cwd);
-      const ownerKey = JSON.stringify([directory, ownerSessionId]);
-      const timeout = AbortSignal.timeout(30000);
-      const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-      requestSignal.throwIfAborted();
-      let session: BrowserSession | undefined;
-      let pendingSession: Promise<BrowserSession> | undefined;
-      const cancelled = Promise.withResolvers<never>();
-      const abort = () => {
-        const reason = timeout.aborted ? new Error("浏览器操作超时，已关闭当前浏览器会话，避免操作继续执行") : requestSignal.reason;
-        if (session) void closeSession(session).then(() => cancelled.reject(reason), cancelled.reject);
-        else {
-          if (pendingSession && owners.get(ownerKey) === pendingSession) owners.delete(ownerKey);
-          void pendingSession?.then(current => closeSession(current)).catch(() => {});
-          cancelled.reject(reason);
-        }
-      };
-      requestSignal.addEventListener("abort", abort, { once: true });
-      try {
-        const operation = (async () => {
-          if (action.browserSessionId) {
-            const existing = sessions.get(action.browserSessionId);
-            if (!existing || existing.ownerKey !== ownerKey) throw new Error("浏览器会话不存在，或不属于当前 Agent 对话");
-            session = existing;
-          } else {
-            let pending = owners.get(ownerKey);
-            if (!pending) {
-              if (action.action !== "open") throw new Error("请先调用 open 打开浏览器");
-              pending = createSession(directory, ownerKey, settings.executablePath, requestSignal);
-              owners.set(ownerKey, pending);
-              void pending.catch(() => { if (owners.get(ownerKey) === pending) owners.delete(ownerKey); });
-            }
-            pendingSession = pending;
-            session = await pending;
-          }
-          if (requestSignal.aborted) { await closeSession(session); requestSignal.throwIfAborted(); }
-          const current = session;
-          const result = current.queue.then(() => perform(current, action, requestSignal, onUpdate));
-          current.queue = result.then(() => {}, () => {});
-          return result;
-        })();
-        return await Promise.race([operation, cancelled.promise]);
-      } catch (error) {
-        if (session && (requestSignal.aborted || error instanceof Error && error.name === "TimeoutError")) {
-          await closeSession(session);
-          if (timeout.aborted || error instanceof Error && error.name === "TimeoutError") throw new Error("浏览器操作超时，已关闭当前浏览器会话，避免操作继续执行", { cause: error });
-        }
-        throw error;
-      } finally { requestSignal.removeEventListener("abort", abort); }
-    },
-    async input(cwd: string, browserSessionId: string, tabId: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<BrowserSessionState> {
+  const controls = {
+    async input(session: BrowserSession, tabId: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<BrowserSessionState> {
       const input = browserInputSchema.parse(args);
-      const session = sessions.get(browserSessionId);
-      if (!session || session.cwd !== resolve(cwd) || session.closed) throw Object.assign(new Error("浏览器会话不存在或已关闭"), { status: 404 });
+      const { browserSessionId } = session.state;
+      if (session.closed) throw Object.assign(new Error("浏览器会话不存在或已关闭"), { status: 404 });
+      if (!session.owner && input.type === "navigate") throw Object.assign(new Error("导入时不允许指定访问地址"), { status: 400 });
       if (shuttingDown) throw new Error("浏览器运行时正在关闭");
       const originalTab = session.tabs.get(tabId);
       const navigationVersion = originalTab?.navigationVersion;
@@ -616,8 +679,8 @@ export function createBrowserRuntime() {
           if (!(input.type === "mouse" && input.event !== "down") && !(input.type === "key" && input.event === "up")) clearRefs(session);
           try {
             if (input.type === "mouse" || input.type === "click" || input.type === "wheel") {
-              const viewport = current.page.viewport()!;
-              const frame = session.frame?.tabId === tabId ? session.frame : viewport;
+              const frame = session.frame?.tabId === tabId ? session.frame : current.page.viewport();
+              if (!frame) throw Object.assign(new Error("请等待浏览器画面加载完成"), { status: 409 });
               if ((input.type !== "mouse" || input.event === "down") && (input.x < 0 || input.y < 0 || input.x >= frame.width || input.y >= frame.height)) throw Object.assign(new Error("输入坐标超出浏览器画面"), { status: 400 });
               const client = await current.page.createCDPSession();
               try {
@@ -652,7 +715,11 @@ export function createBrowserRuntime() {
               checkTab();
               current.inputVersion++;
               if (input.type === "navigate") await current.page.goto(input.url, { waitUntil: "domcontentloaded" });
-              else if (input.type === "back") await current.page.goBack({ waitUntil: "domcontentloaded" });
+              else if (input.type === "back" && current.closeOnBack) {
+                await current.page.close();
+                const next = returnTab(session, current);
+                if (next) await activateTab(session, next);
+              } else if (input.type === "back") await current.page.goBack({ waitUntil: "domcontentloaded" });
               else if (input.type === "forward") await current.page.goForward({ waitUntil: "domcontentloaded" });
               else await current.page.reload({ waitUntil: "domcontentloaded" });
               await updateState(session);
@@ -680,41 +747,145 @@ export function createBrowserRuntime() {
         timeout.removeEventListener("abort", abort);
       }
     },
-    getSession(cwd: string, browserSessionId: string): BrowserSessionState | undefined {
-      const session = sessions.get(browserSessionId);
-      return session && session.cwd === resolve(cwd) && !session.closed ? { ...session.state } : undefined;
-    },
-    hasOwner(cwd: string, ownerSessionId: string, browserSessionId: string) {
-      const session = sessions.get(browserSessionId);
-      return !!session && !session.closed && session.ownerKey === JSON.stringify([resolve(cwd), ownerSessionId]);
-    },
-    subscribe(cwd: string, browserSessionId: string, listener: (event: BrowserStreamEvent) => void) {
-      const session = sessions.get(browserSessionId);
-      if (!session || session.cwd !== resolve(cwd) || session.closed) throw new Error("浏览器会话不存在或已关闭");
-      const subscriber: Subscriber = { listener, scheduled: false };
+    subscribe(session: BrowserSession, listener: (event: BrowserStreamEvent) => void) {
+      if (session.closed) throw new Error("浏览器会话不存在或已关闭");
+      const subscriber: Subscriber = { listener, lastSent: 0 };
       session.subscribers.add(subscriber);
       listener({ type: "state", session: { ...session.state } });
       if (session.frame) emit(session, session.frame);
       refreshStream(session);
       return () => {
         session.subscribers.delete(subscriber);
+        clearTimeout(subscriber.timer);
         subscriber.frame = undefined;
         if (!session.subscribers.size) for (const tab of session.tabs.values()) queueInputRelease(session, tab);
         refreshStream(session);
       };
     },
+  };
+
+  function agentSession(cwd: string, browserSessionId: string) {
+    const session = sessions.get(browserSessionId);
+    if (!session || session.closed || session.owner?.cwd !== resolve(cwd)) throw Object.assign(new Error("浏览器会话不存在或已关闭"), { status: 404 });
+    return session;
+  }
+
+  return {
+    // 导入只持有这一份上下文的操作句柄，既不创建 Agent 所有者，也不提供地址输入或快照工具。
+    async openImport(executablePath: string, signal: AbortSignal, onClose: () => void, options: ImportBrowserOptions) {
+      const session = await createSession(executablePath, signal, options);
+      const page = session.tabs.get(session.state.tabId)?.page;
+      if (!page || page.isClosed() || signal.aborted || session.closed) {
+        await closeSession(session);
+        signal.throwIfAborted();
+        throw new Error("导入页面已关闭");
+      }
+      session.onClose = onClose;
+      return {
+        id: session.state.browserSessionId, page,
+        currentPage(): Page {
+          const current = session.tabs.get(session.state.tabId)?.page;
+          if (session.closed || !current || current.isClosed()) {
+            throw Object.assign(new Error("当前页面已关闭，请重新打开画布。"), { status: 409 });
+          }
+          return current;
+        },
+        async watchPlatform(origin: string, onPage: (page: Page) => void, freeBrowsing = false) {
+          if (session.closed || session.platform || !origin.startsWith("https://") || new URL(origin).origin !== origin) {
+            throw new Error("无法打开此平台");
+          }
+          session.platform = { origin, onPage, freeBrowsing };
+          await Promise.all([...session.tabs.values()].map(({ page }) => {
+            onPage(page);
+            return installPlatformLinks(page, origin, freeBrowsing);
+          }));
+        },
+        input: (tabId: string, input: BrowserInput, signal: AbortSignal) => controls.input(session, tabId, input, signal),
+        subscribe: (listener: (event: BrowserStreamEvent) => void) => controls.subscribe(session, listener),
+        close: () => closeSession(session),
+      };
+    },
+    async execute(cwd: string, ownerSessionId: string, args: Record<string, unknown>, config: Record<string, unknown>, signal?: AbortSignal, onUpdate?: ToolUpdate): Promise<ToolResult> {
+      const action = browserActionSchema.parse(args);
+      const settings = browserConfigSchema.parse(config);
+      if (shuttingDown) throw new Error("浏览器运行时正在关闭");
+      if (!ownerSessionId) throw new Error("浏览器操作缺少 Agent 会话身份");
+      const directory = resolve(cwd);
+      const ownerKey = JSON.stringify([directory, ownerSessionId]);
+      const timeout = AbortSignal.timeout(30000);
+      const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      requestSignal.throwIfAborted();
+      let session: BrowserSession | undefined;
+      let pendingSession: Promise<BrowserSession> | undefined;
+      const cancelled = Promise.withResolvers<never>();
+      const abort = () => {
+        const reason = timeout.aborted ? new Error("浏览器操作超时，已关闭当前浏览器会话，避免操作继续执行") : requestSignal.reason;
+        if (session) void closeSession(session).then(() => cancelled.reject(reason), cancelled.reject);
+        else {
+          if (pendingSession && owners.get(ownerKey) === pendingSession) owners.delete(ownerKey);
+          void pendingSession?.then(current => closeSession(current)).catch(() => {});
+          cancelled.reject(reason);
+        }
+      };
+      requestSignal.addEventListener("abort", abort, { once: true });
+      try {
+        const operation = (async () => {
+          if (action.browserSessionId) {
+            const existing = sessions.get(action.browserSessionId);
+            if (!existing || existing.owner?.key !== ownerKey) throw new Error("浏览器会话不存在，或不属于当前 Agent 对话");
+            session = existing;
+          } else {
+            let pending = owners.get(ownerKey);
+            if (!pending) {
+              if (action.action !== "open") throw new Error("请先调用 open 打开浏览器");
+              pending = createSession(settings.executablePath, requestSignal, { owner: { cwd: directory, key: ownerKey } });
+              owners.set(ownerKey, pending);
+              void pending.catch(() => { if (owners.get(ownerKey) === pending) owners.delete(ownerKey); });
+            }
+            pendingSession = pending;
+            session = await pending;
+          }
+          if (requestSignal.aborted) { await closeSession(session); requestSignal.throwIfAborted(); }
+          const current = session;
+          const result = current.queue.then(() => perform(current, action, requestSignal, onUpdate));
+          current.queue = result.then(() => {}, () => {});
+          return result;
+        })();
+        return await Promise.race([operation, cancelled.promise]);
+      } catch (error) {
+        if (session && (requestSignal.aborted || error instanceof Error && error.name === "TimeoutError")) {
+          await closeSession(session);
+          if (timeout.aborted || error instanceof Error && error.name === "TimeoutError") throw new Error("浏览器操作超时，已关闭当前浏览器会话，避免操作继续执行", { cause: error });
+        }
+        throw error;
+      } finally { requestSignal.removeEventListener("abort", abort); }
+    },
+    input(cwd: string, browserSessionId: string, tabId: string, args: Record<string, unknown>, signal?: AbortSignal) {
+      return controls.input(agentSession(cwd, browserSessionId), tabId, args, signal);
+    },
+    getSession(cwd: string, browserSessionId: string): BrowserSessionState | undefined {
+      const session = sessions.get(browserSessionId);
+      return session && session.owner?.cwd === resolve(cwd) && !session.closed ? { ...session.state } : undefined;
+    },
+    hasOwner(cwd: string, ownerSessionId: string, browserSessionId: string) {
+      const session = sessions.get(browserSessionId);
+      return !!session && !session.closed && session.owner?.key === JSON.stringify([resolve(cwd), ownerSessionId]);
+    },
+    subscribe(cwd: string, browserSessionId: string, listener: (event: BrowserStreamEvent) => void) {
+      return controls.subscribe(agentSession(cwd, browserSessionId), listener);
+    },
     async closeOwner(cwd: string, ownerSessionId: string) {
       const ownerKey = JSON.stringify([resolve(cwd), ownerSessionId]);
       const pending = owners.get(ownerKey);
       owners.delete(ownerKey);
-      const closing = [...sessions.values()].filter(session => session.ownerKey === ownerKey).map(session => closeSession(session));
+      const closing = [...sessions.values()].filter(session => session.owner?.key === ownerKey).map(session => closeSession(session));
       if (pending) closing.push(pending.then(session => closeSession(session), () => {}));
       await Promise.all(closing);
     },
     async closeAll() {
       shuttingDown = true;
       const closingSessions = Promise.allSettled([...sessions.values()].map(session => closeSession(session)));
-      const opened = await Promise.allSettled(browsers.values());
+      const opened = await Promise.allSettled([...browsers.values()]);
       await Promise.allSettled(opened.map(async result => {
         if (result.status !== "fulfilled") return;
         const browser = result.value;

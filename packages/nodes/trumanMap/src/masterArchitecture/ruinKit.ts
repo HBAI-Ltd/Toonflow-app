@@ -1,11 +1,11 @@
 import type { ModelPart } from "../assetModelParts";
 import { Builder } from "./chineseArchKit";
-import { shade } from "./chineseRoofKit";
+import { meshBatchSize, roundCoordinate, shade } from "./chineseRoofKit";
 import { DEG } from "./partMath";
 
 // 破败建筑套件（影视用的残墙断壁、漏顶塌屋、被焚空架、烂尾楼、荒废房间共用）：
 // 参差断顶的墙板、带洞口的残墙、随机缺瓦的屋面格与外露椽檩、掉了一半的门窗、瓦砾堆、倒伏梁木、苔藓烟熏和杂草藤蔓。
-// 所有几何都进 Builder 的同色合并 mesh（每个 mesh ≤ 500 顶点，由 Builder 自动分段），部件数只取决于用到的颜色组数。
+// 同材质构件由 Builder 自动分批合并。
 export type P = [number, number, number];
 
 const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -80,18 +80,18 @@ export type Hole = { u: number; w: number; y0: number; y1: number; kind: "window
 export type Pal = { wall: string; brick: string; stone: string; wood: string; woodD: string; tile: string; thatch: string; metal: string };
 
 export class RuinBuilder extends Builder {
-  quad(key: string, a: P, b: P, c: P, d: P, hint: P) { const s = this.soup(key, 4); s.quad(s.vertex(a), s.vertex(b), s.vertex(c), s.vertex(d), hint); }
-  tri(key: string, a: P, b: P, c: P, hint: P) { const s = this.soup(key, 3); s.tri(s.vertex(a), s.vertex(b), s.vertex(c), hint); }
+  quad(key: string, a: P, b: P, c: P, d: P, hint: P) { const s = this.soup(key); s.quad(s.vertex(a), s.vertex(b), s.vertex(c), s.vertex(d), hint); }
+  tri(key: string, a: P, b: P, c: P, hint: P) { const s = this.soup(key); s.tri(s.vertex(a), s.vertex(b), s.vertex(c), hint); }
 
   /** 任意朝向的长方体：中心 c、三根单位轴、三个尺寸。 */
   obox(key: string, c: P, ax: P, ay: P, az: P, sx: number, sy: number, sz: number) {
-    const s = this.soup(key, 24), hx = sx / 2, hy = sy / 2, hz = sz / 2;
-    const p = (i: number, j: number, k: number): P => [c[0] + ax[0] * i * hx + ay[0] * j * hy + az[0] * k * hz, c[1] + ax[1] * i * hx + ay[1] * j * hy + az[1] * k * hz, c[2] + ax[2] * i * hx + ay[2] * j * hy + az[2] * k * hz];
-    for (const g of [-1, 1]) {
-      s.quad(s.vertex(p(g, -1, -1)), s.vertex(p(g, 1, -1)), s.vertex(p(g, 1, 1)), s.vertex(p(g, -1, 1)), mul(ax, g));
-      s.quad(s.vertex(p(-1, g, -1)), s.vertex(p(1, g, -1)), s.vertex(p(1, g, 1)), s.vertex(p(-1, g, 1)), mul(ay, g));
-      s.quad(s.vertex(p(-1, -1, g)), s.vertex(p(1, -1, g)), s.vertex(p(1, 1, g)), s.vertex(p(-1, 1, g)), mul(az, g));
-    }
+    const direction = (x: number, y: number, z: number): P => [
+      ax[0] * x + ay[0] * y + az[0] * z, ax[1] * x + ay[1] * y + az[1] * z, ax[2] * x + ay[2] * y + az[2] * z,
+    ];
+    this.soup(key).boxFaces([sx, sy, sz], (x, y, z) => {
+      const d = direction(x, y, z);
+      return [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+    }, direction);
   }
   /** 带偏航、俯仰、横滚的长方体（歪斜的砖块、倒下的家具）。size = [沿局部 x, y, z]。 */
   tbox(key: string, c: P, size: P, yaw: number, pitch = 0, roll = 0) {
@@ -106,31 +106,54 @@ export class RuinBuilder extends Builder {
   }
   /** 两面都画的薄片（瓦、木板、碎玻璃）：四角成环，法向取 (b-a)×(d-a)，两面间隔 thick。 */
   plate(key: string, a: P, b: P, c: P, d: P, thick = .03) {
-    const n = norm(cross(sub(b, a), sub(d, a))), s = this.soup(key, 8);
+    const n = norm(cross(sub(b, a), sub(d, a))), s = this.soup(key);
     const up = (p: P, k: number): P => [p[0] + n[0] * thick * k, p[1] + n[1] * thick * k, p[2] + n[2] * thick * k];
     s.quad(s.vertex(up(a, 1)), s.vertex(up(b, 1)), s.vertex(up(c, 1)), s.vertex(up(d, 1)), n);
     s.quad(s.vertex(a), s.vertex(b), s.vertex(c), s.vertex(d), mul(n, -1));
   }
 
-  /** 一块带厚度的墙板：沿 u 从 a 到 b，底在 bottom（常数或随 u 变化，拱洞上方的墙板底边是拱线），顶按 top(u)（绝对高度）起伏，厚 thick、中线在 n0。soffit 补底面（过梁、拱洞内壁）。分段不超过 16 段。 */
+  /** 一块带厚度的墙板：沿 u 从 a 到 b，底在 bottom（常数或随 u 变化，拱洞上方的墙板底边是拱线），顶按 top(u)（绝对高度）起伏，厚 thick、中线在 n0。soffit 补底面（过梁、拱洞内壁）。 */
   wallPiece(key: string, f: Frame, a: number, b: number, bottom: number | ((u: number) => number), top: (u: number) => number, thick: number, n0 = 0, knots: number[] = [], soffit = false) {
     if (b - a < .06) return;
-    const target = clamp(Math.ceil((b - a) / .75), 1, 14), lo = typeof bottom === "number" ? () => bottom : bottom;
-    const us = [a, ...knots.filter(u => u > a + .08 && u < b - .08), b];
+    const target = Math.ceil((b - a) / .75), lo = typeof bottom === "number" ? () => bottom : bottom;
+    const margin = typeof bottom === "number" ? .08 : .0001;
+    const us = [...new Set([a, ...knots.filter(u => u > a + margin && u < b - margin), b])];
     if (us.length < target + 1) for (let k = 1; k < target; k++) { const u = a + (b - a) * k / target; if (!us.some(v => Math.abs(v - u) < .15)) us.push(u); }
     us.sort((p, q) => p - q);
-    if (us.length > 17) { const mid = us[Math.floor(us.length / 2)]!; this.wallPiece(key, f, a, mid, bottom, top, thick, n0, knots, soffit); this.wallPiece(key, f, mid, b, bottom, top, thick, n0, knots, soffit); return; }
     const nf = n0 + thick / 2, nb = n0 - thick / 2, out = outward(f), tan = tangent(f), neg = mul(out, -1);
-    const hi = (u: number) => Math.max(lo(u) + .05, top(u));
-    for (let i = 0; i + 1 < us.length; i++) {
-      const ua = us[i]!, ub = us[i + 1]!, ta = hi(ua), tb = hi(ub), ba = lo(ua), bb = lo(ub);
-      this.quad(key, pt(f, ua, nf, ba), pt(f, ub, nf, bb), pt(f, ub, nf, tb), pt(f, ua, nf, ta), out);
-      this.quad(key, pt(f, ua, nb, ba), pt(f, ub, nb, bb), pt(f, ub, nb, tb), pt(f, ua, nb, ta), neg);
-      this.quad(key, pt(f, ua, nb, ta), pt(f, ub, nb, tb), pt(f, ub, nf, tb), pt(f, ua, nf, ta), [0, 1, 0]);
-      if (soffit) this.quad(key, pt(f, ua, nb, ba), pt(f, ub, nb, bb), pt(f, ub, nf, bb), pt(f, ua, nf, ba), [0, -1, 0]);
+    // 拱洞内壁与墙面共用采样点。破损墙顶仍逐段独立建面，保留断口棱角。
+    const soup = this.soup(key);
+    const rows = us.map(u => {
+      const low = lo(u), high = Math.max(low + .05, top(u));
+      // 断面从完整墙体向内崩落，前后两层保留不同的破损轮廓。按墙上坐标取样，避免扰动布景的随机序列。
+      const broken = thick > .12 && knots.length > 0 && Math.abs(top(Math.min(u + .18, b)) - top(Math.max(u - .18, a))) > .035;
+      const cut = broken ? Math.min(thick * .32, (high - low) * .25) : 0;
+      const frontCut = cut * (.64 + .34 * Math.sin(u * 11.37)), backCut = cut * (.58 + .38 * Math.cos(u * 15.83));
+      const front = pt(f, u, nf - frontCut, high - backCut * .52), back = pt(f, u, nb + backCut, high - frontCut * .57);
+      return {
+        front, back, broken, upperFront: soup.vertex(pt(f, u, nf, high - 2 * cut)), upperBack: soup.vertex(pt(f, u, nb, high - 1.6 * cut)),
+        lowerFront: soup.vertex(pt(f, u, nf, low)), lowerBack: soup.vertex(pt(f, u, nb, low)),
+      };
+    });
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const p = rows[i]!, q = rows[i + 1]!;
+      soup.quad(p.lowerFront, q.lowerFront, q.upperFront, p.upperFront, out);
+      soup.quad(p.lowerBack, q.lowerBack, q.upperBack, p.upperBack, neg);
+      const pf = soup.point(p.upperFront), qf = soup.point(q.upperFront), pb = soup.point(p.upperBack), qb = soup.point(q.upperBack);
+      if (p.broken || q.broken) {
+        this.quad(key, pf, qf, q.front, p.front, out);
+        this.quad(key, pb, qb, q.back, p.back, neg);
+      }
+      this.quad(key, p.back, q.back, q.front, p.front, [0, 1, 0]);
+      if (soffit) soup.quad(p.lowerBack, q.lowerBack, q.lowerFront, p.lowerFront, [0, -1, 0]);
     }
-    this.quad(key, pt(f, a, nb, lo(a)), pt(f, a, nf, lo(a)), pt(f, a, nf, hi(a)), pt(f, a, nb, hi(a)), mul(tan, -1));
-    this.quad(key, pt(f, b, nb, lo(b)), pt(f, b, nf, lo(b)), pt(f, b, nf, hi(b)), pt(f, b, nb, hi(b)), tan);
+    const start = rows[0]!, end = rows[rows.length - 1]!;
+    for (const endRow of [start, end]) {
+      const near = soup.point(endRow.upperFront), far = soup.point(endRow.upperBack);
+      if (endRow.broken) this.quad(key, near, far, endRow.back, endRow.front, endRow === start ? mul(tan, -1) : tan);
+    }
+    soup.quad(start.lowerBack, start.lowerFront, start.upperFront, start.upperBack, mul(tan, -1));
+    soup.quad(end.lowerBack, end.lowerFront, end.upperFront, end.upperBack, tan);
   }
 
   /** 一整面残墙：按洞口切成墙垛、窗下墙、过梁，顶线按 damage 起伏（gable 给出山墙斜顶的高度上限）。返回墙顶高度函数（绝对高度）。 */
@@ -148,7 +171,7 @@ export class RuinBuilder extends Builder {
         // 拱洞：洞口上方的墙板底边是拱线，墙板留得够高才有拱
         const r = (b - a) / 2, uc = (a + b) / 2, spring = h.y1 - (h.arch === "round" ? r : r * 1.732);
         const curve = (u: number) => { const d = Math.abs(u - uc); return spring + Math.sqrt(Math.max(0, h.arch === "round" ? r * r - d * d : 4 * r * r - (d + r) ** 2)); };
-        const arcKnots = Array.from({ length: 11 }, (_, k) => uc + r * Math.cos(Math.PI * (k + 1) / 12));
+        const arcKnots = Array.from({ length: 23 }, (_, k) => uc + r * Math.cos(Math.PI * (k + 1) / 24));
         if (topAt(uc) >= h.y1 + .15 && rng.chance(o.lintels ?? .8)) this.wallPiece(key(), f, a, b, curve, u => Math.max(topAt(u), curve(u) + .25), thick, n0, [...knots, ...arcKnots], true);
       } else if (h.kind !== "gap" && topAt(h.u) >= h.y1 + .15 && rng.chance(o.lintels ?? .8)) this.wallPiece(key(), f, a, b, h.y1, u => Math.max(topAt(u), h.y1 + .1), thick, n0, knots, true);
       cursor = Math.max(cursor, b);
@@ -159,14 +182,14 @@ export class RuinBuilder extends Builder {
 
   /** 贴在墙面上的不规则斑块（剥落墙皮露出的砖、水渍、烟熏）：side=1 贴外面，-1 贴里面；off 为离墙面的距离。 */
   patch(key: string, rng: Rng, f: Frame, side: 1 | -1, n: number, u: number, y: number, w: number, h: number, off = .012, sides = 6) {
-    const s = this.soup(key, sides + 1), nn = n + side * off, out = mul(outward(f), side);
+    const s = this.soup(key), nn = n + side * off, out = mul(outward(f), side);
     const c = s.vertex(pt(f, u, nn, y)), ring: number[] = [];
     for (let k = 0; k < sides; k++) { const a = k / sides * Math.PI * 2, r = rng.range(.55, 1); ring.push(s.vertex(pt(f, u + Math.cos(a) * w / 2 * r, nn, y + Math.sin(a) * h / 2 * r))); }
     for (let k = 0; k < sides; k++) s.tri(c, ring[k]!, ring[(k + 1) % sides]!, out);
   }
   /** 沿墙脚一条参差的苔藓或水渍带。 */
   strip(key: string, rng: Rng, f: Frame, side: 1 | -1, n: number, u0: number, u1: number, y: number, hMax: number, topAt?: (u: number) => number, off = .014) {
-    const nn = n + side * off, out = mul(outward(f), side), count = Math.max(2, Math.ceil((u1 - u0) / .5)), s = this.soup(key, (count + 1) * 2);
+    const nn = n + side * off, out = mul(outward(f), side), count = Math.max(2, Math.ceil((u1 - u0) / .5)), s = this.soup(key);
     const row: [number, number][] = [];
     for (let k = 0; k <= count; k++) { const u = u0 + (u1 - u0) * k / count; const top = Math.min(y + rng.range(.08, 1) * hMax, topAt ? topAt(u) - .05 : 1e9); row.push([s.vertex(pt(f, u, nn, y)), s.vertex(pt(f, u, nn, Math.max(y + .04, top)))]); }
     for (let k = 0; k < count; k++) s.quad(row[k]![0], row[k + 1]![0], row[k + 1]![1], row[k]![1], out);
@@ -207,14 +230,14 @@ export class RuinBuilder extends Builder {
   tuft(key: string, rng: Rng, x: number, y: number, z: number, h = .45, blades = 5) {
     for (let k = 0; k < blades; k++) {
       const bx = x + rng.range(-.12, .12), bz = z + rng.range(-.12, .12), w = rng.range(.025, .05), hh = h * rng.range(.55, 1.2), lx = rng.range(-.18, .18) * hh, lz = rng.range(-.18, .18) * hh;
-      const s = this.soup(key, 4), a = s.vertex([bx - w, y, bz - w * .5]), b = s.vertex([bx + w, y, bz - w * .5]), c = s.vertex([bx, y, bz + w]), t = s.vertex([bx + lx, y + hh, bz + lz]);
+      const s = this.soup(key), a = s.vertex([bx - w, y, bz - w * .5]), b = s.vertex([bx + w, y, bz - w * .5]), c = s.vertex([bx, y, bz + w]), t = s.vertex([bx + lx, y + hh, bz + lz]);
       const mid: P = [bx, y, bz];
       s.tri(a, b, t, sub(s.point(a), mid)); s.tri(b, c, t, sub(s.point(b), mid)); s.tri(c, a, t, sub(s.point(c), mid));
     }
   }
   /** 檐口下垂的茅草或破布条：每条是 4 个顶点的三棱尖锥，尖端朝下并略向外。 */
   droop(key: string, rng: Rng, base: P, outDir: [number, number], length: number, w = .05) {
-    const s = this.soup(key, 4), a = s.vertex([base[0] - w, base[1], base[2] - w * .5]), b = s.vertex([base[0] + w, base[1], base[2] - w * .5]), c = s.vertex([base[0], base[1], base[2] + w]);
+    const s = this.soup(key), a = s.vertex([base[0] - w, base[1], base[2] - w * .5]), b = s.vertex([base[0] + w, base[1], base[2] - w * .5]), c = s.vertex([base[0], base[1], base[2] + w]);
     const hang = length * rng.range(.5, 1.2), t = s.vertex([base[0] + outDir[0] * hang * .25 + rng.range(-.04, .04), base[1] - hang, base[2] + outDir[1] * hang * .25 + rng.range(-.04, .04)]);
     const mid: P = base;
     s.tri(a, b, t, sub(s.point(a), mid)); s.tri(b, c, t, sub(s.point(b), mid)); s.tri(c, a, t, sub(s.point(c), mid));
@@ -234,7 +257,7 @@ export class RuinBuilder extends Builder {
     for (let k = 0; k <= steps; k++) { pts.push(pt(f, u + Math.sin(k * 1.7 + u) * .18, n + side * .03, y0 + (y1 - y0) * k / steps)); radii.push(.018); }
     this.sweep(stem, pts, radii);
     for (let k = 1; k <= steps; k++) for (const g of [-1, 1]) {
-      const p = pts[k]!, d = tangent(f), s = this.soup(key, 4), r = rng.range(.09, .16), o = mul(outward(f), side * .035);
+      const p = pts[k]!, d = tangent(f), s = this.soup(key), r = rng.range(.09, .16), o = mul(outward(f), side * .035);
       const base: P = [p[0] + o[0], p[1], p[2] + o[2]];
       const a = s.vertex(base), b = s.vertex([base[0] + d[0] * g * r, base[1] + r * .5, base[2] + d[2] * g * r]), c = s.vertex([base[0] + d[0] * g * r * 1.5, base[1], base[2] + d[2] * g * r * 1.5]), e = s.vertex([base[0] + d[0] * g * r, base[1] - r * .5, base[2] + d[2] * g * r]);
       s.quad(a, b, c, e, mul(outward(f), side));
@@ -243,7 +266,7 @@ export class RuinBuilder extends Builder {
   /** 碎砖瓦砾堆：矮土丘加一圈歪斜的小方块；r 半径、h 堆高。 */
   heap(rng: Rng, x: number, z: number, y: number, r: number, h: number, keys: string[] = ["rubble", "rubbleS", "dirt"], count = Math.round(r * 9), moundKey = "dirt") {
     // 土丘：八边锥
-    const s = this.soup(moundKey, 10), apex = s.vertex([x, y + h, z]), ring: number[] = [];
+    const s = this.soup(moundKey), apex = s.vertex([x, y + h, z]), ring: number[] = [];
     for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; ring.push(s.vertex([x + Math.cos(a) * r, y, z + Math.sin(a) * r * rng.range(.8, 1.1)])); }
     for (let k = 0; k < 8; k++) s.tri(apex, ring[k]!, ring[(k + 1) % 8]!, [Math.cos((k + .5) / 8 * Math.PI * 2), .6, Math.sin((k + .5) / 8 * Math.PI * 2)]);
     for (let k = 0; k < count; k++) {
@@ -260,14 +283,14 @@ export class RuinBuilder extends Builder {
   }
   /** 扁长的沙丘或土堆：椭圆底、偏心的脊点，贴着墙堆积（key 对应的组需调用方登记）。 */
   dune(key: string, rng: Rng, cx: number, cz: number, rx: number, rz: number, h: number, yaw = 0, y0 = 0, sides = 10) {
-    const c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG), soup = this.soup(key, sides + 2);
+    const c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG), soup = this.soup(key);
     const pos = (u: number, v: number, y: number): P => [cx + u * c + v * s, y, cz - u * s + v * c], apex = soup.vertex(pos(rx * .15, rz * .1, y0 + h)), ring: number[] = [];
     for (let k = 0; k < sides; k++) { const a = k / sides * Math.PI * 2, r = rng.range(.85, 1.08); ring.push(soup.vertex(pos(Math.cos(a) * rx * r, Math.sin(a) * rz * r, y0))); }
     for (let k = 0; k < sides; k++) { const a = (k + .5) / sides * Math.PI * 2; soup.tri(apex, ring[k]!, ring[(k + 1) % sides]!, [Math.cos(a) * c + Math.sin(a) * s, .7, -Math.cos(a) * s + Math.sin(a) * c]); }
   }
   /** 墙面裂缝：自上而下三折的细黑线。 */
   crack(key: string, rng: Rng, f: Frame, side: 1 | -1, n: number, u: number, y: number, length: number, off = .014) {
-    const nn = n + side * off, out = mul(outward(f), side), s = this.soup(key, 8);
+    const nn = n + side * off, out = mul(outward(f), side), s = this.soup(key);
     let cu = u, cy = y, w = .035;
     let a = s.vertex(pt(f, cu - w, nn, cy)), b = s.vertex(pt(f, cu + w, nn, cy));
     for (let k = 0; k < 3; k++) {
@@ -312,9 +335,9 @@ export class RuinBuilder extends Builder {
 /** 把一组 mesh 部件整体平移并绕竖轴转 yaw 度（局部 x 转到 (cosθ,0,-sinθ)，与 boxYaw 一致），返回新部件。 */
 export function placeParts(parts: ModelPart[], x: number, y: number, z: number, yaw = 0): ModelPart[] {
   const c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG);
-  return parts.map(part => part.shape !== "mesh" || !part.vertices ? { ...part, position: { x: part.position.x + x, y: part.position.y + y, z: part.position.z + z } } : { ...part, vertices: part.vertices.map(v => ({ x: Math.round((v.x * c + v.z * s + x) * 1000) / 1000, y: Math.round((v.y + y) * 1000) / 1000, z: Math.round((-v.x * s + v.z * c + z) * 1000) / 1000 })) });
+  return parts.map(part => part.shape !== "mesh" || !part.vertices ? { ...part, position: { x: part.position.x + x, y: part.position.y + y, z: part.position.z + z } } : { ...part, vertices: part.vertices.map(v => ({ x: roundCoordinate(v.x * c + v.z * s + x), y: roundCoordinate(v.y + y), z: roundCoordinate(-v.x * s + v.z * c + z) })) });
 }
-/** 把同名同色同材质的 mesh 合并成少量部件（每个不超过 500 顶点），非 mesh 部件原样保留。 */
+/** 把同名同色同材质的 mesh 合并成少量部件，非 mesh 部件原样保留。 */
 export function mergeMeshes(parts: ModelPart[]): ModelPart[] {
   const groups = new Map<string, ModelPart[]>(), rest: ModelPart[] = [];
   for (const part of parts) {
@@ -327,21 +350,21 @@ export function mergeMeshes(parts: ModelPart[]): ModelPart[] {
     let current: ModelPart | undefined;
     for (const part of list) {
       const n = part.vertices!.length;
-      if (!current || current.vertices!.length + n > 500 || current.indices!.length + part.indices!.length > 3072) { current = { ...part, vertices: [], indices: [] }; out.push(current); }
+      if (!current || current.vertices!.length + n > meshBatchSize) { current = { ...part, vertices: [], indices: [] }; out.push(current); }
       const base = current.vertices!.length;
-      current.vertices!.push(...part.vertices!);
-      current.indices!.push(...part.indices!.map(i => i + base));
+      for (const vertex of part.vertices!) current.vertices!.push(vertex);
+      for (const index of part.indices!) current.indices!.push(index + base);
     }
   }
   return [...out, ...rest];
 }
 /** 整体旋转并平移：先绕局部 z 横滚、再绕 x 俯仰、最后绕竖轴偏航（度），再平移 (x,y,z)；用来把一个造好的构件（集装箱）摆歪。 */
 export function rotateParts(parts: ModelPart[], x: number, y: number, z: number, yaw: number, pitch = 0, roll = 0): ModelPart[] {
-  return parts.map(part => part.shape !== "mesh" || !part.vertices ? part : { ...part, vertices: part.vertices.map(v => { const r = rot([v.x, v.y, v.z], yaw, pitch, roll); return { x: Math.round((r[0] + x) * 1000) / 1000, y: Math.round((r[1] + y) * 1000) / 1000, z: Math.round((r[2] + z) * 1000) / 1000 }; }) });
+  return parts.map(part => part.shape !== "mesh" || !part.vertices ? part : { ...part, vertices: part.vertices.map(v => { const r = rot([v.x, v.y, v.z], yaw, pitch, roll); return { x: roundCoordinate(r[0] + x), y: roundCoordinate(r[1] + y), z: roundCoordinate(r[2] + z) }; }) });
 }
 /** 整体歪斜：x 方向随高度错动 k 米/米（mesh 部件），让房子看起来快要倒。 */
 export function shearParts(parts: ModelPart[], kx: number, kz = 0): ModelPart[] {
-  return parts.map(part => part.shape !== "mesh" || !part.vertices ? { ...part, position: { ...part.position, x: part.position.x + kx * part.position.y, z: part.position.z + kz * part.position.y } } : { ...part, vertices: part.vertices.map(v => ({ x: Math.round((v.x + kx * v.y) * 1000) / 1000, y: v.y, z: Math.round((v.z + kz * v.y) * 1000) / 1000 })) });
+  return parts.map(part => part.shape !== "mesh" || !part.vertices ? { ...part, position: { ...part.position, x: part.position.x + kx * part.position.y, z: part.position.z + kz * part.position.y } } : { ...part, vertices: part.vertices.map(v => ({ x: roundCoordinate(v.x + kx * v.y), y: v.y, z: roundCoordinate(v.z + kz * v.y) })) });
 }
 
 /** 登记破败建筑通用的颜色组；没用到的组不出部件。 */

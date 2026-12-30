@@ -69,7 +69,7 @@ function watchtower() {
 }
 
 function windmill() {
-  const parts = [part("风车塔身", "lathe", "#c5b9a2", [0, 0, 0], [1, 1, 1], [0, 0, 0], { profile: [{ x: 0, y: 0 }, { x: 1.45, y: 0 }, { x: 0.9, y: 5.3 }, { x: 0, y: 5.3 }] }), part("风车尖顶", "cone", wood, [0, 5.85, 0], [2.65, 1.5, 2.65]), part("风车门", "box", wood, [0, 1, 1.32], [0.8, 2, 0.12]), part("轮轴", "cylinder", iron, [0, 4.4, 1.2], [0.25, 0.8, 0.25], [90, 0, 0])];
+  const parts = [part("风车塔身", "lathe", "#c5b9a2", [0, 0, 0], [1, 1, 1], [0, 0, 0], { profile: [{ x: 0, y: 0 }, { x: 1.51, y: 0 }, { x: 1.51, y: .25 }, { x: 1.43, y: .35 }, { x: 1.26, y: 2.4 }, { x: 1.13, y: 3.6 }, { x: .95, y: 4.98 }, { x: 1.08, y: 5.11 }, { x: 1.08, y: 5.3 }, { x: 0, y: 5.3 }] }), part("风车尖顶", "cone", wood, [0, 5.85, 0], [2.65, 1.5, 2.65]), part("风车门", "box", wood, [0, 1.01, 1.38], [0.8, 2, 0.19], [-4.75, 0, 0]), part("轮轴", "cylinder", iron, [0, 4.4, 1.2], [0.25, 0.8, 0.25], [90, 0, 0])];
   for (let index = 0; index < 4; index++) {
     const angle = Math.PI / 4 + index * Math.PI / 2;
     const x = Math.cos(angle), y = Math.sin(angle);
@@ -141,7 +141,7 @@ function ironGate() {
 
 function balustrade() {
   const parts = [part("石栏底梁", "box", stone, [0, 0.1, 0], [2.7, 0.2, 0.48]), part("石栏扶手", "box", paleStone, [0, 1.02, 0], [2.8, 0.2, 0.54])];
-  for (let index = 0; index < 6; index++) parts.push(part("瓶形石栏柱", "lathe", paleStone, [-1.1 + index * 0.44, 0.2, 0], [1, 1, 1], [0, 0, 0], { profile: [{ x: 0.1, y: 0 }, { x: 0.12, y: 0.1 }, { x: 0.075, y: 0.3 }, { x: 0.13, y: 0.5 }, { x: 0.07, y: 0.7 }, { x: 0.12, y: 0.74 }] }));
+  for (let index = 0; index < 6; index++) parts.push(part("瓶形石栏柱", "lathe", paleStone, [-1.1 + index * 0.44, 0.2, 0], [1, 1, 1], [0, 0, 0], { profile: [[.13, 0], [.13, .06], [.105, .08], [.104, .12], [.074, .17], [.062, .26], [.07, .34], [.105, .395], [.13, .45], [.137, .5], [.128, .54], [.082, .6], [.075, .65], [.125, .675], [.125, .74]].map(([x, y]) => ({ x: x!, y: y! })) }));
   return european("Balustrade", "古典石制栏杆", "建筑", parts);
 }
 

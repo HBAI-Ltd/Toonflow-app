@@ -1,6 +1,7 @@
 <template>
   <el-dialog
     v-model="visible"
+    class="providerDialog"
     :title="`编辑媒体供应商：${provider?.label ?? ''}`"
     width="min(800px, calc(100vw - 32px))"
     alignCenter
@@ -66,8 +67,8 @@ import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, toRaw, watch, type Component } from "vue";
 import { IconPlus, IconTrash, IconDeviceFloppy, IconPencil, IconPlayerPlay } from "@tabler/icons-vue";
-import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
-import { copyProviderRules } from "@toonflow/provider-web/providerRules";
+import formCreate, { readValidatedForm, type Api } from "@toonflow/forms";
+import { copyProviderRules, providerFormOptions } from "@toonflow/provider-web/providerRules";
 import { modelIcon } from "@toonflow/model-icons";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import type { MediaProvider, MediaProviderModel } from "@toonflow/provider-web/types";
@@ -86,7 +87,7 @@ const saving = ref(false);
 const formApi = shallowRef<Api>();
 const formRules = shallowRef<ReturnType<typeof formCreate.copyRules>>([]);
 const formValues = ref<Record<string, unknown>>({});
-const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, appendValue: false, submitBtn: false, resetBtn: false }));
+const formOptions = computed(() => ({ ...providerFormOptions(saving.value), appendValue: false }));
 const revision = ref("");
 const formError = ref("");
 const testVisible = ref(false);
