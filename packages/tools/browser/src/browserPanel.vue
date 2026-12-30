@@ -40,6 +40,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { ElButton, ElDialog, ElInput } from "element-plus";
 import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconBrowser, IconLoader2, IconMaximize, IconRefresh, IconX } from "@tabler/icons-vue";
 import "element-plus/es/components/base/style/css";
@@ -93,20 +94,20 @@ const statusLabel = computed(() => ({
 })[status.value]);
 const toolError = computed(() => {
   const tool = latestTool.value;
-  if (tool?.status === "interrupted") return "浏览器操作已中断";
+  if (tool?.status === "interrupted") return translate("浏览器操作已中断");
   if (tool?.status !== "error") return "";
   try {
     const result: unknown = JSON.parse(tool.result ?? "null");
     if (result && typeof result === "object" && "error" in result && typeof result.error === "string") return result.error;
   } catch { /* 工具失败也可能返回普通文本。 */ }
-  return tool.result?.trim() || "浏览器操作失败";
+  return tool.result?.trim() || translate("浏览器操作失败");
 });
 const operationLabel = computed(() => {
   const tool = latestTool.value;
   if (!tool || tool.status === "error" || tool.status === "interrupted") return "";
   const labels: Record<string, string> = { open: "打开网页", navigate: "访问网页", snapshot: "读取页面快照", read: "读取正文", hover: "悬停页面", click: "点击页面", type: "填写内容", pressKey: "发送按键", scroll: "滚动页面", screenshot: "截取画面", tabs: "查看标签页", newTab: "打开标签页", selectTab: "切换标签页", closeTab: "关闭标签页", close: "关闭浏览器" };
   const label = typeof tool.args?.action === "string" ? labels[tool.args.action] : undefined;
-  return label ? `${label}${tool.status === "running" ? "…" : "完成"}` : "";
+  return label ? (tool.status === "running" ? t`${label}…` : t`${label}完成`) : "";
 });
 let streamController: AbortController | undefined;
 let sessionIdentity = "";
@@ -206,7 +207,7 @@ function stopStream() {
   streamController = undefined;
 }
 
-function endSession(message = "该浏览器会话已结束，无法继续观看") {
+function endSession(message = translate("该浏览器会话已结束，无法继续观看")) {
   resetInput();
   sessionEnded = true;
   status.value = "ended";
@@ -290,7 +291,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
     if (controller.signal.aborted || streamController !== controller) return;
     resetInput();
     status.value = "error";
-    connectionMessage.value = error instanceof Error ? error.message : "浏览器画面连接失败";
+    connectionMessage.value = error instanceof Error ? error.message : translate("浏览器画面连接失败");
   } finally {
     await reader?.cancel().catch(() => {});
     reader?.releaseLock();
@@ -301,7 +302,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
 function frameError() {
   resetInput();
   status.value = "error";
-  connectionMessage.value = "浏览器画面读取失败";
+  connectionMessage.value = translate("浏览器画面读取失败");
 }
 
 function focusInput() {

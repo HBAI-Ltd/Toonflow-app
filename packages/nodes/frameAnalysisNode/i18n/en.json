@@ -105,5 +105,8 @@
   "AI 分析报告已生成": "AI analysis report ready",
   "AI 辅助": "AI assist",
   "AI 每次最多分析 200 个镜头，请先将长视频分段；本地分析结果已保留": "AI can analyze up to 200 shots at a time. Split longer videos into sections. Your local results have been saved.",
-  "AI 未返回有效 JSON，请重新进行 AI 分析": "The AI did not return valid JSON. Please run AI analysis again"
+  "AI 未返回有效 JSON，请重新进行 AI 分析": "The AI did not return valid JSON. Please run AI analysis again",
+  "关键帧生成失败": "Failed to generate keyframes",
+  "没有读取到视频画面": "Could not read any video frames",
+  "视频片段生成失败": "Failed to generate video clips"
 }

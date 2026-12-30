@@ -62,7 +62,9 @@ async function splitClips(job: VideoJob) {
   const results: MediaToolResult[] = [];
   const equalParts = job.s("splitMode") === "count";
   const seconds = equalParts ? job.duration / job.n("parts") : job.n("seconds");
-  const count = equalParts ? job.n("parts") : Math.ceil(job.duration / seconds);
+  // 2.1 / 0.3 可能得到 7.000000000000001，避免向上取整后多算一段触发数量限制。
+  const ratio = job.duration / seconds;
+  const count = equalParts ? job.n("parts") : Math.ceil(ratio - Number.EPSILON * ratio);
   if (!job.workspace && count > 100) throw new Error("一次最多拆分 100 个视频片段");
   const frameCount = Number(job.video?.nb_frames);
   if (Number.isFinite(frameCount) && frameCount > 0 && count > frameCount) throw new Error("片段数量超过源视频帧数，请减少段数或增加每段时长");
