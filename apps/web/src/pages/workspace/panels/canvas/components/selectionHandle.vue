@@ -7,11 +7,11 @@
       :style="{ '--hintX': `${pointer.x}px`, '--canvasWidth': `${flow.dimensions.value.width}px`, top: `${pointer.y}px`, '--hintOffset': pointer.y < 76 ? '24px' : 'calc(-100% - 18px)' }">{{ connectionHint }}</span>
   </teleport>
   <button
-    v-if="dragNodes.length || ((nodes !== undefined || (nodesSelectionActive && !userSelectionActive && getSelectedNodes.length)) && canConnect)"
+    v-if="visibleAnchor"
     class="selectionHandle nodrag nopan"
     :style="{ transform: `translate(${anchor.x}px, ${anchor.y}px) translate(-50%, -50%)` }"
     type="button"
-    :aria-label="nodes !== undefined ? '连接分组节点' : '连接选中节点'"
+    :aria-label="node ? '连接分组节点' : '连接选中节点'"
     @pointerdown.stop.prevent="startConnection"
     @pointermove="moveConnection"
     @pointerup.stop="finishConnection"
@@ -32,10 +32,10 @@ import { t, translate } from "@toonflow/i18n/vue";
 import type { NodeConnectionFeedback, NodeHandle } from "@toonflow/nodes-scaffold/connection";
 import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
 import { getSelectionConnections } from "../selectionConnections";
-import { getSelectionTree } from "../selectionNodes";
+import { getSelectionTree, selectionPadding } from "../selectionNodes";
 import { canConnectNode } from "../useDeferredNodes";
 
-const props = defineProps<{ nodes?: GraphNode[] }>();
+const props = defineProps<{ node?: GraphNode; selectionAnchor?: { x: number; y: number } }>();
 const emit = defineEmits<{
   start: [];
   release: [event: PointerEvent, nodes: GraphNode[]];
@@ -45,7 +45,7 @@ const { getTargetEdges } = useNodeInputs(flow);
 const { getSelectedNodes, nodesSelectionActive, userSelectionActive, viewport } = flow;
 const selectionConnection = inject<ShallowRef<NodeConnectionFeedback | undefined>>("selectionConnection")!;
 const selectionLinkVisible = inject<ShallowRef<boolean>>("selectionLinkVisible")!;
-const sourceNodes = computed(() => props.nodes ?? getSelectedNodes.value);
+const sourceNodes = computed(() => props.node ? [props.node] : getSelectedNodes.value);
 const dragNodes = shallowRef<GraphNode[]>([]);
 const connectionNodes = computed(() => getSelectionTree(
   dragNodes.value.length ? dragNodes.value : sourceNodes.value,
@@ -58,8 +58,19 @@ const target = shallowRef<{ node: GraphNode; handleId?: string; handleType?: Nod
 const dragging = ref(false);
 const anchor = computed(() => {
   const bounds = getRectOfNodes(dragNodes.value.length ? dragNodes.value : sourceNodes.value);
-  return { x: bounds.x + bounds.width + 8, y: bounds.y + bounds.height / 2 };
+  const offset = props.node ? 8 : selectionPadding;
+  return { x: bounds.x + bounds.width + offset, y: bounds.y + bounds.height / 2 };
 });
+const visibleAnchor = computed(() => {
+  if (dragNodes.value.length) return anchor.value;
+  if (!props.node && (!nodesSelectionActive.value || userSelectionActive.value || !getSelectedNodes.value.length)) return;
+  if (!canConnect.value) return;
+  // 两个按钮同在画布坐标系，直径 24px。点击区域重叠时优先连接整个选区。
+  const selection = props.selectionAnchor;
+  if (selection && Math.hypot(anchor.value.x - selection.x, anchor.value.y - selection.y) < 24) return;
+  return anchor.value;
+});
+
 function resolveConnections() {
   if (!target.value || !flow.nodesConnectable.value) return;
   if (target.value.handleType === "source") return { connections: undefined, error: translate("请连接到目标节点的输入端口") };
@@ -193,7 +204,7 @@ function finishConnection(event: PointerEvent) {
 
 flow.onConnectStart(clear);
 onBeforeUnmount(clear);
-defineExpose({ clear });
+defineExpose({ clear, visibleAnchor });
 </script>
 
 <style lang="scss" scoped>
