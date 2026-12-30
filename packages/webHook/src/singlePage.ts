@@ -10,42 +10,18 @@ export function setPluginSource(script: HTMLScriptElement, code: string) {
   script.src = url;
 }
 
-const sharedMediaUrls = new Map<string, { users: number; url: Promise<string> }>();
-
-// 播放器会核对 currentSrc。同一工作区和文件路径复用已读取的 Blob 地址，所有租约释放后再回收。
+// 播放器会核对 currentSrc。原文件用工作区现有的租约传递 Blob 地址，组件释放时回收。
 export function acquireMediaUrl(source: string) {
-  let entry = sharedMediaUrls.get(source);
-  if (!entry) {
-    const current = entry = {
-      users: 0,
-      url: fetch(source).then(async response => {
-        if (!response.ok) throw new Error("读取媒体失败");
-        return URL.createObjectURL(await response.blob());
-      }).catch(error => {
-        if (sharedMediaUrls.get(source) === current) sharedMediaUrls.delete(source);
-        throw error;
-      }),
-    };
-    sharedMediaUrls.set(source, entry);
-  }
-  const current = entry;
-  current.users++;
-  let released = false;
-  return {
-    url: current.url,
-    release() {
-      if (released) return;
-      released = true;
-      if (--current.users) return;
-      if (sharedMediaUrls.get(source) === current) sharedMediaUrls.delete(source);
-      void current.url.then(address => URL.revokeObjectURL(address), () => {});
-    },
-  };
+  const url = fetch(source).then(async response => {
+    if (!response.ok) throw new Error("读取媒体失败");
+    return URL.createObjectURL(await response.blob());
+  });
+  return { url, release() { void url.then(address => URL.revokeObjectURL(address), () => {}); } };
 }
 
 // 缩略图和素材库直接给元素设置接口地址，没有租约。只接管这两类地址。
 const loading = new WeakMap<Element, ReturnType<typeof acquireMediaUrl>>();
-const urls = new FinalizationRegistry<() => void>(release => release());
+const urls = new FinalizationRegistry<string>(url => URL.revokeObjectURL(url));
 const root = new URL("/", location.href).href;
 function mediaSource(value: string) {
   if (typeof value !== "string" || !(value.startsWith("/api/") || value.startsWith(root))) return;
@@ -68,7 +44,7 @@ for (const prototype of [HTMLImageElement.prototype, HTMLMediaElement.prototype]
       loading.set(this, media);
       void media.url.then(address => {
         if (loading.get(this) !== media) return;
-        urls.register(this, media.release, this);
+        urls.register(this, address, this);
         source.set!.call(this, address);
       }, () => {
         if (loading.get(this) === media) this.dispatchEvent(new Event("error"));

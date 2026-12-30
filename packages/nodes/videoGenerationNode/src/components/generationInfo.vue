@@ -85,11 +85,9 @@ import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaFileInfo from "@toonflow/node-shared/mediaFileInfo";
 import { formatDuration, generationLogSchema, type GenerationLog, type GenerationLogEntry } from "../generationLog";
 
-const props = defineProps<{ path: string; file: NodeMediaValue; playerDuration?: number }>();
+const props = defineProps<{ path: string; file: NodeMediaValue; src: string; playerDuration?: number }>();
 const visible = defineModel<boolean>({ required: true });
 const files = useNodeFiles();
-// 弹窗独立持有文件地址，切换节点输出后仍能读取原视频，并沿用播放器最后一次有效时长。
-const src = files.useFileUrl(() => props.file, error => console.error("读取视频详情失败", error));
 const duration = computed<number | undefined>(previous => props.playerDuration && props.playerDuration > 0 ? props.playerDuration : previous);
 const log = shallowRef<GenerationLog>();
 const loading = ref(false);

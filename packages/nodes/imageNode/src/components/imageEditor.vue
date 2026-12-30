@@ -436,7 +436,7 @@ async function saveEdit(edit?: ImageTransform) {
       controller.signal.throwIfAborted();
       addNodes([{ id, type: "remote-imageNode", position: { x, y }, data: {
         label: `${node.data.label || "图片"} - ${edit?.label ?? "标记"}`,
-        mediaSize: { url: path, width, height },
+        mediaSize: { url: path, width, height, preview: false },
         outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } },
       } }]);
       addEdges([{ id: crypto.randomUUID(), source: node.id, sourceHandle: "image", target: id, targetHandle: "in" }]);

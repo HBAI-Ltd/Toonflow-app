@@ -170,7 +170,7 @@
   </nodeSkeleton>
   <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
   <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading || slotBusy" />
-  <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file"
+  <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file" :src="infoSrc"
     :playerDuration="outputFile?.url === info.file.url ? outputDuration : undefined" />
 </template>
 
@@ -795,20 +795,63 @@ function getGenerationInput(prompt: string, duration = data.value.duration): Omi
 }
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
 const logPath = computed(() => outputFile.value && getGenerationLogPath(outputFile.value.url));
+// 复用两个 files.useFileUrl 槽位：平时只占一个；打开详情期间若节点切换历史视频，另一槽位接管新输出，原视频待关窗后自动释放。
+const slotFiles = [shallowRef<NodeMediaValue>(), shallowRef<NodeMediaValue>()] as const;
+const slotFailed = [false, false];
+const activeSlot = ref<0 | 1>(0);
+const pinnedSlot = ref<0 | 1>();
+function useSlotUrl(slot: 0 | 1) {
+  return files.useFileUrl(slotFiles[slot], error => {
+    slotFailed[slot] = true;
+    if (activeSlot.value === slot) showNodeError(error, "视频读取失败");
+    else console.error("读取视频详情失败", error);
+  });
+}
+const slotUrls = [useSlotUrl(0), useSlotUrl(1)] as const;
+const previewUrl = computed(() => slotUrls[activeSlot.value].value);
+const infoSrc = computed(() => pinnedSlot.value === undefined ? "" : slotUrls[pinnedSlot.value].value);
+const sameMedia = (left?: NodeMediaValue, right?: NodeMediaValue) => left?.url === right?.url && left?.mimeType === right?.mimeType;
+
+watch(outputFile, next => {
+  const current = activeSlot.value;
+  if (sameMedia(slotFiles[current].value, next) && !slotFailed[current]) return;
+  const pinned = pinnedSlot.value;
+  if (pinned !== undefined && next && sameMedia(slotFiles[pinned].value, next) && !slotFailed[pinned]) {
+    activeSlot.value = pinned;
+    if (current !== pinned) slotFiles[current].value = undefined;
+    return;
+  }
+  const target: 0 | 1 = pinned === current ? (current === 0 ? 1 : 0) : current;
+  activeSlot.value = target;
+  slotFailed[target] = false;
+  slotFiles[target].value = next;
+}, { immediate: true });
+
 const info = shallowRef<{ path: string; file: NodeMediaValue }>();
 const infoVisible = ref(false);
+watch(infoVisible, visible => {
+  if (visible) return;
+  const pinned = pinnedSlot.value;
+  pinnedSlot.value = undefined;
+  info.value = undefined;
+  if (pinned !== undefined && pinned !== activeSlot.value) {
+    slotFailed[pinned] = false;
+    slotFiles[pinned].value = undefined;
+  }
+});
 
 function openGenerationInfo() {
   if (!outputFile.value || !logPath.value) return;
+  const current = activeSlot.value;
+  if (slotFailed[current]) {
+    slotFailed[current] = false;
+    slotFiles[current].value = { ...outputFile.value };
+  }
+  pinnedSlot.value = current;
   // 同一任务的多个结果可能共用日志，打开时同时固定文件和日志路径。
   info.value = { path: logPath.value, file: { ...outputFile.value } };
   infoVisible.value = true;
 }
-
-const previewUrl = files.useFileUrl(
-  outputFile,
-  (error) => showNodeError(error, "视频读取失败")
-);
 type PreviewMode = "clip" | "full" | "result";
 const previewMode = ref<PreviewMode>("result");
 const clipPlaying = computed(() => previewMode.value === "clip" && !!player.value?.playing);
