@@ -23,7 +23,56 @@ function railLine(b: ShapeBuilder, key: string, x0: number, z0: number, x1: numb
   }
 }
 
-/** 交通族：站台和连桥加栏杆、安全黄线，顶棚补四角立柱和镶边，站台两端加台阶，岗亭开窗，加长椅，轨道加枕木，公路桥画车道线。 */
+/** 连桥和廊架按桥面自己的方向布置。高架加栏杆，带顶的连廊用立柱、檐梁和斜撑托住顶板。 */
+export function walkwayDetails(parts: ModelPart[]): ModelPart[] {
+  const links = parts.filter(p => p.name === "水平连桥桥面");
+  const balconies = parts.filter(p => p.name === "宿舍公共阳台" || p.name === "山居错层外台");
+  if (!links.length && !balconies.length) return [];
+  const roofs = parts.filter(p => p.name === "连桥遮盖");
+  const b = new ShapeBuilder();
+  b.group("beam", "连廊承重柱梁", "#778786", { roughness: .78 }).group("rail", "连桥栏杆", "#596d72", { roughness: .62, metalness: .3 });
+  for (const deck of balconies) {
+    const front = deck.name === "宿舍公共阳台";
+    const span = (front ? deck.scale.x : deck.scale.z) / 2 - .06, reach = (front ? deck.scale.z : deck.scale.x) / 2 - .05;
+    const { x, z } = deck.position, y = deck.position.y + deck.scale.y / 2;
+    const at = (u: number, n: number): [number, number] => front ? [x + u, z + n] : [x + n, z + u];
+    railLine(b, "rail", ...at(-span, reach), ...at(span, reach), y);
+    for (const side of [-1, 1]) {
+      railLine(b, "rail", ...at(side * span, -reach), ...at(side * span, reach), y);
+      const [ax, az] = at(side * span * .82, -reach - .05), [bx, bz] = at(side * span * .82, reach * .76);
+      b.xline("beam", WORLD, [ax, y - .78, az], [bx, y - deck.scale.y, bz], .058);
+    }
+  }
+  for (const link of links) {
+    const xf = new Xf(link, false), yaw = link.rotation.y, half = link.scale.z / 2;
+    const deck = link.scale.y / 2, raised = link.position.y + deck > .4;
+    const roof = roofs.find(r => r.position.x === link.position.x && r.position.z === link.position.z && r.rotation.y === yaw);
+    if (!roof && !raised) continue;
+    for (const side of [-1, 1]) {
+      const x = side * (link.scale.x / 2 - .055);
+      const [x0, y, z0] = xf.p(x, deck, -half), [x1, , z1] = xf.p(x, deck, half);
+      if (raised) {
+        railLine(b, "rail", x0, z0, x1, z1, y);
+        b.boxYaw("beam", ...xf.p(x, -deck - .095, 0), .15, .19, link.scale.z, yaw);
+      }
+      if (!roof) continue;
+      const ceiling = roof.position.y - roof.scale.y / 2 - link.position.y;
+      b.boxYaw("beam", ...xf.p(x, ceiling - .075, 0), .15, .15, link.scale.z, yaw);
+      const bays = Math.max(1, Math.ceil(link.scale.z / 3.2)), end = half - .11;
+      for (let i = 0; i <= bays; i++) {
+        const z = end * (2 * i / bays - 1);
+        b.boxYaw("beam", ...xf.p(x, (deck + ceiling) / 2, z), .13, ceiling - deck, .13, yaw);
+        b.boxYaw("beam", ...xf.p(x, deck + .12, z), .19, .24, .19, yaw);
+        if (end / bays < .54) continue;
+        if (i > 0) b.xline("beam", xf, [x, ceiling - .62, z], [x, ceiling - .14, z - .52], .048);
+        if (i < bays) b.xline("beam", xf, [x, ceiling - .62, z], [x, ceiling - .14, z + .52], .048);
+      }
+    }
+  }
+  return b.parts();
+}
+
+/** 交通族：站台加栏杆、安全黄线，顶棚补四角立柱和镶边，站台两端加台阶，岗亭开窗，加长椅，轨道加枕木，公路桥画车道线。 */
 export function transitDetails(parts: ModelPart[], program: number): ModelPart[] {
   const decks = parts.filter(value => value.shape === "box" && value.name === "节点站台桥面" && yawOf(value) === 0);
   const links = parts.filter(value => value.shape === "box" && /水平连桥桥面/.test(value.name));
@@ -90,18 +139,6 @@ export function transitDetails(parts: ModelPart[], program: number): ModelPart[]
       for (const side of [-1, 1]) b.sweep("rail", [[x + outward * (hx + .05), top + .95, z + side * .85], [x + outward * (hx + .15 + steps * .3), .95, z + side * .85]], [.03, .03]);
     }
   });
-  // 连桥栏杆：两侧各一道，沿连桥自身朝向
-  for (const link of links.slice(0, 8)) {
-    const yaw = yawOf(link);
-    if (yaw === undefined) continue;
-    const length = link.scale.z, width = link.scale.x, c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG), top = link.position.y + link.scale.y / 2;
-    if (top < .4) continue;
-    for (const side of [-1, 1]) {
-      const ox = side * (width / 2 - .05), lx = link.position.x + ox * c, lz = link.position.z - ox * s;
-      railLine(b, "rail", lx - s * length / 2, lz - c * length / 2, lx + s * length / 2, lz + c * length / 2, top);
-    }
-    any = true;
-  }
   // 站前列车导轨：枕木
   if (program === 0) for (const rail of parts.filter(value => value.shape === "box" && /站前列车导轨/.test(value.name)).slice(0, 2)) {
     const n = Math.floor(rail.scale.z / .7);

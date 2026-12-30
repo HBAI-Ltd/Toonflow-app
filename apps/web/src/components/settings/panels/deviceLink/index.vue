@@ -13,27 +13,32 @@
         </div>
         <div v-else class="introCopy">
           <h3 id="deviceLinkTitle">允许其他设备连接</h3>
-          <p>其他电脑和安卓设备可使用本机的项目与配置。连接时请保持 Toonflow 运行。</p>
+          <p v-if="isMobile">其他手机和电脑可连接这部手机，使用本机的项目与配置。共享时请保持 Toonflow 在前台运行。</p>
+          <p v-else>其他电脑和手机可连接这台电脑，使用本机的项目与配置。共享时请保持 Toonflow 运行。</p>
           <div class="connectionState" aria-live="polite">
             <el-switch :modelValue="form.enabled" :disabled="busy || !status" aria-label="允许其他设备连接" @change="value => saveConfig(value === true)" />
             <span v-if="status">{{ status.enabled ? "共享中" : status.hubEnabled ? "共享未运行" : "已关闭" }}</span>
             <span v-if="status?.enabled" class="connectionCount">{{ onlineCount }} 台设备在线</span>
           </div>
         </div>
-        <div class="connectionMap" :class="{ enabled: isRemoteConnection ? mobileConnection.online : status?.enabled }" aria-hidden="true" dir="ltr">
+        <div class="connectionMap" :class="{ enabled: isRemoteConnection ? mobileConnection.online : status?.enabled }" role="img" aria-label="电脑之间、手机之间以及电脑和手机之间均可互联" dir="ltr">
           <svg class="deviceArt" viewBox="0 0 316 168" fill="none" stroke-width="1.5">
-            <path class="signal" d="M150 84H260" />
-            <g class="deviceFrame">
-              <path d="M72 116H96L100 132H68Z" />
-              <rect x="50" y="132" width="68" height="5" rx="2.5" />
-              <rect x="12" y="28" width="144" height="91" rx="10" />
-              <rect x="248" y="34" width="55" height="100" rx="11" />
+            <path class="signal" d="M96 35C132 35 104 84 148 84H168C212 84 184 35 220 35 M68 126H92C132 126 104 84 148 84 M248 126H224C184 126 212 84 168 84" />
+            <g v-for="x in [8, 216]" :key="x" :transform="`translate(${x} 6)`">
+              <g class="deviceFrame">
+                <path d="M38 54H54L57 66H35Z" />
+                <rect x="24" y="66" width="44" height="4" rx="2" />
+                <rect width="92" height="57" rx="7" />
+              </g>
+              <rect class="screen" x="4" y="4" width="84" height="49" rx="4" />
+              <image class="brand" :href="logoUrl" x="31" y="13.5" width="30" height="30" />
             </g>
-            <rect class="screen" x="18" y="34" width="132" height="79" rx="6" />
-            <rect class="screen" x="253" y="39" width="45" height="90" rx="7" />
-            <image class="brand" :href="logoUrl" x="61" y="50" width="46" height="46" />
-            <image class="brand" :href="logoUrl" x="263" y="71" width="25" height="25" />
-            <path d="M270 44H281M268 124H283" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+            <g v-for="x in [36, 244]" :key="x" :transform="`translate(${x} 94)`">
+              <rect class="deviceFrame" width="36" height="65" rx="7" />
+              <rect class="screen" x="3" y="3" width="30" height="59" rx="5" />
+              <image class="brand" :href="logoUrl" x="9" y="23.5" width="18" height="18" />
+              <path d="M15 7H21M13 58H23" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </g>
           </svg>
           <span class="signalIcon">
             <icon-link v-if="isRemoteConnection" aria-hidden="true" />
@@ -65,7 +70,7 @@
           </div>
           <p v-else-if="generating" role="status">正在准备二维码…</p>
           <el-alert v-else-if="pairingNotice" :title="pairingNotice" :type="pairedSuccessfully && pairedDevice?.online ? 'success' : 'info'" :closable="false" showIcon />
-          <el-alert v-else-if="!pairingUrl" :title="addressMode === 'lan' ? '没有找到可用的 Wi-Fi 地址，请检查电脑网络，或在高级选项中选择其他连接方式。' : '请在高级选项中填写并保存公网连接地址。'" type="warning" :closable="false" showIcon />
+          <el-alert v-else-if="!pairingUrl" :title="addressMode === 'lan' ? '没有找到可用的 Wi-Fi 地址，请检查本机网络，或在高级选项中选择其他连接方式。' : '请在高级选项中填写并保存公网连接地址。'" type="warning" :closable="false" showIcon />
           <div v-if="pairing?.manualCode" class="manualConnection" role="group" aria-label="手动连接信息">
             <div class="manualField">
               <span>连接地址</span>
@@ -123,12 +128,12 @@
               <el-input-number v-model="form.port" :min="1" :max="65535" :precision="0" controlsPosition="right" aria-label="互联端口" />
               <p>通常无需修改。</p>
             </el-form-item>
-            <el-form-item v-if="addressMode === 'lan'" class="addressField" label="电脑地址">
+            <el-form-item v-if="addressMode === 'lan'" class="addressField" label="本机地址">
               <el-select v-if="(status?.addresses.length ?? 0) > 1" v-model="selectedAddress" aria-label="局域网地址">
                 <el-option v-for="address in status?.addresses ?? []" :key="address" :label="address" :value="address" />
               </el-select>
               <code v-else dir="ltr">{{ selectedAddress || "未找到可用地址" }}</code>
-              <p>无法连接时可尝试其他地址，并检查电脑防火墙是否允许 Toonflow 联网。</p>
+              <p>无法连接时可尝试其他地址，并检查本机是否允许 Toonflow 访问局域网。</p>
             </el-form-item>
             <el-form-item v-else class="addressField" label="公网 HTTPS 地址">
               <el-input v-model="form.publicUrl" placeholder="https://toonflow.example.com" aria-label="公网 HTTPS 地址" />
@@ -136,7 +141,7 @@
             </el-form-item>
           </el-form>
         </el-collapse-item>
-        <el-collapse-item name="directories">
+        <el-collapse-item v-if="!isMobile" name="directories">
           <template #title>
             <span class="optionHeader">
               <span class="optionIcon"><icon-folder :size="21" aria-hidden="true" /></span>
@@ -154,7 +159,7 @@
         </el-collapse-item>
       </el-collapse>
       <el-button v-if="expandedSections.length" class="primaryAction" :loading="saving" :disabled="busy || !status || !dirty" @click="saveConfig()">保存修改</el-button>
-      <workspacePicker ref="directoryPicker" hideTrigger />
+      <workspacePicker v-if="!isMobile" ref="directoryPicker" hideTrigger />
     </template>
   </div>
 </template>
@@ -174,7 +179,7 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 import { writeClipboardText } from "@/lib/clipboard";
 import { changeDeviceConnection, deviceHubEnabled, getDeviceVersionWarning, mobileConnection, mobileConnectionLabel, mobileConnectionVersionWarning } from "@/lib/mobile";
-import { isRemoteConnection } from "@/lib/platform";
+import { actualPlatform, isMobile, isRemoteConnection } from "@/lib/platform";
 
 type LinkStatus = { enabled: boolean; hubEnabled?: boolean; initialized: boolean; pairingAvailable: boolean; port: number; addresses: string[]; publicUrl: string; directories: string[]; appVersion?: string; devices: { id: string; name: string; online: boolean; lastSeen?: number; appVersion?: string }[] };
 type Pairing = { qrCode: string; manualCode: string; url: string };
@@ -249,7 +254,7 @@ function applyStatus(next: LinkStatus, resetForm: boolean) {
   form.enabled = deviceHubEnabled.value;
   if (resetForm) Object.assign(form, {
     port: next.port, publicUrl: next.publicUrl,
-    directories: next.initialized === false ? [...new Set(workspaceStore.projectList.map(project => project.directory))] : [...next.directories],
+    directories: actualPlatform.isMobile ? [] : next.initialized === false ? [...new Set(workspaceStore.projectList.map(project => project.directory))] : [...next.directories],
   });
   if (!next.addresses.includes(selectedAddress.value)) selectedAddress.value = next.addresses[0] ?? "";
 }
@@ -464,7 +469,7 @@ onBeforeUnmount(() => {
       .signalIcon {
         position: absolute;
         top: 50%;
-        left: 64%;
+        left: 50%;
         transform: translate(-50%, -50%);
         display: grid;
         place-items: center;

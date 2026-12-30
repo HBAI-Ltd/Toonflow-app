@@ -202,7 +202,6 @@ export function createParametricAssetModel(asset: SceneAsset, variant: number): 
       modules.push(box("款式C上部陈列层板", color, center.x, top + unit * 0.43, center.z, w * 1.05, thick, d * 0.7));
     }
   }
-  if (model.parts.length + modules.length > 112) throw new Error("素材款式超出 112 个部件，无法为状态变化预留空间");
   model.parts.push(...modules);
   return model;
 }

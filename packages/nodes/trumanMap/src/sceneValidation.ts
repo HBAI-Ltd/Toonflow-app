@@ -1,5 +1,6 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
-import { assetThemes, assetStates, assetItemTypes, assetBlueprintPacks, primitiveShapes, scriptLooks, type SceneDocument } from "./sceneDocument";
+import { isLightSubject } from "./lightAnimation";
+import { assetThemes, assetStates, assetItemTypes, assetBlueprintPacks, maxLightKeys, maxSceneLights, primitiveShapes, scriptLooks, type SceneDocument, type Vector3Value } from "./sceneDocument";
 import { modelSchema } from "./modelGeometry";
 import { cameraTrackSchema } from "./cameraDocument";
 import { navigationSchema, sceneLifeSchema } from "./lifeDocument";
@@ -8,6 +9,7 @@ import { worldSizeLimits } from "./terrainModel";
 import { terrainSurfaceMaxId } from "./terrainSurfaces";
 import { terrainPaintMaxEncodedLength, validateTerrainPaint } from "./terrainPaint";
 import { validatePerformanceReferences } from "./performanceDocument";
+import { cloudLayerKeys, type CloudLayerKey } from "./cloudProfiles";
 
 // ACT: 编辑器每次提交都整份校验文档；AI 模型顶点、地形网格动辄几 MB，却几乎每次都原样沿用上一份已校验的对象。
 // 校验结果按对象记下，同一个对象再来直接放行（文档按快照替换，不原地改），新对象照常完整校验、报错路径不变。
@@ -45,6 +47,44 @@ export const sceneLightingSchema = z.strictObject({
   weatherInfluence: z.number().finite().min(0).max(1).optional().describe("天气对光照的影响程度，缺省1；0保留手动光照，雨雪雾本身仍生效"),
 });
 
+const lightEffectSchema = z.strictObject({
+  kind: z.enum(["flicker", "breathe", "lightning"]),
+  period: z.number().finite().min(0.5).max(60),
+  depth: z.number().finite().min(0).max(1),
+  start: z.number().finite().min(0).max(86400),
+  loop: z.boolean(),
+}).refine(effect => effect.kind !== "lightning" || effect.period >= 1.5, { path: ["period"], message: "雷电间隔至少为 1.5 秒" });
+function distinctLightTarget({ position, target }: { position: Vector3Value; target?: Vector3Value }) {
+  return !target || position.x !== target.x || position.y !== target.y || position.z !== target.z;
+}
+const overlappingTarget = { path: ["target"], message: "灯光位置与照射目标不能重合" };
+function lightFields(maxIntensity: number, aimed = true) {
+  const intensity = z.number().finite().min(0).max(maxIntensity);
+  const key = z.strictObject({
+    id: identifier, time: z.number().finite().min(0).max(86400), position: vector, color, intensity,
+    target: aimed ? vector : z.never().optional(),
+  }).refine(distinctLightTarget, overlappingTarget);
+  const keys = z.array(key).max(maxLightKeys, `每盏灯最多设置 ${maxLightKeys} 个关键帧`)
+    .refine(items => new Set(items.map(item => item.id)).size === items.length, "灯光关键帧 ID 不能重复")
+    .refine(items => items.every((item, i) => !i || item.time > items[i - 1]!.time), "灯光关键帧时间必须严格递增");
+  return { id: identifier, name: z.string().trim().min(1).max(60), enabled: z.boolean(), color, position: vector, intensity, effect: lightEffectSchema.optional(), keys: keys.optional() };
+}
+const lightDistance = z.number().finite().min(0.5).max(500);
+const areaSize = z.number().finite().min(0.1).max(50);
+const sceneLightSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ ...lightFields(5000, false), kind: z.literal("point"), distance: lightDistance }),
+  z.strictObject({
+    ...lightFields(5000), kind: z.literal("spot"), distance: lightDistance, target: vector, shadow: z.boolean(),
+    angle: z.number().finite().min(5).max(150), penumbra: z.number().finite().min(0).max(1),
+    follow: z.strictObject({ objectId: identifier, mode: z.enum(["aim", "move"]), origin: vector }).optional(),
+  }),
+  z.strictObject({ ...lightFields(10), kind: z.literal("directional"), target: vector }),
+  z.strictObject({ ...lightFields(500), kind: z.literal("area"), target: vector, width: areaSize, height: areaSize }),
+]).refine(distinctLightTarget, overlappingTarget);
+export const sceneLightsSchema = z.array(sceneLightSchema).max(maxSceneLights, `场景最多可放置 ${maxSceneLights} 盏灯`)
+  .refine(lights => new Set(lights.map(light => light.id)).size === lights.length, "灯光 ID 不能重复")
+  .refine(lights => lights.filter(light => light.kind === "spot" && light.shadow).length <= 1, "同一时间只能为一盏聚光灯开启阴影");
+
 export const sceneTimeSchema = z.strictObject({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日期须为 YYYY-MM-DD").refine(value => {
     const [year, month, day] = value.split("-").map(Number);
@@ -65,11 +105,14 @@ export const sceneTimeSchema = z.strictObject({
 });
 
 const weatherWeight = z.number().finite().min(0).max(1);
+const optionalWeight = weatherWeight.optional();
+const cloudFields = Object.fromEntries(cloudLayerKeys.map(key => [key, optionalWeight])) as Record<CloudLayerKey, typeof optionalWeight>;
 export const sceneWeatherLayersSchema = z.strictObject({
+  ...cloudFields,
   clouds: weatherWeight, rain: weatherWeight, snow: weatherWeight, fog: weatherWeight,
-  hail: weatherWeight.optional(), thunder: weatherWeight.optional(), dust: weatherWeight.optional(),
-  sandstorm: weatherWeight.optional(), haze: weatherWeight.optional(), blizzard: weatherWeight.optional(),
-  aurora: weatherWeight.optional(), rainbow: weatherWeight.optional(), meteors: weatherWeight.optional(),
+  hail: optionalWeight, thunder: optionalWeight, dust: optionalWeight,
+  sandstorm: optionalWeight, haze: optionalWeight, blizzard: optionalWeight,
+  aurora: optionalWeight, rainbow: optionalWeight, meteors: optionalWeight,
 });
 export const sceneWeatherLayersPatchSchema = sceneWeatherLayersSchema.partial().refine(value => Object.values(value).some(item => item !== undefined), "至少提供一个天气层");
 
@@ -104,7 +147,7 @@ const asset = z.strictObject({
   authorUrl: z.string().max(2048).refine(isAssetAuthorUrl, "作者地址不在允许的来源内").optional(),
   licenseUrl: z.string().max(2048).refine(isAssetLicenseUrl, "许可地址无效").optional(),
   license: z.string().max(2000).optional(),
-  bytes: z.number().int().min(1).max(100 * 1024 * 1024).optional(),
+  bytes: z.number().int().min(1).optional(),
   normalize: z.boolean().optional(),
   contentTransform: z.strictObject({ offset: vector, scale }).optional(),
   model: reuseValidated(modelSchema).optional(),
@@ -122,7 +165,7 @@ const asset = z.strictObject({
   if (objaverseUid && value.provider !== "objaverse") context.addIssue({ code: "custom", message: "Objaverse 在线模型必须登记来源与完整性信息" });
   if (value.provider === "objaverse") {
     const sourceUid = value.sourceUrl?.match(/^https:\/\/sketchfab\.com\/3d-models\/(?:[a-z\d_-]+-)?([a-f\d]{32})\/?$/i)?.[1];
-    if (value.kind !== "model" || !value.sha256 || !value.bytes || value.bytes <= 20 || value.bytes > 50 * 1024 * 1024 || (!value.path && !objaverseUid) || !sourceUid || (objaverseUid && sourceUid !== objaverseUid) || value.model || value.recipe || value.blueprint || value.kiln) {
+    if (value.kind !== "model" || !value.sha256 || !value.bytes || value.bytes <= 20 || (!value.path && !objaverseUid) || !sourceUid || (objaverseUid && sourceUid !== objaverseUid) || value.model || value.recipe || value.blueprint || value.kiln) {
       context.addIssue({ code: "custom", message: "Objaverse 模型须保留固定来源、实际大小、SHA256 与对应来源页" });
     }
     if (value.thumbnail && !value.thumbnail.startsWith(`https://media.sketchfab.com/models/${sourceUid}/thumbnails/`)) context.addIssue({ code: "custom", message: "Objaverse 缩略图与模型 UID 不一致" });
@@ -158,7 +201,9 @@ const documentSchema = z.strictObject({
     objectIds: z.array(identifier),
   })).optional(),
   cameras: z.array(cameraTrackSchema).max(24).refine(cameras => new Set(cameras.map(camera => camera.id)).size === cameras.length, "摄像机ID不能重复").optional(),
+  lights: sceneLightsSchema.optional(),
   timeline: z.strictObject({
+    lightTime: z.number().finite().min(0).max(86400).optional(),
     folders: z.array(z.strictObject({ id: identifier, name: z.string().trim().min(1).max(40), collapsed: z.boolean().optional(), items: z.array(z.string().min(1).max(200)).max(512) })).max(32)
       .refine(folders => new Set(folders.map(folder => folder.id)).size === folders.length, "时间轴分组ID不能重复").optional(),
   }).optional(),
@@ -232,5 +277,12 @@ const documentSchema = z.strictObject({
 });
 
 export function parseSceneDocument(value: unknown): SceneDocument {
-  return documentSchema.parse(value);
+  const scene = documentSchema.parse(value);
+  // 删除人物或替换为道具时解除追光，保留原来的手动照向和关键帧。
+  for (const light of scene.lights ?? []) {
+    if (light.kind !== "spot" || !light.follow) continue;
+    const id = light.follow.objectId;
+    if (!scene.objects.some(object => object.id === id && isLightSubject(object))) delete light.follow;
+  }
+  return scene;
 }

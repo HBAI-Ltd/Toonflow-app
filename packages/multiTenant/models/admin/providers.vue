@@ -1,5 +1,6 @@
 <template>
   <article class="adminPage providersPage">
+    <slot :busy="busy" :loaded="loaded" :error="requestError || availableError" :cloudConfigured="cloudConfigured" :actions="setupActions">
     <div class="pageActions">
       <el-button size="small" text :icon="IconRefresh" :loading="loading" :disabled="busy" @click="reload">{{ translate("刷新") }}</el-button>
       <el-button size="small" type="primary" :icon="IconPlus" :disabled="busy || !loaded" @click="openProvider()">{{ translate("添加供应商") }}</el-button>
@@ -82,6 +83,7 @@
         <el-button link type="primary" @click="search = ''">{{ translate("清空搜索") }}</el-button>
       </p>
     </section>
+    </slot>
     <el-dialog v-model="cloudVisible" :title="translate('登录 Toonflow 账号')" width="min(420px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose
       :closeOnClickModal="false" :closeOnPressEscape="!cloudSaving" :showClose="!cloudSaving" @close="clearCloudLogin">
       <p class="cloudNote">{{ cloudConfigured ? translate("同步成功后，团队将使用本次登录账号的额度。同步失败会保留原授权。") : translate("登录后同步文本和媒体模型。团队调用时会消耗此账号的额度。") }}</p>
@@ -110,26 +112,29 @@
     </el-dialog>
     <el-dialog v-model="catalogVisible" :title="activeTab === 'text' ? translate('Toonflow 文本模型') : translate('Toonflow 媒体模型')" width="min(760px, calc(100vw - 32px))" appendToBody alignCenter destroyOnClose>
       <el-table :data="cloudModels" maxHeight="60vh">
-        <el-table-column prop="label" :label="translate('模型名称')" minWidth="160" />
+        <el-table-column prop="label" :label="translate('模型名称')" minWidth="160">
+          <template #default="{ row }"><modelIcon :model="row.modelId" :src="row.icon" :size="18" aria-hidden="true" /> {{ row.label }}</template>
+        </el-table-column>
         <el-table-column prop="modelId" :label="translate('模型 ID')" minWidth="200" />
         <el-table-column :label="translate('类型')" width="90">
           <template #default="{ row }">{{ translate(row.type === "text" ? "文本" : row.type === "image" ? "图片" : row.type === "video" ? "视频" : "音频") }}</template>
         </el-table-column>
       </el-table>
     </el-dialog>
-    <providerEditor v-model="editorVisible" :kind="editorKind" :initial="editingProvider" :editCode="editCode" :saving="saving" :error="editorError" :inspect="inspectProvider" :listPresets="listPresets" :getPresetSource="getPresetSource" :request="request" @save="saveProvider" />
+    <providerEditor v-model="editorVisible" :kind="editorKind" :initial="editingProvider" :editCode="editCode" :saving="saving" :error="editorError" :inspect="inspectProvider" :listPresets="listNewPresets" :getPresetSource="getPresetSource" :request="request" @save="saveProvider" />
   </article>
 </template>
 
 <script setup lang="ts">
 import { computed, h, inject, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
+import { modelIcon } from "@toonflow/model-icons";
 import { IconArrowUp, IconCode, IconDownload, IconEye, IconPencil, IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-vue";
 import toonflowLogo from "@toonflow/assets/logo.svg";
 import { ElAlert, ElButton, ElCard, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElPopconfirm, ElSpace, ElTable, ElTableColumn, ElTabPane, ElTabs, ElTag, ElText, vLoading } from "element-plus";
 import providerSwitch from "@toonflow/provider-web/providerSwitch";
 import providerEditor from "./providerEditor.vue";
-import type { ProviderConfiguration, ProviderDescription, ProviderInspection, ProviderKind, ProviderPreset } from "./providerTypes";
+import type { ProviderChoice, ProviderConfiguration, ProviderDescription, ProviderInspection, ProviderKind, ProviderPreset } from "./providerTypes";
 import { providerDisabled, type ManagedModelProvider, type ProviderAction, type ProviderConfigurationSnapshot, type ProviderIdentity } from "../config";
 import type { AvailableModel } from "../types";
 import { providerUpgradeKey, type AdminRequest, type AdminSetupStatus } from "@toonflow/multi-tenant-scaffold/admin/types";
@@ -153,7 +158,7 @@ import "element-plus/es/components/tag/style/css";
 import "element-plus/es/components/text/style/css";
 
 const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string; setupStep?: string }>();
-const emit = defineEmits<{ sessionExpired: [] }>();
+const emit = defineEmits<{ sessionExpired: []; catalog: [choices: ProviderChoice[], connectedKey?: string] }>();
 const providers = shallowRef<ManagedModelProvider[]>([]);
 const disabledProviders = shallowRef<ProviderIdentity[]>([]);
 type CardAction = "switch" | "remove" | "upgrade" | "fetch";
@@ -193,6 +198,7 @@ const setupStatus = computed<AdminSetupStatus>(() => {
   if (editorVisible.value) return { dirty: true, message: translate("请先保存或取消供应商编辑。") };
   if (cloudVisible.value) return { dirty: true, message: translate("请先完成或取消登录。") };
   if (!loaded.value || availableError.value) return { message: availableError.value || translate("无法确认可用模型，请刷新后重试。") };
+  if (props.setupStep === "providers") return {};
   if (tabModels.value.some(model => !providerDisabled(disabledProviders.value, activeTab.value, model.providerId))) return {};
   return { message: activeTab.value === "text" ? translate("请先同步或添加至少一个文本模型。") : translate("请先同步或添加至少一个媒体模型。") };
 });
@@ -220,15 +226,22 @@ function upgradeVersion(provider: ManagedModelProvider) {
   return compareUpgrade?.(provider.version, latestVersions.value.get(providerKey(provider))) ?? "";
 }
 
-watch([activeTab, providers], async ([kind, items], _, onCleanup) => {
+watch([activeTab, providers], async ([tab, items], _, onCleanup) => {
   latestVersions.value = new Map();
-  if (!compareUpgrade || !items.some(item => item.kind === kind && item.version)) return;
+  const kinds = props.setupStep === "providers"
+    ? new Set(items.filter(item => item.source).map(item => item.kind))
+    : compareUpgrade && items.some(item => item.kind === tab && item.version) ? [tab] : [];
   const request = new AbortController();
   onCleanup(() => request.abort());
-  try {
-    const presets = await listPresets(kind, request.signal);
-    if (!request.signal.aborted) latestVersions.value = new Map(presets.map(item => [providerKey({ kind, id: item.id }), item.version ?? ""]));
-  } catch { /* 与单机一致，离线时不提示升级，不影响已保存的供应商。 */ }
+  await Promise.all(Array.from(kinds, async kind => {
+    try {
+      const presets = await listPresets(kind, request.signal);
+      if (request.signal.aborted) return;
+      const versions = new Map(latestVersions.value);
+      for (const item of presets) versions.set(providerKey({ kind, id: item.id }), item.version ?? "");
+      latestVersions.value = versions;
+    } catch { /* 与单机一致，离线时不提示升级，不影响已保存的供应商。 */ }
+  }));
 });
 
 function applySnapshot(snapshot: ProviderConfigurationSnapshot) {
@@ -256,15 +269,37 @@ async function load() {
 }
 
 // 引导以已保存且可供路由选择的模型为准，供应商可以尚未添加任何模型。
-async function loadAvailableModels() {
+async function loadAvailableModels(connectedKey?: string) {
   if (controller.signal.aborted) return;
   availableError.value = "";
-  try { availableModels.value = await props.request<AvailableModel[]>({ method: "GET", url: "/api/multiTenant/models/available", params: { purpose: "providerManagement" }, signal: controller.signal }); }
-  catch (cause) {
+  try {
+    const setup = props.setupStep === "providers";
+    const params = setup ? undefined : { purpose: "providerManagement" };
+    const models = await props.request<AvailableModel[]>({ method: "GET", url: "/api/multiTenant/models/available", params, signal: controller.signal });
+    if (controller.signal.aborted) return;
+    availableModels.value = models;
+    if (setup) emit("catalog", providerChoices(models), connectedKey);
+  } catch (cause) {
     if (controller.signal.aborted) return;
     availableModels.value = [];
     availableError.value = errorMessage(cause, translate("读取可用模型失败，请刷新后重试。"));
   }
+}
+
+// 官方登录覆盖两类模型。引导只接收公开标识和可用模型，不传出连接配置。
+function providerChoices(models: AvailableModel[]): ProviderChoice[] {
+  const officialDisabled = providerDisabled(disabledProviders.value, "text", "toonflow") && providerDisabled(disabledProviders.value, "media", "toonflow");
+  const official: ProviderChoice = { key: "toonflow", id: "toonflow", label: "Toonflow", disabled: officialDisabled, models: [] };
+  const choices = new Map<string, ProviderChoice>([[official.key, official]]);
+  for (const provider of providers.value) {
+    const key = providerKey(provider);
+    choices.set(key, { key, id: provider.id, kind: provider.kind, label: provider.label, icon: provider.icon, disabled: !isEnabled(provider), models: [] });
+  }
+  for (const model of models) {
+    const key = model.target === "toonflowCloud" ? official.key : providerKey({ id: model.providerId, kind: model.type === "text" ? "text" : "media" });
+    choices.get(key)?.models.push(model);
+  }
+  return [...choices.values()];
 }
 
 function openCloud() {
@@ -318,14 +353,24 @@ async function reload() {
   if (!controller.signal.aborted) await load();
 }
 
-function openProvider(provider?: ManagedModelProvider, code = false) {
+function openProvider(provider?: ManagedModelProvider, code = false, kind = activeTab.value) {
   if (busy.value || !loaded.value) return;
   editCode.value = code;
-  editorKind.value = activeTab.value;
+  editorKind.value = kind;
   editingProvider.value = provider ? JSON.parse(JSON.stringify(provider)) : undefined;
   editorError.value = "";
   editorVisible.value = true;
 }
+
+const setupActions = {
+  reload, openCloud, syncCloud,
+  builtin: (key: string) => latestVersions.value.has(key),
+  add: (kind: ProviderKind) => openProvider(undefined, false, kind),
+  edit(key: string) {
+    const provider = providers.value.find(item => providerKey(item) === key);
+    if (provider) openProvider(provider, false, provider.kind);
+  },
+};
 
 async function inspectProvider(input: ProviderInspection, signal: AbortSignal) {
   try { return await props.request<ManagedModelProvider>({ method: "POST", url: "/api/multiTenant/models/providers/inspect", data: input, signal }); }
@@ -336,6 +381,12 @@ async function listPresets(kind: ProviderKind, signal: AbortSignal) {
   try {
     return await props.request<ProviderPreset[]>({ method: "GET", url: "/api/multiTenant/models/providers/builtin/list", params: { kind: kind === "text" ? "language" : kind }, signal });
   } catch (cause) { throw new Error(errorMessage(cause, translate("读取供应商配置失败")), { cause }); }
+}
+
+async function listNewPresets(kind: ProviderKind, signal: AbortSignal) {
+  const presets = await listPresets(kind, signal);
+  const configured = new Set(providers.value.filter(item => item.kind === kind).map(item => item.id));
+  return presets.filter(item => !configured.has(item.id));
 }
 
 async function getPresetSource(kind: ProviderKind, id: string, signal: AbortSignal) {
@@ -396,7 +447,7 @@ async function persistProvider(provider: ProviderConfiguration, previous?: Provi
     data: { providers: configurations, expectedRevision: revision.value }, signal: controller.signal });
   controller.signal.throwIfAborted();
   applySnapshot(result);
-  await loadAvailableModels();
+  await loadAvailableModels(previous ? undefined : providerKey(provider));
 }
 
 async function upgradedProvider(item: ManagedModelProvider) {
@@ -458,7 +509,7 @@ async function syncCloud(login = false) {
     cloudConfigured.value = result.cloudConfigured;
     cloudVisible.value = false;
     ElMessage.success(translate("文本和媒体模型已同步"));
-    await loadAvailableModels();
+    await loadAvailableModels(login ? "toonflow" : undefined);
   } catch (cause) {
     if (controller.signal.aborted) return;
     const message = errorMessage(cause, translate("同步云端模型失败"));

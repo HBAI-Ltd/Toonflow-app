@@ -165,6 +165,18 @@ export type NodeMediaTaskStatus = {
   /** 进行中任务已用的毫秒数，从提交任务算起。 */
   elapsed?: number;
 };
+export type MediaTaskInspection = Pick<NodeMediaTaskStatus, "taskId" | "state" | "nodeId" | "canvasPath"> & {
+  chargeStatus?: "pendingReview" | "settled" | "released";
+};
+
+/** 读取进度或核实费用，不启动任务恢复。 */
+export function inspectMediaTasks(directory: string, taskIds: string[], signal: AbortSignal) {
+  return nodeFetch("/api/ai/media/tasks/status", {
+    method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    body: JSON.stringify({ directory, taskIds, inspectOnly: true }), signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  }).then(readResult<MediaTaskInspection[]>);
+}
+
 export type NodeMediaTaskOptions = {
   taskId?: string;
   nodeId?: string;

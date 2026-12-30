@@ -3,7 +3,7 @@ import type { BrowserFfmpegRequest } from "@toonflow/ffmpeg/types";
 type MapPath = (path: string) => string;
 
 // ACT: 只翻译画布节点使用的 fluent 参数。不能把任意位置参数、协议、脚本或滤镜中的文件名直送给 FFmpeg。
-const flags = new Set(["-shortest", "-copyts", "-start_at_zero", "-noaccurate_seek", "-an", "-vn", "-sn", "-dn"]);
+const flags = new Set(["-shortest", "-copyts", "-start_at_zero", "-noaccurate_seek", "-an", "-vn", "-sn", "-dn", "-xerror"]);
 const options = new Set([
   "-ss", "-t", "-to", "-framerate", "-start_number", "-stream_loop", "-loop", "-sample_rate", "-channels", "-ar", "-ac",
   "-map", "-c", "-c:a", "-c:v", "-c:s", "-b:a", "-b:v", "-q:v", "-q:a", "-frames:v", "-r", "-pix_fmt", "-movflags",
@@ -58,6 +58,8 @@ function output() {
 
 function validOption(key: string, parameter: string) {
   if (key === "-f") return formats.has(parameter);
+  if (key === "-maxrate" || key === "-bufsize") return /^\d{1,5}k$/.test(parameter) && Number(parameter.slice(0, -1)) <= 30000;
+  if (key === "-map_metadata") return parameter === "-1";
   if (key === "-segment_format") return parameter === "rawvideo";
   return options.has(key) && /^(?!-[a-zA-Z])[\w+?.:/\[\]-]+$/.test(parameter) && !parameter.includes("..") && !parameter.includes(":/");
 }

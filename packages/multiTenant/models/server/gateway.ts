@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { createModelGateway, type ModelBilling, type ModelGatewayOptions } from "../index";
 import conf from "@toonflow/multi-tenant-scaffold/host/utils/conf";
 import { getCapability, hasCapability, notifyEvent, runEvent } from "@toonflow/multi-tenant-scaffold/host/registry";
-import { cloudSchema, loadModelCloud, modelAdapters } from "./modelAdapters";
+import { cloudSchema, loadModelCloud, modelAdapters, refreshCloudPrices } from "./modelAdapters";
 import type { Cloud, ModelCapabilities, ModelUpstreams } from "./modelAdapters";
 import { providerAdapters } from "./providerAdapters";
 import { isEnabled } from "@toonflow/multi-tenant-scaffold/host/mode";
@@ -30,6 +30,6 @@ export const modelGateway = createModelGateway<ModelUpstreams, ModelCapabilities
     return workspace.ownership.payer(userId, projectId);
   },
   adapters: modelAdapters,
-  cloud: { parse: value => cloudSchema.parse(value), load: loadModelCloud },
+  cloud: { parse: value => cloudSchema.parse(value), load: loadModelCloud, refreshPrices: refreshCloudPrices },
   providers: providerAdapters,
 });

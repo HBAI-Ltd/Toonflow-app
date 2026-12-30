@@ -1,6 +1,6 @@
 <template>
   <div class="videoPlayer" role="region" tabindex="0" :aria-label="playerLabel" :aria-busy="preparing" @keydown.self="handleKeydown" @focusin="player && (player.controls.show = true)">
-    <div ref="container" class="playerSurface" />
+    <div ref="container" class="playerSurface" @fullscreenerror="showFullscreenError" @webkitfullscreenerror="showFullscreenError" />
     <div v-if="preparing || previewError" class="previewStatus" role="status">{{ preparing ? '正在生成兼容预览…' : previewError }}</div>
   </div>
 </template>
@@ -45,6 +45,12 @@ let playback: { time: number; rate: number; volume: number; muted: boolean; paus
 
 function pause() {
   player?.pause();
+}
+
+function showFullscreenError() {
+  if (!props.active || !player) return;
+  player.template.$notice.setAttribute("role", "status");
+  player.notice.show = translate("未能切换全屏，请在前台窗口重试。");
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -155,7 +161,35 @@ defineExpose({ pause, getCurrentTime: () => player?.currentTime, getVideoElement
   min-width: 0;
   min-height: 0;
   .playerSurface { width: 100%; height: 100%; }
-  // 全屏时屏幕够大：控件离屏幕边缘远一些、彼此松一些，文字大一档。Artplayer 的控件位置都按这几个变量算，只改变量。
+  // 全屏后播放器脱离原预览框，以实际画面宽度决定控制条布局。
+  :deep(.art-video-player) { container: playerControls / inline-size; }
+  @container playerControls (max-width: 520px) {
+    :deep(.art-video-player .art-bottom) {
+      --art-padding: 6px;
+      --art-control-height: 40px;
+      --art-control-icon-scale: 1;
+      font-size: 14px;
+      .art-controls-left {
+        min-width: 0;
+        .art-control-time {
+          min-width: 0;
+          flex: 0 1 auto;
+          overflow: hidden;
+        }
+      }
+      .art-controls-right { flex: none; }
+    }
+  }
+  @container playerControls (max-width: 316px) {
+    :deep(.art-video-player .art-controls .art-control-time) { display: none; }
+  }
+  @container playerControls (max-width: 184px) {
+    :deep(.art-video-player .art-controls .art-control-setting) { display: none; }
+  }
+  @container playerControls (max-width: 140px) {
+    :deep(.art-video-player .art-controls .art-control-volume) { display: none; }
+  }
+  // 大屏全屏默认增大操作区，竖屏和小窗仍按上方容器范围收紧。
   :deep(.art-fullscreen) {
     --art-padding: 28px;
     --art-control-height: 72px;

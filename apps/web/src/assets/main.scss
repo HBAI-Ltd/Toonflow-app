@@ -1,4 +1,6 @@
 html:root {
+  --el-font-family: system-ui, sans-serif;
+  --td-font-family: var(--el-font-family);
   --uiZoom: 1;
   --pressEase: cubic-bezier(0.34, 1.56, 0.64, 1);
   // 设置入口和弹窗始终保持可操作，窄窗口给标题栏和滑块留出空间。
@@ -166,6 +168,14 @@ html,
 body,
 #app {
   margin: 0;
+}
+
+body,
+button,
+input,
+textarea,
+select {
+  font-family: var(--el-font-family);
 }
 
 * {

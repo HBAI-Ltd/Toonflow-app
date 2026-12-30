@@ -1,6 +1,7 @@
 import type { BrowserFfmpegRequest } from "@toonflow/ffmpeg/types";
 import { readdir, withFileAccess, writeAtomic } from "@toonflow/file";
 import { getPcmOptions, type PcmFormat } from "@toonflow/node-shared/pcmPreview";
+import { validCompositionPaths } from "@toonflow/node-video/videoJobs";
 import type { Express } from "express";
 import { z } from "zod";
 import { translateCommand } from "./ffmpegArgs";
@@ -44,10 +45,12 @@ function extension(path: string) {
 async function execute(directory: string, input: BrowserFfmpegRequest, signal: AbortSignal, send: Send) {
   // 仅将调用中明确声明的文件快照传入 Worker。虚拟文件名不包含用户目录或原文件名。
   const sources = new Map<string, string>();
+  const inputPaths: string[] = [];
   const destinations = new Map<string, string>();
   let frameFolder = "";
   function inputPath(path: string) {
     pathField.parse(path);
+    inputPaths.push(path);
     const name = sources.get(path) ?? "input" + sources.size + (path.endsWith("/slide%04d.png") ? "_%04d.png" : extension(path));
     sources.set(path, name);
     return name;
@@ -66,6 +69,11 @@ async function execute(directory: string, input: BrowserFfmpegRequest, signal: A
   }
   const probe = input.operation.method === "ffprobe";
   const args = probe ? probeArgs(input, inputPath) : translateCommand(input, inputPath, outputPath);
+  const composition = [...destinations.keys()].find(path => path.startsWith("assets/exports/"));
+  if (composition && (destinations.size !== 1 || frameFolder || !validCompositionPaths(inputPaths, composition))) {
+    throw new Error("合成片段或输出路径无效");
+  }
+  const limit = 100 * 1024 * 1024;
   const inputs: Input[] = [];
   async function addFile(relative: string, path: string) {
     const source = directory + "/" + relative;
@@ -82,6 +90,15 @@ async function execute(directory: string, input: BrowserFfmpegRequest, signal: A
     for (const entry of entries.sort()) {
       const index = /^slide(\d{4})\.png$/.exec(entry)?.[1];
       if (index) await addFile(folder + "/" + entry, name.replace("%04d", index));
+    }
+  }
+  if (composition) {
+    // 按播放次数计算，同一文件多次出现也计入合计。
+    const bytes = new Map(inputs.map(({ path, file }) => [path, file.size]));
+    let total = 0;
+    for (const path of inputPaths) {
+      const size = bytes.get(sources.get(path)!)!;
+      if (!size || size > limit || (total += size) > 5 * limit) throw new Error("单份素材不能超过 100 MB，合计不能超过 500 MB");
     }
   }
   const outputs = probe ? ["info.json"] : [...destinations.values()];
@@ -104,6 +121,7 @@ async function execute(directory: string, input: BrowserFfmpegRequest, signal: A
   });
   signal.throwIfAborted();
   if (files.length !== outputs.length) throw new Error("FFmpeg 返回的文件数量不符");
+  if (composition && (!files[0]?.byteLength || files[0].byteLength > limit)) throw new Error("媒体处理结果无效或超过 100 MB");
   if (probe) {
     const info = JSON.parse(new TextDecoder().decode(files[0]));
     if (info.format) info.format.filename = input.options.source;

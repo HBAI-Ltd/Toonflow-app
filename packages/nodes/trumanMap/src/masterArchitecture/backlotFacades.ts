@@ -23,6 +23,40 @@ function facade(cfg: FacadeCfg, decor: (b: RuinBuilder, rng: Rng, c: FacadeCtx) 
     b.beam("woodD", [h.u, h.y0, .02], [h.u, h.y1, .02], .04, .05); b.beam("woodD", [h.u - h.w / 2, (h.y0 + h.y1) / 2, .02], [h.u + h.w / 2, (h.y0 + h.y1) / 2, .02], .04, .05);
     b.beam("stone", [h.u - h.w / 2 - .1, h.y0 - .04, t / 2 + .08], [h.u + h.w / 2 + .1, h.y0 - .04, t / 2 + .08], .2, .08);
   }
+  const frame = cfg.seed.startsWith("古街") ? "woodD" : cfg.seed.startsWith("现代") ? "metal" : "stone";
+  const face = t / 2;
+  for (const h of cfg.holes) {
+    if (h.kind === "gap") continue;
+    const r = h.w / 2, depth = h.arch && r > 2 ? .34 : .115;
+    const spring = h.y1 - (h.arch === "round" ? r : 0);
+    for (const side of [-1, 1]) {
+      const x = h.u + side * (r + depth / 2);
+      b.box(frame, x, (h.y0 + spring) / 2, face + depth / 3, depth, spring - h.y0, depth);
+      b.box(frame, x, spring - .06, face + depth * .6, depth * 1.6, .12, depth);
+      b.box(frame, x + side * depth * .45, (h.y0 + spring) / 2, face + depth * .8, .045, spring - h.y0, .055);
+    }
+    if (h.arch === "round") {
+      const ring = (i: number, offset: number): [number, number, number] => {
+        const angle = Math.PI * i / 24;
+        return [h.u + (r + offset) * Math.cos(angle), spring + (r + offset) * Math.sin(angle), face + depth * .48];
+      };
+      for (let i = 0; i < 24; i++) {
+        b.plate(frame, ring(i + .018, 0), ring(i + .982, 0), ring(i + .982, depth), ring(i + .018, depth), depth);
+        b.beam(frame, ring(i, depth), ring(i + 1, depth), depth * 1.25, .045);
+      }
+      b.box(frame, h.u, h.y1 + depth * .6, face + depth * .62, depth * 1.5, depth * 1.5, depth * 1.25);
+    } else {
+      b.box(frame, h.u, h.y1 + .06, face + .055, h.w + .34, .12, .135);
+      b.box(frame, h.u, h.y1 + .14, face + .105, h.w + .44, .055, .225);
+    }
+  }
+  if (frame === "stone") {
+    for (let x = -W / 2 + .25; x < W / 2; x += .46) {
+      b.box("stone", x, H - .31, face + .15, .22, .24, .31);
+      b.beam("stone", [x, H - .51, face], [x, H - .25, face + .3], .15, .15);
+    }
+    b.box("stone", 0, H - .18, face + .15, W + .66, .08, .65);
+  }
   decor(b, rng, { w: W, H, hs: cfg.hs, t });
   // 背撑：立杆通高、每层一道横档、立杆上部斜撑落地，脚下压沙袋
   const n = Math.max(2, Math.round(W / 2.6)), zb = -t / 2 - .06;
@@ -44,6 +78,13 @@ export const backlotFacadeDesigns: ArchitecturePrototype[] = [
   set("古街店铺背撑立面二层木构铺面", "影视置景·古装街景：一段二层古街铺面的立面，粉墙开着宽阔铺面和小门，木柱横梁撑出挂瓦腰檐，二层三扇格窗，屋顶挂瓦檐口，竖招幌子和红灯笼，墙后立杆斜撑压着沙袋", "中式", "原始",
     { seed: "古街店铺背撑立面", pal: { ...CN, wall: "#d8d0bc" }, w: 14, storeys: 2, hs: 3.4, holes: [door(-3.0, 3.4, 2.8), door(3.6, 1.2, 2.5), win(-4.5, 1.3, 4.2, 5.6), win(0, 1.3, 4.2, 5.6), win(4.5, 1.3, 4.2, 5.6)] },
     (b, rng) => {
+      for (const [half, y, z] of [[6, 3.5, 1.3], [7.4, 7, 1.5]] as const) {
+        for (let x = -half + .1; x < half; x += .24) {
+          b.sweep("tileD", [[x, y + .025, .1], [x, y - .375, z + .03]], [.047, .055]);
+          b.beam("wood", [x, y - .11, .1], [x, y - .49, z], .09, .11);
+        }
+        b.box("woodD", 0, y - .51, z - .3, half * 2, .18, .16);
+      }
       for (const x of [-4.8, -1.2]) pillar(b, "wood", x, .28, 0, 3.4, .14, { sides: 8 });
       b.beam("woodD", [-5.0, 3.0, .26], [-1.0, 3.0, .26], .22, .26);
       b.plate("tile", [-6, 3.5, .1], [6, 3.5, .1], [6, 3.1, 1.3], [-6, 3.1, 1.3], .04); b.beam("tileD", [-6.2, 3.56, .1], [6.2, 3.56, .1], .14, .1);

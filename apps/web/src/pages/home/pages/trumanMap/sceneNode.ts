@@ -2,6 +2,8 @@ import axios from "axios";
 import { onMounted, onUnmounted, shallowRef } from "vue";
 import { ElMessage } from "element-plus";
 
+export const projectPath = "白模预演.json";
+
 type SceneNode = { name: string; revision: string; projectKind?: string; enabled?: boolean; slotOnly?: boolean };
 
 export function useSceneNode(saveBeforeChange: () => Promise<void> | undefined) {

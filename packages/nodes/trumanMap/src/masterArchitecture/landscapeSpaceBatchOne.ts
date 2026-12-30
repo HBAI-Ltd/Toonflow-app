@@ -175,6 +175,11 @@ export const landscapeSpaceBatchOneDesigns = [
       const a = i / 10 * Math.PI * 2;
       parts.push(pathTube("从周边土地连续弯到穹顶的活柳主枝", [[Math.cos(a) * 1.7, 0, Math.sin(a) * 1.7], [Math.cos(a) * 1.55, 1.15, Math.sin(a) * 1.55], [Math.cos(a + .2) * 1.1, 2.1, Math.sin(a + .2) * 1.1], [Math.cos(a + .35) * .25, 2.65, Math.sin(a + .35) * .25]], .035, willow));
     }
+    for (let i = 1; i < 9; i++) {
+      const a = i * Math.PI / 5;
+      const crossing = [[a, 1.7, 0], [a + .32, 1.5, 1.3], [a + .77, 1.18, 1.95], [a + 1.03, .25, 2.65]];
+      parts.push(pathTube("贯穿环枝的反向斜编柳肋", crossing.map(([u, r, y]): Triple => [Math.cos(u!) * r!, y!, Math.sin(u!) * r!]), .025, willow));
+    }
     for (const [y, r] of [[.65, 1.62], [1.3, 1.5], [1.95, 1.22], [2.43, .7]]) {
       parts.push(pathTube("避开入口的交织环向活枝", Array.from({ length: 9 }, (_, i) => { const a = Math.PI * .2 + i / 8 * Math.PI * 1.6; return [Math.cos(a) * r!, y!, Math.sin(a) * r!] as Triple; }), .023, willow));
     }

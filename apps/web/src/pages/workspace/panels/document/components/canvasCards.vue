@@ -38,6 +38,7 @@ const props = defineProps<{
   // 不传时显示全部画布，按画布分组。
   canvasPath?: string;
   revision?: number;
+  savedExcerpt: (canvasPath: string, nodeId: string) => string | undefined;
   readNodes: (directory: string, options?: DocumentNodeOptions) => Promise<DocumentNode[]>;
   open: (selection: TreeSelection) => void;
 }>();
@@ -73,7 +74,7 @@ function thumbnailSource(node: DocumentNode) {
 }
 
 function cardText(node: DocumentNode) {
-  return (node.text ?? (node.textPath ? texts.get(node.textPath) : undefined))?.trimStart();
+  return (props.savedExcerpt(node.canvasPath, node.nodeId) ?? node.text ?? (node.textPath ? texts.get(node.textPath) : undefined))?.trimStart();
 }
 
 // ACT: 正文在文件里的节点，卡片进入可见区域时才读开头 800 字节，每次加载每张卡片只读一次；读不到时显示节点图标。
@@ -88,6 +89,7 @@ async function readExcerpt(path: string) {
 watch(() => [props.directory, props.canvasPath, props.revision] as const, async ([directory, canvasPath]) => {
   controller?.abort();
   const current = controller = new AbortController();
+  texts.clear();
   loading.value = true;
   loadError.value = "";
   try {
@@ -125,6 +127,7 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .canvasCards {
+  container: canvasCards / inline-size;
   position: relative;
   width: 100%;
   height: 100%;
@@ -182,7 +185,11 @@ onBeforeUnmount(() => {
       transition: border-color 0.15s;
 
       &:hover { border-color: var(--el-border-color); }
-      &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+      &:focus-visible {
+        outline: none;
+
+        .cardName > span { text-decoration: underline 2px; text-underline-offset: 2px; }
+      }
 
       .cardVisual {
         position: relative;
@@ -245,6 +252,19 @@ onBeforeUnmount(() => {
         svg { flex-shrink: 0; color: var(--el-text-color-secondary); }
         span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       }
+    }
+  }
+
+  @container canvasCards (max-width: 760px) {
+    .canvasGroup { padding: 12px; }
+    &.allCanvases .canvasGroup {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      .canvasName { position: static; min-width: 0; }
+    }
+    .cardGrid {
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
+      gap: 10px;
     }
   }
 }

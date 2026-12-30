@@ -202,17 +202,41 @@ export type ModelPricePeriod = {
   cacheWrite?: number;
   steps: ModelPriceStep[];
 };
+type PriceScalar = string | number | boolean;
+type PriceSource = "request" | "response" | "auto";
+export type ModelPriceCondition = {
+  field: string; source?: PriceSource; op: string; value?: PriceScalar | PriceScalar[];
+  aggregate?: { field: string; filterField?: string; filterValue?: PriceScalar | PriceScalar[]; round?: "ceil" | "floor" | "round" };
+};
+export type ModelPriceExtra = {
+  field: string; source?: PriceSource; calcMethod: "count" | "count_per_item" | "value";
+  filterField?: string; filterOp?: string; filterValue?: PriceScalar | PriceScalar[];
+  unitPrice: number; freeCount?: number; divisor?: number;
+};
+export type ModelPriceRule = {
+  multiply_by?: string | string[]; multiply_divisor?: number;
+  plans: {
+    price: number; conditions?: ModelPriceCondition[]; extra?: ModelPriceExtra[];
+    multiply_by?: string; multiply_bySource?: "request" | "response";
+  }[];
+  extra?: ModelPriceExtra[];
+};
 export type ModelBilling = {
   type: number;
   tokenUnit?: number;
   inputPrice?: number;
   outputPrice?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
   fixedPrice?: number;
   steps?: ModelPriceStep[];
   periods?: ModelPricePeriod[];
   idleSteps?: ModelPriceStep[];
   idleCacheRead?: number;
   idleCacheWrite?: number;
+  rule?: ModelPriceRule;
+  /** 复杂规则无法完整解析时仅供展示，不能作为每次费用或自动定价依据。 */
+  basePriceRange?: { min: number; max: number };
   ruleDescription?: string;
 };
 export type ModelData = {
@@ -227,6 +251,7 @@ export type ModelData = {
   priceUnit: string;
   billing: ModelBilling;
 };
+export type ModelPriceData = Pick<ModelData, "name" | "type" | "available" | "currency" | "priceUnit" | "billing"> & { icon?: string };
 
 export type Sponsor = { id: number; name: string; logoUrl: string; readme: string };
 export type HomeAdvertisement = {
@@ -293,6 +318,8 @@ export type ExploreProcess = {
 
 export interface Channel {
   getCaptcha(options?: RequestOptions): Promise<Captcha>;
+  getWebCaptcha(options?: RequestOptions): Promise<Captcha>;
+  loginWeb(params: LoginParams, options?: RequestOptions): Promise<Pick<Login, "token">>;
   sendSmsCode(params: SmsParams, options?: RequestOptions): Promise<number>;
   register(params: RegisterParams, options?: RequestOptions): Promise<{ userCode: string }>;
   login(params: LoginParams, options?: RequestOptions): Promise<Login>;
@@ -320,6 +347,7 @@ export interface Channel {
   createWalletPayment(params: WalletPaymentParams, options: AuthenticatedOptions): Promise<WalletPayment>;
   getWalletPaymentStatus(orderNumber: string, options: AuthenticatedOptions): Promise<WalletPaymentStatus>;
   getModelData(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelData[]>;
+  getModelPrice(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelPriceData[]>;
   getProviderSource(options: AuthenticatedOptions): Promise<ProviderSources>;
   getVendors(kind: VendorKind, options?: RequestOptions): Promise<Vendor[]>;
   getVendorSource(id: string, kind: VendorKind, options?: RequestOptions): Promise<VendorSource>;

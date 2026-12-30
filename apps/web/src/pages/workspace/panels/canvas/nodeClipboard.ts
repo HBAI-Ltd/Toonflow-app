@@ -1,4 +1,4 @@
-import type { Edge, GraphEdge, GraphNode, Node } from "@vue-flow/core";
+import type { Edge, GraphEdge, GraphNode, Node, XYPosition, useVueFlow } from "@vue-flow/core";
 import { isNodeOutput } from "@toonflow/nodes-scaffold/values";
 import { writeClipboardText } from "@/lib/clipboard";
 
@@ -6,6 +6,53 @@ export const nodeClipboardCommand = /^toonflow:paste-node:[0-9a-f]{8}-[0-9a-f]{4
 
 type ClipboardNode = { type: string; data: Record<string, unknown> };
 type ClipboardEntry = { command: string; directory: string; node?: ClipboardNode; nodes?: Node[]; edges?: Edge[] };
+
+// 同一落点连续粘贴时按屏幕像素错开。只保留落点在视窗内，节点和分组可以超出边缘。
+export function usePastePlacement(flow: ReturnType<typeof useVueFlow>) {
+  const pastedNodes = new WeakSet<GraphNode>();
+  let last: { point: XYPosition; signal: AbortSignal } | undefined;
+  function placePastedNodes(point: XYPosition, ids: string[], signal: AbortSignal) {
+    if (signal.aborted || !ids.length) return;
+    const roots = ids.flatMap(id => flow.findNode(id) ?? []).filter(node => !node.parentNode);
+    if (!roots.length) return;
+    for (const node of roots) pastedNodes.add(node);
+    const { x, y, zoom } = flow.viewport.value;
+    if (!last || last.signal !== signal || Math.hypot(point.x - last.point.x, point.y - last.point.y) * zoom > 4) {
+      last = { point, signal };
+      return;
+    }
+
+    const step = 24;
+    const { width, height } = flow.dimensions.value;
+    const left = last.point.x * zoom + x;
+    const top = last.point.y * zoom + y;
+    const dx = (left + step * 2 < width ? step : -step) / zoom;
+    const dy = (top + step * 2 < height ? step : -step) / zoom;
+    const columns = Math.max(1, Math.floor((dx > 0 ? width - left : left) / step));
+    const rows = Math.max(1, Math.floor((dy > 0 ? height - top : top) / step));
+
+    // 用首个根节点的位置识别已占落点，撤销或拖走副本后自然复用空位。
+    const anchor = roots[0].position;
+    const pasted = new Set(ids);
+    const occupied = new Set<string>();
+    for (const node of flow.getNodes.value) {
+      if (node.hidden || node.parentNode || pasted.has(node.id)) continue;
+      const col = Math.round((node.position.x - anchor.x) / dx);
+      const row = Math.round((node.position.y - anchor.y) / dy);
+      occupied.add(`${col},${row}`);
+    }
+    // 沿对角线逐次错开，碰到边界后换到相邻一列。
+    for (let i = 0; i < columns * rows; i++) {
+      const row = i % rows;
+      const col = (row + Math.floor(i / rows)) % columns;
+      if (occupied.has(`${col},${row}`)) continue;
+      if (!col && !row) return;
+      for (const node of roots) node.position = { x: node.position.x + col * dx, y: node.position.y + row * dy };
+      return;
+    }
+  }
+  return { placePastedNodes, pastedNodes };
+}
 
 async function openClipboardDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {

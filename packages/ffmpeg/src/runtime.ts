@@ -1,6 +1,7 @@
 import ffmpeg from "@renmu/fluent-ffmpeg";
-import { lstatSync, realpathSync, statSync } from "@toonflow/file";
+import { lstatSync, mkdtemp, realpathSync, rm, statSync, writeFile } from "@toonflow/file";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 
@@ -9,10 +10,39 @@ type FfmpegInternals = ffmpeg.FfmpegCommand & {
   _inputs: { source: string | Readable }[];
   _outputs: { target?: string | NodeJS.WritableStream }[];
   _currentOutput?: FfmpegInternals["_outputs"][number];
+  _spawnFfmpeg(args: string[], ...options: unknown[]): void;
 };
 
 const require = createRequire(import.meta.url);
 const native = ffmpeg.prototype as FfmpegInternals;
+
+// Windows 命令行最多 32767 个字符，为程序路径、空格和引号留出余量。
+export function needsFilterScript(args: string[]) {
+  return process.platform === "win32" && args.includes("-filter_complex") && args.join(" ").length > 30000;
+}
+
+export async function stageFilters(args: string[], directory: string, signal?: AbortSignal) {
+  for (let i = 0; i + 1 < args.length; i++) {
+    if (args[i] !== "-filter_complex") continue;
+    const path = join(directory, `filter${crypto.randomUUID()}.txt`);
+    await writeFile(path, args[i + 1]!, { flag: "wx", mode: 0o600, signal });
+    args.splice(i, 2, "-filter_complex_script", path);
+    i++;
+  }
+}
+
+async function spawnWithFilters(command: FfmpegInternals, args: string[], options: unknown[]) {
+  const directory = await mkdtemp(join(tmpdir(), "toonflowFilter"));
+  try {
+    await stageFilters(args, directory);
+    // fluent 的最后一个参数始终是进程结束回调。等进程退出后再清理，包括异常和取消。
+    return await new Promise<unknown[]>(resolve => {
+      native._spawnFfmpeg.call(command, args, ...options, (...result: unknown[]) => resolve(result));
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
 
 /** 原生 fluent 工厂；文件路径相对工作区解析，不修改库的全局原型。 */
 export function createFfmpeg(directory: string): typeof ffmpeg {
@@ -91,6 +121,14 @@ export function createFfmpeg(directory: string): typeof ffmpeg {
     checkFiles(this);
     return native._getArguments.call(this);
   };
+  // 工具和供应商直接使用 fluent。只改本次进程的实参，保持预览、克隆和后续运行的原始参数。
+  if (process.platform === "win32") {
+    proto._spawnFfmpeg = function(args, ...options) {
+      const done = options.at(-1);
+      if (!needsFilterScript(args) || typeof done !== "function") return native._spawnFfmpeg.call(this, args, ...options);
+      void spawnWithFilters(this, [...args], options.slice(0, -1)).then(result => done(...result), error => done(error));
+    };
+  }
   proto.ffprobe = function(...args: unknown[]) {
     try { checkFiles(this); }
     catch (error) {

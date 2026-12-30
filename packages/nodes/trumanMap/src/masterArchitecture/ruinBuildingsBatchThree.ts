@@ -20,7 +20,17 @@ function container(seed: string, color: string): ModelPart[] {
   b.box("woodD", 0, .08, 0, 6.1, .16, 2.44); b.box("ctn", 0, 2.55, 0, 6.1, .1, 2.44); b.box("ctn", -3.0, 1.3, 0, .1, 2.5, 2.44);
   for (const s of [-1, 1]) {
     b.box("ctn", 0, 1.3, s * 1.2, 6.1, 2.5, .05);
-    for (let i = 0; i < 20; i++) if (!rng.chance(.06)) b.box("ctn", -2.9 + i * .3, 1.3, s * 1.245, .13, 2.5, .05);
+    for (const y of [.09, 2.51]) b.box("ctn", 0, y, s * 1.25, 6.08, .16, .14);
+    for (const x of [-2.97, 2.97]) {
+      b.box("ctn", x, 1.3, s * 1.22, .18, 2.54, .2);
+      for (const y of [.08, 2.52]) b.box("metal", x, y, s * 1.22, .21, .16, .24);
+    }
+    for (let i = 0; i < 20; i++) if (!rng.chance(.06)) {
+      const x = -2.85 + i * .3;
+      b.box("ctn", x, 1.3, s * 1.265, .12, 2.34, .012);
+      for (const side of [-1, 1]) b.plate("ctn", [x + side * .06, .13, s * 1.265], [x + side * .12, .13, s * 1.22],
+        [x + side * .12, 2.47, s * 1.22], [x + side * .06, 2.47, s * 1.265], .012);
+    }
     b.patch("rust", rng, { x: 0, z: s * 1.27, yaw: s > 0 ? 0 : 180 }, 1, 0, rng.range(-2, 2), rng.range(.6, 2), rng.range(.6, 1.6), rng.range(.4, .9), .01, 6);
   }
   b.tbox("ctn", [3.4, 1.3, 1.9], [1.2, 2.45, .05], 100, 0, 0); b.tbox("ctn", [3.1, 1.2, -1.35], [1.2, 2.45, .05], 20, 0, 6);
@@ -145,6 +155,15 @@ export const ruinBuildingThreeDesigns: ArchitecturePrototype[] = [
       }
     }
     for (const [x, z] of [[-3, 2.3], [3, 2.3], [-3, -2.3], [3, -2.3]] as [number, number][]) b.beam("wood", [x, 0, z], [x + rng.range(-.1, .1), 2.9, z], .13, .13);
+    for (const z of [-2.3, 0, 2.3]) {
+      const y = 2.85 + z * .07;
+      b.beam("woodD", [-3.23, y, z], [3.23, y, z], .15, .15);
+      for (const s of [-1, 1]) {
+        if (!z) b.box("wood", 2.93 * s, y / 2, 0, .11, y, .12);
+        b.beam("wood", [s * 2.98, y - .68, z], [s * 2.2, y, z], .1, .11);
+      }
+    }
+    for (let i = -3; i <= 3; i++) b.beam("wood", [i, 2.74, -2.64], [i, 3.12, 2.64], .11, .13);
     for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) { const k = rng.pick(["metal", "rust", "tarp", "paintR", "paintG", "tarp"]); b.tbox(k, [-2.5 + i * 1.7 + rng.range(-.1, .1), 2.9 + j * .12 + (3 - j) * .0, -1.7 + j * 1.7], [2.0, .05, 1.8], rng.range(-4, 4), 7 + rng.range(-3, 3), rng.range(-3, 3)); }
     for (let k = 0; k < 4; k++) pillar(b, "soot", rng.range(-2.5, 2.5), rng.range(-1.6, 1.6), 3.3, 3.55, .42);
     b.plate("cloth", [2.0, 2.2, 2.35], [3.2, 2.2, 2.35], [3.1, .5, 2.4], [2.1, .3, 2.4], .004);
@@ -166,6 +185,21 @@ export const ruinBuildingThreeDesigns: ArchitecturePrototype[] = [
     const b = ruinBuilder(WASTE), rng = new Rng("废弃哨所木构高脚岗亭"), yf = 5.4;
     for (const [x, z] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]] as [number, number][]) b.beam("wood", [x * 1.5, 0, z * 1.5], [x, yf, z], .28, .28);
     for (let k = 0; k < 2; k++) { b.beam("wood", [-2.2, 1.0 + k * 2, -2.2], [2.2, 3.0 + k * 2, -2.2], .1, .13); b.beam("wood", [2.2, 1.0 + k * 2, -2.2], [-2.2, 3.0 + k * 2, -2.2], .1, .13); }
+    for (const side of [-1, 1]) {
+      b.box("woodD", side * 1.54, yf - .29, 0, .24, .25, 4);
+      for (const y of [1.2, 3.35, yf - .32]) {
+        const width = 2.25 - .75 * y / yf;
+        b.box("woodD", width * side, y, 0, .14, .2, 2 * width + .3);
+        b.box("wood", 0, y, width * side, 2 * width + .3, .18, .14);
+      }
+      for (const s of [-1, 1]) {
+        b.beam("wood", [side * 2.2, .35, s * 2.2], [side * 1.57, yf - .32, -s * 1.57], .13, .14);
+        b.beam("woodD", [side * 1.78, 3.35, s * 1.78], [side * .65, yf - .32, s * 1.54], .14, .14);
+        b.box("wood", side * 1.77, yf + 1.1, s * 1.77, .14, 2.3, .14);
+      }
+      b.box("woodD", side * 1.77, yf + 2.14, 0, .16, .16, 3.98);
+    }
+    for (let i = -3; i <= 3; i++) b.box("wood", 0, yf - .13, i * .58, 4.05, .15, .14);
     b.floorGrid(rng, "wood", "woodD", -1.9, -1.9, 1.9, 1.9, yf, { cell: .95, missing: .3, thick: .12 });
     for (const [fx, fz, yaw, len] of [[0, -1.8, 180, 3.6], [-1.8, 0, 270, 3.6], [1.8, 0, 90, 3.6]] as number[][]) b.wallRun(rng, { x: fx!, z: fz!, yaw: yaw! }, -len! / 2, len! / 2, yf, 2.2, .1, [{ u: 0, w: 1.4, y0: yf + .9, y1: yf + 1.8, kind: "window" }], { damage: .45, keys: ["wood", "woodD"] });
     b.tbox("metal", [0, yf + 2.55, 0], [4.4, .06, 4.4], 12, 8, 6); b.beam("woodD", [-2, yf + 2.2, 2], [2, yf + 2.2, 2], .1, .1);

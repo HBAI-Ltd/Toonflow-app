@@ -2,7 +2,7 @@
   <section class="ecommerceStudio" aria-labelledby="ecommerceStudioTitle">
     <h2 id="ecommerceStudioTitle">电商工作室</h2>
     <div class="projectGrid" :aria-busy="busy">
-      <projectLaunchCard :loading="loading" :disabled="busy" @create="openProject" />
+      <projectLaunchCard :loading="loading" :disabled="busy" @create="openProject($event, undefined, true)" @choose="openProject" />
       <projectCard v-for="project in projects" :key="project.directory" :project="project" :icon="projectIcon"
         :disabled="busy" :beforeExport="() => validateExport(project)"
         @select="openProject($event, project)" @remove="removeFromList(project)" />
@@ -22,7 +22,7 @@ const { db, files, openWorkspace, closeWorkspace, components: { projectLaunchCar
 const projects = shallowRef<CommerceProject[]>([]);
 const loading = ref(true);
 const pending = ref(false);
-const { draft, selectProject } = useProjectLaunch(projectFile);
+const { draft, selectProject, bindDraft } = useProjectLaunch(projectFile);
 const busy = computed(() => loading.value || pending.value);
 const scope = getCurrentScope()!;
 
@@ -43,15 +43,14 @@ async function updateList(directory: string, entry?: CommerceProject) {
   projects.value = next;
 }
 
-async function openProject(trigger: HTMLElement, entry?: CommerceProject) {
+async function openProject(trigger: HTMLElement, entry?: CommerceProject, create = false) {
   if (busy.value) return;
   pending.value = true;
   try {
-    const existing = await selectProject(trigger, entry);
+    const existing = await selectProject(trigger, entry, create);
     const folder = draft.value;
-    draft.value = undefined;
     if (!scope.active) return;
-    const workspace = folder ? await files.bindDirectory(folder.directory) : existing;
+    const workspace = folder ? await bindDraft() : existing;
     if (!workspace || !scope.active) return;
     const project = folder ? await createProjectFile(workspace) : await loadProject(workspace);
     if (!entry || entry.name !== project.name || entry.directoryLabel !== project.directoryLabel || entry.directory !== project.directory) {
@@ -59,14 +58,14 @@ async function openProject(trigger: HTMLElement, entry?: CommerceProject) {
         await updateList(entry?.directory ?? workspace.directory, project);
       } catch (cause) {
         if (!folder) throw cause;
-        throw new Error("电商项目已创建，但未能保存到列表。请点击「新建项目」卡片，重新选择该文件夹", { cause });
+        throw new Error("电商项目已创建，但未能保存到列表。请通过「打开已有项目」重新选择该项目", { cause });
       }
     }
     if (!scope.active) return;
     openWorkspace({ id: workspace.directory, title: project.name, icon: projectIcon, component: projectDetail, workspace, trigger });
   } catch (error) {
-    if (scope.active) ElMessage.error(error instanceof Error ? error.message : "无法打开电商项目");
-  } finally { pending.value = false; }
+    if (scope.active && error !== "cancel" && error !== "close") ElMessage.error(error instanceof Error ? error.message : "无法打开电商项目");
+  } finally { draft.value = undefined; pending.value = false; }
 }
 
 async function validateExport(project: CommerceProject) {
@@ -78,7 +77,7 @@ async function removeFromList(project: CommerceProject) {
   pending.value = true;
   try {
     const confirmed = await ElMessageBox.confirm(
-      `从电商工作室移除“${project.name}”？项目文件夹和素材都会保留，之后可点击「新建项目」卡片重新选择该文件夹。`,
+      `从电商工作室移除“${project.name}”？项目文件夹和素材都会保留，之后可通过「打开已有项目」重新选择。`,
       "移除项目", { confirmButtonText: "移除", cancelButtonText: "取消" },
     ).then(() => true, () => false);
     if (!confirmed || !scope.active) return;

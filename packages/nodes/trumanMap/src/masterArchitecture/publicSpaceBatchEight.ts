@@ -16,7 +16,7 @@ export const publicSpaceBatchEightDesigns = [
   design("下沉光庭公共礼堂", "高位环形公共坪围住下沉礼堂与一圈开敞光庭，入口桥跨过光庭接向径向下行阶梯，弧形阶席与上层环廊保留同轴通行缺口", sunkenAuditorium, "建筑", "现代"),
 ];
 
-// 同材质书架板、书脊和扶栏立杆合并，硬面各用独立顶点，单网格保持在512顶点以内。
+// 同材质书架板、书脊和扶栏立杆合并，硬面各用独立顶点。
 export function boxesMesh(name: string, color: string, boxes: SolidBox[], position: Triple = [0, 0, 0], yaw = 0): ModelPart {
   const vertices: { x: number; y: number; z: number }[] = [], indices: number[] = [];
   const corners = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];

@@ -1,7 +1,8 @@
 import { BackSide, type Box3, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, Points, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
 import type { SceneLighting, SceneTime, SceneWeather, Vector3Value } from "./sceneDocument";
 import { getWeatherStrengths } from "./weatherModel";
-import { createWorldAtmosphere } from "./worldAtmosphere";
+import { createWorldAtmosphere, skyVertexShader } from "./worldAtmosphere";
+import { cloudShader, createCloudUniforms, getCloudLighting, updateCloudLayers } from "./worldClouds";
 import { getCelestialState } from "./worldTime";
 
 function random(index: number) { const value = Math.sin(index * 127.1 + 43.7) * 43758.5453; return value - Math.floor(value); }
@@ -15,12 +16,11 @@ export type WeatherEnvironment = { rain: number; snow: number; windX: number; wi
 
 function getLayerStrengths(weather: SceneWeather | undefined) {
   const layers = getWeatherStrengths(weather);
-  return { ...layers, snow: Math.max(layers.snow, layers.blizzard), clouds: Math.max(layers.clouds, layers.rain, layers.snow, layers.hail, layers.thunder, layers.blizzard) };
+  return { ...layers, snow: Math.max(layers.snow, layers.blizzard) };
 }
 
-function sampleWind(weather: SceneWeather | undefined, seconds: number) {
+function sampleWind(weather: SceneWeather | undefined, seconds: number, layers: ReturnType<typeof getWeatherStrengths>) {
   const time = Number.isFinite(seconds) ? seconds : 0;
-  const layers = getWeatherStrengths(weather);
   const wind = Math.max(clampUnit(weather?.wind ?? 0), layers.sandstorm * 0.78, layers.blizzard * 0.7);
   const angle = (weather?.windDirection ?? 45) * Math.PI / 180;
   const speed = 38 * wind ** 1.35;
@@ -34,7 +34,7 @@ function sampleWind(weather: SceneWeather | undefined, seconds: number) {
 
 export function getWeatherEnvironment(weather: SceneWeather | undefined, seconds: number): WeatherEnvironment {
   const strengths = getLayerStrengths(weather);
-  const wind = sampleWind(weather, seconds);
+  const wind = sampleWind(weather, seconds, strengths);
   return { rain: Math.max(strengths.rain, strengths.hail * 0.35), snow: strengths.snow, windX: wind.windX, windZ: wind.windZ, gust: wind.gust };
 }
 
@@ -131,71 +131,69 @@ export function getWeatherLighting(weather?: SceneWeather, time?: SceneTime): Sc
 export function createWorldWeather() {
   const group = new Group();
   group.name = "worldWeather";
+  const cloudUniforms = createCloudUniforms();
   const skyUniforms = {
-    windTravel: { value: new Vector2() }, coverage: { value: 0.2 }, mistAmount: { value: 0 }, lightningFlash: { value: 0 },
+    ...cloudUniforms, mistAmount: { value: 0 }, lightningFlash: { value: 0 },
     solarDirection: { value: new Vector3(0, 1, 0) }, twilightGlow: { value: 0 }, twilightColor: { value: new Color("#f2a16e") },
+    sunlight: { value: 0 }, warmSun: { value: 0 }, cloudGlow: { value: 0 }, cloudLightDirection: { value: new Vector3() },
     zenithColor: { value: new Color("#9fc6e4") }, horizonColor: { value: new Color("#e8f0f5") },
-    cloudColor: { value: new Color("#ffffff") }, cloudShadow: { value: new Color("#8394a7") },
+    cloudLight: { value: new Color() }, cloudAmbient: { value: new Color() },
   };
   const skyMaterial = new ShaderMaterial({
     uniforms: skyUniforms, side: BackSide, depthWrite: false, fog: false,
-    vertexShader: /* glsl */ `
-      varying vec3 skyDirection;
-      void main() {
-        skyDirection = position;
-        vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position = clip.xyww;
-      }
-    `,
+    vertexShader: skyVertexShader,
     fragmentShader: /* glsl */ `
-      uniform vec2 windTravel;
-      uniform float coverage;
+      ${cloudShader}
       uniform float mistAmount;
       uniform float lightningFlash;
       uniform vec3 solarDirection;
+      uniform float warmSun;
+      uniform float cloudGlow;
+      uniform vec3 cloudLightDirection;
       uniform float twilightGlow;
       uniform vec3 twilightColor;
       uniform vec3 zenithColor;
       uniform vec3 horizonColor;
-      uniform vec3 cloudColor;
-      uniform vec3 cloudShadow;
+      uniform vec3 cloudLight;
+      uniform vec3 cloudAmbient;
       varying vec3 skyDirection;
 
-      float hash(vec2 point) { return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 point) {
-        vec2 cell = floor(point);
-        vec2 part = fract(point);
-        part = part * part * (3.0 - 2.0 * part);
-        return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), part.x), mix(hash(cell + vec2(0.0, 1.0)), hash(cell + 1.0), part.x), part.y);
-      }
-      float cloudNoise(vec2 point) {
-        float value = 0.0;
-        float weight = 0.54;
-        for (int octave = 0; octave < 4; octave++) {
-          value += noise(point) * weight;
-          point = mat2(1.6, 1.2, -1.2, 1.6) * point + 7.3;
-          weight *= 0.5;
-        }
-        return value;
+      vec3 lightCloud(CloudSample cloud, vec3 direction) {
+        float towardLight = max(dot(direction, cloudLightDirection), 0.0);
+        float forward = pow(towardLight, 5.0);
+        float rim = (1.0 - cloud.opacity) * (0.26 + forward * 0.74);
+        float lit = cloud.light + rim * 0.52;
+        // 低角度直射光从云底和薄边透出，受遮挡处保留冷色天光。
+        float warmth = cloudGlow * (0.78 + towardLight * 0.22);
+        vec3 fire = mix(vec3(1.56, 0.23, 0.08), vec3(2.55, 1.66, 0.42), smoothstep(0.32, 1.02, lit));
+        vec3 direct = cloudLight * mix(vec3(1.0), fire, warmth);
+        direct *= lit * (0.82 + 0.48 * forward + warmth * (0.76 - 0.48 * cloud.height));
+        vec3 ambient = cloudAmbient * (0.54 + 0.74 * cloud.height);
+        ambient *= mix(vec3(1.0), vec3(0.67, 0.38, 0.49), warmth);
+        return ambient + direct;
       }
       void main() {
         vec3 direction = normalize(skyDirection);
         float altitude = max(direction.y, 0.0);
         vec3 color = mix(horizonColor, zenithColor, pow(altitude, 0.48));
+        // 远离太阳的晴空蓝度更高，地平线和日晕仍保留天气色。画面与环境探针共用这片天空。
+        float sunCos = dot(direction, solarDirection);
+        float clearSky = clearSkyContrast();
+        float blue = clearSky * smoothstep(0.0, 0.35, altitude) * (1.0 - pow(max(0.0, sunCos), 5.0));
+        color *= mix(vec3(1.0), vec3(0.39, 0.65, 0.98), blue);
         if (twilightGlow > 0.0) {
           float sunward = max(dot(normalize(direction.xz + vec2(0.00001)), normalize(solarDirection.xz + vec2(0.00001))), 0.0);
           float sunsetScatter = pow(sunward, 4.0) * exp(-abs(direction.y) * 7.0) * twilightGlow;
           color += twilightColor * sunsetScatter * 0.45;
         }
-        float cloudMask = 0.0;
-        if (direction.y > 0.015) {
-          vec2 cloudPosition = direction.xz / max(direction.y + 0.18, 0.2) * 1.35 - windTravel * 0.0012;
-          float cloudValue = cloudNoise(cloudPosition);
-          cloudMask = smoothstep(0.69 - coverage * 0.4, 0.87 - coverage * 0.35, cloudValue) * smoothstep(0.015, 0.16, direction.y);
-          if (cloudMask > 0.0) {
-            float shade = clamp(cloudNoise(cloudPosition + vec2(0.12, -0.09)) * 1.4 - 0.2, 0.0, 1.0);
-            color = mix(color, mix(cloudColor, cloudShadow, shade * coverage), cloudMask * 0.94);
-          }
+        CloudSample cloud = sampleClouds(direction, cloudLightDirection, true);
+        float cloudMask = cloud.opacity;
+        if (cloudMask > 0.0) color = mix(color, lightCloud(cloud, direction), cloudMask);
+        if (warmSun > 0.0) {
+          float forward = max(0.0, dot(direction, solarDirection));
+          float halo = pow(forward, 14.0) * 0.58 + pow(forward, 105.0) * 2.4 + pow(forward, 920.0) * 5.2;
+          float rim = (1.0 - abs(cloudMask * 2.0 - 1.0)) * pow(forward, 6.0);
+          color += vec3(1.0, 0.64, 0.32) * warmSun * (halo * (1.0 - cloudMask * 0.84) + rim * 0.78);
         }
         color += vec3(0.62, 0.72, 1.0) * lightningFlash * (0.15 + cloudMask * 0.85);
         if (mistAmount > 0.0 && abs(direction.y) < 0.55) {
@@ -408,7 +406,7 @@ export function createWorldWeather() {
   const mist = new Mesh(mistGeometry, mistMaterial);
   mist.frustumCulled = false;
   mist.renderOrder = 1.5;
-  const atmosphere = createWorldAtmosphere();
+  const atmosphere = createWorldAtmosphere(cloudUniforms);
   group.add(rain, snow, mist, atmosphere.group);
   let current: SceneWeather | undefined;
   let currentTime: SceneTime | undefined;
@@ -416,7 +414,7 @@ export function createWorldWeather() {
   let span = 64;
   let disposed = false;
 
-  function update(weather: SceneWeather | undefined, terrainSize: number, sceneSize = 0, time?: SceneTime) {
+  function update(weather: SceneWeather | undefined, terrainSize: number, sceneSize = 0, time?: SceneTime, warmth = 0) {
     current = weather ? { ...weather, intensity: clampUnit(weather.intensity), wind: clampUnit(weather.wind) } : undefined;
     currentTime = time;
     const cycle = getLightingCycle(current, time);
@@ -428,14 +426,21 @@ export function createWorldWeather() {
     const visibilitySize = Math.max(terrainSize, sceneSize);
     const baseLighting = getWeatherLighting(current, time);
     const azimuth = baseLighting.sunAzimuth * Math.PI / 180;
-    const elevation = baseLighting.sunElevation * Math.PI / 180;
+    // 暖阳只压低自动日光的仰角，保留手动布光和世界时钟。太阳盘、云、投影和水面统一使用预演方向。
+    const daylight = smoothStep(-0.04, 0.12, celestial?.sunDirection.y ?? 0);
+    const golden = warmth * daylight;
+    const lowerSun = golden > 0 && (celestial?.sunDirection.y ?? 0) > 0 && current?.lighting?.sunElevation === undefined && current?.lighting?.sunAzimuth === undefined;
+    const elevation = (baseLighting.sunElevation - (lowerSun ? golden * Math.max(0, baseLighting.sunElevation - 9) : 0)) * Math.PI / 180;
     const sunDirection = new Vector3(Math.cos(elevation) * Math.cos(azimuth), Math.sin(elevation), Math.cos(elevation) * Math.sin(azimuth));
     const periodPosition = period.sunPosition;
     const lightDistance = Math.hypot(periodPosition.x, periodPosition.y, periodPosition.z) * Math.max(1, terrainSize / 40);
     const lighting = { ...period, ...baseLighting, sunPosition: { x: sunDirection.x * lightDistance, y: sunDirection.y * lightDistance, z: sunDirection.z * lightDistance }, fogNear: Math.max(terrainSize > 0 ? 130 : 65, visibilitySize * 1.6), fogFar: Math.max(terrainSize > 0 ? 360 : 180, visibilitySize * 4.5) };
-    const overcast = Math.max(strengths.clouds, strengths.rain, strengths.snow, strengths.fog);
+    const cloudLighting = getCloudLighting(strengths);
     const precipitation = Math.max(strengths.rain, strengths.snow, strengths.hail);
+    const weatherCover = Math.max(precipitation, strengths.thunder, strengths.fog);
+    const overcast = Math.max(weatherCover, cloudLighting.overcast);
     const storm = Math.max(strengths.rain ** 2, strengths.thunder * 0.8, strengths.blizzard * 0.8);
+    const darkClouds = Math.max(storm, cloudLighting.darkness);
     const dust = Math.max(strengths.dust * 0.6, strengths.sandstorm, strengths.haze * 0.65);
     const obscuration = Math.max(strengths.fog, strengths.sandstorm, strengths.blizzard * 0.92, strengths.haze * 0.65, strengths.dust * 0.45);
     const haze = cycleColor(cycle, "#b8c4cf", "#c8b9bb", "#344152");
@@ -444,7 +449,7 @@ export function createWorldWeather() {
     lighting.background = mixColor(lighting.background, haze, overcast * 0.65);
     lighting.fogColor = mixColor(lighting.fogColor, haze, overcast * 0.75);
     const lightOvercast = overcast * baseLighting.weatherInfluence;
-    const lightStorm = storm * baseLighting.weatherInfluence;
+    const lightStorm = darkClouds * baseLighting.weatherInfluence;
     const lightFog = strengths.fog * baseLighting.weatherInfluence;
     const lightDust = dust * baseLighting.weatherInfluence;
     // ACT: 天气采用艺术化衰减与冷色散射近似，不模拟真实光谱；乘法保留手动强度为0时的关灯语义。
@@ -493,33 +498,57 @@ export function createWorldWeather() {
     mistUniforms.volumeSpan.value = span;
     mistUniforms.mistColor.value.set(lighting.fogColor);
     skyUniforms.mistAmount.value = mistAmount;
-    skyUniforms.coverage.value = !current?.layers && condition === "clear" ? 0.08 + intensity * 0.18 : 0.08 + overcast * 0.92;
+    skyUniforms.coverage.value = overcast;
     skyUniforms.zenithColor.value.set(cycleColor(cycle, "#8fb9dc", "#7386ac", "#09152b")).lerp(new Color(haze), overcast * 0.85);
     skyUniforms.horizonColor.value.set(current ? mixColor(lighting.fogColor, "#dce8f0", cycleNumber(cycle, 1, 0, 0) * (1 - overcast)) : lighting.fogColor);
-    skyUniforms.cloudColor.value.set(cycleColor(cycle, "#ffffff", "#f4c1a4", "#4c5e7a"));
-    skyUniforms.cloudShadow.value.set(cycleColor(cycle, "#8999ac", "#9d8b9b", "#19283d"));
-    skyUniforms.zenithColor.value.lerp(new Color(cycleColor(cycle, "#536678", "#536678", "#132237")), storm * 0.75);
-    skyUniforms.cloudColor.value.lerp(new Color(cycleColor(cycle, "#9ca9b5", "#9ca9b5", "#263649")), storm);
-    skyUniforms.cloudShadow.value.lerp(new Color(cycleColor(cycle, "#485969", "#485969", "#111c2c")), storm);
+    skyUniforms.zenithColor.value.lerp(new Color(cycleColor(cycle, "#536678", "#536678", "#132237")), darkClouds * 0.75);
     skyUniforms.zenithColor.value.lerp(new Color(dustColor), dust * 0.94);
     skyUniforms.horizonColor.value.lerp(new Color(dustColor), dust * 0.6);
-    skyUniforms.cloudColor.value.lerp(new Color(dustColor), dust * 0.65);
-    skyUniforms.cloudShadow.value.lerp(new Color(dustColor).multiplyScalar(0.58), dust * 0.6);
     skyUniforms.zenithColor.value.lerp(new Color(snowHaze), strengths.blizzard * 0.75);
     const solarAngle = (getWeatherHour(current) - 6) * Math.PI / 12;
-    const actualSun = celestial?.sunDirection ?? { x: Math.cos(solarAngle), y: Math.sin(solarAngle), z: 0 };
+    const actualSun = lowerSun ? sunDirection : celestial?.sunDirection ?? { x: Math.cos(solarAngle), y: Math.sin(solarAngle), z: 0 };
     const solarAltitude = directionElevation(actualSun);
     skyUniforms.solarDirection.value.set(actualSun.x, actualSun.y, actualSun.z);
-    skyUniforms.twilightGlow.value = smoothStep(-14, -2, solarAltitude) * (1 - smoothStep(4, 16, solarAltitude)) * (1 - overcast * 0.8) * (1 - dust * 0.8);
-    atmosphere.update(current, span, { sunDirection: actualSun, night: celestial?.night ?? cycleNumber(cycle, 0, 0, 1), cloudCoverage: skyUniforms.coverage.value, visibility: 1 - obscuration * 0.94 });
+    skyUniforms.sunlight.value = daylight * clampUnit(lighting.sunIntensity / 2.4);
+    const warmSun = warmth * skyUniforms.sunlight.value;
+    skyUniforms.warmSun.value = warmSun;
+    // 降水和雾隐含的云幕也走常规云层。用户明确设置了天气层时，暖阳不额外生成云。
+    const backgroundClouds = current?.layers ? 0 : Math.max(condition === "clear" ? intensity * 0.26 : 0, warmSun * 0.55);
+    updateCloudLayers(cloudUniforms, { ...strengths, clouds: Math.max(strengths.clouds, weatherCover, backgroundClouds) });
+    if (warmSun > 0) {
+      lighting.sunColor = mixColor(lighting.sunColor, "#ffbb79", warmSun * 0.88);
+      lighting.sunIntensity *= 1 + warmSun * 0.55;
+      lighting.fogColor = mixColor(lighting.fogColor, "#ffdbc5", warmSun * 0.72);
+      skyUniforms.horizonColor.value.lerp(new Color("#ffdabf"), warmSun * 0.92);
+      skyUniforms.zenithColor.value.lerp(new Color("#707da5"), warmSun * 0.64);
+    }
+    // 日落后主灯会切换成月光。高空仍能照到太阳，让云的受光方向随余晖逐渐过渡到夜间主灯。
+    const afterglow = smoothStep(-10, -1, solarAltitude);
+    const cloudDirection = skyUniforms.cloudLightDirection.value.copy(sunDirection);
+    if (solarAltitude < 0 && afterglow > 0) {
+      const angle = current?.lighting?.sunAzimuth === undefined ? Math.atan2(actualSun.z, actualSun.x) : azimuth;
+      const height = current?.lighting?.sunElevation === undefined ? solarAltitude * Math.PI / 180 : elevation;
+      cloudDirection.lerp(new Vector3(Math.cos(height) * Math.cos(angle), Math.sin(height), Math.cos(height) * Math.sin(angle)), afterglow).normalize();
+    }
+    const glow = afterglow * smoothStep(0, 0.45, lighting.sunIntensity) * (1 - dust * 0.8) * (1 - darkClouds * 0.65);
+    skyUniforms.cloudGlow.value = glow * (1 - smoothStep(4, 16, current?.lighting?.sunElevation ?? solarAltitude));
+    skyUniforms.twilightGlow.value = glow * (1 - smoothStep(4, 16, solarAltitude)) * clampUnit(lighting.sunIntensity / 1.2);
+    const skyOpening = daylight * (1 - Math.max(darkClouds, obscuration, precipitation));
+    skyUniforms.zenithColor.value.lerp(new Color("#2863a5"), smoothStep(0, 0.78, cloudLighting.fairClouds) * skyOpening);
+    skyUniforms.zenithColor.value.lerp(new Color("#494e85"), skyUniforms.twilightGlow.value * 0.78);
+    skyUniforms.horizonColor.value.lerp(new Color("#fc966a"), skyUniforms.twilightGlow.value * 0.74);
+    skyUniforms.cloudLight.value.set(lighting.sunColor).multiplyScalar(lighting.sunIntensity * 0.46 * (1 - darkClouds * 0.56));
+    skyUniforms.cloudAmbient.value.set(lighting.skyColor).multiplyScalar(lighting.skyIntensity * 0.21)
+      .add(new Color(lighting.ambientColor).multiplyScalar(lighting.ambientIntensity * 0.38))
+      .multiplyScalar(1 - darkClouds * 0.55);
+    atmosphere.update(current, span, { sunDirection: actualSun, night: celestial?.night ?? cycleNumber(cycle, 0, 0, 1), visibility: 1 - obscuration * 0.94 });
     return lighting;
   }
 
   function animate(seconds: number, cameraPosition: Vector3Value) {
     if (disposed || (!current && !currentTime)) return false;
     const time = Number.isFinite(seconds) ? seconds : 0;
-    const environment = getWeatherEnvironment(current, time);
-    const wind = sampleWind(current, time);
+    const wind = sampleWind(current, time, strengths);
     const flash = atmosphere.getFlash(time);
     const activeAtmosphere = atmosphere.animate(time, cameraPosition, wind, flash);
     skyUniforms.lightningFlash.value = flash;
@@ -533,7 +562,7 @@ export function createWorldWeather() {
     if (rain.visible) {
       rainUniforms.weatherTime.value = time;
       rainUniforms.weatherCamera.value.set(cameraPosition.x, cameraPosition.y, cameraPosition.z);
-      rainUniforms.windVelocity.value.set(environment.windX, environment.windZ);
+      rainUniforms.windVelocity.value.set(wind.windX, wind.windZ);
       rainUniforms.windTravel.value.set(wind.travelX, wind.travelZ);
     }
     if (snow.visible) {
@@ -558,6 +587,7 @@ export function createWorldWeather() {
     group.visible = false;
     sky.geometry.dispose();
     skyMaterial.dispose();
+    cloudUniforms.cloudField.value.dispose();
     rainGeometry.dispose();
     rainMaterial.dispose();
     snowGeometry.dispose();
@@ -569,5 +599,5 @@ export function createWorldWeather() {
   }
 
   update(undefined, 0);
-  return { group, update, animate, setShelters, dispose };
+  return { group, sky, skyUniforms, cloudUniforms, update, animate, setShelters, dispose };
 }

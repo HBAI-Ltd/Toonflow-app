@@ -22,6 +22,7 @@ export async function hasLinuxTrayHost() {
 export default function createTray(options: {
   show: () => void;
   hide: () => void;
+  quit: () => void;
   getCloseBehavior: () => CloseBehavior;
   setCloseBehavior?: (value: CloseBehavior) => void;
 }) {
@@ -56,7 +57,7 @@ export default function createTray(options: {
       const { action } = (event as { data: { action: string } }).data;
       if (action === "show") options.show();
       else if (action === "hide") options.hide();
-      else if (action === "exit") Utils.quit();
+      else if (action === "exit") options.quit();
       else if (options.setCloseBehavior && (action === "tray" || action === "quit" || action === "ask")) {
         try {
           options.setCloseBehavior(action);

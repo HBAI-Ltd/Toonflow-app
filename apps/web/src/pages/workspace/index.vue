@@ -2,7 +2,7 @@
   <main class="workspacePage" :class="{ sideToolbar: activePanel === 'canvas' && canvasLayout.side, stackedControls }"
     :data-canvas-layout="activePanel === 'canvas' ? generalSettings.canvasLayoutMode : undefined"
     :data-agent-position="activePanel === 'canvas' ? canvasLayout.agent : undefined"
-    :inert="workspaceStore.projectLoadingVisible || !active" :style="{ '--agentWidth': `${agentAvailable && agentVisible ? agentWidth : 0}px` }">
+    :inert="workspaceStore.projectLoadingVisible || !active" :style="agentSpaceStyle">
     <canvasPanel
       :key="JSON.stringify([project?.directory, reloadCount])"
       v-model:selectedTool="selectedTool"
@@ -13,7 +13,7 @@
       :inert="activePanel !== 'canvas'"
       :aria-hidden="activePanel !== 'canvas'"
       :active="active && activePanel === 'canvas'"
-      :settingsVisible="workspaceDialogOpen" />
+      :settingsVisible="canvasInteractionBlocked" />
     <!-- 后台项目停用文档面板，避免它的全局快捷键响应当前项目的按键。KeepAlive 内只能有一个子节点，注释不能放进去。 -->
     <keep-alive :key="JSON.stringify([project?.directory, reloadCount])" :max="1">
       <documentPanel
@@ -34,9 +34,9 @@
     <workspaceMenu v-if="!titleBarPlatform" class="workspaceMenu" @openSettings="settingsVisible = true" />
     <div ref="workspaceTools" class="workspaceTools">
       <el-card v-if="activePanel === 'canvas' && canvasLayout.cornerSearch && canvasPanelRef?.canvasId" class="cornerSearch" shadow="never" :bodyStyle="{ display: 'flex', padding: '2px' }">
-        <canvasToolButtons :buttons="['search']" placement="bottom" :ready="canvasPanelRef?.canvasReady && !workspaceDialogOpen" @search="canvasPanelRef?.openNodeSearch()" />
+        <canvasToolButtons :buttons="['search']" placement="bottom" :ready="canvasPanelRef?.canvasReady && !canvasInteractionBlocked" @search="canvasPanelRef?.openNodeSearch()" />
       </el-card>
-      <div class="bottomTools" :style="{ left: toolsLeft }">
+      <div class="bottomTools" :class="{ topRow: toolsAbove }" :style="{ left: toolsLeft }">
         <el-card v-if="activePanel === 'canvas'" class="toolMenu" shadow="never" :bodyStyle="{ padding: canvasLayout.side ? '4px 2px' : '2px 4px' }">
           <div class="toolMenuContent" role="toolbar" :aria-orientation="canvasLayout.side ? 'vertical' : 'horizontal'" aria-label="画布工具">
             <canvasToolButtons
@@ -44,16 +44,16 @@
               v-model:selectedTool="selectedTool"
               v-model:assetsVisible="canvasPanelRef.assetsVisible"
               :buttons="canvasPanelRef.canvasId ? canvasLayout.primary : canvasLayouts.default.primary"
-              :placement="canvasLayout.side ? 'right' : 'top'"
+              :placement="canvasLayout.side ? 'right' : toolsAbove ? 'bottom' : 'top'"
               :hasCanvas="!!canvasPanelRef.canvasId"
-              :ready="canvasPanelRef.canvasReady && !workspaceDialogOpen"
+              :ready="canvasPanelRef.canvasReady && !canvasInteractionBlocked"
               @add="canvasPanelRef?.addNodeAtPointer()"
               @search="canvasPanelRef?.openNodeSearch()" />
             <extensionTools v-if="toolbarTarget" :key="JSON.stringify(toolbarTarget)" point="workspace.toolbar"
               :context="toolbarTarget" :side="canvasLayout.side" />
           </div>
         </el-card>
-        <el-tooltip v-if="agentAvailable && !agentVisible" :content="agentLimit ?? agentButtonLabel" :disabled="agentPanel?.attention === 'question'"
+        <el-tooltip v-if="agentAvailable && !agentVisible" :content="agentLimit ?? agentButtonLabel" :disabled="agentPanel?.attention === 'question'" :triggerKeys="[]"
           :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
           <el-button
             class="agentButton" :disabled="!!agentLimit"
@@ -62,6 +62,7 @@
             :aria-label="agentButtonLabel"
             aria-controls="agentPanel"
             @click="agentVisible = true">
+            <span class="agentGlass" aria-hidden="true" />
             <span v-if="agentPanel?.attention === 'question'" class="questionBadge" aria-hidden="true">等你确认</span>
             <span v-else-if="agentPanel?.attention === 'reply'" class="replyDot" aria-hidden="true" />
           </el-button>
@@ -70,7 +71,7 @@
     </div>
     <!-- 对话面板传送到 body，不随页面隐藏；后台项目用 content-visibility 跳过面板内容，不干扰面板自己的 v-show。
       不用 visibility：它会传给每个子元素，对话很长时每次切换项目都要把两边的整段记录重算样式。opacity 藏起面板自己的底色和边框，后台时带 inert，不挡点击。 -->
-    <floatingAgent v-if="agentAvailable && !agentLimit" ref="agentPanel" v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible || !active" :style="active ? undefined : { contentVisibility: 'hidden', opacity: 0 }" @resize="agentWidth = $event" />
+    <floatingAgent v-if="agentAvailable && !agentLimit" ref="agentPanel" v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible || !active" :style="active ? undefined : { contentVisibility: 'hidden', opacity: 0 }" @click.capture="trackAgentClick" @resize="agentSpace = $event" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <modelInstallDialog v-if="!publicWeb" ref="modelInstaller" />
     <dialog v-if="publicWeb" ref="reconnectDialog" class="reconnectDialog" aria-label="正在恢复协作连接" @cancel.prevent @contextmenu.prevent>
@@ -139,14 +140,18 @@ const agentPanelEnabled = useTenantFeature("agent.panel");
 const agentAvailable = computed(() => !publicWeb.value || agentPanelEnabled.value);
 const agentLimit = disabledReason("agent");
 const agentVisible = ref(!agentLimit);
-const agentWidth = ref(0);
+const agentSpace = ref({ width: 0, height: 0 });
+const agentSpaceStyle = computed(() => agentAvailable.value && agentVisible.value ? {
+  "--agentWidth": `${agentSpace.value.width}px`,
+  "--agentHeight": `${agentSpace.value.height}px`,
+} : undefined);
 const settingsVisible = ref(false);
 const settingsDialog = ref<InstanceType<typeof settings>>();
 const modelInstaller = ref<InstanceType<typeof modelInstallDialog>>();
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
 const reconnectDialog = ref<HTMLDialogElement>();
 const reconnecting = computed(() => props.active && !!canvasPanelRef.value?.collabBlocked);
-const workspaceDialogOpen = computed(() => reconnecting.value || settingsVisible.value || !!modelInstaller.value?.visible);
+const canvasInteractionBlocked = computed(() => workspaceStore.projectLoadingVisible || reconnecting.value || settingsVisible.value || !!modelInstaller.value?.visible);
 function blockInput(event: Event) {
   if (!reconnecting.value) return;
   event.stopImmediatePropagation();
@@ -175,11 +180,12 @@ provide("openModelInstaller", (id: string) => modelInstaller.value?.open(id));
 // 多租户成员不能自己添加模型：节点的模型列表为空时提示联系管理员，不显示单机的配置与登录引导。
 const memberModelGuide = ({ modelType = "text" }: { modelType?: ModelKind }) => h("span", emptyModelHint(modelType));
 provide("modelLoginGuide", computed(() => publicWeb.value ? memberModelGuide : !toonflowAccountToken.value ? modelLoginGuide : undefined));
-const toolbarTarget = computed(() => props.active && !workspaceDialogOpen.value
+const toolbarTarget = computed(() => props.active && !canvasInteractionBlocked.value
   ? workspaceTarget(project.value?.directory, canvasPanelRef.value?.canvasId) : undefined);
 const workspaceTools = ref<HTMLElement>();
 const controlsCard = shallowRef<HTMLElement>();
 const stackedControls = ref(false);
+const toolsAbove = ref(false);
 const toolsLeft = ref<string>();
 provide("canvasControlsCard", controlsCard);
 provide("stackedCanvasControls", stackedControls);
@@ -189,29 +195,45 @@ watch([workspaceTools, controlsCard], ([workspace, card], _, onCleanup) => {
   const tools = workspace?.querySelector<HTMLElement>(".bottomTools");
   const menu = tools?.querySelector<HTMLElement>(".toolMenu");
   if (!workspace || !card || !tools || !menu) return;
+  const canvasMenu = card.closest(".vue-flow")?.querySelector<HTMLElement>(".canvasMenuPanel");
   const layout = () => {
     const start = 15 + card.offsetWidth + 12;
     const end = workspace.clientWidth - 15 - tools.offsetWidth;
-    stackedControls.value = start > end;
+    // 矮窗优先用画布菜单右侧的空位，避免两排底栏挤掉生成提示词。
+    toolsAbove.value = start > end && workspace.clientHeight < 400 && !!canvasMenu &&
+      canvasMenu.offsetLeft + canvasMenu.offsetWidth + 12 <= end;
+    stackedControls.value = start > end && !toolsAbove.value;
     // 优先保持主工具栏居中，紧凑时向右让出左栏和间距，连同 Agent 按钮也放不下才分行。
     const centered = (workspace.clientWidth - menu.offsetWidth) / 2;
-    const left = Math.max(stackedControls.value ? 15 : start, Math.min(centered, end));
+    const left = toolsAbove.value ? end : Math.max(stackedControls.value ? 15 : start, Math.min(centered, end));
     toolsLeft.value = `${left + tools.offsetWidth / 2}px`;
   };
   const observer = new ResizeObserver(layout);
   for (const element of [workspace, card, tools, menu]) observer.observe(element);
+  if (canvasMenu) observer.observe(canvasMenu);
   layout();
   onCleanup(() => {
     observer.disconnect();
     stackedControls.value = false;
+    toolsAbove.value = false;
     toolsLeft.value = undefined;
   });
 }, { flush: "post" });
 
 const agentPanel = ref<InstanceType<typeof floatingAgent>>();
+let returnAgentFocus = false;
+function trackAgentClick(event: MouseEvent) {
+  // 键盘、读屏激活按钮时回焦。鼠标关闭后避免入口按钮接管画布的空格键。
+  returnAgentFocus = event.detail === 0;
+}
+watch(agentVisible, (visible) => {
+  if (!props.active || (!visible && !returnAgentFocus)) return;
+  const target = visible ? agentPanel.value?.panelElement : workspaceTools.value?.querySelector<HTMLElement>(".agentButton");
+  target?.focus({ preventScroll: true });
+}, { flush: "post" });
 const agentButtonLabel = computed(() => {
   const status = agentPanel.value?.attention;
-  const label = `${brandName.value} Agent`;
+  const label = `打开 ${brandName.value} 对话`;
   return status ? `${label} · ${status === "question" ? translate("等你确认") : translate("有新回复")}` : label;
 });
 // 浮在画布上的面板，画布用底部“+”加节点时避开：对话面板（停靠或关闭时不压在画布上）、右上角搜索、底部工具条和对话按钮。
@@ -239,9 +261,6 @@ provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
 provide("focusDocumentNode", async (directory: string, canvasPath: string, nodeId: string) => {
   await focusDocumentNode(directory, canvasPath, nodeId);
-  // 窄屏上的浮动对话会挡住画布中心，定位成功后收起，保留草稿和对话位置。
-  const panel = agentPanel.value?.panelElement;
-  if (panel && panel.getBoundingClientRect().width > window.innerWidth / 2) agentVisible.value = false;
 });
 provide("activateCanvasPanel", () => switchPanel("canvas"));
 provide("workspacePanel", { active: activePanel, switch: switchPanel });
@@ -437,6 +456,11 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 </script>
 
 <style scoped lang="scss">
+// 围绕原 background-position 缩放亮点，保留尺寸和位置同时变化时的轨迹。
+@function shineTransform($x, $y, $width, $height) {
+  @return translate($x - 50%, $y - 50%) scale($width, $height) translate(50% - $x, 50% - $y);
+}
+
 .reconnectDialog {
   inset: 0;
   width: 100%;
@@ -492,6 +516,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     position: absolute;
     inset: 0;
     width: calc(100% - var(--agentWidth, 0px));
+    height: calc(100% - var(--agentHeight, 0px));
     container: canvasWorkspace / inline-size;
 
     &.backgroundPanel {
@@ -551,6 +576,23 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
       .questionBadge { top: calc(100% + 6px); bottom: auto; }
     }
   }
+
+  // 新结果紧邻右上角工具。顶部已被占用时，移到下一行，不遮住按钮或余额。
+  &:has(.cornerSearch) :deep(.canvasResultPanel),
+  &[data-agent-position="topRight"]:has(.agentButton) :deep(.canvasResultPanel) {
+    right: 50px;
+  }
+  &:has(.bottomTools.topRow) :deep(.canvasResultPanel),
+  &:has(.balanceMenuPanel .balanceItem) :deep(.canvasResultPanel) {
+    top: 50px;
+  }
+  @container canvasWorkspace (max-width: 480px) {
+    :deep(.canvasResultPanel) { top: 50px; }
+  }
+  @container canvasWorkspace (max-width: 1040px) {
+    &:has(.balanceMenuPanel .balanceItem) :deep(.canvasResultPanel) { top: 86px; }
+  }
+
   @container canvasWorkspace (min-width: 1041px) {
     &:has(.cornerSearch) :deep(.balanceMenuPanel),
     &[data-agent-position="topRight"]:has(.agentButton) :deep(.balanceMenuPanel) {
@@ -565,7 +607,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 
   .workspaceTools {
     position: absolute;
-    inset: 0;
+    inset: 0 0 var(--agentHeight, 0px);
     width: calc(100% - var(--agentWidth, 0px));
     container: workspaceTools / inline-size;
     pointer-events: none;
@@ -588,6 +630,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
       gap: 8px;
       transform: translateX(-50%);
       pointer-events: auto;
+      &.topRow { top: 15px; bottom: auto; }
 
       .toolMenu {
         flex-shrink: 0;
@@ -624,8 +667,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
         }
 
         &::before,
-        &::after {
-          content: "";
+        .agentGlass {
           position: absolute;
           inset: 3px;
           border-radius: 50%;
@@ -633,6 +675,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
         }
 
         &::before {
+          content: "";
           z-index: -2;
           background: radial-gradient(ellipse at 22% 15%, #adfff0, transparent 50%), radial-gradient(ellipse at 85% 85%, #b29aff, transparent 55%),
             radial-gradient(ellipse at 85% 20%, #25dccc, transparent 50%), linear-gradient(150deg, #10aec1, #3765c6 60%, #765bd3);
@@ -641,15 +684,25 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           transition: filter 180ms ease;
         }
 
-        &::after {
+        .agentGlass {
           z-index: -1;
-          background: radial-gradient(ellipse 12% 18% at 50% 50%, #ffffffa6, #d3fff773 35%, transparent 80%),
-            radial-gradient(ellipse at 32% 18%, #ffffff99, transparent 42%), radial-gradient(ellipse at 65% 95%, #17246070, transparent 65%);
-          background-size: 160% 160%, 100% 100%, 100% 100%;
-          background-position: 75% 85%, 0 0, 0 0;
-          background-repeat: no-repeat;
-          box-shadow: inset 0 0 0 1px #ffffff52, inset 0 2px 3px #ffffff80, inset 0 -3px 6px #16305b73;
-          animation: agentShine 3.2s linear infinite;
+          overflow: hidden;
+          background: radial-gradient(ellipse at 32% 18%, #ffffff99, transparent 42%), radial-gradient(ellipse at 65% 95%, #17246070, transparent 65%);
+
+          &::before, &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+          }
+          &::before {
+            background: radial-gradient(ellipse 12% 18% at 50% 50%, #ffffffa6, #d3fff773 35%, transparent 80%);
+            transform: shineTransform(75%, 85%, 1.6, 1.6);
+            animation: agentShine 3.2s linear infinite;
+          }
+          &::after {
+            border-radius: 50%;
+            box-shadow: inset 0 0 0 1px #ffffff52, inset 0 2px 3px #ffffff80, inset 0 -3px 6px #16305b73;
+          }
         }
 
         &:hover::before {
@@ -709,7 +762,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           transition: none;
 
           &::before,
-          &::after {
+          .agentGlass::before {
             animation: none;
           }
         }
@@ -737,34 +790,13 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 }
 
 @keyframes agentShine {
-  0%,
-  100% {
-    background-size: 160% 160%, 100% 100%, 100% 100%;
-    background-position: 75% 85%, 0 0, 0 0;
-  }
-  12.5% {
-    background-position: 40% 98%, 0 0, 0 0;
-  }
-  25% {
-    background-size: 180% 140%, 100% 100%, 100% 100%;
-    background-position: 10% 75%, 0 0, 0 0;
-  }
-  37.5% {
-    background-position: 2% 40%, 0 0, 0 0;
-  }
-  50% {
-    background-size: 160% 160%, 100% 100%, 100% 100%;
-    background-position: 25% 10%, 0 0, 0 0;
-  }
-  62.5% {
-    background-position: 60% 2%, 0 0, 0 0;
-  }
-  75% {
-    background-size: 140% 180%, 100% 100%, 100% 100%;
-    background-position: 95% 25%, 0 0, 0 0;
-  }
-  87.5% {
-    background-position: 98% 60%, 0 0, 0 0;
-  }
+  0%, 100% { transform: shineTransform(75%, 85%, 1.6, 1.6); }
+  12.5% { transform: shineTransform(40%, 98%, 1.7, 1.5); }
+  25% { transform: shineTransform(10%, 75%, 1.8, 1.4); }
+  37.5% { transform: shineTransform(2%, 40%, 1.7, 1.5); }
+  50% { transform: shineTransform(25%, 10%, 1.6, 1.6); }
+  62.5% { transform: shineTransform(60%, 2%, 1.5, 1.7); }
+  75% { transform: shineTransform(95%, 25%, 1.4, 1.8); }
+  87.5% { transform: shineTransform(98%, 60%, 1.5, 1.7); }
 }
 </style>

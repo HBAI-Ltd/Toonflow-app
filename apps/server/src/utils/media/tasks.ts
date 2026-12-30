@@ -18,6 +18,7 @@ import { cloudStorageRoot } from "@/utils/storage";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { notifyEvent } from "@/utils/multiTenant/registry";
 import { readPriceReference } from "@/utils/media/priceReference";
+export { canProbeDuration } from "@/utils/media/priceReference";
 import { openTaskLog, type TaskLog } from "@/utils/media/taskLog";
 
 const maxRecordSize = 16 * 1024 * 1024;
@@ -738,6 +739,23 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
     }
     return snapshot(task, owner);
   });
+}
+
+// 查询停止后的费用或其他画布的进度只读原任务，不能顺带恢复、重发或结算。
+export async function inspect(cwd: string, taskIds: string[], owner?: Identity | null) {
+  requireOwner(owner);
+  cwd = await realpath(cwd);
+  return Promise.all(taskIds.map(taskId => {
+    const key = taskPath(cwd, taskId);
+    return locked(key, async () => {
+      const task = await load(cwd, taskId, key, owner);
+      if (!task) return { taskId };
+      const { nodeId, canvasPath, state, chargeId, ownerUserId } = task.record;
+      if (owner?.role !== "user" || owner.id !== ownerUserId || !chargeId) return { taskId, nodeId, canvasPath, state };
+      const charge = await platformModels().getCharge(chargeId, owner.id);
+      return { taskId, nodeId, canvasPath, state, chargeStatus: charge.status === "reserved" ? "pendingReview" : charge.status };
+    });
+  }));
 }
 
 export async function status(cwd: string, taskIds: string[], resume = false, owner?: Identity | null, assertProject?: ProjectCheck) {

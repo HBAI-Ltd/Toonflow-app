@@ -1,5 +1,6 @@
 {
   "name": "toonflow",
+  "version": "2.0.0",
   "description": "Toonflow 是一款 AI 短剧漫剧工具，能够利用 AI 技术将小说自动转化为剧本，并结合 AI 生成的图片和视频，实现高效的短剧创作。",
   "author": "HBAI-Ltd <ltlctools@outlook.com>",
   "license": "MIT",
@@ -62,7 +63,7 @@
     "package:multiTenant": "bun packages/multiTenantScaffold/build/cli.ts package",
     "release:desktop": "bun run apps/desktop/scripts/release.ts",
     "publish:update": "bun run apps/updateServer/scripts/publish.ts",
-    "typecheck": "bun run --filter '@toonflow/*' typecheck"
+    "typecheck": "bun run --filter '@toonflow/*' --filter '@toonflow2/*' --filter '!./packages/multiTenant/*' typecheck && bun run --cwd packages/multiTenant/auth typecheck && bun run --cwd packages/multiTenant/billing typecheck && bun run --cwd packages/multiTenant/clientDelivery typecheck && bun run --cwd packages/multiTenant/database typecheck && bun run --cwd packages/multiTenant/market typecheck && bun run --cwd packages/multiTenant/models typecheck && bun run --cwd packages/multiTenant/platform typecheck && bun run --cwd packages/multiTenant/plugins typecheck && bun run --cwd packages/multiTenant/projects typecheck && bun run --cwd packages/multiTenant/space typecheck && bun run --cwd packages/multiTenant/storage typecheck"
   },
   "devDependencies": {
     "@toonflow/file": "workspace:*",

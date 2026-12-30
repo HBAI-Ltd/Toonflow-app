@@ -157,4 +157,6 @@ bun run --filter @toonflow/mcp typecheck
 bun run --filter @toonflow/mcp build
 ```
 
-产物位于 `build/mcp/`，包括 HTTP 模块、stdio 入口、README 和 Skill。stdio 所需 SDK 已打包，可直接使用 Node.js/Bun 运行；独立导入 HTTP 模块时宿主需提供 Express 5。
+单独运行 `bun run build:mcp` 会在 `build/mcp/` 生成 HTTP 模块、stdio 入口、语言词典、README 和 Skill。复制到其他机器时请保留 `locales/`。stdio 所需 SDK 已打包，可直接使用 Node.js 或 Bun 运行。独立导入 HTTP 模块时宿主需提供 Express 5。
+
+随独立服务或桌面应用构建时，MCP 共用宿主的 Web 词典。需要单独分发 MCP 时请使用独立构建命令。

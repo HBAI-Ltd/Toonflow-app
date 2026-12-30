@@ -29,6 +29,8 @@ export type HostModule = ModuleService & {
   requiresWorkspace?: readonly string[];
   handle?(req: Request, res: Response): Promise<boolean>;
   beforeUnload?(): Promise<void>;
+  /** 仅在版本生效且宿主允许写入时定期执行一批工作。任务须有界，跨实例由模块自行领取。 */
+  background?(): Promise<void>;
   dispose?(): void | Promise<void>;
   probe?(): Promise<void>;
   session?(user: Identity | null): Promise<Record<string, unknown>>;

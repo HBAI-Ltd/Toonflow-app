@@ -81,7 +81,7 @@ bun run dev:plugins
 bun run dev
 ```
 
-打开 `http://localhost:5173`。独立 Server 默认监听 `3000`，Web 开发服务会代理 API 请求。`dev` 不会自动构建或同步插件，因此首次启动需要上面的 `dev:plugins` 步骤。
+打开 `http://localhost:5273`，若该端口被占用，以 Vite 终端输出为准。独立 Server 默认监听 `3000`，Web 开发服务会代理 API 请求。`dev` 不会自动构建或同步插件，因此首次启动需要上面的 `dev:plugins` 步骤。
 
 ### 常用命令
 
@@ -193,6 +193,8 @@ NSIS 安装包不内置 Bun。安装器会自动打开“必要运行时下载�
 为兼容已经安装的旧版更新助手，Windows 的 `.tar.zst` 更新归档仍保留 Bun；仅 NSIS 使用剔除运行时的独立归档，解压后删除这份归档，不将它冒用为原始增量基线。因此通过精简安装包安装后，首次更新会使用完整更新包，之后恢复正常增量更新。
 
 桌面应用的 Bun 版本及六个平台的下载摘要由 `apps/desktop/runtimeInfo.json` 锁定。`build.bun.version` 读取该清单，安装器按平台和版本匹配 Hutch 的托管运行时。Hutch 0.30.0 另外使用 Bun 1.4.4 执行自身的构建钩子，因此依赖锁中也会出现这个版本。
+
+桌面端和独立服务的正式构建通过 `scripts/buildBytecode.ts` 预编译一层 Bun 字节码。入口仍是 `index.js`，发布时将同次生成的 `index.js.jsc` 保留在它旁边。更换目标平台、架构或 Bun 版本时请重新构建。开发模式继续直接运行源码。
 
 **macOS**
 

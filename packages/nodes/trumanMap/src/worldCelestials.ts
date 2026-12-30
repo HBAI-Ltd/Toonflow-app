@@ -1,9 +1,11 @@
-import { BackSide, Group, Mesh, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
+import { BackSide, Group, Mesh, ShaderMaterial, SphereGeometry, Vector3 } from "three";
 import type { SceneTime, SceneWeather, Vector3Value } from "./sceneDocument";
 import { getWeatherStrengths } from "./weatherModel";
+import { skyVertexShader } from "./worldAtmosphere";
+import { cloudShader, type CloudUniforms } from "./worldClouds";
 import { getCelestialState } from "./worldTime";
 
-export function createWorldCelestials() {
+export function createWorldCelestials(clouds: CloudUniforms) {
   const group = new Group();
   group.name = "worldCelestials";
   const uniforms = {
@@ -11,19 +13,12 @@ export function createWorldCelestials() {
     moonLightDirection: { value: new Vector3(0, 1, 0) }, sunAngularRadius: { value: 0.00465047 }, moonAngularRadius: { value: 0.00452 }, sunDistance: { value: 1 },
     moonPhase: { value: 0 }, moonIntensity: { value: 1 }, starIntensity: { value: 1 }, night: { value: 0 },
     skyRotation: { value: 0 }, latitude: { value: 35 * Math.PI / 180 }, northOffset: { value: 0 },
-    coverage: { value: 0.08 }, extinction: { value: 0 }, windTravel: { value: new Vector2() }, celestialTime: { value: 0 },
+    ...clouds, extinction: { value: 0 }, celestialTime: { value: 0 },
   };
   const geometry = new SphereGeometry(1, 32, 16);
   const material = new ShaderMaterial({
     uniforms, side: BackSide, transparent: true, depthWrite: false, depthTest: true, fog: false,
-    vertexShader: `
-      varying vec3 skyDirection;
-      void main() {
-        skyDirection = position;
-        vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position = clip.xyww;
-      }
-    `,
+    vertexShader: skyVertexShader,
     fragmentShader: `
       uniform vec3 sunDirection;
       uniform vec3 moonDirection;
@@ -38,26 +33,10 @@ export function createWorldCelestials() {
       uniform float skyRotation;
       uniform float latitude;
       uniform float northOffset;
-      uniform float coverage;
+      ${cloudShader}
       uniform float extinction;
-      uniform vec2 windTravel;
       uniform float celestialTime;
       varying vec3 skyDirection;
-      float hash(vec2 point) { return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 point) {
-        vec2 cell = floor(point), part = fract(point);
-        part = part * part * (3.0 - 2.0 * part);
-        return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), part.x), mix(hash(cell + vec2(0.0, 1.0)), hash(cell + 1.0), part.x), part.y);
-      }
-      float cloudNoise(vec2 point) {
-        float value = 0.0, weight = 0.54;
-        for (int octave = 0; octave < 4; octave++) {
-          value += noise(point) * weight;
-          point = mat2(1.6, 1.2, -1.2, 1.6) * point + 7.3;
-          weight *= 0.5;
-        }
-        return value;
-      }
       vec3 rotateAxis(vec3 direction, vec3 axis, float angle) {
         return direction * cos(angle) + cross(axis, direction) * sin(angle) + axis * dot(axis, direction) * (1.0 - cos(angle));
       }
@@ -165,11 +144,7 @@ export function createWorldCelestials() {
         float sunOpacity = max(sunDisc, sunGlare);
         float opacity = max(max(star, moonOpacity), sunOpacity);
         if (opacity * aboveHorizon < 0.0001) discard;
-        float cloudMask = 0.0;
-        if (direction.y > 0.015) {
-          vec2 cloudPosition = direction.xz / max(direction.y + 0.18, 0.2) * 1.35 - windTravel * 0.0012;
-          cloudMask = smoothstep(0.69 - coverage * 0.4, 0.87 - coverage * 0.35, cloudNoise(cloudPosition)) * smoothstep(0.015, 0.16, direction.y);
-        }
+        float cloudMask = sampleClouds(direction, vec3(0.0), false).opacity;
         float transmission = (1.0 - cloudMask * 0.985) * exp(-extinction / max(direction.y + 0.12, 0.12)) * aboveHorizon;
         float alpha = clamp(opacity * transmission, 0.0, 1.0);
         if (alpha < 0.0001) discard;
@@ -200,15 +175,12 @@ export function createWorldCelestials() {
   sky.frustumCulled = false;
   sky.renderOrder = -900;
   group.add(sky);
-  let weather: SceneWeather | undefined;
-  let effectiveWind = 0;
   let disposed = false;
 
-  function update(time: SceneTime, currentWeather?: SceneWeather) {
+  function update(time: SceneTime, weather: SceneWeather, sunDirection: Vector3) {
     if (disposed) return;
-    weather = currentWeather;
     const celestial: ReturnType<typeof getCelestialState> & { moonAngularRadius?: number; sunAngularRadius?: number; sunDistance?: number; moonLightDirection?: Vector3Value } = getCelestialState(time);
-    uniforms.sunDirection.value.copy(celestial.sunDirection);
+    uniforms.sunDirection.value.copy(sunDirection);
     uniforms.moonDirection.value.copy(celestial.moonDirection);
     uniforms.moonLightDirection.value.copy(celestial.moonLightDirection ?? celestial.sunDirection).normalize();
     uniforms.moonAngularRadius.value = celestial.moonAngularRadius ?? 0.00452;
@@ -222,24 +194,14 @@ export function createWorldCelestials() {
     uniforms.northOffset.value = time.northOffset * Math.PI / 180;
     uniforms.skyRotation.value = (time.hour / 24 + celestial.dayOfYear / 365.2422) * Math.PI * 2;
     const strengths = getWeatherStrengths(weather);
-    effectiveWind = Math.max(Math.max(0, Math.min(1, weather?.wind ?? 0)), strengths.sandstorm * 0.78, strengths.blizzard * 0.7);
-    const overcast = Math.max(strengths.clouds, strengths.rain, strengths.snow, strengths.fog, strengths.hail, strengths.thunder, strengths.blizzard);
-    uniforms.coverage.value = !weather?.layers && weather?.condition === "clear" ? 0.08 + weather.intensity * 0.18 : 0.08 + overcast * 0.92;
     uniforms.extinction.value = strengths.fog * 1.6 + strengths.haze * 0.45 + strengths.dust * 1.1 + strengths.sandstorm * 2.4 + strengths.blizzard * 0.7;
   }
 
   function animate(seconds: number, cameraPosition: Vector3Value) {
     if (disposed) return false;
     group.position.copy(cameraPosition);
-    const time = Number.isFinite(seconds) ? seconds : 0;
-    uniforms.celestialTime.value = time;
-    const angle = (weather?.windDirection ?? 45) * Math.PI / 180;
-    // 与天气云层共用解析风场位移，云遮挡不会与天空云层错位。
-    const distance = 38 * effectiveWind ** 1.35 * (time + 0.24 * (1 - Math.cos(time * 0.67)) / 0.67
-      + 0.14 * (Math.cos(1.1) - Math.cos(time * 1.73 + 1.1)) / 1.73
-      + 0.08 * (Math.cos(0.7) - Math.cos(time * 0.23 + 0.7)) / 0.23);
-    uniforms.windTravel.value.set(Math.cos(angle) * distance, Math.sin(angle) * distance);
-    return (uniforms.night.value > 0 && uniforms.starIntensity.value > 0) || effectiveWind > 0;
+    uniforms.celestialTime.value = Number.isFinite(seconds) ? seconds : 0;
+    return uniforms.night.value > 0 && uniforms.starIntensity.value > 0;
   }
 
   function dispose() {
@@ -250,5 +212,5 @@ export function createWorldCelestials() {
     group.clear();
   }
 
-  return { group, update, animate, dispose };
+  return { group, sky, skyUniforms: uniforms, update, animate, dispose };
 }

@@ -206,7 +206,19 @@ export const whiteFolkWorldDesigns: ArchitecturePrototype[] = [
 
   ah("祖鲁蜂巢屋·草编圆顶·五座·圆形畜栏", "南非祖鲁族蜂巢屋（卡拉尔）：五座草编半球形圆顶屋（径 3.6–4.6m、高 2.2–2.8，正面一个 0.9m 高的低矮拱门），围成一圈直径 22m 的畜栏（用木桩和荆棘做成 1.4m 高的栅栏，正面留一个 3m 宽的口），中间一个畜圈；南非、部落、祖鲁战争、非洲荒野和夜间诡异戏", b => {
     ringWall(b, "rail", 11, .2, 0, 1.4, 28, i => i >= 0 && i <= 1 ? null : undefined);
-    for (const [x, z, r] of [[-6, 3, 2.3], [-1, 6, 2], [5, 4, 2.2], [-5, -4, 2.1], [4, -5, 2.3]] as [number, number, number][]) { dome(b, "roof", 0, r, 5, 14, [x, z], .15, .8); ringWall(b, "wall", r - .1, .25, 0, .7, 14, i => i === 0 ? null : undefined, [x, z]); b.box("door", x, .45, z + r - .1, .9, .9, .06); }
+    for (const [x, z, r] of [[-6, 3, 2.3], [-1, 6, 2], [5, 4, 2.2], [-5, -4, 2.1], [4, -5, 2.3]] as const) {
+      // 草编拱顶坐在开门的圆墙上，洞口由两侧壁和独立的弧顶围合。
+      const angle = Math.asin(.51 / r) * 180 / Math.PI;
+      const arc: [number, number] = [angle, 360 - angle];
+      ringWall(b, "wall", r - .075, .15, 0, .98, 40, undefined, [x, z], { arc });
+      dome(b, "roof", .98, r, 10, 40, [x, z], .15, .77);
+      b.vault(x - .53, x + .53, z + r - .17, z + r + .65, .51, .53, 12, .1, "roof");
+      for (const s of [-1, 1]) b.box("wall", x + s * .57, .255, z + r + .24, .12, .51, .82);
+      for (let i = 1; i < 5; i++) {
+        const v = i * Math.PI / 12;
+        ringSlab(b, "roof", r * Math.cos(v) - .06, r * Math.cos(v) + .08, .98 + r * .77 * Math.sin(v), .079, 40, [x, z]);
+      }
+    }
   }, ["蜂巢屋", "祖鲁", "南非", "部落", "荒野"]),
 
   ar("摩洛哥土堡·阿伊特本哈杜·四角塔楼与高墙·32m×26m", "摩洛哥柏柏尔土堡（ksar）：32m×26m 的夯土高墙（高 9m、墙厚 1.0 并向上收分，正面一个 3m 宽的拱形大门），四角各一座 5m 见方、高 13m 的塔楼（顶带锯齿垛和菱形孔图案），堡内挤满 2–3 层的土屋（平顶、小窗）；撒哈拉边缘、沙漠古堡、史诗和异域战争戏", b => {
@@ -224,8 +236,24 @@ export const whiteFolkWorldDesigns: ArchitecturePrototype[] = [
 
   ah("苏族 tipi·三座锥形帐篷·晾肉架·直径5m·高6m", "北美平原苏族 tipi：三座锥形帐篷（径 5m、高 6m 的兽皮帐，每座 14 根 7m 长的撑杆交叉伸出顶部 1m，正面一个 1.2m×1.6m 的门帘口和两片可调的烟囱挡风翼），帐外一架晾肉木架和一圈篝火石堆；平原印第安、西部、荒野和诡异传说戏", b => {
     for (const [x, z, r, h] of [[-6, 0, 2.5, 6], [3, 2, 2.3, 5.6], [8, -5, 2.2, 5.2]] as [number, number, number, number][]) {
-      cone(b, "wall", r, 0, .35, h, 14, .06, [x, z], { arc: [20, 340] }); for (let i = 0; i < 14; i++) { const a = i * 25.7 * Math.PI / 180; b.segment("struct", [x + (r + .05) * Math.sin(a), 0, z + (r + .05) * Math.cos(a)], [x + .05 * Math.sin(a), h + 1, z + .05 * Math.cos(a)], .06, .06); }
-      b.box("door", x, 1, z + r - .5, 1, 1.6, .05); for (const s of [-1, 1]) b.box("roof", x + s * .35, h - .3, z + .25, .08, 1.2, .6);
+      const at = (angle: number, y: number, dr = 0): [number, number, number] => {
+        const radius = r - (r - .35) * y / h + dr;
+        return [x + radius * Math.sin(angle), y, z + radius * Math.cos(angle)];
+      };
+      const lintel = 1.72, shoulder = r - (r - .35) * lintel / h;
+      cone(b, "wall", r, 0, shoulder, lintel, 30, .06, [x, z], { arc: [20, 340] });
+      cone(b, "wall", shoulder + .035, lintel, .35, h, 32, .06, [x, z]);
+      for (let i = 0; i < 14; i++) {
+        const a = (20 + 320 * i / 13) * Math.PI / 180;
+        b.segment("struct", at(a, 0, -.045), at(a, h + 1), .068, .068);
+        b.segment("trim", at(a, 0), at(a, h), .034, .034);
+      }
+      b.segment("frame", at(-.35, lintel), at(.35, lintel), .085, .085);
+      for (const s of [-1, 1]) {
+        const a = s * .35;
+        b.quad4("door", at(a, 0), at(a, lintel), at(.83 * a, lintel), at(.8 * a, 0), [0, 0, 1]);
+        b.quad4("roof", at(a, h - 1.45), [x + s * 1.1, h - .58, z + .74], [x + s * .67, h + .48, z + .31], at(a, h), [0, 0, 1]);
+      }
     }
     for (const x of [-1.5, 1.5]) b.cyl("struct", x, -6, 0, 1.8, .06, 6); b.beamH("x", -6, -2, 2, 1.8, .08, .08); ringWall(b, "wall", .6, .3, 0, .3, 8, undefined, [0, -9]);
   }, ["tipi", "苏族", "印第安", "平原", "西部", "荒野"]),

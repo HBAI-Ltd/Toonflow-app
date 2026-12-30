@@ -1,5 +1,6 @@
 <template>
-  <div class="groupNode" :class="{ selected, resizing: !!resize }">
+  <div class="groupNode" :class="{ selected, resizing: !!resize }"
+    :style="{ '--titleScale': selected ? groupTitleScale(flow.viewport.value.zoom) : 1 }">
     <input
       v-if="editingLabel && !readOnly"
       ref="labelInput"
@@ -44,7 +45,7 @@ import { inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useVueFlow, type GraphNode, type NodeProps } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
 import { moveResizeGrip, resetResizeGrip } from "@toonflow/nodes-scaffold/resizeGrip";
-import { groupContentBounds } from "../selectionNodes";
+import { groupContentBounds, groupTitleScale } from "../selectionNodes";
 
 const props = withDefaults(defineProps<NodeProps & { readOnly?: boolean }>(), { readOnly: false });
 const flow = useVueFlow();
@@ -210,7 +211,13 @@ watch(
   background: color-mix(in srgb, var(--groupColor, var(--el-fill-color-light)) var(--groupOpacity, 25%), transparent);
 
   &.selected {
-    border-color: color-mix(in srgb, var(--el-color-primary) 50%, var(--el-border-color));
+    border-color: var(--canvasCardSelected, var(--el-color-primary));
+    box-shadow: 0 0 0 max(0px, var(--selectionWidth, 2px) * 0.75 - 1px) var(--canvasCardSelected, var(--el-color-primary));
+
+    .groupLabel {
+      color: color-mix(in srgb, var(--canvasCardSelected, var(--el-color-primary)) 65%, var(--el-text-color-primary));
+      font-weight: 500;
+    }
   }
 
   &:hover,
@@ -225,7 +232,9 @@ watch(
     left: 0;
     bottom: calc(100% + 8px);
     height: 22px;
-    max-width: 100%;
+    max-width: calc(100% / var(--titleScale));
+    transform: scale(var(--titleScale));
+    transform-origin: left bottom;
     line-height: 20px;
   }
 

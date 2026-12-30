@@ -17,7 +17,8 @@ import { actualPlatform } from "@/lib/platform";
 import titleBar from "@toonflow/title-bar/titleBar";
 import { getMissingBrowserFeatures } from "@/lib/browserCapabilities";
 import { publicWeb } from "@/stores/multiTenant";
-import { detectLocale, locale, setLocale, translate } from "@toonflow/i18n/vue";
+import { detectLocale, locale, translate } from "@toonflow/i18n/vue";
+import { applyLanguage } from "@/lib/i18n";
 
 let app: App<Element> | undefined;
 let requiresWebView2Update = false;
@@ -44,10 +45,11 @@ async function notifyDesktopReady(failed = false) {
 // ACT: 已安装客户端的自动更新不经过 NSIS；启动时阻止缺少所需 API 的旧 WebView2 进入业务页面。
 async function initialize() {
   reportStartup("entry");
-  setLocale(detectLocale(navigator.languages));
+  // 等账号或站点偏好就绪后只请求实际使用的语言包。
+  const language = detectLocale(navigator.languages);
   document.documentElement.classList.toggle("dark", window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.lang = locale.value;
-  document.documentElement.dir = isRtlLocale(locale.value) ? "rtl" : "ltr";
+  document.documentElement.lang = language;
+  document.documentElement.dir = isRtlLocale(language) ? "rtl" : "ltr";
   const missingBrowserFeatures = getMissingBrowserFeatures().length > 0;
   requiresWebView2Update = actualPlatform.isDesktop && actualPlatform.isWindows && missingBrowserFeatures;
   requiresMobileWebViewUpdate = actualPlatform.isMobile && missingBrowserFeatures;
@@ -76,6 +78,7 @@ async function showStartupError(error: unknown) {
   reportStartup("failed", error);
   console.error("页面初始化失败：", error);
   if (isMounted) app?.unmount();
+  if (!isMounted) await applyLanguage("system");
   const disconnecting = ref(false);
   const recoveryError = ref("");
   async function disconnectRemote() {

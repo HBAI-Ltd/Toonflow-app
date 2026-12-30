@@ -64,15 +64,30 @@ function birchTree() {
 
 function palmTree() {
   const parts = [branch([0, 0, 0], [0.24, 3.4, 0], 0.2), branch([0.24, 3.4, 0], [0.62, 6.7, 0], 0.16)];
+  // 叶根、叶脊最高点和叶尖保持原位。八片叶子用同一局部网格，转动方向由部件矩阵决定。
+  const vertices = [{ x: 0, y: 0, z: 0 }];
+  const indices = [0, 1, 2, 0, 2, 3];
+  const segments = 10;
+  for (let section = 1; section < segments; section++) {
+    const t = section / segments;
+    const x = 3.1 * t + 0.4 * t * (1 - t);
+    const y = 0.4 - (t < 0.5 ? 0.4 : 1.05) * (2 * t - 1) ** 2;
+    const spread = Math.sin(Math.PI * t);
+    const next = vertices.length;
+    vertices.push({ x, y, z: 0.42 * spread }, { x, y: y + 0.12 * spread, z: 0 }, { x, y, z: -0.42 * spread });
+    if (section > 1) for (const edge of [next, next + 1]) {
+      indices.push(edge - 3, edge, edge - 2, edge, edge + 1, edge - 2);
+    }
+  }
+  const tip = vertices.length;
+  vertices.push({ x: 3.1, y: -0.65, z: 0 });
+  indices.push(tip - 3, tip, tip - 2, tip - 2, tip, tip - 1);
+  const offset = vertices.length;
+  // 正反面分离顶点，避免叶片两侧的法线互相抵消。
+  for (let i = 0; i < offset; i++) vertices.push({ ...vertices[i]! });
+  for (let i = 0, end = indices.length; i < end; i += 3) indices.push(indices[i + 2]! + offset, indices[i + 1]! + offset, indices[i]! + offset);
   for (let index = 0; index < 8; index++) {
-    const angle = index * Math.PI / 4;
-    const forward = new Vector3(Math.cos(angle), 0, Math.sin(angle));
-    const side = new Vector3(-forward.z, 0, forward.x);
-    const base = new Vector3(0.62, 6.7, 0);
-    const middle = base.clone().addScaledVector(forward, 1.65).add(new Vector3(0, 0.4, 0));
-    const end = base.clone().addScaledVector(forward, 3.1).add(new Vector3(0, -0.65, 0));
-    const vertices = [base, middle.clone().addScaledVector(side, 0.42), middle.clone().add(new Vector3(0, 0.12, 0)), middle.clone().addScaledVector(side, -0.42), end];
-    parts.push({ ...part("棕榈叶", "mesh", index % 2 ? "#607952" : "#748b5e", [0, 0, 0], [1, 1, 1]), vertices: vertices.map(point => ({ x: point.x, y: point.y, z: point.z })), indices: [0, 1, 2, 0, 2, 3, 1, 4, 2, 2, 4, 3, 2, 1, 0, 3, 2, 0, 2, 4, 1, 3, 4, 2] });
+    parts.push({ ...part("棕榈叶", "mesh", index % 2 ? "#607952" : "#748b5e", [0.62, 6.7, 0], [1, 1, 1], [0, -45 * index, 0]), vertices, indices });
   }
   return asset("brushPalm", markMessages("棕榈"), "自然", parts);
 }
@@ -122,7 +137,7 @@ function pathFrames(points: Vector3Value[]) {
     if (normal.lengthSq() < 0.000001) normal.set(-after.z, 0, after.x);
     normal.normalize();
     const divisor = Math.abs(normal.dot(new Vector3(-after.z, 0, after.x)));
-    // ACT: 最多64个截面，miter限制为半宽的2倍，尖锐回折不产生无限延伸。
+    // 斜接长度限制为半宽的两倍，避免在尖锐回折处无限延伸。
     return normal.multiplyScalar(Math.min(2, 1 / Math.max(0.01, divisor)));
   });
 }
@@ -193,9 +208,14 @@ function brace(name: string, start: number[], end: number[], width: number, colo
 
 function archPart(sample: ReturnType<typeof pathSampler>, distance: number, span: number, height: number, depth: number, color: string, pointed = false): BrushPart {
   const radius = span / 2;
-  const profile = pointed ? [[-1, 0], [-1, 0.45], [-0.55, 0.78], [0, 1], [0.55, 0.78], [1, 0.45], [1, 0], [0.73, 0], [0.73, 0.4], [0.4, 0.66], [0, 0.85], [-0.4, 0.66], [-0.73, 0.4], [-0.73, 0]] : [
-    [-1, 0], ...Array.from({ length: 9 }, (_, index) => [Math.cos(Math.PI - index * Math.PI / 8), 0.48 + Math.sin(index * Math.PI / 8) * 0.52]), [1, 0], [0.73, 0],
-    ...Array.from({ length: 9 }, (_, index) => [Math.cos(index * Math.PI / 8) * 0.73, 0.48 + Math.sin(index * Math.PI / 8) * 0.36]), [-0.73, 0],
+  const profile = pointed ? [
+    [-1, 0], [-1, 0.45], [-0.8, 0.64], [-0.55, 0.78], [-0.28, 0.9], [0, 1],
+    [0.28, 0.9], [0.55, 0.78], [0.8, 0.64], [1, 0.45], [1, 0], [0.73, 0],
+    [0.73, 0.4], [0.58, 0.55], [0.4, 0.66], [0.21, 0.76], [0, 0.85],
+    [-0.21, 0.76], [-0.4, 0.66], [-0.58, 0.55], [-0.73, 0.4], [-0.73, 0],
+  ] : [
+    [-1, 0], ...Array.from({ length: 15 }, (_, index) => [-Math.cos(index * Math.PI / 14), 0.48 + Math.sin(index * Math.PI / 14) * 0.52]), [1, 0], [0.73, 0],
+    ...Array.from({ length: 13 }, (_, index) => [Math.cos(index * Math.PI / 12) * 0.73, 0.48 + Math.sin(index * Math.PI / 12) * 0.36]), [-0.73, 0],
   ];
   return { ...pathPart(sample, distance, pointed ? "尖拱窗框" : "圆拱廊框", "extrude", color, [1, 1, 1]), depth, profile: profile.map(([x, y]) => ({ x: x! * radius, y: y! * height })) };
 }
@@ -227,7 +247,7 @@ function makeThemeWall(style: string, points: Vector3Value[], width: number, hei
     const roof = style === "palace" ? "#b0a16a" : style === "whiteTile" ? "#556761" : "#665d49";
     parts.push(ribbon("出挑瓦檐", points, width + 0.2, height * 0.045, roof, 0, height * 0.88), ribbon("屋脊压顶", points, width * 0.45, height * 0.06, roof, 0, height * 0.94));
     if (style === "whiteTile" || style === "palace") for (const side of [-1, 1]) parts.push(ribbon("双坡瓦面", points, width * 0.5 + 0.08, height * 0.035, roof, side * width * 0.27, height * 0.91));
-    const count = Math.min(wood ? 58 : 28, Math.max(2, Math.ceil(sample.length / (wood ? 0.12 : 0.3))));
+    const count = Math.max(2, Math.ceil(sample.length / (wood ? 0.12 : 0.3)));
     for (let index = 0; index < count; index++) {
       const distance = (index + 0.5) / count * sample.length;
       if (wood) parts.push(pathPart(sample, distance, "日式错层竖格", "box", index % 2 ? "#7b654c" : "#9a8060", [Math.min(0.065, sample.length / count * 0.55), height * 0.87, width * 0.4], index % 2 ? width * 0.22 : -width * 0.22, height * 0.435));
@@ -238,7 +258,7 @@ function makeThemeWall(style: string, points: Vector3Value[], width: number, hei
       }
     }
     if (style === "japaneseEarth" || wood) {
-      const posts = Math.min(18, Math.max(1, Math.ceil(sample.length / 1.6)));
+      const posts = Math.max(1, Math.ceil(sample.length / 1.6));
       for (let index = 0; index <= posts; index++) parts.push(pathPart(sample, index / posts * sample.length, "外露木构立柱", "box", "#6f614d", [0.13, height * 0.95, width + 0.035], 0, height * 0.475));
       parts.push(ribbon("木构下横枋", points, width + 0.015, height * 0.06, "#79664e", 0, height * 0.18));
     }
@@ -249,13 +269,13 @@ function makeThemeWall(style: string, points: Vector3Value[], width: number, hei
     parts.push(ribbon("连续石栏基座", points, width * 1.12, height * 0.12, color));
     if (style === "fortress") {
       parts.push(ribbon("厚重堡垒墙身", points, width, height * 0.9, "#9fa28e"), ribbon("堡垒上檐", points, width * 1.18, height * 0.07, "#bac0a6", 0, height * 0.88));
-      const count = Math.min(18, Math.max(1, Math.ceil(sample.length / 2)));
+      const count = Math.max(1, Math.ceil(sample.length / 2));
       for (let index = 0; index <= count; index++) parts.push({ ...pathPart(sample, index / count * sample.length, "外倾石扶壁", "extrude", color, [1, 1, 1]), depth: width * 1.65, profile: [{ x: -0.24, y: 0 }, { x: 0.24, y: 0 }, { x: 0.14, y: height * 0.84 }, { x: -0.14, y: height * 0.84 }] });
       for (let row = 1; row < 5; row++) parts.push(ribbon("堡垒分层石缝", points, width + 0.006, 0.014, "#77816e", 0, height * row / 5));
       return parts;
     }
     parts.push(ribbon("连续上石梁", points, width * 1.08, height * 0.08, color, 0, height * 0.92));
-    const count = Math.min(style === "european" ? 32 : 14, Math.max(1, Math.ceil(sample.length / (style === "european" ? 0.4 : 1.5))));
+    const count = Math.max(1, Math.ceil(sample.length / (style === "european" ? 0.4 : 1.5)));
     if (style === "european") {
       for (let index = 0; index < count; index++) parts.push({ ...pathPart(sample, (index + 0.5) / count * sample.length, "欧式瓶形石栏柱", "lathe", color, [1, 1, 1], 0, height * 0.12), profile: [{ x: width * 0.4, y: 0 }, { x: width * 0.4, y: height * 0.07 }, { x: width * 0.23, y: height * 0.12 }, { x: width * 0.44, y: height * 0.3 }, { x: width * 0.3, y: height * 0.48 }, { x: width * 0.17, y: height * 0.65 }, { x: width * 0.35, y: height * 0.73 }, { x: width * 0.35, y: height * 0.8 }] });
     } else {
@@ -274,7 +294,7 @@ function makeThemeWall(style: string, points: Vector3Value[], width: number, hei
     parts.push(ribbon("金属底座", points, width, height * 0.08, "#7f9290"), ribbon("金属上框", points, width * 0.6, height * 0.035, "#9fadaa", 0, height * 0.96));
     const panel = ribbon(industrial ? "连续压型钢板" : "连续玻璃面板", points, industrial ? width * 0.6 : Math.min(0.04, width * 0.25), height * 0.8, industrial ? "#7f8c83" : "#b4d8d2", 0, height * 0.1);
     parts.push(industrial ? { ...panel, metalness: 0.65, roughness: 0.48 } : { ...panel, opacity: 0.3, roughness: 0.14, metalness: 0.08 });
-    const count = Math.min(18, Math.max(1, Math.ceil(sample.length / 1.8)));
+    const count = Math.max(1, Math.ceil(sample.length / 1.8));
     for (let index = 0; index <= count; index++) parts.push(pathPart(sample, index / count * sample.length, "钢构立框", "box", "#607872", [0.08, height, width], 0, height / 2));
     if (industrial) for (let index = 0; index < count; index++) {
       const a = sample.at(index / count * sample.length);
@@ -288,7 +308,7 @@ function makeThemeWall(style: string, points: Vector3Value[], width: number, hei
   if (["elf", "runic", "crystal", "dark"].includes(style)) {
     const color = style === "dark" ? "#434c50" : style === "runic" ? "#87968a" : "#a6b9a0";
     parts.push(ribbon("连续奇幻基座", points, width * 1.1, height * 0.14, color));
-    const count = Math.min(18, Math.max(2, Math.ceil(sample.length / (style === "crystal" ? 0.65 : 1.25))));
+    const count = Math.max(2, Math.ceil(sample.length / (style === "crystal" ? 0.65 : 1.25)));
     if (style === "runic" || style === "dark") parts.push(ribbon("连续石墙身", points, width, height * 0.68, color), ribbon("墙身悬挑线脚", points, width * 1.15, height * 0.06, style === "dark" ? "#687779" : "#b7bca5", 0, height * 0.64));
     if (style === "elf") for (const fraction of [0.22, 0.82]) parts.push(ribbon("精灵藤纹横枝", points, width * 0.28, height * 0.025, "#b6b68a", 0, height * fraction));
     for (let index = 0; index < count; index++) {
@@ -316,7 +336,7 @@ function makeThemeWall(style: string, points: Vector3Value[], width: number, hei
   }
   if (["energy", "mechanical", "future", "laser"].includes(style)) {
     parts.push(ribbon("连续科技基轨", points, width * 1.1, height * 0.12, "#627b79"));
-    const count = Math.min(18, Math.max(1, Math.ceil(sample.length / 1.6)));
+    const count = Math.max(1, Math.ceil(sample.length / 1.6));
     if (style === "mechanical") {
       parts.push(ribbon("装甲内墙", points, width * 0.7, height * 0.82, "#677572"));
       for (const fraction of [0.18, 0.75, 0.91]) parts.push(ribbon("连续机械管线", points, width * 1.05, height * 0.035, "#a6b4ab", 0, height * fraction));
@@ -355,7 +375,6 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
   const themed = makeThemeWall(style, points, width, height);
   if (themed) return themed;
   const sample = pathSampler(points);
-  // ACT: 连续墙身与横梁保留全部截面；只限制装饰的全程采样密度，不截断主体，最多117个部件。
   const parts: BrushPart[] = [];
   const masonry: Record<string, { colors: string[]; rows: number; mortar: string }> = {
     brick: { colors: ["#ad806b", "#b98b76", "#a57865", "#b18470"], rows: 6, mortar: "#c7b9a2" },
@@ -367,7 +386,7 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
   const stone = masonry[style];
   if (stone) {
     for (let row = 0; row < stone.rows; row++) parts.push(ribbon("连续砌筑层", points, width * (style === "rubble" ? 0.86 + row % 2 * 0.14 : style === "dryStone" && row % 2 ? 0.96 : 1), height / stone.rows - 0.012, stone.colors[row % stone.colors.length]!, 0, row * height / stone.rows));
-    const count = Math.min(Math.floor(68 / stone.rows), Math.max(2, Math.ceil(sample.length / (style === "redBrick" ? 0.45 : 0.9))));
+    const count = Math.max(2, Math.ceil(sample.length / (style === "redBrick" ? 0.45 : 0.9)));
     for (let index = 1; index < count; index++) for (let row = 0; row < stone.rows; row++) parts.push(pathPart(sample, (index + row % 2 * 0.45) / count * sample.length, "交错砌缝", "box", stone.mortar, [0.015, height / stone.rows - 0.015, width + 0.006], 0, (row + 0.5) * height / stone.rows));
     if (style !== "rubble") parts.push(ribbon("墙顶压顶", points, width + 0.06, style === "redBrick" ? 0.12 : 0.07, style === "redBrick" ? "#904d3d" : "#b8ae99", 0, height));
     return parts;
@@ -378,26 +397,26 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
     for (let row = 0; row < layers; row++) parts.push(ribbon("连续实墙", points, width * (1 - row / layers * (style === "rammedEarth" ? 0.12 : 0)), height / layers - (layers > 1 ? 0.004 : 0), style === "rammedEarth" && row % 2 ? "#ae8864" : color, 0, row * height / layers));
     parts.push(ribbon("墙脚基座", points, width + 0.06, height * 0.12, style === "stucco" ? "#9b9c91" : "#8e938a"));
     parts.push(ribbon("连续墙帽", points, width + 0.08, 0.06, style === "stucco" ? "#9d9f91" : color, 0, height));
-    const count = Math.min(20, Math.max(1, Math.ceil(sample.length / (style === "panelConcrete" ? 2 : 2.8))));
+    const count = Math.max(1, Math.ceil(sample.length / (style === "panelConcrete" ? 2 : 2.8)));
     if (style === "panelConcrete") {
       for (let index = 0; index <= count; index++) parts.push(pathPart(sample, index / count * sample.length, "预制板立柱", "box", "#939b91", [0.15, height + 0.08, width + 0.12], 0, height / 2));
       for (let row = 1; row < 4; row++) parts.push(ribbon("预制板水平槽", points, width + 0.006, 0.012, "#7d857b", 0, height * row / 4));
     } else if (style === "concrete") {
       for (let index = 1; index < count; index++) parts.push(pathPart(sample, index / count * sample.length, "混凝土伸缩缝", "box", "#80877e", [0.018, height, width + 0.005], 0, height / 2));
-      for (let index = 0; index < Math.min(16, count); index++) for (const side of [-1, 1]) parts.push(pathPart(sample, (index + 0.5) / Math.min(16, count) * sample.length, "模板对拉孔", "box", "#7d847b", [0.035, 0.035, 0.004], side * (width / 2 + 0.003), height * 0.6));
+      for (let index = 0; index < count; index++) for (const side of [-1, 1]) parts.push(pathPart(sample, (index + 0.5) / count * sample.length, "模板对拉孔", "box", "#7d847b", [0.035, 0.035, 0.004], side * (width / 2 + 0.003), height * 0.6));
     }
     return parts;
   }
   if (style === "castle") {
     parts.push(ribbon("古城墙脚", points, width * 1.15, height * 0.13, "#81867b"), ribbon("连续城墙", points, width, height * 0.75, "#a0a18f"), ribbon("城墙檐线", points, width * 1.08, height * 0.06, "#8c917e", 0, height * 0.69));
     for (let row = 1; row < 5; row++) parts.push(ribbon("城墙石缝", points, width + 0.004, 0.012, "#767e70", 0, height * 0.14 * row));
-    const count = Math.min(32, Math.max(2, Math.ceil(sample.length / 1.2)));
+    const count = Math.max(2, Math.ceil(sample.length / 1.2));
     for (let index = 0; index < count; index++) parts.push(pathPart(sample, (index + 0.5) / count * sample.length, "城墙垛口", "box", index % 2 ? "#a5a795" : "#979d89", [Math.min(0.8, sample.length / count * 0.58), height * 0.25, width], 0, height * 0.875));
     return parts;
   }
   if (style === "chinese") {
     parts.push(ribbon("园林墙裙", points, width, height * 0.3, "#d9d6c4"), ribbon("花窗上墙", points, width, height * 0.18, "#dddac9", 0, height * 0.82), ribbon("深色瓦檐", points, width + 0.12, 0.07, "#66736c", 0, height));
-    const count = Math.min(16, Math.max(1, Math.ceil(sample.length / 1.6)));
+    const count = Math.max(1, Math.ceil(sample.length / 1.6));
     for (let index = 0; index <= count; index++) parts.push(pathPart(sample, index / count * sample.length, "花窗墙柱", "box", "#d9d6c4", [0.22, height, width], 0, height / 2));
     for (let index = 0; index < count; index++) {
       const distance = (index + 0.5) / count * sample.length;
@@ -415,15 +434,15 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
   if (style === "gabion") {
     parts.push(ribbon("石笼填料", points, width, height, "#8b8e85"));
     for (const side of [-1, 1]) for (let row = 0; row < 5; row++) parts.push(ribbon("石笼横网", points, 0.018, 0.018, "#555f5a", side * width / 2, height * row / 4));
-    const count = Math.min(36, Math.max(2, Math.ceil(sample.length / 0.3)));
+    const count = Math.max(2, Math.ceil(sample.length / 0.3));
     for (let index = 0; index <= count; index++) parts.push(pathPart(sample, index / count * sample.length, "石笼竖网", "box", "#555f5a", [0.018, height, width + 0.025], 0, height / 2));
-    for (let index = 0; index < 16; index++) parts.push(pathPart(sample, (index + 0.5) / 16 * sample.length, "石笼外露块石", "sphere", index % 2 ? "#aaa99a" : "#727d73", [Math.min(0.24, width * 0.6), height * 0.17, 0.07], index % 2 ? width / 2 : -width / 2, height * (0.18 + index % 4 * 0.18)));
+    for (let index = 0; index < count; index++) parts.push(pathPart(sample, (index + 0.5) / count * sample.length, "石笼外露块石", "sphere", index % 2 ? "#aaa99a" : "#727d73", [Math.min(0.24, width * 0.6), height * 0.17, 0.07], index % 2 ? width / 2 : -width / 2, height * (0.18 + index % 4 * 0.18)));
     return parts;
   }
   if (style === "guardrail") {
     for (const fraction of [0.48, 0.71]) parts.push(ribbon("护栏波形面", points, width, height * 0.18, "#b2bbb5", 0, height * fraction));
     parts.push(ribbon("护栏凹槽", points, width * 0.58, height * 0.09, "#909c96", 0, height * 0.66));
-    const count = Math.min(28, Math.max(1, Math.ceil(sample.length / 1.8)));
+    const count = Math.max(1, Math.ceil(sample.length / 1.8));
     for (let index = 0; index <= count; index++) {
       parts.push(pathPart(sample, index / count * sample.length, "护栏支柱", "box", "#87968e", [0.11, height, 0.11], -width * 0.35, height / 2));
       parts.push(pathPart(sample, index / count * sample.length, "护栏反光片", "box", "#dfc57c", [0.06, 0.055, 0.012], width / 2 + 0.006, height * 0.76));
@@ -431,7 +450,7 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
     return parts;
   }
   if (style === "bollards") {
-    const count = Math.min(38, Math.max(1, Math.ceil(sample.length / 1.15)));
+    const count = Math.max(1, Math.ceil(sample.length / 1.15));
     for (let index = 0; index <= count; index++) {
       const distance = index / count * sample.length;
       parts.push(pathPart(sample, distance, "隔离柱基座", "cylinder", "#8f9b94", [width * 1.45, 0.06, width * 1.45], 0, 0.03));
@@ -442,12 +461,12 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
   }
   const metal = ["iron", "palisade", "chainLink"].includes(style);
   const color = metal ? "#536760" : style === "bamboo" ? "#b0ac76" : style === "picket" ? "#d6d0b7" : "#a08b6c";
-  const postCount = Math.min(18, Math.max(1, Math.ceil(sample.length / 1.8)));
+  const postCount = Math.max(1, Math.ceil(sample.length / 1.8));
   for (const fraction of style === "ranch" ? [0.2, 0.53, 0.86] : style === "chainLink" ? [0.08, 0.96] : [0.24, 0.77]) parts.push(ribbon("连续横梁", points, width * 0.6, Math.min(0.09, height * 0.07), color, 0, height * fraction));
   for (let index = 0; index <= postCount; index++) parts.push(pathPart(sample, index / postCount * sample.length, "围栏立柱", style === "bamboo" || metal ? "cylinder" : "box", color, [Math.max(0.09, width), height * 1.04, Math.max(0.09, width)], 0, height * 0.52));
   if (style === "ranch") return parts;
   if (style === "crossRail" || style === "chainLink") {
-    const count = style === "crossRail" ? postCount : Math.min(34, Math.max(2, Math.ceil(sample.length / 0.4)));
+    const count = style === "crossRail" ? postCount : Math.max(2, Math.ceil(sample.length / 0.4));
     for (let index = 0; index < count; index++) {
       const a = sample.at(index / count * sample.length);
       const b = sample.at((index + 1) / count * sample.length);
@@ -458,7 +477,7 @@ function makeWall(style: string, points: Vector3Value[], width: number, height: 
     }
     return parts;
   }
-  const count = Math.min(style === "iron" || style === "palisade" ? 42 : 70, Math.max(2, Math.ceil(sample.length / (metal ? 0.19 : style === "bamboo" ? 0.09 : 0.2))));
+  const count = Math.max(2, Math.ceil(sample.length / (metal ? 0.19 : style === "bamboo" ? 0.09 : 0.2)));
   for (let index = 0; index < count; index++) {
     const distance = (index + 0.5) / count * sample.length;
     if (style === "picket") {
@@ -478,7 +497,7 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
   if (!colors[style]) return;
   const sample = pathSampler(points);
   const parts = [ribbon("连续主题铺装基面", points, width, height * (style === "grating" ? 0.3 : 1), colors[style]!)];
-  const count = Math.min(14, Math.max(2, Math.ceil(sample.length / 0.8)));
+  const count = Math.max(2, Math.ceil(sample.length / 0.8));
   if (style === "palaceBrick" || style === "courtyard" || style === "tatamiStone" || style === "romanRoad") {
     const rows = style === "palaceBrick" ? 4 : style === "romanRoad" ? 4 : 2;
     for (let column = 0; column < count; column++) for (let row = 0; row < rows; row++) {
@@ -494,11 +513,11 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
   }
   if (style === "japaneseSand") {
     for (let row = 0; row < 9; row++) parts.push(ribbon("枯山水细砂耙纹", points, Math.min(0.025, width * 0.018), 0.009, row % 2 ? "#b0b59a" : "#dedac0", width * (row / 10 - 0.4), height));
-    for (let index = 0; index < Math.min(count, 10); index++) parts.push(pathPart(sample, (index + 0.5) / Math.min(count, 10) * sample.length, "枯山水景石", "sphere", index % 2 ? "#7e8e80" : "#9ca58f", [Math.min(0.36, width * 0.2), 0.12 + index % 3 * 0.045, Math.min(0.24, width * 0.16)], (index % 2 ? 1 : -1) * width * 0.36, height + 0.025));
+    for (let index = 0; index < count; index++) parts.push(pathPart(sample, (index + 0.5) / count * sample.length, "枯山水景石", "sphere", index % 2 ? "#7e8e80" : "#9ca58f", [Math.min(0.36, width * 0.2), 0.12 + index % 3 * 0.045, Math.min(0.24, width * 0.16)], (index % 2 ? 1 : -1) * width * 0.36, height + 0.025));
     return parts;
   }
   if (style === "mosaic" || style === "europeanFan") {
-    const columns = Math.min(style === "mosaic" ? 14 : 12, Math.max(2, Math.ceil(sample.length / 0.55)));
+    const columns = Math.max(2, Math.ceil(sample.length / 0.55));
     for (let column = 0; column < columns; column++) for (let row = 0; row < (style === "mosaic" ? 6 : 2); row++) {
       const distance = (column + 0.5) / columns * sample.length;
       if (style === "mosaic") parts.push(pathPart(sample, distance, "马赛克菱形镶石", "box", ["#d2c6a7", "#879b91", "#b78d73", "#c0b993"][(column + row) % 4]!, [Math.min(0.18, width * 0.14), 0.016, Math.min(0.18, width * 0.14)], width * ((row + 0.5) / 6 - 0.5), height + 0.008, 45));
@@ -506,7 +525,11 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
         const radius = Math.min(width * 0.24, 0.55);
         const a = wedge * Math.PI / 4 + 0.025;
         const b = (wedge + 1) * Math.PI / 4 - 0.025;
-        parts.push(floorTile(sample, distance, "欧式扇形拼石", [{ x: 0, y: 0 }, { x: Math.cos(a) * radius, y: Math.sin(a) * radius }, { x: Math.cos(b) * radius, y: Math.sin(b) * radius }], ["#b2b4a0", "#959e8b", "#c2c1aa"][(column + wedge) % 3]!, 0.018, width * (row ? 0.17 : -0.3), height + 0.009, column % 2 ? 180 : 0));
+        const arc = Array.from({ length: 7 }, (_, i) => {
+          const angle = a + (b - a) * i / 6;
+          return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+        });
+        parts.push(floorTile(sample, distance, "欧式扇形拼石", [{ x: 0, y: 0 }, ...arc], ["#b2b4a0", "#959e8b", "#c2c1aa"][(column + wedge) % 3]!, 0.018, width * (row ? 0.17 : -0.3), height + 0.009, column % 2 ? 180 : 0));
       }
     }
     for (const side of [-1, 1]) parts.push(ribbon("拼石边框", points, width * 0.045, 0.014, "#d2c9ac", side * width * 0.46, height));
@@ -531,12 +554,12 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
   if (style === "steelPlate" || style === "grating" || style === "rubber") {
     if (style === "grating") {
       for (let row = 0; row < 7; row++) parts.push(ribbon("工业格栅纵肋", points, Math.min(0.045, width * 0.05), height * 0.65, "#93a49a", width * (row / 6 - 0.5) * 0.93, height * 0.3));
-      const bars = Math.min(64, Math.max(3, Math.ceil(sample.length / 0.16)));
+      const bars = Math.max(3, Math.ceil(sample.length / 0.16));
       for (let index = 0; index < bars; index++) parts.push(pathPart(sample, (index + 0.5) / bars * sample.length, "工业格栅横肋", "box", "#a2afa4", [Math.min(0.04, sample.length / bars * 0.4), height * 0.5, width * 0.98], 0, height * 0.72));
     } else if (style === "steelPlate") {
-      const lugs = Math.min(80, Math.max(8, Math.ceil(sample.length * 12)));
-      for (let index = 0; index < lugs; index++) parts.push(pathPart(sample, (Math.floor(index / 4) + 0.5) / Math.ceil(lugs / 4) * sample.length, "钢板人字防滑凸纹", "box", "#a4b7ac", [Math.min(0.14, width * 0.12), 0.015, Math.min(0.035, width * 0.03)], width * ((index % 4 + 0.5) / 4 - 0.5), height + 0.008, index % 2 ? -45 : 45));
-      for (let index = 0; index < Math.min(count, 12); index++) for (const side of [-1, 1]) parts.push(pathPart(sample, (index + 0.5) / Math.min(count, 12) * sample.length, "钢板固定螺栓", "cylinder", "#c1c8b9", [0.05, 0.012, 0.05], side * width * 0.44, height + 0.009));
+      const columns = Math.max(2, Math.ceil(sample.length * 3));
+      for (let column = 0; column < columns; column++) for (let row = 0; row < 4; row++) parts.push(pathPart(sample, (column + 0.5) / columns * sample.length, "钢板人字防滑凸纹", "box", "#a4b7ac", [Math.min(0.14, width * 0.12), 0.015, Math.min(0.035, width * 0.03)], width * ((row + 0.5) / 4 - 0.5), height + 0.008, row % 2 ? -45 : 45));
+      for (let index = 0; index < count; index++) for (const side of [-1, 1]) parts.push(pathPart(sample, (index + 0.5) / count * sample.length, "钢板固定螺栓", "cylinder", "#c1c8b9", [0.05, 0.012, 0.05], side * width * 0.44, height + 0.009));
     } else {
       for (let row = 0; row < 3; row++) parts.push(ribbon("运动橡胶分色跑道", points, width * 0.3, 0.012, ["#b67a61", "#ab6b56", "#c08a6d"][row]!, width * (row - 1) / 3, height));
       for (const side of [-1, 1]) parts.push(ribbon("跑道白色分隔线", points, Math.min(0.045, width * 0.025), 0.008, "#dedbc4", side * width / 6, height + 0.014));
@@ -546,7 +569,7 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
     return parts;
   }
   if (["runeStone", "crystalPath", "darkCauseway", "elfPath"].includes(style)) {
-    const groups = Math.min(14, Math.max(2, Math.ceil(sample.length / 1.1)));
+    const groups = Math.max(2, Math.ceil(sample.length / 1.1));
     for (let index = 0; index < groups; index++) {
       const distance = (index + 0.5) / groups * sample.length;
       if (style === "runeStone") {
@@ -569,7 +592,7 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
     return parts;
   }
   if (style === "hexTech") {
-    const columns = Math.min(16, Math.max(2, Math.ceil(sample.length / 0.7)));
+    const columns = Math.max(2, Math.ceil(sample.length / 0.7));
     const radius = Math.min(0.42, width * 0.18);
     for (let column = 0; column < columns; column++) for (let row = 0; row < 3; row++) {
       const distance = (column + 0.45 + row % 2 * 0.22) / columns * sample.length;
@@ -584,7 +607,7 @@ function makeThemePaving(style: string, points: Vector3Value[], width: number, h
       parts.push({ ...ribbon("光导轨金属导槽", points, width * 0.09, 0.09, "#b0beb0", side * width * 0.3, height), metalness: 0.75, roughness: 0.35 });
       parts.push(luminous(ribbon("嵌入式光导芯", points, Math.min(0.04, width * 0.025), 0.016, "#a2ddcd", side * width * 0.3, height + 0.09), "#70c7b2", 1.3));
     }
-    const ties = Math.min(58, Math.max(2, Math.ceil(sample.length / 0.45)));
+    const ties = Math.max(2, Math.ceil(sample.length / 0.45));
     for (let index = 0; index < ties; index++) parts.push(pathPart(sample, (index + 0.5) / ties * sample.length, "光轨横向连接板", "box", index % 4 ? "#7d9289" : "#bcc2ae", [Math.min(0.12, sample.length / ties * 0.6), 0.035, width * 0.75], 0, height + 0.016));
     return parts;
   }
@@ -608,7 +631,6 @@ function makePaving(style: string, points: Vector3Value[], width: number, height
   const themed = makeThemePaving(style, points, width, height);
   if (themed) return themed;
   const sample = pathSampler(points);
-  // ACT: 所有路面有完整连续基面；细石、砖缝和铺板按全长均匀采样，始终保留64截面且不裁切末端。
   const colors: Record<string, string> = { flagstone: "#93998f", brick: "#9b735e", gravel: "#96917f", street: "#49504f", fourLane: "#48504f", dividedRoad: "#49504f", oneLane: "#515855", cycleway: "#8f6054", sidewalk: "#c0c0ad", tactileSidewalk: "#b7baab", parkPath: "#b6a888", steppingStone: "#a4a88c", dirt: "#a2906b", sand: "#c8b890", cobble: "#8e9487", herringbone: "#b68d72", granite: "#b2b7ab", slate: "#778681", terracotta: "#b58466", boardwalk: "#8f8163", sleeper: "#9c967e" };
   const parts = [ribbon("连续铺装基面", points, width, height, colors[style]!)];
   const road = ["street", "fourLane", "dividedRoad", "oneLane", "cycleway"].includes(style);
@@ -619,7 +641,7 @@ function makePaving(style: string, points: Vector3Value[], width: number, height
       parts.push(ribbon("道路边线", points, Math.min(0.1, width * 0.018), 0.008, "#e4e2c9", side * width * 0.43, height + 0.004));
     }
     const dash = (offset: number, color: string) => {
-      const count = Math.min(22, Math.max(1, Math.ceil(sample.length / 5)));
+      const count = Math.max(1, Math.ceil(sample.length / 5));
       for (let index = 0; index < count; index++) {
         const start = (index + 0.2) / count * sample.length;
         const end = (index + 0.7) / count * sample.length;
@@ -640,7 +662,7 @@ function makePaving(style: string, points: Vector3Value[], width: number, height
     }
     if (style === "cycleway") {
       dash(0, "#dedbc2");
-      const count = Math.min(8, Math.max(1, Math.ceil(sample.length / 10)));
+      const count = Math.max(1, Math.ceil(sample.length / 10));
       for (let index = 0; index < count; index++) for (const side of [-1, 1]) {
         const distance = (index + 0.5) / count * sample.length;
         const arrow = pathPart(sample, distance, "自行车道方向箭头", "mesh", "#e1ddc4", [1, 1, 1], side * width * 0.24, height + 0.013, side < 0 ? 180 : 0);
@@ -657,7 +679,9 @@ function makePaving(style: string, points: Vector3Value[], width: number, height
       parts.push(ribbon("车辙间土脊", points, width * 0.14, 0.018, "#aaa17a", 0, height));
     }
     if (style === "sand") for (let row = 0; row < 3; row++) parts.push(ribbon("浅沙波纹", points, width * 0.06, 0.009, row % 2 ? "#d1c29b" : "#bcae86", width * (row - 1) * 0.25, height));
-    const count = Math.min(style === "cobble" ? 86 : 52, Math.max(6, Math.ceil(sample.length * width * (style === "cobble" ? 5 : 1.5))));
+    // ACT: 小路保持原有散石密度，预计超过 96 颗时改为按面积平方根增长，减轻宽路的绘制开销。
+    const stones = sample.length * width * (style === "cobble" ? 5 : 1.5);
+    const count = Math.max(6, Math.ceil(Math.min(stones, Math.sqrt(stones * 96))));
     for (let index = 0; index < count; index++) {
       const diameter = style === "cobble" ? 0.18 + (Math.sin(index * 7.71) + 1) * 0.055 : style === "sand" ? 0.035 : 0.06 + (Math.sin(index * 7.71) + 1) * 0.03;
       const side = Math.sin(index * 19.43) * width * 0.43;
@@ -667,22 +691,21 @@ function makePaving(style: string, points: Vector3Value[], width: number, height
   }
   if (["boardwalk", "sleeper", "steppingStone"].includes(style)) {
     const wood = style !== "steppingStone";
-    const count = Math.min(54, Math.max(2, Math.ceil(sample.length / (style === "boardwalk" ? 0.23 : style === "sleeper" ? 0.5 : 0.8))));
+    const count = Math.max(2, Math.ceil(sample.length / (style === "boardwalk" ? 0.23 : style === "sleeper" ? 0.5 : 0.8)));
     if (wood) for (const side of [-1, 1]) parts.push(ribbon("纵向承托梁", points, width * 0.08, height * 0.6, "#726d55", side * width * 0.31));
     for (let index = 0; index < count; index++) parts.push(pathPart(sample, (index + 0.5) / count * sample.length, wood ? "横向木铺板" : "独立踏步石", "box", wood ? ["#a2916e", "#9b8765", "#b09b76"][index % 3]! : ["#c1bfaa", "#aaa997", "#b7b7a2"][index % 3]!, [Math.min(style === "boardwalk" ? 0.2 : style === "sleeper" ? 0.3 : 0.56, sample.length / count * 0.8), height * (wood ? 0.5 : 0.6), width * (wood ? 0.98 : 0.66 + index % 3 * 0.06)], style === "steppingStone" ? Math.sin(index * 2.3) * width * 0.07 : 0, height + height * (wood ? 0.08 : 0.12), style === "steppingStone" ? Math.sin(index * 3.1) * 7 : 0));
     if (style === "boardwalk") for (const side of [-1, 1]) parts.push(ribbon("木栈道收边", points, 0.055, height * 0.5, "#c0ad85", side * (width / 2 - 0.028), height));
     return parts;
   }
   if (style === "herringbone") {
-    const count = Math.min(84, Math.max(8, Math.ceil(sample.length * 16)));
-    for (let index = 0; index < count; index++) {
-      const row = index % 4;
-      parts.push(pathPart(sample, (Math.floor(index / 4) + 0.5) / Math.ceil(count / 4) * sample.length, "人字拼砖", "box", ["#c09c7b", "#ad866b", "#b99575"][index % 3]!, [Math.min(0.42, width * 0.24), 0.014, Math.min(0.16, width * 0.1)], width * ((row + 0.5) / 4 - 0.5), height + 0.007, row % 2 ? -45 : 45));
+    const columns = Math.max(2, Math.ceil(sample.length * 4));
+    for (let column = 0; column < columns; column++) for (let row = 0; row < 4; row++) {
+      parts.push(pathPart(sample, (column + 0.5) / columns * sample.length, "人字拼砖", "box", ["#c09c7b", "#ad866b", "#b99575"][(column + row) % 3]!, [Math.min(0.42, width * 0.24), 0.014, Math.min(0.16, width * 0.1)], width * ((row + 0.5) / 4 - 0.5), height + 0.007, row % 2 ? -45 : 45));
     }
     return parts;
   }
   const rows = style === "brick" ? 6 : ["terracotta", "sidewalk", "tactileSidewalk"].includes(style) ? 4 : style === "parkPath" ? 2 : 3;
-  const columns = Math.min(Math.floor(72 / rows), Math.max(1, Math.ceil(sample.length / (style === "brick" ? 0.5 : style === "terracotta" ? 0.6 : style === "slate" ? 1.3 : 1))));
+  const columns = Math.max(1, Math.ceil(sample.length / (style === "brick" ? 0.5 : style === "terracotta" ? 0.6 : style === "slate" ? 1.3 : 1)));
   const joint = style === "brick" || style === "terracotta" ? "#c9b395" : "#d5d3bd";
   for (let row = 1; row < rows; row++) parts.push(ribbon("铺装纵缝", points, 0.014, 0.006, joint, width * (row / rows - 0.5), height + 0.002));
   for (let column = 1; column < columns; column++) for (let row = 0; row < rows; row++) parts.push(pathPart(sample, (column + (["brick", "slate"].includes(style) ? row % 2 * 0.45 : 0)) / columns * sample.length, "铺装横缝", "box", joint, [0.015, 0.007, width / rows], width * ((row + 0.5) / rows - 0.5), height + 0.005));
@@ -698,13 +721,16 @@ function makePaving(style: string, points: Vector3Value[], width: number, height
   return parts;
 }
 
+// 生成的截面与铺装导航共用同一条中心线，导航存档允许最多 256 点。
+const maxPathSections = 256;
+
 export function createPathBrushAsset(mode: "wall" | "paving", style: string, points: Vector3Value[], width: number, height: number): SceneAsset {
-  if (points.length < 2 || points.length > 64 || points.some(point => ![point.x, point.y, point.z].every(value => Number.isFinite(value) && Math.abs(value) <= 80))) throw new Error("绘制轨迹须包含2～64个有效坐标");
+  if (points.length < 2 || points.length > maxPathSections || points.some(point => ![point.x, point.y, point.z].every(value => Number.isFinite(value) && Math.abs(value) <= 80))) throw new Error("绘制轨迹须包含2～256个有效坐标");
   if (points.some((point, index) => index > 0 && Math.hypot(point.x - points[index - 1]!.x, point.z - points[index - 1]!.z) < 0.00001)) throw new Error("绘制轨迹的相邻点不能重合");
   if (![width, height].every(Number.isFinite) || width < (mode === "wall" ? 0.08 : 0.4) || width > (mode === "wall" ? 2 : 20) || height < (mode === "wall" ? 0.2 : 0.02) || height > (mode === "wall" ? 8 : 0.5)) throw new Error("笔刷宽度或高度超出可用范围");
   const styles = mode === "wall" ? wallStyleNames : pavingStyleNames;
   const name = styles[style];
-  if (!name) throw new Error("请选择有效的笔刷样式");
+  if (!Object.hasOwn(styles, style) || !name) throw new Error("请选择有效的笔刷样式");
   const parts = mode === "wall" ? makeWall(style, points, width, height) : makePaving(style, points, width, height);
   if (mode === "wall" && ["iron", "palisade", "chainLink", "guardrail", "bollards", "gabion", "glass", "industrial", "energy", "mechanical", "future", "laser"].includes(style)) for (const item of parts) {
     if (/填料|块石|反光/.test(item.name) || item.opacity !== undefined || item.emissive !== undefined) continue;
@@ -718,10 +744,12 @@ export function createPathBrushAsset(mode: "wall" | "paving", style: string, poi
 export function createPathBrushObject(mode: "wall" | "paving", style: string, worldPoints: { x: number; z: number }[], width: number, height: number, terrain?: SceneTerrain, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const curve = new CatmullRomCurve3(worldPoints.map(point => new Vector3(point.x, 0, point.z)), false, "centripetal");
+  curve.arcLengthDivisions = Math.max(curve.arcLengthDivisions, worldPoints.length * 6);
   const length = curve.getLength();
   if (length < 0.15) return;
-  // ACT: 截面间距最多1米，每笔最多64截面，沿用现有模型顶点预算。
-  const count = Math.min(63, Math.max(2, Math.ceil(length / Math.max(0.5, Math.min(1, width * 0.2)))));
+  // getSpacedPoints 额外返回末点，长路径在允许的截面数内均匀加大间距。
+  const spacing = Math.max(0.25, Math.min(0.5, width * 0.1)) * (terrain || worldPoints.length > 2 ? 0.8 : 1);
+  const count = Math.min(maxPathSections - 1, Math.max(2, Math.ceil(length / spacing)));
   const points = curve.getSpacedPoints(count);
   const center = new Box3().setFromPoints(points).getCenter(new Vector3());
   let minHeight = Infinity;
@@ -729,7 +757,7 @@ export function createPathBrushObject(mode: "wall" | "paving", style: string, wo
   const local = points.map(point => ({ x: point.x - center.x, y: point.y - minHeight, z: point.z - center.z }));
   const pathAsset = createPathBrushAsset(mode, style, local, width, height);
   if (!pathAsset.model) throw new Error("绘制素材缺少模型");
-  const content = createModelGroup(pathAsset.model, signal);
+  const content = createModelGroup(pathAsset.model, signal, true);
   const modelBounds = new Box3().setFromObject(content);
   const modelCenter = modelBounds.getCenter(new Vector3());
   const object = createSceneObject(pathAsset, { x: center.x + modelCenter.x, y: minHeight + modelBounds.min.y + 0.015, z: center.z + modelCenter.z });

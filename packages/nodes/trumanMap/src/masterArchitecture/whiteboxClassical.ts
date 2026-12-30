@@ -59,8 +59,34 @@ export const whiteClassicalDesigns: ArchitecturePrototype[] = [
     for (const x of [-12, 12]) b.wall("z", x, -31, -6.5, .3, 13.8, 1.5); b.wall("x", -30.5, -12.75, 12.75, .3, 13.8, 1.5); b.wall("x", -6.5, -12.75, 12.75, .3, 13.8, 1.5, [door(0, 3.6, 7)]);
   }, ["埃及", "神庙", "方尖碑", "法老"]),
 
-  eg("埃及大金字塔·底边140m·高92m·三座陪葬小塔", "埃及大金字塔：140m 见方、高 92m 的实心方锥（塔尖 0.6m 见方），东侧（+x）一排三座 24m 见方高 16m 的陪葬小金字塔（间距 28m），大塔与小塔相距 2m；整组约 166m×64m（单个模型坐标不能超过正负 100m，所以按 1:1 只放得下一座大塔和小塔），沙漠、法老陵墓和古埃及远景戏，体量实心不含内部通道", b => {
-    prismoid(b, "wall", [-83, -70, 57, 70], 0, [-13.3, -.3, -12.7, .3], 92);
+  eg("埃及大金字塔·底边140m·高92m·三座陪葬小塔", "埃及大金字塔：140m 见方、高 92m 的石砌方锥（塔尖 0.6m 见方），东侧（+x）一排三座 24m 见方高 16m 的陪葬小金字塔（间距 28m），大塔与小塔相距 2m；主塔正面有石阶、内收门洞、通往墓室的直甬道和两侧耳室，沙漠、法老陵墓和古埃及戏", b => {
+    const half = (y: number) => 70 - 69.7 * y / 92;
+    const outline = (y: number, lip = 0): Rect => [-13 - half(y) - lip, -half(y) - lip, -13 + half(y) + lip, half(y) + lip];
+    // 三米平台以上单独落两侧坡面，门洞内保留四米净高。所有砌层沿原有坡比收分。
+    prismoid(b, "wall", outline(0), 0, outline(3), 3);
+    for (let y = 7; y < 92; y += 2) {
+      const top = Math.min(92, y + 2);
+      prismoid(b, "wall", outline(y, .13), y, outline(top), top);
+    }
+    const a = half(3), e = half(7);
+    for (const sign of [-1, 1]) {
+      const bx = -13 + sign * a, tx = -13 + sign * e, edge = -13 + sign * 1.6;
+      b.quad4("wall", [bx, 3, -a], [bx, 3, a], [tx, 7, e], [tx, 7, -e], [sign, .7, 0]);
+      b.quad4("wall", [bx, 3, a], [edge, 3, a], [edge, 7, e], [tx, 7, e], [0, .7, 1]);
+      b.quad4("wall", [edge, 3, a], [edge, 7, e], [edge, 7, e - .4], [edge, 3, e - .4], [-sign, 0, 0]);
+      b.wall("z", edge + sign * .2, 8, e - .4, 3, 4, .4);
+      b.wall("z", -13 + 7 * sign, -8, 8, 3, 4, .6, [door(0, 2.5, 3)]);
+      b.wall("z", -13 + 13 * sign, -4, 4, 3, 4, .6);
+      for (const z of [-4, 4]) b.box("wall", -13 + 10 * sign, 5, z, 6, 4, .5);
+      for (let z = 12; z < e; z += 5) b.box("struct", -13 + 1.49 * sign, 5, z, .26, 4, .44);
+      b.box("struct", -13 + 2.05 * sign, 5, (e + a) / 2, .9, 4, a - e + 1.3);
+    }
+    b.quad4("wall", [-13 - a, 3, -a], [-13 + a, 3, -a], [-13 + e, 7, -e], [-13 - e, 7, -e], [0, .7, -1]);
+    b.wall("x", 8, -20, -6, 3, 4, .6, [door(-13, 3.2, 3.25)]);
+    b.wall("x", -8, -20, -6, 3, 4, .6);
+    b.box("trim", -13, 7.36, (e + a) / 2, 5.65, .72, a - e + 1.8);
+    b.base(-16, a - .1, -10, a + 2, 3);
+    b.steps(-13, a + 2, "+z", 4.5, 3);
     for (const z of [-28, 0, 28]) prismoid(b, "wall", [59, z - 12, 83, z + 12], 0, [70.7, z - .3, 71.3, z + .3], 16);
   }, ["金字塔", "埃及", "沙漠", "陵墓"]),
 

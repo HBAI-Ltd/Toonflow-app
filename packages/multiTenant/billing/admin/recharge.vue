@@ -10,7 +10,7 @@
     </div>
 
     <div v-if="section !== 'payments' && payments && !hasPayment" class="infoCard nextStep">
-      <span>{{ payments.drivers.length ? translate("开放充值前，请先启用一种支付方式。") : translate("先安装并启用支付驱动，再开放充值。") }}</span>
+      <span>{{ translate("开放充值前，请先启用一种支付方式。") }}</span>
       <el-button size="small" type="primary" plain @click="selectSection('payments')">{{ translate("设置支付方式") }}</el-button>
     </div>
 
@@ -44,11 +44,15 @@
               <template #default="{ row }">{{ methodName(row as RechargeOrder) }}</template>
             </el-table-column>
             <el-table-column :label="translate('状态')" width="100">
-              <template #default="{ row }"><el-tag :type="row.status === 'paid' ? 'success' : row.status === 'pending' ? 'warning' : 'info'" size="small">{{ statusLabel(row.status) }}</el-tag></template>
-            </el-table-column>
-            <el-table-column :label="translate('操作')" width="90" align="right">
               <template #default="{ row }">
-                <el-button v-if="row.status === 'pending'" link type="danger" :loading="actionTargetId === row.id" :disabled="orderBusy" @click="closeOrder(row as RechargeOrder)">{{ translate("关闭") }}</el-button>
+                <el-tag v-if="row.paymentConflict" type="danger" size="small">{{ translate("需核对") }}</el-tag>
+                <el-tag v-else :type="row.status === 'paid' ? 'success' : row.status === 'pending' || row.reconciling ? 'warning' : 'info'" size="small">{{ row.reconciling ? translate("核对中") : statusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="translate('操作')" width="146" align="right">
+              <template #default="{ row }">
+                <el-button v-if="row.status !== 'paid' && row.driver" link type="primary" :loading="orderAction?.id === row.id && orderAction?.type === 'check'" :disabled="orderBusy" @click="handleOrder(row as RechargeOrder, 'check')">{{ translate("查单") }}</el-button>
+                <el-button v-if="row.status === 'pending' && !row.reconciling" link type="danger" :loading="orderAction?.id === row.id && orderAction?.type === 'close'" :disabled="orderBusy" @click="handleOrder(row as RechargeOrder, 'close')">{{ translate("关闭") }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -64,17 +68,17 @@
       </el-alert>
       <el-skeleton v-else-if="paymentsLoading" :rows="2" animated />
       <template v-else-if="payments">
-        <div class="paymentHeader" :class="{ infoCard: !payments.drivers.length }">
-          <div v-if="!payments.drivers.length" class="settingInfo">
-            <h3>{{ translate("添加第一种支付方式") }}</h3>
-            <p class="description">{{ translate("导入支付服务的驱动文件，再填写商户信息并启用。") }}</p>
-          </div>
-          <span v-else-if="!hasPayment">{{ translate("选择下方的“启用”，填写商户信息并测试连接。") }}</span>
+        <div class="paymentHeader">
+          <span v-if="!hasPayment">{{ merchantHint }}</span>
           <span v-else>{{ translate("已启用的支付方式可供成员充值时选择。") }}</span>
-          <el-button type="primary" size="small" :icon="IconUpload" :disabled="!!removingPayment" @click="installVisible = true">{{ translate("安装驱动") }}</el-button>
+          <el-button type="primary" size="small" :icon="IconUpload" :disabled="!!removingPayment || !!readingDriver" @click="openInstall()">{{ translate("安装驱动") }}</el-button>
         </div>
-        <component :is="driverUi.cards" v-if="paymentCards.length" :items="paymentCards" :label="translate('支付方式')" :locked="false" :removing="removingPayment" :disabled="false" @configure="openPayment" @uninstall="uninstallPayment" />
-        <div v-if="hasPayment && loaded && !rechargeEnabled" class="infoCard nextStep">
+        <component :is="driverUi.cards" :items="paymentCards" :label="translate('支付方式')" :locked="false" :removing="removingPayment" :disabled="!!readingDriver" @configure="openPayment" @uninstall="uninstallPayment">
+          <template #actions="{ item }">
+            <el-button size="small" :loading="readingDriver === item.name" :disabled="!!removingPayment || !!readingDriver" @click="openInstall(item.name)">{{ translate("编辑代码") }}</el-button>
+          </template>
+        </component>
+        <div v-if="hasPayment && saved && !saved.settings.enabled" class="infoCard nextStep">
           <span>{{ translate("支付方式已启用。确认充值面额后，即可向成员开放充值。") }}</span>
           <el-button type="primary" size="small" plain @click="selectSection('settings')">{{ translate("前往充值设置") }}</el-button>
         </div>
@@ -85,8 +89,8 @@
       <el-alert v-if="settingsError" :title="settingsError" type="error" :closable="false" showIcon>
         <el-button type="primary" link @click="loadSettings">{{ translate("重试") }}</el-button>
       </el-alert>
-      <el-skeleton v-if="settingsLoading && !loaded" :rows="4" animated />
-      <el-form v-if="loaded" id="rechargeSettingsForm" class="settingsForm" :disabled="settingsSaving" :aria-busy="settingsLoading" @submit.prevent="saveSettings">
+      <el-skeleton v-if="settingsLoading && !saved" :rows="4" animated />
+      <el-form v-if="saved" id="rechargeSettingsForm" class="settingsForm" :disabled="settingsSaving" :aria-busy="settingsLoading" @submit.prevent="saveSettings">
         <section class="settingSection" aria-labelledby="rechargeSettingsTitle">
           <div class="settingCard">
             <div class="settingRow">
@@ -99,26 +103,7 @@
           </div>
         </section>
 
-        <section class="settingSection" aria-labelledby="rechargeOptionsTitle">
-          <div class="settingHeader">
-            <h3 id="rechargeOptionsTitle">{{ translate("充值面额") }}</h3>
-            <el-button size="small" :icon="IconPlus" :disabled="form.options.length >= 12" @click="addOption">{{ translate("添加面额") }}</el-button>
-          </div>
-          <div v-if="form.options.length" class="settingCard">
-            <div v-for="(option, index) in form.options" :key="option.id" class="settingRow optionRow">
-              <div class="optionFields">
-                <el-input v-model="option.pay" :aria-label="translate('支付金额')" inputmode="decimal" autocomplete="off" :maxlength="20">
-                  <template #prepend>{{ translate("支付金额") }}</template>
-                </el-input>
-                <el-input v-model="option.credit" :aria-label="translate('到账金额')" inputmode="decimal" autocomplete="off" :maxlength="20">
-                  <template #prepend>{{ translate("到账金额") }}</template>
-                  <template #append>{{ billingUnit }}</template>
-                </el-input>
-              </div>
-              <el-button text type="danger" :icon="IconTrash" @click="form.options.splice(index, 1)">{{ translate("移除") }}</el-button>
-            </div>
-          </div>
-        </section>
+        <rechargeOptions v-model="form.options" :rateConfigured="saved.billingUnit.configured" />
 
         <section class="settingSection" aria-labelledby="rechargeNoticeTitle">
           <div class="settingHeader"><h3 id="rechargeNoticeTitle"><label for="rechargeNotice">{{ translate("充值说明") }}</label></h3></div>
@@ -132,20 +117,23 @@
     </section>
 
     <paymentDialog v-model="paymentVisible" :driver="selectedPayment" :request="request" @saved="applyPayments" />
-    <component :is="driverUi.install" v-if="driverUi" v-model="installVisible" :aiAvailable="false" :install="installPayment" :prompt="driverPrompt" @installed="applyPayments" />
+    <paymentInstaller v-model="installVisible" :request="request" :editing="editing" @installed="applyPayments" @sessionExpired="emit('sessionExpired')" />
   </article>
 </template>
 
 <script setup lang="ts">
 import { locale, translate } from "@toonflow/i18n/vue";
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useAdminSection } from "@toonflow/multi-tenant-scaffold/admin/routes";
-import { IconCreditCard, IconPlus, IconRefresh, IconTrash, IconUpload } from "@tabler/icons-vue";
+import { IconCreditCard, IconRefresh, IconUpload } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElForm, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElSkeleton, ElSwitch, ElTable, ElTableColumn, ElTag, vLoading } from "element-plus";
 import { driverUiKey, type AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
-import { billingUnit, rechargeSettingsSchema, type BillingPage, type PaymentSnapshot, type RechargeOrder, type RechargeSnapshot } from "../config";
-import { driverPrompt } from "./driverPrompt";
+import type { BillingPage, PaymentDriverSource, PaymentSnapshot, RechargeOrder } from "../config";
+import useRechargeSettings from "./useRechargeSettings";
+import { applyBillingUnit, billingUnit } from "../unit";
+import paymentInstaller from "./paymentInstaller.vue";
 import paymentDialog from "./paymentDialog.vue";
+import rechargeOptions from "./rechargeOptions.vue";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/form/style/css";
@@ -175,32 +163,22 @@ async function selectSection(next: "orders" | "payments" | "settings") {
   sections.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
-const form = reactive({ enabled: false, options: [] as { id: string; pay: string; credit: string }[], notice: "" });
+const {
+  saved, form, settingsChanged, settingsLoading, settingsSaving, settingsError, formError, errorMessage, loadSettings, saveSettings: saveRecharge,
+  payments, hasPayment, merchantHint, paymentsLoading, paymentsError, loadPayments, applyPayments, selectedPayment, paymentVisible, openPayment,
+} = useRechargeSettings(props.request, () => emit("sessionExpired"));
+watch(saved, value => { if (value) applyBillingUnit(value.billingUnit); });
 // 支付方式：宿主提供驱动卡片与安装窗口（和文件存储、数据库同一套），配置窗口在本模块里。
 const driverUi = inject(driverUiKey, undefined);
-const payments = ref<PaymentSnapshot | null>(null);
-const hasPayment = computed(() => payments.value?.drivers.some(item => item.enabled) === true);
 const missingPayment = computed(() => form.enabled && !!payments.value && !hasPayment.value);
-const paymentsLoading = ref(false);
-const paymentsError = ref("");
 const removingPayment = ref("");
-const paymentVisible = ref(false);
 const installVisible = ref(false);
-const selectedPaymentName = ref("");
-const selectedPayment = computed(() => payments.value?.drivers.find(item => item.name === selectedPaymentName.value));
+const readingDriver = ref("");
+const editing = shallowRef<PaymentDriverSource>();
 const paymentCards = computed(() => (payments.value?.drivers ?? []).map(item => ({
-  name: item.name, displayName: item.displayName, description: item.description, version: item.version, builtin: false, summary: item.summary,
+  name: item.name, displayName: item.displayName, description: item.description, version: item.version, builtin: item.builtin, summary: item.summary,
   current: item.enabled, saved: item.enabled, icon: IconCreditCard, actionLabel: item.enabled ? translate("配置") : translate("启用"),
 })));
-const revision = ref(0);
-const loaded = ref(false);
-const rechargeEnabled = ref(false);
-const savedForm = ref("");
-const settingsChanged = computed(() => loaded.value && savedForm.value !== JSON.stringify(form));
-const settingsLoading = ref(false);
-const settingsSaving = ref(false);
-const settingsError = ref("");
-const formError = ref("");
 const orders = ref<RechargeOrder[]>([]);
 const status = ref<OrderStatus>("pending");
 const page = ref(1);
@@ -208,8 +186,8 @@ const pageSize = ref(10);
 const total = ref(0);
 const ordersLoading = ref(false);
 const ordersError = ref("");
-const actionTargetId = ref<string | null>(null);
-const orderBusy = computed(() => ordersLoading.value || actionTargetId.value !== null);
+const orderAction = shallowRef<{ id: string; type: "check" | "close" }>();
+const orderBusy = computed(() => ordersLoading.value || !!orderAction.value);
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 }));
@@ -227,19 +205,6 @@ function statusLabel(value: RechargeOrder["status"]) {
   return value === "paid" ? translate("已到账") : translate("已关闭");
 }
 
-function errorMessage(cause: unknown, fallback: string) {
-  if ((cause as { status?: number } | null)?.status === 401) emit("sessionExpired");
-  return cause instanceof Error ? cause.message : fallback;
-}
-
-function applySnapshot(snapshot: RechargeSnapshot) {
-  Object.assign(form, { ...snapshot.settings, options: snapshot.settings.options.map(option => ({ ...option })) });
-  revision.value = snapshot.revision;
-  rechargeEnabled.value = snapshot.settings.enabled;
-  savedForm.value = JSON.stringify(form);
-  loaded.value = true;
-}
-
 // 订单里记的是驱动标识与付款渠道 id，显示时驱动换成名称；驱动已经卸载时显示标识，之前按发起地址对接的订单没有驱动。
 function methodName(order: RechargeOrder) {
   const driver = payments.value?.drivers.find(item => item.name === order.driver);
@@ -247,25 +212,21 @@ function methodName(order: RechargeOrder) {
   return order.channel ? `${name} · ${driver?.channels.find(item => item.id === order.channel)?.name ?? order.channel}` : name;
 }
 
-function applyPayments(snapshot: PaymentSnapshot) { payments.value = snapshot; }
-
-async function loadPayments() {
-  paymentsLoading.value = true;
-  paymentsError.value = "";
-  try { applyPayments(await props.request<PaymentSnapshot>({ method: "GET", url: "/api/multiTenant/billing/payment/get", signal: controller.signal })); }
-  catch (cause) { if (!controller.signal.aborted) paymentsError.value = errorMessage(cause, translate("读取失败，请重试")); }
-  finally { paymentsLoading.value = false; }
+async function openInstall(name?: string) {
+  if (readingDriver.value || removingPayment.value) return;
+  readingDriver.value = name ?? "";
+  try {
+    editing.value = name ? await props.request<PaymentDriverSource>({
+      method: "GET", url: "/api/multiTenant/billing/payment/drivers/source", params: { name }, signal: controller.signal,
+    }) : undefined;
+    if (!controller.signal.aborted) installVisible.value = true;
+  } catch (cause) {
+    if (!controller.signal.aborted) ElMessage.error(errorMessage(cause, translate("读取支付驱动失败")));
+  } finally { readingDriver.value = ""; }
 }
-
-function openPayment(name: string) {
-  selectedPaymentName.value = name;
-  paymentVisible.value = true;
-}
-
-const installPayment = (source: string, force: boolean) => props.request<PaymentSnapshot>({ method: "POST", url: "/api/multiTenant/billing/payment/drivers/install", data: { source, force } });
 
 async function uninstallPayment(name: string) {
-  if (removingPayment.value) return;
+  if (removingPayment.value || readingDriver.value) return;
   removingPayment.value = name;
   try {
     applyPayments(await props.request<PaymentSnapshot>({ method: "DELETE", url: "/api/multiTenant/billing/payment/drivers/uninstall", data: { name }, signal: controller.signal }));
@@ -275,42 +236,13 @@ async function uninstallPayment(name: string) {
   } finally { removingPayment.value = ""; }
 }
 
-async function loadSettings() {
-  settingsLoading.value = true;
-  settingsError.value = "";
-  try {
-    applySnapshot(await props.request<RechargeSnapshot>({ method: "GET", url: "/api/multiTenant/billing/recharge/get", signal: controller.signal }));
-  } catch (cause) {
-    if (!controller.signal.aborted) settingsError.value = errorMessage(cause, translate("读取失败，请重试"));
-  } finally { settingsLoading.value = false; }
-}
-
-function addOption() {
-  if (form.options.length < 12) form.options.push({ id: crypto.randomUUID(), pay: "", credit: "" });
-}
-
 async function saveSettings() {
-  if (settingsSaving.value || !loaded.value || missingPayment.value || !settingsChanged.value) return;
-  const parsed = rechargeSettingsSchema.safeParse({
-    ...form, options: form.options.map(option => ({ id: option.id, pay: option.pay.trim(), credit: option.credit.trim() })),
-  });
-  if (!parsed.success) {
-    const issues = parsed.error.issues;
-    formError.value = issues.some(issue => issue.path[0] === "options" && issue.path.length > 1) ? translate("金额须大于 0，最多 6 位小数且不超过 1000000000")
-      : issues.find(issue => typeof issue.message === "string" && issue.path.length === 0)?.message ?? translate("开放充值前请至少添加一个充值面额");
-    return;
-  }
-  settingsSaving.value = true;
-  formError.value = "";
+  if (missingPayment.value || !settingsChanged.value) return;
   try {
-    // 版本冲突时保留本地输入并显示错误，不自动重载覆盖，也不重提旧版本。
-    applySnapshot(await props.request<RechargeSnapshot>({
-      method: "PUT", url: "/api/multiTenant/billing/recharge/save", data: { settings: parsed.data, expectedRevision: revision.value }, signal: controller.signal,
-    }));
-    ElMessage.success(translate("已保存"));
+    if (await saveRecharge(form)) ElMessage.success(translate("已保存"));
   } catch (cause) {
     if (!controller.signal.aborted) formError.value = errorMessage(cause, translate("保存失败，请重试"));
-  } finally { settingsSaving.value = false; }
+  }
 }
 
 async function loadOrders(): Promise<void> {
@@ -356,33 +288,38 @@ function changePageSize(value: number) {
   void loadOrders();
 }
 
-// 关闭一笔还没付款的订单：还在付款有效期内的不能关，过了有效期服务端先向支付服务查单，已付款的直接到账。后台不能手动到账。
-async function closeOrder(order: RechargeOrder) {
-  if (orderBusy.value || order.status !== "pending") return;
-  actionTargetId.value = order.id;
-  ordersError.value = "";
-  confirming = true;
+// 已关闭的订单仍能核实迟到付款。查单和关单都由服务端核对付款结果。
+async function handleOrder(order: RechargeOrder, type: "check" | "close") {
+  if (orderBusy.value || order.status === "paid" || (type === "check" ? !order.driver : order.status !== "pending")) return;
+  orderAction.value = { id: order.id, type };
   try {
-    await ElMessageBox.confirm(translate("确定关闭这笔充值订单？"), translate("关闭"), {
-      type: "warning", confirmButtonText: translate("确认"), cancelButtonText: translate("取消"), closeOnClickModal: false,
+    if (type === "close") {
+      confirming = true;
+      await ElMessageBox.confirm(translate("确定关闭这笔充值订单？"), translate("关闭"), {
+        type: "warning", confirmButtonText: translate("确认"), cancelButtonText: translate("取消"), closeOnClickModal: false,
+      });
+      confirming = false;
+      if (controller.signal.aborted) return;
+    }
+    const result = await props.request<RechargeOrder>({
+      method: "POST", url: type === "check" ? "/api/multiTenant/billing/recharge/check" : "/api/multiTenant/billing/recharge/close",
+      data: { orderId: order.id }, signal: controller.signal,
     });
-    confirming = false;
     if (controller.signal.aborted) return;
-    await props.request<RechargeOrder>({ method: "POST", url: "/api/multiTenant/billing/recharge/close", data: { orderId: order.id }, signal: controller.signal });
-    if (controller.signal.aborted) return;
-    ElMessage.success(translate("已关闭"));
+    if (result.status === "paid") ElMessage.success(translate("这笔充值已到账"));
+    else if (result.paymentConflict) ElMessage.warning(translate("渠道已确认交易终结，但也收到了付款通知。请核对渠道交易和退款记录。"));
+    else if (result.reconciling) ElMessage.info(translate("渠道尚未确认最终状态，服务端会继续查单"));
+    else if (result.status === "closed") ElMessage.info(translate("订单已关闭"));
+    else ElMessage.info(translate("暂未确认收款，服务端会继续查单"));
   } catch (cause) {
-    if (!controller.signal.aborted && cause !== "cancel" && cause !== "close") ordersError.value = errorMessage(cause, translate("操作失败，请重试"));
+    if (controller.signal.aborted || cause === "cancel" || cause === "close") return;
+    ElMessage.error(errorMessage(cause, translate("操作失败，请重试")));
   } finally {
     confirming = false;
-    actionTargetId.value = null;
+    orderAction.value = undefined;
   }
-  // 成功或失败都重新读取：订单可能已被其他管理员处理。
-  if (!controller.signal.aborted) {
-    const failure = ordersError.value;
-    await loadOrders();
-    if (failure && !ordersError.value) ordersError.value = failure;
-  }
+  // 其他管理员或支付通知也可能已处理该订单，重新读取当前分页。
+  await loadOrders();
 }
 
 onMounted(() => {
@@ -423,14 +360,7 @@ onBeforeUnmount(() => {
     flex-direction: column;
     gap: 28px;
 
-    .optionRow {
-      .optionFields { display: grid; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
-      .el-button { flex-shrink: 0; margin: 0; }
-    }
     .formActions { display: flex; justify-content: flex-end; }
-  }
-  @media (max-width: 600px) {
-    .settingsForm .optionRow .optionFields { grid-template-columns: minmax(0, 1fr); }
   }
 }
 </style>

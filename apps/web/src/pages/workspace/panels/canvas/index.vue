@@ -12,8 +12,10 @@
       '--canvasEdgeColor': generalSettings.canvasEdgeColorMode === 'custom' ? generalSettings.canvasEdgeColor : 'var(--el-color-primary)',
       '--canvasEdgeGlowColor': generalSettings.canvasEdgeGlowColor,
       '--canvasEdgeGlowSize': generalSettings.canvasEdgeGlowSize + 'px',
-      '--edgeFlowDuration': 200 / (generalSettings.canvasEdgeFlowSpeed * generalSettings.canvasEdgeDensity) + 's',
       '--canvasDimUnrelatedOpacity': generalSettings.canvasDimUnrelatedOpacity / 100,
+      '--selectionWidth': selectionWidth,
+      '--selectionPadding': selectionPadding + 'px',
+      '--selectionTopPadding': selectionTopPadding + 'px',
     }"
     @dblclick="openNodeMenu"
     @mousedown.capture="trackClick"
@@ -75,8 +77,7 @@
         <component :is="remoteWrapper(type)" />
       </template>
       <template #edge-simplebezier="edge">
-        <glowEdge v-if="isEdgeActive(edge) && visibleGlowEdges.has(edge.id)"
-          :key="generalSettings.canvasEdgeAnimationEnabled ? generalSettings.canvasEdgeGlowStyle : 'static'" v-bind="edge" />
+        <glowEdge v-if="isEdgeActive(edge) && visibleGlowEdges.has(edge.id)" :compact="compactGlow" v-bind="edge" />
         <simple-bezier-edge v-else v-bind="edge" />
       </template>
       <canvasBackground v-if="canvasId" />
@@ -103,6 +104,7 @@
         v-model:showEdges="showEdges"
         :active="active"
         :ready="canvasReady && !settingsVisible && active"
+        :updatedResults="updatedResults"
         :canvasId="canvasId"
         :directory="project?.directory"
         :batchHistory="canvasHistory.batch"
@@ -141,7 +143,7 @@
       <nodeSearch ref="nodeSearchRef" :nodeOptions="nodeOptions" :disabled="!active || settingsVisible || !canvasId || !project?.directory" @beforeFocus="canvasControlsRef?.rememberView()" />
       <collabOverlay v-if="collab.room && canvasId" :canvasId="canvasId" :clients="collab.room.clients" />
     </vue-flow>
-    <el-dialog :modelValue="!!(assetSelection || assetPick)" class="referenceAssetDialog" :title="publicWeb ? '素材库' : '全局素材库'" width="min(1200px, 88vw)" alignCenter appendToBody destroyOnClose @update:modelValue="finishAssetSelection(); finishAssetPick()">
+    <el-dialog :modelValue="!!(assetSelection || assetPick)" class="referenceAssetDialog" :title="publicWeb ? '素材库' : '全局素材库'" width="min(1200px, 88%)" alignCenter appendToBody destroyOnClose @update:modelValue="finishAssetSelection(); finishAssetPick()">
       <assetLibrary :modelValue="!!(assetSelection || assetPick)" expanded :canSelect="canSelectAsset" :selecting="assetSelecting"
         :accept="assetPick?.accept" :selectionOrder="selectionOrder" @select="selectAsset" @scopeChange="finishAssetSelection(); finishAssetPick()" />
       <template v-if="assetPick?.multiple" #footer>
@@ -237,8 +239,8 @@ import { commitNodeData, type RoomDraft } from "@/lib/canvasDelta";
 import { canConnectNode, copyNodeData, isNodeReady, mountRemoteNode, nodeMounts, useDeferredNodes } from "./useDeferredNodes";
 import { useMediaToolResults } from "./useMediaToolResults";
 import { edgeNonStructuralFields, nodeNonStructuralFields } from "./canvasFields";
-import { copyNodeToClipboard, copyNodesToClipboard, nodeClipboardCommand, readClipboardNodes } from "./nodeClipboard";
-import { remapNodeReferences } from "./canvasFiles";
+import { copyNodeToClipboard, copyNodesToClipboard, nodeClipboardCommand, readClipboardNodes, usePastePlacement } from "./nodeClipboard";
+import { assetFilePath, remapNodeReferences } from "./canvasFiles";
 import { clipboardFilesSupported, readClipboardFiles, readClipboardText, writeClipboardFiles, writeClipboardImage, writeClipboardText } from "@/lib/clipboard";
 import nodeMenu from "./components/nodeMenu.vue";
 import extensionMenu from "@/pages/workspace/components/extensionMenu.vue";
@@ -247,6 +249,7 @@ import remoteNode from "./components/remoteNode.vue";
 import canvasMenu from "./components/canvasMenu.vue";
 import canvasControls from "./components/canvasControls.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
+import { useCanvasView } from "./useCanvasView";
 import canvasViewportHint from "./components/canvasViewportHint.vue";
 import assetLibrary from "./components/assetLibrary.vue";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
@@ -255,7 +258,7 @@ import selectionToolbar from "./components/selectionToolbar.vue";
 import nodeSearch from "./components/nodeSearch.vue";
 import collabOverlay from "./components/collabOverlay.vue";
 import alignmentGuides from "./components/alignmentGuides.vue";
-import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree } from "./selectionNodes";
+import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree, selectionPadding, selectionTitleSpace } from "./selectionNodes";
 import { freeColumnPosition, imageNodeSize } from "./imageMerge";
 import { savedMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
@@ -296,6 +299,13 @@ const nodeMenuRef = ref<InstanceType<typeof nodeMenu>>();
 const canvasMenuRef = ref<InstanceType<typeof canvasMenu>>();
 const canvasControlsRef = ref<InstanceType<typeof canvasControls>>();
 provide("rememberCanvasView", () => canvasControlsRef.value?.rememberView());
+// 红点只属于当前画布实例。旧节点卸载时不能清掉同 ID 新实例的提醒。
+const updatedResults = shallowReactive(new Map<string, () => void>());
+provide("registerUpdatedResult", (id: string, read: () => void) => {
+  updatedResults.set(id, read);
+  return () => { if (updatedResults.get(id) === read) updatedResults.delete(id); };
+});
+watch([canvasId, () => project.value?.directory], () => updatedResults.clear(), { flush: "sync" });
 const selectionToolbarRef = ref<InstanceType<typeof selectionToolbar>>();
 const nodeSearchRef = ref<InstanceType<typeof nodeSearch>>();
 const nodePlugins = shallowRef<Record<string, LoadedNodePlugin>>({});
@@ -458,6 +468,7 @@ const saveFailed = computed(() => canvasDirty.value && !!canvasSaveError.value);
 const documentObservers = new Set<() => void>();
 onScopeDispose(() => { for (const release of documentObservers) release(); });
 provide("nodeDocument", nodeDocument);
+provide("canvasActive", computed(() => props.active));
 onScopeDispose(anonymousData.observeCanvas(() => props.active && canvasId.value
   ? { nodes: flow.nodes.value, edgeCount: flow.edges.value.length }
   : undefined));
@@ -494,6 +505,12 @@ provide("batchCanvasHistory", canvasHistory.batch);
 const collabPaused = inject<Ref<boolean>>("collabPaused", ref(false));
 // 工作区浮在画布上的面板，按“+”加节点时避开，见 visibleArea。
 const canvasOverlays = inject<() => Iterable<Element | undefined>>("canvasOverlays", () => []);
+function overlays() {
+  // 观察常驻容器。素材库关闭时内容被卸载，观察子元素无法收到收起后的尺寸。
+  return [...canvasOverlays(), ...canvasElement.value?.querySelectorAll(".vue-flow__panel, .menuExtension") ?? []];
+}
+const { placePastedNodes, pastedNodes } = usePastePlacement(flow);
+const fitView = useCanvasView(flow, canvasElement, () => props.active, overlays, visibleArea, assetsVisible, pastedNodes);
 const collabCursor = shallowRef<XYPosition | null>(null);
 const selectedNodeIds = computed(() => flow.getSelectedNodes.value.filter(mediaResults.isPersistent).map(node => node.id));
 // 拖拽连线时把起点句柄发给协作者，对方从该句柄画线到本人光标。
@@ -503,6 +520,16 @@ const collabConnecting = computed(() => {
 });
 const getNodeTools = useNodeToolsContext();
 const { addNodes, addEdges, removeEdges, findEdge, findNode, toObject, viewport, screenToFlowCoordinate } = flow;
+const selectionTopPadding = computed(() => {
+  if (!flow.nodesSelectionActive.value) return selectionPadding;
+  return selectionPadding + selectionTitleSpace(flow.getSelectedNodes.value, viewport.value.zoom);
+});
+// 每 0.25px 更新一次，常用缩放下保持约 1.5 屏幕像素，极小比例下限制外扩。
+const selectionWidth = computed<string>(previous => {
+  if (!flow.getSelectedNodes.value.length) return previous ?? "1.5px";
+  const width = 1.5 / viewport.value.zoom;
+  return Math.min(7, Math.max(0.25, Math.round(width * 4) / 4)) + "px";
+});
 
 function connectPorts(connection: Connection) {
   if (connectionExists(connection, flow.edges.value)) {
@@ -712,6 +739,7 @@ async function selectAsset(entry: PickedEntry) {
   }
 }
 const { createCanvasContext, getNodeRevision } = useCanvasTools({
+  fitView,
   availableNodes,
   nodes: persistentNodes,
   findNode: findPersistentNode,
@@ -732,6 +760,8 @@ function getCanvasContext() {
   return canvasId.value || canvasMenuRef.value?.initialized ? createCanvasContext(canvasId.value, canvasController.signal, workspaceController.signal) : undefined;
 }
 const canvasReady = computed(() => !!canvasId.value && !nodeListLoading.value && nodeLoads.size === 0);
+// 流星亮头宽 3.2 px，缩至不足一个 CSS 像素时合并尾迹。
+const compactGlow = computed(() => generalSettings.value.canvasEdgeAnimationEnabled && viewport.value.zoom <= 0.3);
 const { allNodesOutside, visibleGlowEdges } = useCanvasVisibility(flow, () => props.active && !!project.value?.directory && canvasReady.value, showEdges);
 const menuTarget = computed(() => props.active && !props.settingsVisible && canvasReady.value
   ? workspaceTarget(project.value?.directory, canvasId.value) : undefined);
@@ -1138,46 +1168,39 @@ async function addNodeAtPointer() {
   void nodeMenuRef.value?.openMenu(new MouseEvent("contextmenu", { clientX: position.x, clientY: position.y }), true);
 }
 
-// 画布扣掉压在上面的面板后剩下的矩形，四周再留 16px。面板由工作区提供（对话面板、右上角搜索、底部工具条），
+// 画布扣掉压在上面的面板后剩下的矩形，四周再留 16px，矮窗缩短上下留白。面板由工作区提供（对话面板、右上角搜索、底部工具条），
 // 加上画布自己的 Vue Flow panel（画布菜单、余额、控制条）和菜单下方的素材库。对话面板关闭或停靠在侧边时不压在画布上，量出的矩形不相交，自然不扣。
 // ACT: 每个面板只从画布的一边切掉，取切完剩下面积最大的那边，可见区始终是矩形；面板浮在中间时会连同它旁边的一条一起切掉。
 function visibleArea(rect: DOMRect) {
   let area = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
   const size = (box: typeof area) => Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
-  for (const element of [...canvasOverlays(), ...canvasElement.value?.querySelectorAll(".vue-flow__panel, .menuExtension > *") ?? []]) {
+  for (const element of overlays()) {
     const box = element?.getBoundingClientRect();
-    if (!box || box.right <= area.left || box.left >= area.right || box.bottom <= area.top || box.top >= area.bottom) continue;
+    if (!box?.width || !box.height || box.right <= area.left || box.left >= area.right || box.bottom <= area.top || box.top >= area.bottom) continue;
     area = [{ ...area, left: box.right }, { ...area, right: box.left }, { ...area, top: box.bottom }, { ...area, bottom: box.top }]
       .reduce((best, next) => size(next) > size(best) ? next : best);
   }
-  return { left: area.left + 16, top: area.top + 16, right: area.right - 16, bottom: area.bottom - 16 };
+  const verticalGap = area.bottom - area.top < 240 ? 4 : 16;
+  return { left: area.left + 16, top: area.top + verticalGap, right: area.right - 16, bottom: area.bottom - verticalGap };
 }
 
 // 鼠标不在画布上（如点底部“+”）时没有落点，替新节点找位置：节点、选中后上方的工具条和下方的提示词卡片都完整露在可见区里，
 // 节点不压住已有节点，有多个时取离可见区中心最近的。可见区里没有这样的位置时，在画布上从视口中心向外逐圈找空位，
 // 平移视口（不改缩放）把它连同上下浮层居中到可见区，返回平移后的屏幕位置。
-// ACT: 新节点挂载前量不到尺寸，选位时也还不知道会选哪种节点，按内置节点里最大的默认尺寸估算（画布单位，随缩放变化）：节点 360×240
-// （音频节点宽 360，白模预演高约 230），比它小的节点四周留得宽一些；上方工具条 64，下方卡片高 200、宽 660（节点的提示词卡片都是这个宽度），
-// 卡片横向按节点骨架 slotTransform 的规则跟着节点。可见区高度放不下整组时只保证工具条和节点完整、卡片尽量多露出（越靠上越优先）；
-// 宽度放不下卡片时只保证节点完整。卡片比估算的高、或插件节点比估算的大时仍可能露不全或压到别的节点。
+// ACT: 选定类型前按 360×240 画布单位估算节点，上方工具和下方卡片按屏幕像素预留。
+// 卡片横向由节点骨架限制在可见区内。挂载后按实际尺寸校正视口。
 async function freeScreenPoint(rect: DOMRect): Promise<XYPosition> {
   const nodeWidth = 360;
   const nodeHeight = 240;
-  const groupHeight = 64 + nodeHeight + 200;
   const { x: viewX, y: viewY, zoom } = viewport.value;
   const area = visibleArea(rect);
-  const cardWidth = 660 * zoom;
-  const fitsHeight = area.bottom - area.top >= groupHeight * zoom;
-  const fitsWidth = area.right - area.left >= cardWidth;
-  // 整组居中时节点左上角的位置；高度不够时工具条贴着可见区上沿。
-  const origin = { x: (area.left + area.right) / 2 - nodeWidth / 2 * zoom, y: fitsHeight ? (area.top + area.bottom) / 2 - (groupHeight / 2 - 64) * zoom : area.top + 64 * zoom };
-  const inside = ({ x, y }: XYPosition) => {
-    // 同节点骨架的 slotTransform：卡片以节点中线为中心，在画布左右各留 16px，但始终盖住中线两侧各 16。
-    const center = x + nodeWidth / 2 * zoom;
-    const cardLeft = center + Math.max(16 * zoom - cardWidth, Math.min(-16 * zoom, Math.max(rect.left + 16 - center, Math.min(-cardWidth / 2, rect.right - 16 - cardWidth - center))));
-    const left = fitsWidth ? Math.min(x, cardLeft) : x;
-    const right = fitsWidth ? Math.max(x + nodeWidth * zoom, cardLeft + cardWidth) : x + nodeWidth * zoom;
-    return left >= area.left && right <= area.right && y - 64 * zoom >= area.top && y + (fitsHeight ? nodeHeight + 200 : nodeHeight) * zoom <= area.bottom;
+  const height = area.bottom - area.top;
+  const toolbarHeight = Math.min(90, height * 0.26);
+  const groupHeight = toolbarHeight + nodeHeight * zoom + Math.min(200, height * 0.56);
+  const fitsHeight = height >= groupHeight;
+  const origin = {
+    x: (area.left + area.right - nodeWidth * zoom) / 2,
+    y: area.top + toolbarHeight + Math.max(0, (height - groupHeight) / 2),
   };
   const boxes = flow.getNodes.value.filter(node => !node.hidden)
     .map(({ computedPosition: { x, y }, dimensions: { width, height } }) => ({ left: x, top: y, right: x + width, bottom: y + height }));
@@ -1185,9 +1208,9 @@ async function freeScreenPoint(rect: DOMRect): Promise<XYPosition> {
   // 可见区里每 16px 一个候选，离中心近的先试。
   const points: { point: XYPosition; distance: number }[] = [];
   for (let column = Math.ceil((area.left - origin.x) / 16); origin.x + column * 16 + nodeWidth * zoom <= area.right; column++) {
-    for (let row = Math.ceil((area.top + 64 * zoom - origin.y) / 16); origin.y + row * 16 + nodeHeight * zoom <= area.bottom; row++) {
+    for (let row = Math.ceil((area.top + toolbarHeight - origin.y) / 16); origin.y + row * 16 + nodeHeight * zoom <= area.bottom; row++) {
       const point = { x: origin.x + column * 16, y: origin.y + row * 16 };
-      if (inside(point)) points.push({ point, distance: fitsHeight ? Math.hypot(column, row) : row * 1e6 + Math.abs(column) });
+      if (!fitsHeight || point.y - toolbarHeight + groupHeight <= area.bottom) points.push({ point, distance: fitsHeight ? Math.hypot(column, row) : row * 1e6 + Math.abs(column) });
     }
   }
   // 多人同时按“+”时，相同视口会选中完全相同的空位。按房间内的连接编号错开自动落点，
@@ -1711,12 +1734,6 @@ function copyNode(event: ClipboardEvent) {
   void copySelectedNodes();
 }
 
-// 只使用工作区内的相对文件路径，排除外部地址、临时预览地址和越界路径。
-function assetFilePath(path: unknown) {
-  if (typeof path !== "string" || !path.trim() || /[:\0]/.test(path)) return;
-  if (path.split(/[\\/]/).every(part => part && part !== "." && part !== "..")) return path;
-}
-
 function assetFilePaths(outputs: NodeOutput[]) {
   return outputs.flatMap(({ value }) => typeof value === "object" ? assetFilePath(value.url) ?? [] : []);
 }
@@ -1843,7 +1860,10 @@ async function importCanvasContent(files: File[], position: { x: number; y: numb
   if (!directory) return false;
   const canvasSignal = canvasController.signal;
   try {
-    await canvasHistory.batch(async () => { await importCanvasFiles(files, position, { directory, availableNodes: availableNodes.value, signal: canvasSignal, flow }); });
+    await canvasHistory.batch(async () => {
+      const ids = await importCanvasFiles(files, position, { directory, availableNodes: availableNodes.value, signal: canvasSignal, flow });
+      placePastedNodes(position, ids, canvasSignal);
+    });
     return true;
   } catch (error) {
     if (!canvasSignal.aborted) ElMessage.error(error instanceof Error ? error.message : "剪贴板内容导入失败");
@@ -1872,6 +1892,7 @@ async function pasteClipboardNode(position: { x: number; y: number }, command?: 
         flow.removeSelectedElements();
         addNodes(snapshot.nodes.map(node => ({ ...node, id: ids.get(node.id)!, parentNode: ids.get(node.parentNode ?? ""), selected: true,
           position: node.parentNode ? node.position : { x: position.x + node.position.x - left, y: position.y + node.position.y - top } })));
+        placePastedNodes(position, [...ids.values()], canvasSignal);
         await nextTick();
         if (canvasSignal.aborted) return;
         addEdges(snapshot.edges.map(edge => ({ ...edge, id: crypto.randomUUID(), source: ids.get(edge.source)!, target: ids.get(edge.target)! })));
@@ -1967,6 +1988,7 @@ async function deleteSelectedNodes() {
 }
 
 function updateCanvasKeys(event: KeyboardEvent) {
+  if (document.querySelector("dialog[open]")) return resetCanvasKeys();
   if (event.type === "keydown") {
     pressedCodes.add(event.code);
   } else pressedCodes.delete(event.code);
@@ -2022,6 +2044,7 @@ function updateCanvasKeys(event: KeyboardEvent) {
   else if (action === "moveTool" || action === "handTool") selectedTool.value = action === "handTool" ? "hand" : "move";
   else if (action === "arrange") void canvasControlsRef.value?.arrangeNodes();
   else if (action === "search") nodeSearchRef.value?.open();
+  else if (action === "fitView") void fitView();
   else void flow[action]();
 }
 
@@ -2318,15 +2341,15 @@ const defaultEdgeOptions = markRaw({
 :global(.referenceAssetDialog) {
   display: flex;
   flex-direction: column;
-  height: 80dvh;
-  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
-  overflow: hidden;
+  height: 80%;
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
 }
 
 :global(.referenceAssetDialog .el-dialog__body) {
   display: flex;
   flex: 1;
-  min-height: 0;
+  min-height: 160px;
   overflow: hidden;
 }
 
@@ -2358,6 +2381,7 @@ const defaultEdgeOptions = markRaw({
 
 .assetPickFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   .pickedToggle {
@@ -2467,11 +2491,68 @@ const defaultEdgeOptions = markRaw({
     opacity: 1;
   }
 
+  // 卡片默认的阴影过渡会使旧选区在取消后短暂残留。
+  :deep(.vue-flow__node .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard) {
+    transition-property: border-color;
+  }
+
+  // 卡片的 selected 也用于拖线预览，只有真正选中的节点才显示双层描边。
+  :deep(.vue-flow__node.selected .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard) {
+    border-color: var(--el-bg-color);
+    --selectionShadow: 0 0 0 0.5px var(--el-bg-color),
+      0 0 0 calc(0.5px + var(--selectionWidth)) var(--canvasCardSelected, var(--el-color-primary));
+    box-shadow: var(--selectionShadow);
+  }
+
+  :deep(.vue-flow__node:not([data-reference-source]) .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard.selected) {
+    outline: none;
+  }
+
+  :deep(.vue-flow__node.selected .nodeSkeleton > .titleBar > .titleIcon),
+  :deep(.vue-flow__node.selected .nodeSkeleton > .titleBar > .labelText) {
+    color: color-mix(in srgb, var(--canvasCardSelected, var(--el-color-primary)) 65%, var(--el-text-color-primary));
+    font-weight: 500;
+  }
+
+  :deep(.vue-flow__node:not(.selected) .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard.selected) {
+    border: 1px dashed var(--canvasCardSelected, var(--el-color-primary));
+  }
+
+  :deep(.vue-flow__selection) {
+    border: 1px dashed var(--el-color-primary);
+    background: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
+  }
+
   :deep(.vue-flow__nodesselection-rect) {
+    --selectionTopHitPadding: 8px;
     box-sizing: content-box;
-    padding: 8px;
-    margin: -8px;
+    border: none;
+    background: transparent;
+    padding: var(--selectionTopHitPadding) var(--selectionPadding) var(--selectionPadding);
+    margin: calc(-1 * var(--selectionTopHitPadding)) calc(-1 * var(--selectionPadding)) calc(-1 * var(--selectionPadding));
     border-radius: 4px;
+  }
+
+  // 仅让不拦截指针的装饰层向上包住分组标题，保留标题原有悬停与双击热区。
+  // 将虚线画在选区外侧，缩小时仍给节点轮廓留出间隙。每段约 6px，间隔约 4px。
+  :deep(.vue-flow__nodesselection-rect)::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * (var(--selectionTopPadding) - var(--selectionTopHitPadding) + var(--selectionWidth)))
+      calc(-1 * var(--selectionWidth))
+      calc(-1 * var(--selectionWidth));
+    pointer-events: none;
+    border-radius: calc(4px + var(--selectionWidth));
+    --dashColor: color-mix(in srgb, var(--el-color-primary) 80%, transparent);
+    --dashPeriod: calc(var(--selectionWidth) * 20 / 3);
+    --horizontalDash: linear-gradient(to right, var(--dashColor) 30%, transparent 30% 70%, var(--dashColor) 70%);
+    --verticalDash: linear-gradient(to bottom, var(--dashColor) 30%, transparent 30% 70%, var(--dashColor) 70%);
+    background:
+      var(--horizontalDash) top / var(--dashPeriod) var(--selectionWidth) round no-repeat,
+      var(--horizontalDash) bottom / var(--dashPeriod) var(--selectionWidth) round no-repeat,
+      var(--verticalDash) left / var(--selectionWidth) var(--dashPeriod) no-repeat round,
+      var(--verticalDash) right / var(--selectionWidth) var(--dashPeriod) no-repeat round,
+      color-mix(in srgb, var(--el-color-primary) 3%, transparent) padding-box;
   }
 
   &.multiSelectionMode :deep(.vue-flow__nodesselection-rect) {
@@ -2528,6 +2609,7 @@ html:root[data-theme-parts~="edge"] .canvas[data-theme-part="canvas"] {
 html:root[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] {
   .vue-flow__node {
     --canvasCardRadius: var(--themeNodeRadius, var(--ui-radius-large));
+    --canvasCardSelected: var(--themeNodeSelected);
 
     .nodeSkeleton:not(.documentNode) {
       > .titleBar { color: var(--themeNodeTitle, inherit); }
@@ -2537,7 +2619,6 @@ html:root[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] {
         > .resizeCorner { --ui-radius-large: var(--canvasCardRadius); }
         > .contentCard {
           --canvasCardBorder: var(--themeNodeBorder);
-          --canvasCardSelected: var(--themeNodeSelected);
         }
       }
     }
@@ -2547,14 +2628,10 @@ html:root[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] {
     > .remoteNodeState {
       --el-card-border-color: var(--themeNodeBorder, var(--el-border-color-light));
       --el-card-border-radius: var(--canvasCardRadius);
-      box-shadow: var(--themeNodeShadow, none);
+      box-shadow: var(--selectionShadow, var(--themeNodeShadow, none));
       -webkit-backdrop-filter: blur(var(--themeNodeBlur));
       backdrop-filter: blur(var(--themeNodeBlur));
     }
   }
-}
-
-html:root.dark[data-theme-parts~="node"] .canvas[data-theme-part="canvas"] .vue-flow__node .cardContainer > .contentCard.selected {
-  border-color: var(--themeNodeSelected, color-mix(in srgb, var(--el-color-primary) 50%, var(--el-border-color-light)));
 }
 </style>

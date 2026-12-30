@@ -1,5 +1,6 @@
 import { nextTick } from "vue";
 import type { GraphNode, useVueFlow } from "@vue-flow/core";
+import type { FitCanvasView } from "./useCanvasView";
 import { graphlib, layout } from "@dagrejs/dagre";
 import { mountPendingNodes } from "@toonflow/nodes-scaffold/nodeEvent";
 import { getSelectionTree } from "./selectionNodes";
@@ -34,7 +35,7 @@ export async function measureNodes(flow: ReturnType<typeof useVueFlow>, signal?:
   if (selection?.some(node => flow.findNode(node.id) !== node)) throw new Error("节点已变化，请重新操作");
 }
 
-export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal, getNodes = () => flow.getNodes.value) {
+export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, fitView: FitCanvasView, signal?: AbortSignal, getNodes = () => flow.getNodes.value) {
   await measureNodes(flow, signal);
   const allNodes = getNodes();
   const nodes = allNodes.filter((node) => !node.parentNode);
@@ -110,7 +111,7 @@ export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?
   positions.forEach(({ id, position }) => flow.updateNode(id, { position }));
   await nextTick();
   signal?.throwIfAborted();
-  await flow.fitView({ duration: 0, nodes: allNodes.map(node => node.id) });
+  await fitView({ duration: 0, nodes: allNodes.map(node => node.id) });
   signal?.throwIfAborted();
   return { snapshot, viewport: { ...flow.viewport.value }, arrangedNodeIds: nodes.map((node) => node.id) };
 }

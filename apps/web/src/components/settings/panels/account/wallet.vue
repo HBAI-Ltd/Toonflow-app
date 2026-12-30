@@ -717,6 +717,7 @@ defineExpose({ refresh });
 
     .balanceHeader {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       flex-basis: 100%;
@@ -724,7 +725,7 @@ defineExpose({ refresh });
 
       span { color: var(--el-text-color-secondary); font-size: 12px; }
     }
-    .balanceAmount { flex: 1; min-width: 0; color: var(--el-text-color-primary); font-size: 26px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .balanceAmount { flex: 1 1 auto; min-width: 0; color: var(--el-text-color-primary); font-size: 26px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .exchangeForm { display: flex; flex-wrap: wrap; gap: 8px; width: min(100%, 320px); .el-input { flex: 1; min-width: 130px; } .el-button { margin: 0; } }
     .exchangeError { flex-basis: 100%; }
   }

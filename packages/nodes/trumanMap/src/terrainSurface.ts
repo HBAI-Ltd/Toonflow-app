@@ -1,10 +1,12 @@
-import { Box3, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial, Quaternion, Ray, Raycaster, RGBADepthPacking, Sphere, Vector2, Vector3 } from "three";
+import { Box3, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial, Quaternion, Ray, Raycaster, RGBADepthPacking, Sphere, SphereGeometry, Vector2, Vector3 } from "three";
 import type { SceneTerrain, SceneWeather, Vector3Value } from "./sceneDocument";
 import { getTerrainHeight, getTerrainTreePosition, getTerrainWaterLevel, terrainWaterColor } from "./terrainModel";
 import { disposeObject } from "./sceneResources";
 import { getWeatherEnvironment } from "./worldWeather";
 import { createTerrainMaterial } from "./terrainMaterial";
 import { getTerrainPaint } from "./terrainPaint";
+import { surfaceFinishes } from "./surfaceKinds";
+import { waterSurfaces } from "./waterDetail";
 
 function random(index: number, seed: number) { const value = Math.sin(index * 127.1 + seed * 0.17) * 43758.5453; return value - Math.floor(value); }
 
@@ -47,6 +49,9 @@ export function createTerrainSurface(initial: SceneTerrain) {
   ground.receiveShadow = true;
   ground.castShadow = true;
   const materialWarmupMesh = new Mesh(geometry, terrainMaterial.material);
+  const previewWarmupMesh = new Mesh(geometry, terrainMaterial.previewMaterial);
+  previewWarmupMesh.receiveShadow = ground.receiveShadow;
+  previewWarmupMesh.castShadow = ground.castShadow;
   materialWarmupMesh.receiveShadow = ground.receiveShadow;
   materialWarmupMesh.castShadow = ground.castShadow;
   group.add(ground);
@@ -97,6 +102,7 @@ export function createTerrainSurface(initial: SceneTerrain) {
   }
   const water = new Mesh(createWaterGeometry(0), new MeshStandardMaterial({ color: terrainWaterColor, vertexColors: true, roughness: 0.22, metalness: 0.12, transparent: true, opacity: 0.86, side: DoubleSide }));
   water.name = "terrainWater";
+  waterSurfaces.set(water.material, "terrain");
   water.receiveShadow = true;
   water.renderOrder = 1;
   water.visible = false;
@@ -111,8 +117,10 @@ export function createTerrainSurface(initial: SceneTerrain) {
     previous.dispose();
     water.geometry = next;
   }
-  const trunks = new InstancedMesh(new CylinderGeometry(0.13, 0.19, 1, 7, 4), new MeshStandardMaterial({ color: "#69503b", roughness: 1 }), 400);
-  const foliage = new InstancedMesh(new ConeGeometry(0.85, 1.7, 7, 4), new MeshStandardMaterial({ color: "#365b39", roughness: 0.95 }), 800);
+  const trunks = new InstancedMesh(new CylinderGeometry(0.13, 0.19, 1, 24, 4), new MeshStandardMaterial({ color: "#69503b", roughness: 1 }), 400);
+  const foliage = new InstancedMesh(new ConeGeometry(0.85, 1.7, 24, 5), new MeshStandardMaterial({ color: "#365b39", roughness: 0.95 }), 800);
+  surfaceFinishes.set(trunks.material, "bark");
+  surfaceFinishes.set(foliage.material, "foliage");
   const trunkBases = new InstancedBufferAttribute(new Float32Array(400), 1).setUsage(DynamicDrawUsage);
   const foliageBases = new InstancedBufferAttribute(new Float32Array(800), 1).setUsage(DynamicDrawUsage);
   trunks.geometry.setAttribute("treeBaseHeight", trunkBases);
@@ -236,35 +244,43 @@ export function createTerrainSurface(initial: SceneTerrain) {
     const height = 0.76 + random(blade + 461, 3181) * 0.24;
     const bend = 0.045 + random(blade + 479, 3181) * 0.075;
     const twist = (random(blade + 491, 3181) - 0.5) * 0.8;
-    const base = grassVertices.length / 3;
-    for (const amount of [0, 0.58]) {
+    const segments = bend > 0.08 || Math.abs(twist) > 0.25 ? 5 : 4;
+    for (let segment = 0; segment < segments; segment++) {
+      const amount = segment / segments;
       const centerX = x + Math.cos(angle) * bend * amount * amount;
       const centerZ = z + Math.sin(angle) * bend * amount * amount;
       const leafWidth = halfWidth * (1 - amount * 0.85);
       const rightX = -Math.sin(angle + twist * amount) * leafWidth;
       const rightZ = Math.cos(angle + twist * amount) * leafWidth;
+      const edge = grassVertices.length / 3;
       grassVertices.push(centerX - rightX, height * amount, centerZ - rightZ, centerX + rightX, height * amount, centerZ + rightZ);
+      if (amount > 0) grassIndices.push(edge - 2, edge - 1, edge, edge - 1, edge + 1, edge);
       grassColor.copy(grassRootColor).lerp(grassTipColor, amount);
       grassColors.push(grassColor.r, grassColor.g, grassColor.b, grassColor.r, grassColor.g, grassColor.b);
     }
+    const tip = grassVertices.length / 3;
     grassVertices.push(x + Math.cos(angle) * bend, height, z + Math.sin(angle) * bend);
     grassColors.push(grassTipColor.r, grassTipColor.g, grassTipColor.b);
-    grassIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2, base + 2, base + 3, base + 4);
+    grassIndices.push(tip - 2, tip - 1, tip);
   }
   grassGeometry.setAttribute("position", new Float32BufferAttribute(grassVertices, 3));
   grassGeometry.setAttribute("color", new Float32BufferAttribute(grassColors, 3));
   grassGeometry.setIndex(grassIndices);
   grassGeometry.computeVertexNormals();
   const grass = new InstancedMesh(grassGeometry, new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: DoubleSide }), 6144);
+  surfaceFinishes.set(grass.material, "leaf");
   grass.name = "terrainGrass";
   const grassDepth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
   applyTreeWind(grass.material, true);
   applyTreeWind(grassDepth, true);
   grass.customDepthMaterial = grassDepth;
-  const rocks = new InstancedMesh(new IcosahedronGeometry(1, 0), new MeshStandardMaterial({ color: "#a29481", roughness: 1 }), 4096);
+  // 碎石成千颗铺设，用索引球面共享顶点，以平面着色保留棱角。
+  const rocks = new InstancedMesh(new SphereGeometry(1, 12, 4), new MeshStandardMaterial({ color: "#a29481", roughness: 1, flatShading: true }), 4096);
+  surfaceFinishes.set(rocks.material, "stone");
   rocks.name = "terrainPebbles";
   const rockBaseColor = rocks.material.color.clone();
-  const ice = new InstancedMesh(new IcosahedronGeometry(1, 0), new MeshStandardMaterial({ color: "#bdd8df", roughness: 0.46, metalness: 0.05 }), 180);
+  const ice = new InstancedMesh(new IcosahedronGeometry(1, 3), new MeshStandardMaterial({ color: "#bdd8df", roughness: 0.46, metalness: 0.05 }), 180);
+  ice.geometry.computeVertexNormals();
   for (const mesh of [trunks, foliage, grass, rocks, ice]) { mesh.castShadow = true; mesh.receiveShadow = true; mesh.instanceMatrix.setUsage(DynamicDrawUsage); mesh.count = 0; group.add(mesh); }
   const matrix = new Matrix4();
   const rotation = new Quaternion();
@@ -677,7 +693,7 @@ export function createTerrainSurface(initial: SceneTerrain) {
   }
 
   function setMaterialReady(ready: boolean) {
-    if (!disposed) ground.material = ready ? terrainMaterial.material : terrainMaterial.previewMaterial;
+    if (!disposed) ground.material = terrainMaterial.usesGround() ? terrainMaterial.ground : ready ? terrainMaterial.material : terrainMaterial.previewMaterial;
   }
 
   function getTree(index: number): TerrainTree | undefined {
@@ -750,6 +766,7 @@ export function createTerrainSurface(initial: SceneTerrain) {
   }
 
   update(initial);
-  return { group, update, setColors: terrainMaterial.setColors, setEnvironment: terrainMaterial.setEnvironment,
-    setMaterialReady, getMaterialWarmupMesh: () => materialWarmupMesh, setWeather, getTree, pickTree, animate, dispose };
+  return { group, update, setColors: terrainMaterial.setColors, setGroundColor: terrainMaterial.setGroundColor, setEnvironment: terrainMaterial.setEnvironment,
+    setMaterialReady, usesGround: terrainMaterial.usesGround, getMaterialWarmupMesh: (full = true) => full ? materialWarmupMesh : previewWarmupMesh,
+    setWeather, getTree, pickTree, animate, dispose };
 }

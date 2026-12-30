@@ -103,7 +103,7 @@ function installed(next: StorageState) {
 const assistant = {
   get ready() { return !!modelChoices.value.length; },
   get description() { return translate("让 AI 读取存储服务的接口文档并生成驱动代码，遇到登录可手动操作。"); },
-  dialog: defineAsyncComponent(() => import("./driverAgentDialog.vue")),
+  dialog: defineAsyncComponent(() => import("./storageAgentDialog.vue")),
   async prepare(signal: AbortSignal) {
     const { tools } = await http<{ tools: { name: string; enabled: boolean; loadError?: string }[] }>({ method: "GET", url: "/api/tools/get", signal });
     signal.throwIfAborted();

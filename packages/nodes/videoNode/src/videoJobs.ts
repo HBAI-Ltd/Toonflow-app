@@ -5,6 +5,8 @@ import { runTimeline, timelineTools } from "./videoTimeline";
 import { prepareJob, type VideoRunner, type VideoToolContext } from "./videoToolJob";
 import { productionVideoTools, runProductionTool } from "./videoProductionTools";
 
+export { composeVideo, maxComposeClips, validCompositionPaths } from "./videoTimeline";
+
 const sections: [MediaTool[], VideoRunner][] = [
   [timelineTools, runTimeline], [pictureTools, runPicture], [soundTools, runSound], [productionVideoTools, runProductionTool],
 ];

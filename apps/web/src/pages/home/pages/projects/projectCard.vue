@@ -1,18 +1,22 @@
 <template>
-  <el-card class="projectCard" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
+  <el-card class="projectCard" :class="{ folderCard: folder }" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
     <button ref="entry" class="projectEntry" type="button" :disabled="disabled" :title="publicWeb ? project.name : project.directory" :aria-label="`${translate(actionLabel)} ${project.name}`" @click="selectProject">
       <span v-if="icon" class="projectIcon" aria-hidden="true"><component :is="icon" /></span>
-      <projectCover v-else :directory="project.directory" />
+      <projectCover v-else :directory="project.directory" :stacked="folder" />
       <span class="projectInfo">
         <span class="projectName" :title="project.name">{{ project.name }}</span>
         <span v-if="'directoryLabel' in project" class="projectFolder" :title="project.directoryLabel"><bdi>{{ project.directoryLabel }}</bdi></span>
-        <span v-else class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString(locale, { hour12: false }) }}</span>
+        <span v-else-if="folder && openedAt" class="projectTime" :title="dateFormats.full.format(openedAt)">
+          {{ dateFormats.date.format(openedAt) }}
+          <span>{{ dateFormats.time.format(openedAt) }}</span>
+        </span>
+        <span v-else-if="openedAt" class="projectTime">最近打开 {{ dateFormats.full.format(openedAt) }}</span>
       </span>
     </button>
     <div v-if="!panelActions && projectId" class="projectBadges" :inert="disabled">
       <tenantOutlet point="project.badge" :context="{ projectId }" />
     </div>
-    <el-dropdown v-if="manageable || panelActions || $slots.actions" class="projectActions" :class="{ actionsVisible: menuVisible || exporting }" trigger="click" placement="bottom-end" :showArrow="false" :disabled="disabled" @visibleChange="menuVisible = $event">
+    <el-dropdown v-if="manageable || panelActions || $slots.actions" class="projectActions" :class="{ actionsVisible: menuVisible || exporting }" trigger="click" placement="bottom-end" :persistent="!folder" :showArrow="false" :disabled="disabled" @visibleChange="menuVisible = $event">
       <el-button class="projectMenuButton" text :icon="IconDots" :loading="exporting" :disabled="disabled" aria-label="更多操作" title="更多操作" />
       <template #dropdown>
         <el-dropdown-menu class="projectActionMenu" :aria-label="project.name">
@@ -32,20 +36,28 @@
 </template>
 
 <script lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { locale } from "@toonflow/i18n/vue";
 
 // ACT: 同一时间只导出一个项目，导出状态在所有项目卡片间共享。
 const exportingDirectory = ref("");
+// 整个列表共用格式器，避免每张卡片在悬停和菜单开关时重复初始化。
+const dateFormats = computed(() => ({
+  date: new Intl.DateTimeFormat(locale.value),
+  time: new Intl.DateTimeFormat(locale.value, { hour: "2-digit", minute: "2-digit", hour12: false }),
+  full: new Intl.DateTimeFormat(locale.value, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hour12: false }),
+}));
 </script>
 
 <script setup lang="ts">
-import { computed, onUnmounted, type Component } from "vue";
+import { onUnmounted, type Component } from "vue";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconDots, IconPencil, IconFileZip, IconFolderOpen, IconFolderSearch, IconTrash, IconX } from "@tabler/icons-vue";
-import { locale, t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import type { PanelProjectCardProps } from "@toonflow/panel-scaffold/runtime";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
+import { usePanelTabs } from "@/stores/panelWorkspaces";
 import useWorkspaceFiles, { canRevealWorkspaceFiles, removeProject } from "@/lib/workspaceFiles";
 import saveFile from "@/lib/saveFile";
 import { publicWeb } from "@/stores/multiTenant";
@@ -55,6 +67,7 @@ import projectCover from "./projectCover.vue";
 const props = withDefaults(defineProps<{
   project: Project | PanelProjectCardProps["project"];
   icon?: Component;
+  folder?: boolean;
   panelActions?: boolean;
   beforeExport?: () => Promise<void>;
   disabled?: boolean;
@@ -64,7 +77,13 @@ const props = withDefaults(defineProps<{
 }>(), { actionLabel: "打开项目" });
 const emit = defineEmits<{ select: [trigger: HTMLElement]; remove: [] }>();
 const entry = ref<HTMLButtonElement>();
+const openedAt = computed(() => {
+  if (!("lastOpenedAt" in props.project)) return;
+  const date = new Date(props.project.lastOpenedAt);
+  if (Number.isFinite(date.getTime())) return date;
+});
 const workspaceStore = useWorkspaceStore();
+const { closeWorkspaceTab } = usePanelTabs();
 // 多租户的 directory 以项目 UUID 代替路径。本机目录和旧列表中的路径不传给扩展。
 const projectId = computed(() => publicWeb.value && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(props.project.directory)
   ? props.project.directory : "");
@@ -126,6 +145,7 @@ async function deleteProject() {
   if (!await ElMessageBox.confirm(t`确定删除项目“${name}”？删除后它会从你的项目里消失，需要找回请联系管理员。`, translate("删除项目"), {
     type: "warning", confirmButtonText: translate("删除"), cancelButtonText: translate("取消"),
   }).then(() => true, () => false)) return;
+  if (!await closeWorkspaceTab("trumanMap", directory)) return;
   try { await removeProject(directory); }
   catch (error) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(error) && error.response?.data?.message || translate("删除失败，请重试"));
@@ -153,14 +173,12 @@ async function revealProject() {
   background: color-mix(in srgb, var(--el-bg-color-overlay) 70%, transparent);
   box-shadow: var(--el-box-shadow-lighter);
 
-  &:focus-within { border-color: var(--el-color-primary-light-5); }
-
   .projectEntry {
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
-    min-height: 240px;
+    min-height: var(--projectCardMinHeight, 240px);
     padding: 0;
     border: 0;
     border-radius: calc(var(--ui-radius) * 2.5);
@@ -170,7 +188,11 @@ async function revealProject() {
     text-align: start;
     cursor: pointer;
 
-    &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+    &:focus-visible {
+      outline: none;
+
+      .projectName { text-decoration: underline 2px; text-underline-offset: 2px; }
+    }
     &:disabled { cursor: wait; opacity: 0.6; }
 
     .projectIcon {
@@ -241,7 +263,7 @@ async function revealProject() {
         color: var(--el-text-color-primary);
       }
 
-      &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+      &:focus-visible { outline: 1px solid var(--el-text-color-primary); outline-offset: -2px; }
     }
   }
 
@@ -253,6 +275,82 @@ async function revealProject() {
 
   @media (prefers-reduced-motion: reduce) {
     .projectActions { transition: none; }
+  }
+
+  &.folderCard {
+    container-type: inline-size;
+    overflow: visible;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    --folderButton: 32px;
+    --folderInset: calc(4cqw + 14px);
+
+    @supports not (width: 1cqw) { --folderInset: 18px; }
+    @media (any-pointer: coarse) { --folderButton: 44px; }
+
+    @media (hover: hover) and (pointer: fine) {
+      &:hover .projectEntry:enabled {
+        --spread: 1;
+        --folderBorder: var(--el-color-primary-light-5);
+      }
+    }
+
+    .projectEntry {
+      position: relative;
+      align-items: center;
+      min-height: max(var(--projectCardMinHeight, 200px), 90cqw);
+      color: var(--el-text-color-primary);
+
+      &:focus-visible { --spread: 1; }
+
+      .projectInfo {
+        position: absolute;
+        inset-inline: var(--folderInset) calc(var(--folderInset) + var(--folderButton) + 8px);
+        bottom: var(--folderInset);
+        width: auto;
+        padding: 0;
+        border: 0;
+
+        .projectTime {
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+          font-variant-numeric: tabular-nums;
+
+          span {
+            margin-inline-start: 0.4em;
+            @container (width < 212px) { display: none; }
+          }
+        }
+
+        @container (width < 156px) {
+          inset-inline-end: var(--folderInset);
+          .projectTime { margin-inline-end: calc(var(--folderButton) + 4px); }
+          .projectName { margin-bottom: 24px; }
+        }
+      }
+    }
+
+    .projectActions {
+      inset: auto;
+      inset-inline-end: var(--folderInset);
+      bottom: var(--folderInset);
+      opacity: 1;
+      pointer-events: auto;
+
+      .projectMenuButton {
+        width: var(--folderButton);
+        height: var(--folderButton);
+        background: var(--el-fill-color-light);
+        font-size: 16px;
+
+        &:hover:not(:disabled), &[aria-expanded="true"] {
+          color: var(--el-color-primary);
+          background: var(--el-color-primary-light-9);
+        }
+      }
+    }
   }
 }
 

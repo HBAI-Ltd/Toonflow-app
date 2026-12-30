@@ -17,6 +17,7 @@
     "./admin/sharedPanel": "./admin/sharedPanel.ts",
     "./admin/types": "./admin/types.ts",
     "./admin/accountList": "./admin/accountList.vue",
+    "./admin/setupChoices": "./admin/setupChoices.vue",
     "./admin/routeLink": "./admin/routeLink.vue",
     "./member": "./member/index.vue",
     "./member/types": "./member/types.ts",
@@ -33,6 +34,7 @@
   },
   "dependencies": {
     "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/contracts": "workspace:*",
     "@toonflow/file": "workspace:*",
     "@toonflow/i18n": "workspace:*",
     "@toonflow/providers": "workspace:*",

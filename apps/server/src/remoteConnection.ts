@@ -33,7 +33,7 @@ export async function createRemoteConnection(directory: string, options: {
   deviceName?: string;
   appVersion?: string;
   validateTarget?: (url: string) => void;
-  onChange?: (remote: boolean) => Promise<void>;
+  onChange?: (remote: boolean) => void | Promise<void>;
   restart?: () => void;
 } = {}) {
   const path = resolve(directory, "mobileConnection.json");
@@ -231,7 +231,7 @@ function remoteProxy(connection: RemoteConnection): express.RequestHandler {
       clearTimeout(headerTimeout);
       if (response.destroyed) return;
       if (response.headersSent) return void response.destroy();
-      showConnectionError(response, "无法连接服务器，请检查电脑是否运行、网络和防火墙设置。", request.path === "/");
+      showConnectionError(response, "无法连接设备，请确认对方的 Toonflow 正在运行，并检查网络和防火墙设置。", request.path === "/");
     });
     const close = () => {
       clearTimeout(headerTimeout);

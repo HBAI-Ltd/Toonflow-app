@@ -1,19 +1,19 @@
 <template>
   <div v-if="role === 'user'" class="accountWallet">
-    <el-segmented v-model="accountTab" class="tabSwitch" :options="tabOptions" :aria-label="translate('账号页面')" @change="loadBalance" />
+    <el-segmented v-model="accountTab" class="tabSwitch" :options="tabOptions" :aria-label="translate('账号页面')" @change="refreshWallet" />
     <el-alert v-if="balanceError" :title="balanceError" type="error" :closable="false" showIcon />
-    <section v-show="accountTab === 'wallet'" class="walletPanel" :aria-busy="balanceLoading">
+    <section v-show="accountTab === 'wallet'" class="walletPanel" :aria-busy="refreshing">
       <section class="balanceCard" :aria-label="translate('我的余额')">
         <div class="balanceHeader">
           <span>{{ translate("我的余额") }}</span>
           <div class="headerActions">
-            <el-button size="small" :icon="IconRefresh" :loading="balanceLoading" :disabled="busy || balanceLoading" @click="loadBalance">{{ translate("刷新") }}</el-button>
+            <el-button size="small" :icon="IconRefresh" :loading="refreshing" :disabled="busy || refreshing" @click="refreshWallet">{{ translate("刷新") }}</el-button>
             <el-button class="ordersButton" size="small" :icon="IconReceipt" @click="ordersVisible = true">{{ translate("充值记录") }}</el-button>
           </div>
         </div>
         <div class="balanceMain">
           <el-skeleton v-if="balanceLoading && !balance" :rows="1" animated />
-          <strong v-else class="balanceAmount" dir="ltr">{{ `${balance?.wallet.balance ?? "0"} ${billingUnit}` }}</strong>
+          <strong v-else-if="balance" class="balanceAmount" dir="ltr">{{ `${balance.wallet.balance} ${billingUnit}` }}</strong>
           <p v-if="balance && !isZero(balance.wallet.reserved)" class="balanceDetail">
             {{ t`可用 ${balance.wallet.available}，进行中的任务已预占 ${balance.wallet.reserved}` }}
           </p>
@@ -22,10 +22,12 @@
           <el-input v-model="redeemCode" :placeholder="translate('请输入兑换码')" :aria-label="translate('兑换码')" :maxlength="64" autocomplete="off" spellcheck="false" :disabled="redeeming" />
           <el-button nativeType="submit" type="primary" plain :loading="redeeming" :disabled="busy || redeeming || !redeemCode.trim()">{{ translate("兑换") }}</el-button>
         </form>
+        <p v-if="recharge && !recharge.enabled" class="transferHint">{{ translate("需要充值时，请联系管理员确认转账方式。收到兑换码后，在这里兑换。") }}</p>
         <el-alert v-if="redeemError" class="exchangeError" :title="redeemError" type="error" :closable="false" showIcon />
       </section>
 
-      <section v-if="recharge?.enabled" class="rechargeSection" aria-labelledby="accountRechargeTitle">
+      <el-alert v-if="offerError" :title="translate('在线充值暂时无法加载，仍可使用兑换码。')" :description="offerError" type="warning" :closable="false" showIcon />
+      <section v-if="balance && recharge?.enabled" class="rechargeSection" aria-labelledby="accountRechargeTitle">
         <h3 id="accountRechargeTitle">{{ translate("选择充值套餐") }}</h3>
         <p v-if="recharge.notice" class="rechargeNotice">{{ recharge.notice }}</p>
         <div class="plansGrid" role="group" :aria-label="translate('充值套餐')">
@@ -44,12 +46,12 @@
         </div>
         <div class="paymentActions">
           <el-segmented v-if="recharge.methods.length > 1" v-model="selectedMethod" class="methodChoice" :options="methodOptions" :disabled="!!orderingId" :aria-label="translate('支付方式')" />
-          <el-button type="primary" :loading="!!orderingId" :disabled="!selectedOption || !selectedMethod || busy || balanceLoading || !!orderingId" @click="selectedOption && createOrder(selectedOption.id)">
-            {{ selectedOption ? t`支付 ${selectedOption.pay}` : translate("选择套餐后充值") }}
+          <el-button type="primary" :loading="!!orderingId" :disabled="!selectedOption || !selectedMethod || busy || refreshing || !!orderingId" @click="createOrder">
+            {{ pendingOrders.has(orderKey) ? translate("继续原订单") : selectedOption ? t`支付 ${selectedOption.pay}` : translate("选择套餐后充值") }}
           </el-button>
         </div>
-        <el-alert v-if="rechargeError" :title="rechargeError" type="error" :closable="false" showIcon />
       </section>
+      <el-alert v-if="rechargeError" :title="rechargeError" type="error" :closable="false" showIcon />
     </section>
 
     <section v-show="accountTab === 'records'" class="recordsPanel" :aria-label="translate('账目明细')" :aria-busy="balanceLoading">
@@ -74,7 +76,8 @@
     </section>
 
   <el-dialog v-model="ordersVisible" :title="translate('充值记录')" width="min(720px, calc(100vw - 32px))" alignCenter appendToBody>
-    <el-table :data="recharge?.orders ?? []" rowKey="id" :emptyText="translate('暂无充值记录')" maxHeight="min(460px, calc(100dvh - 260px))">
+    <el-alert v-if="offerError || balanceError" :title="offerError || balanceError" type="error" :closable="false" showIcon />
+    <el-table v-else :data="recharge?.orders ?? []" rowKey="id" :emptyText="refreshing ? translate('加载中…') : translate('暂无充值记录')" maxHeight="min(460px, calc(100dvh - 260px))">
       <el-table-column :label="translate('时间')" minWidth="150">
         <template #default="{ row }"><time class="numberText">{{ formatTime(row.createdAt) }}</time></template>
       </el-table-column>
@@ -85,7 +88,7 @@
         <template #default="{ row }"><span class="numberText">{{ `${row.credit} ${billingUnit}` }}</span></template>
       </el-table-column>
       <el-table-column :label="translate('状态')" width="96">
-        <template #default="{ row }"><el-tag :type="row.status === 'paid' ? 'success' : row.status === 'pending' ? 'warning' : 'info'" size="small">{{ orderStatusLabel(row.status) }}</el-tag></template>
+        <template #default="{ row }"><el-tag :type="row.status === 'paid' ? 'success' : row.status === 'pending' || row.reconciling ? 'warning' : 'info'" size="small">{{ row.reconciling ? translate("核对中") : orderStatusLabel(row.status) }}</el-tag></template>
       </el-table-column>
       <el-table-column :label="translate('操作')" width="90" align="right">
         <template #default="{ row }">
@@ -95,7 +98,7 @@
     </el-table>
     <template #footer>
       <el-button @click="ordersVisible = false">{{ translate("关闭") }}</el-button>
-      <el-button type="primary" :loading="balanceLoading" :disabled="balanceLoading" @click="loadBalance">{{ translate("刷新") }}</el-button>
+      <el-button type="primary" :loading="refreshing" :disabled="refreshing" @click="refreshWallet">{{ translate("刷新") }}</el-button>
     </template>
   </el-dialog>
 
@@ -122,11 +125,11 @@
 
 <script setup lang="ts">
 import { locale, t, translate } from "@toonflow/i18n/vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { IconReceipt, IconRefresh } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElDialog, ElInput, ElMessage, ElSegmented, ElSkeleton, ElTable, ElTableColumn, ElTag } from "element-plus";
 import { renderSVG } from "uqr";
-import { billingUnit, type BillingSnapshot, type BillingTransaction, type PaymentStart, type RechargeOffer, type RechargeOrder, type RechargeStart, type RedeemReceipt } from "../config";
+import { micros, type BillingSnapshot, type BillingTransaction, type PaymentStart, type RechargeOffer, type RechargeOrder, type RechargeStart, type RedeemReceipt } from "../config";
 import type { AccountSectionProps } from "@toonflow/multi-tenant-scaffold/member/types";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
@@ -146,18 +149,28 @@ const busy = computed(() => props.busy);
 const accountTab = ref<"wallet" | "records">("wallet");
 const tabOptions = computed(() => [{ label: translate("钱包"), value: "wallet" }, { label: translate("账目明细"), value: "records" }]);
 const balance = ref<BillingSnapshot | null>(null);
-const balanceLoading = ref(false);
+const billingUnit = computed(() => balance.value?.unit ?? "");
+const balanceRequest = shallowRef<AbortController>();
+const balanceLoading = computed(() => !!balanceRequest.value);
 const balanceError = ref("");
 const recharge = ref<RechargeOffer | null>(null);
+const offerRequest = shallowRef<AbortController>();
+const refreshing = computed(() => balanceLoading.value || !!offerRequest.value);
+const offerError = ref("");
 const rechargeError = ref("");
 const selectedOptionId = ref("");
 const selectedOption = computed(() => recharge.value?.options.find(option => option.id === selectedOptionId.value));
 const orderingId = ref<string | null>(null);
-let pendingOrder: { optionId: string; method: string; channel: string; requestId: string } | null = null;
 // 选中的支付方式：驱动与付款渠道连成一个值（驱动标识与渠道 id 里都不会有“/”）。
 const methodKey = (method: { name: string; channel: string }) => `${method.name}/${method.channel}`;
 const selectedMethod = ref("");
 const methodOptions = computed(() => (recharge.value?.methods ?? []).map(method => ({ label: method.displayName, value: methodKey(method) })));
+// 同一套餐与渠道继续原单。切换选项、暂时关窗或网络超时都不丢请求号，修改后的面额不能复用旧付款码。
+const pendingOrders = reactive(new Map<string, string>());
+const orderKey = computed(() => {
+  const option = selectedOption.value;
+  return option ? `${option.id}/${micros(option.pay)}/${micros(option.credit)}/${selectedMethod.value}` : "";
+});
 // 正在付款的订单：付款方式与支付方式的名称。
 const paying = ref<{ order: RechargeOrder; payment: PaymentStart; method: string } | null>(null);
 const payingVisible = ref(false);
@@ -168,13 +181,13 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 const ordersVisible = ref(false);
 const checkingOrderId = ref<string | null>(null);
 const redeemCode = ref("");
-const redeeming = ref(false);
+const redeemRequest = shallowRef<AbortController>();
+const redeeming = computed(() => !!redeemRequest.value);
 const redeemError = ref("");
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 }));
 const controller = new AbortController();
-let balanceRequest: AbortController | undefined;
 let disposed = false;
 
 const isZero = (value: string) => /^0(?:\.0+)?$/.test(value);
@@ -185,9 +198,9 @@ function formatTime(value: number) {
 }
 
 function formatAmount(transaction: BillingTransaction) {
-  if (transaction.status === "reserved") return t`预占 ${`${transaction.amount} ${billingUnit}`}`;
+  if (transaction.status === "reserved") return t`预占 ${`${transaction.amount} ${billingUnit.value}`}`;
   const prefix = transaction.kind === "credit" ? "+" : transaction.status === "settled" && !isZero(transaction.amount) ? "-" : "";
-  return `${prefix}${transaction.amount} ${billingUnit}`;
+  return `${prefix}${transaction.amount} ${billingUnit.value}`;
 }
 
 function statusLabel(status: BillingTransaction["status"]) {
@@ -208,102 +221,179 @@ function describe(transaction: BillingTransaction) {
   return (transaction.kind === "credit" ? [source, transaction.note] : [member, type, transaction.label, transaction.note]).filter(Boolean).join(" · ");
 }
 
+function refreshHomeBalance() {
+  window.dispatchEvent(new CustomEvent("toonflow:tenant-indicator-changed", { detail: "home.balance" }));
+}
+
+// 兑换只影响钱包和账目。支付渠道读取失败或较慢时，仍要及时显示已到账的余额。
 async function loadBalance() {
   if (props.role !== "user" || !props.userName || busy.value || disposed) return;
-  balanceRequest?.abort();
+  balanceRequest.value?.abort();
   const request = new AbortController();
-  const userName = props.userName;
-  balanceRequest = request;
-  balanceLoading.value = true;
+  balanceRequest.value = request;
   balanceError.value = "";
   try {
-    const [result, offer] = await Promise.all([
-      props.request<BillingSnapshot>({ method: "GET", url: "/api/multiTenant/billing/own/balance", signal: request.signal }),
-      props.request<RechargeOffer>({ method: "GET", url: "/api/multiTenant/billing/own/recharge/get", signal: request.signal }),
-    ]);
-    if (!disposed && !request.signal.aborted && balanceRequest === request && props.role === "user" && props.userName === userName) {
-      if (balance.value?.wallet.balance !== result.wallet.balance) {
-        window.dispatchEvent(new CustomEvent("toonflow:tenant-indicator-changed", { detail: "home.balance" }));
-      }
-      balance.value = result;
-      recharge.value = offer;
-      // 管理员调整了面额或支付方式后，原来选中的可能已经不在了。
-      if (!offer.options.some(option => option.id === selectedOptionId.value)) selectedOptionId.value = offer.options[0]?.id ?? "";
-      if (!offer.methods.some(method => methodKey(method) === selectedMethod.value)) selectedMethod.value = offer.methods[0] ? methodKey(offer.methods[0]) : "";
+    const result = await props.request<BillingSnapshot>({ method: "GET", url: "/api/multiTenant/billing/own/balance", signal: request.signal });
+    if (request.signal.aborted) return;
+    if (balance.value?.wallet.balance !== result.wallet.balance || balance.value?.unit !== result.unit) refreshHomeBalance();
+    balance.value = result;
+    return result;
+  } catch (cause) {
+    if (request.signal.aborted) return;
+    balance.value = null;
+    balanceError.value = cause instanceof Error ? cause.message : translate("读取余额失败，请重试");
+  } finally {
+    if (balanceRequest.value === request) balanceRequest.value = undefined;
+  }
+}
+
+async function loadOffer() {
+  offerRequest.value?.abort();
+  const request = new AbortController();
+  offerRequest.value = request;
+  offerError.value = "";
+  try {
+    const offer = await props.request<RechargeOffer>({ method: "GET", url: "/api/multiTenant/billing/own/recharge/get", signal: request.signal });
+    if (request.signal.aborted) return;
+    recharge.value = offer;
+    // 管理员调整了面额或支付方式后，原来选中的可能已经不在了。
+    if (!offer.options.some(option => option.id === selectedOptionId.value)) selectedOptionId.value = offer.options[0]?.id ?? "";
+    if (!offer.methods.some(method => methodKey(method) === selectedMethod.value)) selectedMethod.value = offer.methods[0] ? methodKey(offer.methods[0]) : "";
+    for (const [key, id] of pendingOrders) {
+      const order = offer.orders.find(item => item.id === id);
+      if (!order || order.status === "pending" || orderingId.value === id || checkingOrderId.value === id) continue;
+      if (paying.value?.order.id === id || key === orderKey.value) showOrderResult(order);
+      else pendingOrders.delete(key);
     }
   } catch (cause) {
-    if (!disposed && !request.signal.aborted && balanceRequest === request) balanceError.value = cause instanceof Error ? cause.message : translate("读取余额失败，请重试");
+    if (request.signal.aborted) return;
+    recharge.value = null;
+    offerError.value = cause instanceof Error ? cause.message : translate("读取充值信息失败，请重试");
   } finally {
-    if (balanceRequest === request) { balanceRequest = undefined; balanceLoading.value = false; }
+    if (offerRequest.value === request) offerRequest.value = undefined;
   }
+}
+
+function refreshWallet() {
+  if (props.role !== "user" || !props.userName || busy.value || disposed) return;
+  void loadBalance();
+  void loadOffer();
+}
+
+function abortWalletRequests() {
+  balanceRequest.value?.abort();
+  balanceRequest.value = undefined;
+  offerRequest.value?.abort();
+  offerRequest.value = undefined;
+  redeemRequest.value?.abort();
+  redeemRequest.value = undefined;
 }
 
 watch(() => [props.userName, props.role], () => {
-  balanceRequest?.abort();
-  balanceRequest = undefined;
-  balanceLoading.value = false;
+  abortWalletRequests();
   balance.value = null;
   balanceError.value = "";
   recharge.value = null;
+  offerError.value = "";
   rechargeError.value = "";
   selectedOptionId.value = "";
   selectedMethod.value = "";
-  pendingOrder = null;
+  pendingOrders.clear();
+  orderingId.value = null;
+  paying.value = null;
   payingVisible.value = false;
+  ordersVisible.value = false;
+  checkingOrderId.value = null;
   redeemCode.value = "";
   redeemError.value = "";
-  void loadBalance();
+  refreshWallet();
 }, { immediate: true });
 // 设置弹窗关掉时账号页不卸载，再打开时重新读取，关着期间结束的预占、到账的充值才会显示出来。
-watch(() => props.visible, visible => { if (visible) void loadBalance(); });
+watch(() => props.visible, visible => { if (visible) refreshWallet(); });
 // “充值记录”每次打开都重新读取，后台关单、通知到账这类在别处发生的变化才会显示出来。
-watch(ordersVisible, visible => { if (visible) void loadBalance(); });
+watch(ordersVisible, visible => { if (visible) refreshWallet(); });
 
 async function redeem() {
   const code = redeemCode.value.trim();
-  if (props.role !== "user" || busy.value || redeeming.value || !code || disposed) return;
-  redeeming.value = true;
+  if (props.role !== "user" || !props.userName || busy.value || redeeming.value || !code || disposed) return;
+  const request = new AbortController();
+  redeemRequest.value = request;
   redeemError.value = "";
   try {
-    const receipt = await props.request<RedeemReceipt>({ method: "POST", url: "/api/multiTenant/billing/own/redeem", data: { code }, signal: controller.signal });
-    if (disposed) return;
+    const receipt = await props.request<RedeemReceipt>({ method: "POST", url: "/api/multiTenant/billing/own/redeem", data: { code }, signal: request.signal });
+    if (request.signal.aborted) return;
     redeemCode.value = "";
-    if (receipt.credited) ElMessage.success(t`兑换成功，余额增加 ${`${receipt.amount} ${billingUnit}`}`);
+    const snapshot = await loadBalance();
+    if (request.signal.aborted) return;
+    if (!snapshot) refreshHomeBalance();
+    if (receipt.credited) ElMessage.success(snapshot ? t`兑换成功，余额增加 ${`${receipt.amount} ${snapshot.unit}`}` : translate("兑换成功"));
     else ElMessage.info(translate("这个兑换码已兑换过，余额没有再次增加"));
   } catch (cause) {
-    if (!disposed && !controller.signal.aborted) redeemError.value = cause instanceof Error ? cause.message : translate("操作失败，请重试");
-  } finally { redeeming.value = false; }
-  if (!disposed) await loadBalance();
+    if (request.signal.aborted) return;
+    redeemError.value = cause instanceof Error ? cause.message : translate("操作失败，请重试");
+    void loadBalance();
+  } finally {
+    if (redeemRequest.value === request) redeemRequest.value = undefined;
+  }
 }
 
-async function createOrder(optionId: string) {
-  const key = selectedMethod.value;
-  const method = recharge.value?.methods.find(item => methodKey(item) === key);
-  if (props.role !== "user" || busy.value || balanceLoading.value || orderingId.value || disposed || !method) return;
-  // ACT: 没得到答复的提交固定请求编号，对同一面额和支付方式重试不会生成第二张订单；服务端答复过（包括失败）就换新的编号。
-  if (pendingOrder?.optionId !== optionId || pendingOrder.method !== method.name || pendingOrder.channel !== method.channel) {
-    pendingOrder = { optionId, method: method.name, channel: method.channel, requestId: crypto.randomUUID() };
+function showOrderResult(order: RechargeOrder) {
+  if (order.status === "pending") return;
+  for (const [key, id] of pendingOrders) if (id === order.id) pendingOrders.delete(key);
+  if (paying.value?.order.id === order.id) {
+    payingVisible.value = false;
+    paying.value = null;
   }
-  const order = pendingOrder;
-  orderingId.value = optionId;
+  if (order.status === "paid") {
+    rechargeError.value = "";
+    ElMessage.success(t`这笔充值已到账，金额为 ${`${order.credit} ${billingUnit.value}`}`);
+  } else if (order.paymentConflict) {
+    rechargeError.value = translate("支付结果需要人工核对，请联系管理员，切勿重复付款。");
+  } else {
+    rechargeError.value = translate("这笔订单已关闭。如已付款，请在充值记录中查单，切勿重复付款。");
+  }
+}
+
+async function createOrder() {
+  const option = selectedOption.value;
+  const method = recharge.value?.methods.find(item => methodKey(item) === selectedMethod.value);
+  if (props.role !== "user" || busy.value || refreshing.value || orderingId.value || disposed || !balance.value || !option || !method) return;
+  const key = orderKey.value;
+  const requestId = pendingOrders.get(key) ?? crypto.randomUUID();
+  pendingOrders.set(key, requestId);
+  orderingId.value = requestId;
   rechargeError.value = "";
   try {
-    const created = await props.request<RechargeStart>({ method: "POST", url: "/api/multiTenant/billing/own/recharge/create", data: order, signal: controller.signal });
-    if (disposed) return;
-    pendingOrder = null;
-    if (!created.payment) {
-      if (created.order.status === "paid") ElMessage.success(translate("这笔订单已经到账"));
-      else rechargeError.value = translate("这笔订单已关闭，请重新下单");
+    const created = await props.request<RechargeStart>({
+      method: "POST", url: "/api/multiTenant/billing/own/recharge/create", signal: controller.signal,
+      data: { optionId: option.id, method: method.name, channel: method.channel, requestId },
+    });
+    if (disposed || orderingId.value !== requestId) return;
+    if (created.order.id !== requestId || created.order.driver !== method.name || created.order.channel !== method.channel) {
+      throw new Error(translate("付款信息与当前订单不符"));
+    }
+    if (created.order.status !== "pending") {
+      showOrderResult(created.order);
+    } else if (micros(created.order.pay) !== micros(option.pay) || micros(created.order.credit) !== micros(option.credit)) {
+      rechargeError.value = translate("充值面额已变更，请核对最新的支付金额和到账金额。");
+    } else if (!created.payment) {
+      rechargeError.value = translate("订单正在处理中，请稍后在充值记录中查单，切勿重复付款。");
     } else {
       paying.value = { order: created.order, payment: created.payment, method: method.displayName };
       payingVisible.value = true;
       openPayPage();
     }
   } catch (cause) {
-    if ((cause as { status?: number } | null)?.status) pendingOrder = null;
-    if (!disposed && !controller.signal.aborted) rechargeError.value = cause instanceof Error ? cause.message : translate("操作失败，请重试");
-  } finally { orderingId.value = null; }
-  if (!disposed) await loadBalance();
+    if (disposed || orderingId.value !== requestId) return;
+    const status = (cause as { status?: number } | null)?.status;
+    const message = cause instanceof Error ? cause.message : translate("暂时无法确认下单结果");
+    // 仅明确拒绝时结束本次请求。超时、限流、并发处理中或网关错误都可能已在渠道下单。
+    if (status && status >= 400 && status < 500 && ![408, 425, 429].includes(status)) pendingOrders.delete(key);
+    rechargeError.value = t`${message.replace(/[。.!！]+$/, "")}。如已付款，请先在充值记录中查单，切勿重复付款。`;
+  } finally {
+    if (orderingId.value === requestId) orderingId.value = null;
+  }
+  refreshWallet();
 }
 
 // 跳转类的付款方式在新标签页打开支付页面（表单类在新标签页提交表单）；浏览器拦了弹窗时，付款窗口里的“重新打开支付页面”可以再打开。
@@ -328,18 +418,13 @@ async function checkPaying(manual = false) {
   try {
     const order = await props.request<RechargeOrder>({ method: "POST", url: "/api/multiTenant/billing/own/recharge/check", data: { orderId: current.order.id }, signal: controller.signal });
     if (disposed || paying.value !== current) return;
-    if (order.status === "paid") {
-      payingVisible.value = false;
-      ElMessage.success(t`充值成功，余额增加 ${`${order.credit} ${billingUnit}`}`);
-      void loadBalance();
-    } else if (order.status === "closed") {
-      payingVisible.value = false;
-      rechargeError.value = translate("这笔订单已关闭，请重新下单");
-      void loadBalance();
-    } else if (manual) ElMessage.info(translate("还没有收到付款，请完成付款后稍等片刻"));
+    if (order.status !== "pending") {
+      showOrderResult(order);
+      refreshWallet();
+    } else if (manual) ElMessage.info(translate("暂未确认付款。如已付款，请稍后再查，切勿重复付款。"));
   } catch (cause) {
     // 定时查单失败时不打扰，下一次再查；手动点的才提示。
-    if (manual && !disposed && !controller.signal.aborted) ElMessage.error(cause instanceof Error ? cause.message : translate("操作失败，请重试"));
+    if (manual && !disposed && paying.value === current) ElMessage.error(cause instanceof Error ? cause.message : translate("操作失败，请重试"));
   } finally { checking.value = false; }
 }
 
@@ -349,13 +434,14 @@ async function checkOrder(order: RechargeOrder) {
   checkingOrderId.value = order.id;
   try {
     const result = await props.request<RechargeOrder>({ method: "POST", url: "/api/multiTenant/billing/own/recharge/check", data: { orderId: order.id }, signal: controller.signal });
-    if (disposed) return;
-    if (result.status === "paid") ElMessage.success(t`充值成功，余额增加 ${`${result.credit} ${billingUnit}`}`);
-    else ElMessage.info(translate("还没有查到这笔订单的付款"));
+    if (disposed || checkingOrderId.value !== order.id) return;
+    showOrderResult(result);
+    if (result.paymentConflict) ElMessage.warning(rechargeError.value);
+    else if (result.status !== "paid") ElMessage.info(translate("暂未确认付款。如已付款，请稍后再查，切勿重复付款。"));
   } catch (cause) {
-    if (!disposed && !controller.signal.aborted) ElMessage.error(cause instanceof Error ? cause.message : translate("操作失败，请重试"));
-  } finally { checkingOrderId.value = null; }
-  if (!disposed) await loadBalance();
+    if (!disposed && checkingOrderId.value === order.id) ElMessage.error(cause instanceof Error ? cause.message : translate("操作失败，请重试"));
+  } finally { if (checkingOrderId.value === order.id) checkingOrderId.value = null; }
+  refreshWallet();
 }
 
 watch(payingVisible, visible => {
@@ -366,7 +452,7 @@ watch(payingVisible, visible => {
 // 在新标签页付完款回到这个页面时，余额和订单自动更新，付款窗口还开着的马上查一次单，不用再点“刷新”。
 function refreshOnFocus() {
   if (payingVisible.value) void checkPaying();
-  void loadBalance();
+  refreshWallet();
 }
 window.addEventListener("focus", refreshOnFocus);
 onBeforeUnmount(() => {
@@ -374,7 +460,7 @@ onBeforeUnmount(() => {
   clearInterval(pollTimer);
   disposed = true;
   controller.abort();
-  balanceRequest?.abort();
+  abortWalletRequests();
 });
 </script>
 
@@ -432,6 +518,7 @@ onBeforeUnmount(() => {
         .el-input { flex: 1; min-width: min(130px, 100%); }
         .el-button { margin: 0; }
       }
+      .transferHint { flex-basis: 100%; margin: 0; color: var(--el-text-color-regular); font-size: 13px; line-height: 1.6; }
       .exchangeError { flex-basis: 100%; }
     }
 

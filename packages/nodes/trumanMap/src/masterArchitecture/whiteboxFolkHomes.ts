@@ -83,9 +83,25 @@ export const whiteFolkHomesDesigns: ArchitecturePrototype[] = [
   }, ["口袋房", "满族", "东北", "烟囱", "索伦杆", "关东"]),
 
   hx("斜仁柱·鄂伦春桦树皮锥形帐·直径5m·高4.6m", "鄂伦春族斜仁柱：直径 5m、高 4.4 的圆锥形帐篷（十四根斜撑杆、覆桦树皮和兽皮，朝 +z 一面留 44° 的门口、挂一扇兽皮门帘），杆尖伸出顶上 0.5m，中间一圈火塘；林海雪原、狩猎、游猎民族和荒野诡异戏", b => {
-    cone(b, "wall", 2.5, 0, .25, 4.4, 12, .06, [0, 0], { arc: [22, 338] });
-    for (let i = 0; i < 14; i++) { const a = i * 25.7 * Math.PI / 180; b.segment("struct", [2.55 * Math.sin(a), 0, 2.55 * Math.cos(a)], [.1 * Math.sin(a), 4.9, .1 * Math.cos(a)], .07, .07); }
-    ringSlab(b, "base", .4, .8, .1, .1, 8); b.box("door", 0, 1.1, 1.85, .9, 2.2, .05);
+    const edge = (a: number, h: number, d = 0): [number, number, number] => {
+      const r = 2.5 - 2.25 * h / 4.4 + d;
+      return [r * Math.sin(a), h, r * Math.cos(a)];
+    };
+    for (let i = 0; i < 14; i++) {
+      const a = (22 + i * 316 / 13) * Math.PI / 180;
+      b.segment("struct", edge(a, 0, -.06), edge(a, 4.9), .075, .075);
+    }
+    for (let i = 0; i < 4; i++) {
+      const low = i * 1.1, high = low + 1.1;
+      cone(b, "wall", 2.54 - i * .5625, low, 2.5 - (i + 1) * .5625, high, 40, .06, [0, 0], i < 2 ? { arc: [22, 338] } : {});
+    }
+    // 帘面沿门边收拢，保留正中净空。
+    for (const side of [-1, 1]) {
+      const a = side * .384;
+      b.quad4("door", edge(a, 0), edge(a, 2.2), edge(a * .82, 2.2), edge(a * .7, 0), [0, 0, 1]);
+    }
+    b.segment("frame", edge(-.384, 2.2), edge(.384, 2.2), .1, .11);
+    ringSlab(b, "base", .4, .8, .1, .1, 8);
   }, ["斜仁柱", "鄂伦春", "帐篷", "林海雪原", "狩猎"]),
 
   hx("客家围龙屋·三堂两横一围龙·半月池·44m×62m", "梅州客家围龙屋：前面半月形池塘，后面三进堂屋（下堂、中堂、上堂，上堂台基 0.9）、两侧两排横屋各六开间、后面包着一圈半圆的围龙屋（外墙厚 0.5 高 4.8、内墙高 5.4、之间是向外倾斜的屋面）和半圆的化胎土丘；粤东客家、祖堂和宗族戏", b => {

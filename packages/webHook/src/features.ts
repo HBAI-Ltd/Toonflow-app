@@ -22,7 +22,7 @@ const limitations: Record<string, string> = {
   deviceLink: "设备互联需要本机服务监听连接",
   storage: "存储驱动需要服务端挂载",
   multiTenant: "多租户需要服务端数据库",
-  agent: "Agent 需要后台服务",
+  agent: "创作助手需要后台服务",
   skill: "技能需要 Agent 服务",
   tool: "工具插件需要本机运行环境",
 };

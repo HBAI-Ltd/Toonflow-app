@@ -69,7 +69,7 @@
                   <el-option v-for="(item, type) in installTypes" :key="type" :label="item.label" :value="type" />
                   <el-option label="Agent（暂未开放）" value="agent" disabled />
                 </el-select>
-                <el-checkbox v-model="forceInstall" :disabled="!!installing">强制安装（允许覆盖同版本或降级）</el-checkbox>
+                <el-checkbox v-if="canForceInstall" v-model="forceInstall" :disabled="!!installing">强制安装（允许覆盖同版本或降级）</el-checkbox>
               </div>
               <p>{{ selectedInstaller.description }}</p>
               <input ref="fileInput" type="file" hidden :accept="selectedInstaller.accept" @change="installFile" />
@@ -136,7 +136,9 @@
 
 <script setup lang="ts">
 import { notifyPluginChange } from "@/lib/pluginChanges";
+import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";
 import { locale, msg, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
+import { browserOnly } from "@toonflow2/webHook/features";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useDeveloperStore } from "@/stores/developer";
@@ -237,12 +239,14 @@ function confirmDeveloper() {
 
 const installTypes = {
   node: { get label() { return translate("节点"); }, accept: ".umd.js", example: "imageNode.umd.js", get description() { return translate("选择脚手架打包的 .umd.js 文件。"); } },
+  panel: { get label() { return translate("面板"); }, accept: ".panel.js", example: "myPanel.panel.js", get description() { return translate("选择面板脚手架打包的 .panel.js 文件。新装面板需在「插件市场 → 已安装 → 面板」中启用。"); } },
   ext: { get label() { return translate("文件扩展"); }, accept: ".ext.js,.umd.js", example: "image.ext.js", get description() { return translate("选择扩展脚手架打包的 .ext.js 文件。"); } },
   skill: { get label() { return translate("技能"); }, accept: ".zip,.md,.tar,.tar.gz,.tgz", example: "skill.zip", get description() { return translate("支持包含技能与资源的 .zip 包、SKILL.md，以及 .tar、.tar.gz、.tgz 包。"); } },
   tool: { get label() { return translate("工具"); }, accept: ".tool.js", example: "canvas.tool.js", get description() { return translate("选择脚手架打包的 .tool.js 文件。"); } },
 };
 const installType = ref<keyof typeof installTypes>("node");
 const selectedInstaller = computed(() => installTypes[installType.value]);
+const canForceInstall = computed(() => installType.value !== "panel" || !browserOnly);
 const fileInput = ref<HTMLInputElement>();
 const pluginUrl = ref("");
 const forceInstall = ref(false);
@@ -371,14 +375,24 @@ async function installUrl() {
 
 async function installPlugin(sourceType: "file" | "url", file?: File) {
   const type = installType.value;
+  const url = pluginUrl.value.trim();
+  const force = canForceInstall.value && forceInstall.value;
   installing.value = sourceType;
   installError.value = "";
   installedName.value = "";
   try {
+    // 单网页版在校验脚本后展示摘要并确认来源。
+    if (type === "panel" && !browserOnly) {
+      const address = !file && URL.canParse(url) ? new URL(url) : undefined;
+      const name = file?.name ?? address?.pathname.split("/").pop();
+      if (!name) throw new Error("请选择 .panel.js 文件或填写包含文件名的直链");
+      const source = address ? address.origin + address.pathname : translate("本地文件");
+      if (!await confirmPluginInstall({ type, name, source, overwrite: force })) return;
+    }
     if (file) {
-      installedName.value = await installPluginFile(type, file, forceInstall.value);
+      installedName.value = await installPluginFile(type, file, force);
     } else {
-      const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url: pluginUrl.value.trim(), force: forceInstall.value }, { headers: { "x-toonflow-workspace": "1" } });
+      const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url, force }, { headers: { "x-toonflow-workspace": "1" } });
       if (data.code !== 200) throw new Error(data.message || "安装失败");
       installedName.value = data.data.name;
       notifyPluginChange(type, data.data.name, "installed", data.data.revision);

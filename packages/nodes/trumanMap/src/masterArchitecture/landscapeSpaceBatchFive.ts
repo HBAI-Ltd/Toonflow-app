@@ -14,6 +14,9 @@ function waterCaisson(name: string, floor: number, width: number, length: number
 export const landscapeSpaceBatchFiveDesigns = [
   design("纵向斜面轨道升船机", "水平承水厢坐在不等高楔形轨车上，轮组沿整条倾斜双轨运行，岸顶卷扬牵引车架；区别于纯竖直导向升船厢，模型无机械动画", () => {
     const parts: ModelPart[] = [part("连续落地的整条斜面轨道基础", "extrude", colors.stone, [0, 0, 0], [1, 1, 1], [0, 90, 0], { depth: 9.5, profile: [{ x: 40, y: 0 }, { x: -40, y: 0 }, { x: -40, y: 23.08 }, { x: 40, y: .52 }] }), ...[-1, 1].map(s => rail([s * 3.5, 1, -39], [s * 3.5, 23, 39], .32, dark)), ...waterCaisson("水平承船水厢", 16.4, 6.2, 25)];
+    for (let z = -39; z <= 39; z += 2) {
+      parts.push(box("斜轨下横向承重枕梁", 0, 12 + z * 22 / 78 - .235, z, 8.45, .21, .42, steel));
+    }
     for (const z of [-11, 11]) for (const s of [-1, 1]) {
       const wheel = 12 + z * 22 / 78 + .55, top = 16.2;
       parts.push(cylinder("沿倾斜轨道滚动的承载钢轮", s * 3.5, wheel, z, .8, .3, dark, [0, 0, 90]), box("补偿轨面坡差的不同高度承船立架", s * 3.25, (wheel + .4 + top) / 2, z, .22, top - wheel - .4, .3, steel), rail([s * 3.25, wheel + .4, z], [-s * 3.25, top, z], .14, steel));

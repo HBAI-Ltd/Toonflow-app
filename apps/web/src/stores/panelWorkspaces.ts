@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, shallowReactive, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { PanelDirectory, PanelWorkspace } from "@toonflow/panel-scaffold/runtime";
 import { titleBarPlatform } from "@/lib/platform";
@@ -36,10 +36,15 @@ export function usePanelTabs() {
     } finally { closing.delete(tab); }
   }
 
-  return { activePanelTab, showPanelTab, closePanelTab };
+  async function closeWorkspaceTab(panelId: string, id: string) {
+    const tab = panelTabs.value.find(item => item.panelId === panelId && item.id === id);
+    return !tab || closePanelTab(tab);
+  }
+
+  return { activePanelTab, showPanelTab, closePanelTab, closeWorkspaceTab };
 }
 
-export function usePanelWorkspaces(panelId: string, back: () => void, validateDirectory: (workspace: PanelDirectory) => void) {
+export function usePanelWorkspaces(panelId: string, back: () => void, validateDirectory?: (workspace: PanelDirectory) => void) {
   const { activePanelTab, showPanelTab, closePanelTab } = usePanelTabs();
   const tabs = computed(() => panelTabs.value.filter(tab => tab.panelId === panelId));
   let disposed = false;
@@ -48,10 +53,13 @@ export function usePanelWorkspaces(panelId: string, back: () => void, validateDi
     if (disposed) return;
     const { id, title, workspace, component, props, icon, trigger } = options;
     if (!id?.trim() || !title?.trim() || !component) throw new Error("请提供工作区标识、标题和组件");
-    if (workspace !== undefined) validateDirectory(workspace);
+    if (workspace !== undefined) {
+      if (!validateDirectory) throw new Error("当前页面不支持绑定面板工作目录");
+      validateDirectory(workspace);
+    }
     let tab = tabs.value.find(item => item.id === id);
     if (!tab) {
-      tab = { id, title, workspace, component, props, icon, trigger, panelId, key: crypto.randomUUID(), back };
+      tab = shallowReactive({ id, title, workspace, component, props, icon, trigger, panelId, key: crypto.randomUUID(), back });
       panelTabs.value = [...panelTabs.value, tab];
     } else {
       if (tab.workspace?.directory !== workspace?.directory) throw new Error("该工作区标识已用于其他目录，请先关闭原标签");
@@ -69,5 +77,5 @@ export function usePanelWorkspaces(panelId: string, back: () => void, validateDi
     if (tabs.value.length) panelTabs.value = panelTabs.value.filter(tab => tab.panelId !== panelId);
   }
   onBeforeUnmount(disposeWorkspaces);
-  return { tabs, activePanelTab, openWorkspace, closePanelTab, disposeWorkspaces };
+  return { tabs, activePanelTab, openWorkspace, showPanelTab, closePanelTab, disposeWorkspaces };
 }

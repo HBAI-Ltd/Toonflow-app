@@ -321,7 +321,7 @@ onBeforeUnmount(() => {
           box-shadow: var(--el-box-shadow-lighter);
 
           &:hover { border-color: var(--el-color-primary); }
-          &:focus-within { outline: 2px solid var(--el-color-primary); outline-offset: 3px; }
+          &:has(> .workPreview:focus-visible) { outline: 2px solid var(--el-text-color-primary); }
 
           .workPreview { width: 100%; height: 100%; object-fit: contain; }
 
@@ -339,6 +339,12 @@ onBeforeUnmount(() => {
             color: var(--el-text-color-secondary);
             font-size: 12px;
             line-height: 1.5;
+
+            &:focus-visible {
+              outline: none;
+
+              strong { text-decoration: underline 2px; text-underline-offset: 2px; }
+            }
 
             strong { color: var(--el-text-color-regular); font-size: 14px; font-weight: 400; }
           }

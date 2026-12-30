@@ -1,7 +1,7 @@
 import { Euler, Quaternion, ShapeUtils, Vector2, Vector3 } from "three";
 import { beam, part } from "../assetModelParts";
 import type { ModelPart, Triple } from "../assetModelParts";
-import { basalLeaves, cap, combineMeshes, groundParts, leaf, lobe, needle } from "../natureParts";
+import { basalLeaves, flowerPetals, taperedBranch, cap, combineMeshes, groundParts, leaf, lobe, needle } from "../natureParts";
 import type { AssetItemType, AssetTheme } from "../sceneDocument";
 
 export { beam, part, basalLeaves, cap, combineMeshes, groundParts, leaf, lobe, needle };
@@ -57,7 +57,7 @@ export function tapered(name: string, color: string, path: Triple[], radii: numb
   return part(name, "mesh", color, [0, 0, 0], [1, 1, 1], [0, 0, 0], { vertices, indices });
 }
 
-export function sweptProfile(name: string, color: string, profile: [number, number][], angle: number, sections = 16): ModelPart {
+export function sweptProfile(name: string, color: string, profile: [number, number][], angle: number, sections = 32): ModelPart {
   if (ShapeUtils.isClockWise(profile.map(([x, y]) => new Vector2(x, y)))) profile = [...profile].reverse();
   const vertices: { x: number; y: number; z: number }[] = []; const indices: number[] = [];
   const locations = new Map<string, number>(); const grid: number[][] = [];
@@ -88,7 +88,9 @@ export function radialLeaves(count: number, root: Triple, width: number, length:
 }
 
 export function petals(count: number, root: Triple, width: number, length: number, tilt: number, color: string): ModelPart {
-  return { ...radialLeaves(count, root, width, length, tilt, color), name: "完整花冠" };
+  // ACT: 毫米级小花沿用叶形花瓣，避免合并时将收束的花尖压成退化面。
+  if (Math.min(width, length) < .006) return { ...radialLeaves(count, root, width, length, tilt, color), name: "完整花冠" };
+  return flowerPetals(count, root, width, length, tilt, color);
 }
 
 export function eyes(root: Triple, gap: number, radius: number, forward = 0): ModelPart[] {
@@ -99,8 +101,8 @@ export function legs(roots: Triple[], feet: Triple[], width: number, color = "#9
   const parts: ModelPart[] = [];
   roots.forEach((root, index) => {
     const end = feet[index]!;
-    if (bent) { const joint: Triple = [end[0] * 1.1, root[1] * 0.5, end[2] - width]; parts.push(beam("上肢", color, root, joint, width), beam("下肢", color, joint, end, width * 0.65)); }
-    else parts.push(beam("承重肢", color, root, end, width));
+    if (bent) { const joint: Triple = [end[0] * 1.1, root[1] * 0.5, end[2] - width]; parts.push(taperedBranch("上肢", color, root, joint, width), taperedBranch("下肢", color, joint, end, width * 0.65)); }
+    else parts.push(taperedBranch("承重肢", color, root, end, width));
     parts.push(lobe("足部", color, end, [width * 1.7, width * 0.8, width * 2]));
   });
   return parts;

@@ -37,10 +37,21 @@ export const whiteIndustryDesigns: ArchitecturePrototype[] = [
     for (const sz of [-1, 1]) for (const x of [-10, 10]) { b.steps(x, sz * 14.25, sz < 0 ? "-z" : "+z", 2, 1.5); b.steps(x, sz * 13.75, sz < 0 ? "+z" : "-z", 2, 1.5); }
   }, ["储罐", "油库", "爆炸", "工业"]),
 
-  ind("冷却塔·双曲线·高83m·底径44m", "电厂冷却塔：双曲线塔身（底径 44、喉径 24.8、顶径 27.6、高 8–83m，32 面分 8 段）、塔身下 8m 高的进风柱列（24 根径 1.2 的柱加 0.6 高环梁、底部通透可穿行），反乌托邦、核电站、工业遗址和末日戏的地标", b => {
-    const pts: [number, number][] = [[8, 22], [18, 19.4], [28, 17], [38, 14.8], [48, 13.2], [58, 12.4], [68, 12.5], [78, 13.2], [83, 13.8]];
-    for (let i = 0; i + 1 < pts.length; i++) cone(b, "wall", pts[i]![1], pts[i]![0], pts[i + 1]![1], pts[i + 1]![0], 32, .4);
-    ringSlab(b, "floor", 21, 22.4, 8.2, .6, 32); for (let k = 0; k < 24; k++) { const p = pol(21.7, k * 15, 0); b.cyl("struct", p[0], p[2], 0, 7.6, .6, 8); }
+  ind("冷却塔·双曲线·高83m·底径44m", "电厂冷却塔：双曲线塔身（底径 44、喉径 24.8、顶径 27.6、高 8–83m，曲面薄壳）、塔身下 8m 高的进风柱列（24 组斜交支柱加 0.6 高环梁、底部通透可穿行），反乌托邦、核电站、工业遗址和末日戏的地标", b => {
+    // 喉部切线竖直，两侧双曲线在喉部相切，保留原下口、喉口及塔顶半径。
+    const radius = (y: number) => Math.sqrt(12.4 ** 2 + ((y - 61) / (y < 61 ? 53 : 22)) ** 2 * ((y < 61 ? 22 : 13.8) ** 2 - 12.4 ** 2));
+    const shell = Array.from({ length: 26 }, (_, i): [number, number] => {
+      const y = 8 + i * 3;
+      return [y, radius(y)];
+    });
+    b.shellOfRevolution("wall", shell, .4, 64);
+    ringSlab(b, "floor", 21, 22.4, 8.2, .6, 64);
+    ringSlab(b, "trim", 13.16, 14.04, 83, .64, 64);
+    ringSlab(b, "floor", 20.95, 22.4, .54, .54, 64);
+    for (let k = 0; k < 24; k++) for (const sign of [-1, 1]) {
+      const low = pol(21.7, k * 15 + sign * 6, .4), high = pol(21.7, k * 15 - sign * 6, 7.8);
+      b.sweep("struct", [low, high], [.48, .4]);
+    }
   }, ["冷却塔", "电厂", "地标", "末日"]),
 
   ind("码头·栈桥仓库·两栋·长60m", "码头栈桥仓库：60m×14m 的 0.4 厚混凝土栈桥（桥面标高 1.5、每 6m 一排三根桩、水侧 1.05m 栏杆），上面两栋 24m×9m 的仓库（墙厚 0.3 高 6、水侧各两个 6m 宽 5m 高的大门、陆侧一扇 3m 门、两山各一扇侧门、12° 双坡屋面每 6m 一榀屋架），仓库前 5m 宽的装卸平台，走私、交易、枪战和追逐", b => {
@@ -54,13 +65,37 @@ export const whiteIndustryDesigns: ArchitecturePrototype[] = [
 
   ind("集装箱堆场·四列五排·最高三层", "集装箱堆场：标准 40 尺箱（12.2m×2.44m×2.59m）四列五排、每列间隔 0.2、每排间隔 0.56，堆高一至三层（缺几堆留出通道），共约 40 只箱子，码头枪战、追逐、埋伏和人口走私戏", b => {
     b.group("c1", "集装箱·红", "#b5422f").group("c2", "集装箱·蓝", "#2f5f98").group("c3", "集装箱·绿", "#3f7f4f").group("c4", "集装箱·黄", "#d7a63a").group("c5", "集装箱·灰", "#8c9199");
-    for (let ix = 0; ix < 4; ix++) for (let iz = 0; iz < 5; iz++) { if ((ix + iz) % 4 === 3) continue; const n = (ix * 3 + iz * 2) % 3 + 1; for (let k = 0; k < n; k++) b.box(`c${(ix * 2 + iz * 3 + k) % 5 + 1}`, -18.6 + ix * 12.4, 1.295 + k * 2.59, -6 + iz * 3, 12.2, 2.59, 2.44); }
+    for (let ix = 0; ix < 4; ix++) for (let iz = 0; iz < 5; iz++) {
+      if ((ix + iz) % 4 === 3) continue;
+      const n = (ix * 3 + iz * 2) % 3 + 1;
+      for (let k = 0; k < n; k++) {
+        const key = `c${(ix * 2 + iz * 3 + k) % 5 + 1}`, x = -18.6 + ix * 12.4, y = 1.295 + k * 2.59, z = -6 + iz * 3;
+        b.box(key, x, y, z, 12, 2.49, 2.32);
+        for (const s of [-1, 1]) {
+          for (const edge of [-1, 1]) {
+            b.box(key, x, y + edge * 1.22, z + s * 1.14, 12.2, .15, .16);
+            b.box(key, x + edge * 6, y, z + s * 1.12, .2, 2.59, .2);
+            b.box(key, x + s * 6.035, y, z + edge * .514, .07, 2.31, .988);
+            b.box("struct", x + s * 6.082, y, z + edge * .285, .036, 2.29, .04);
+          }
+          for (let i = -14; i <= 14; i++) b.box(key, x + i * .4, y, z + s * 1.173, .161, 2.31, .088);
+        }
+      }
+    }
   }, ["集装箱", "码头", "枪战", "埋伏"]),
 
   ind("机库·筒拱·48m×30m·正面敞开30m大门", "飞机库：48m×30m、墙高 11、筒拱屋面（矢高 6、脊线沿 x），正面（+z）一个 30m 宽 9m 高的敞开大门（洞口上方留 2m 过梁），后墙和两山墙实心（山墙上端补拱形山花），混凝土地面板厚 0.3，军事基地、飞行员、秘密研究和末日戏", b => {
     const x0 = -24, x1 = 24, z0 = -15, z1 = 15, ye = 11.3, rise = 6, w = z1 - z0, R = (rise * rise + w * w / 4) / (2 * rise), al = Math.asin(w / 2 / R), yc = ye + rise - R;
     b.slab(x0, z0, x1, z1, .3, .3); b.wall("x", z1, x0, x1, .3, 11, .4, [door(0, 30, 9)]); b.wall("x", z0, x0, x1, .3, 11, .4); for (const x of [x0, x1]) b.wall("z", x, z0, z1, .3, 11, .4);
     b.vault(x0, x1, z0, z1, ye, rise, 16);
+    // 滑移门的门楣桁架跨过整段门洞，背面柱列对应拱肋。
+    for (const y of [9.48, 10.87]) b.box("struct", 0, y, 15.38, 46, .22, .35);
+    for (let i = 0; i < 18; i++) b.segment("struct", [-22.5 + 2.5 * i, i % 2 ? 10.87 : 9.48, 15.38], [-20 + 2.5 * i, i % 2 ? 9.48 : 10.87, 15.38], .14, .14);
+    for (let x = x0; x <= x1; x += 6) {
+      b.col(x, z0 - .16, .3, ye, .55);
+      if (Math.abs(x) > 15) b.col(x, z1 + .16, .3, ye, .55);
+    }
+    for (const s of [-1, 1]) b.col(s * 15.4, z1 + .23, .3, ye, .62);
     for (const [xs, n] of [[x0, -1], [x1, 1]] as [number, number][]) for (const d of [-.1, .1]) { const pts: P[] = []; for (let k = 0; k <= 16; k++) { const a = -al + 2 * al * k / 16; pts.push([xs + d, yc + R * Math.cos(a), R * Math.sin(a)]); } for (let k = 0; k < 16; k++) b.tri3("wall", [xs + d, ye, 0], pts[k]!, pts[k + 1]!, [n, 0, 0]); }
   }, ["机库", "飞机", "军事基地", "筒拱"]),
 
@@ -88,7 +123,17 @@ export const whiteIndustryDesigns: ArchitecturePrototype[] = [
     b.wall("x", -20, -30, 30, 0, 7, .8); for (const s of [-1, 1]) b.wall("x", 20, lo(s * 6, s * 30), hi(s * 6, s * 30), 0, 7, .8);
     for (const s of [-1, 1]) b.wall("z", s * 30, -20, 20, 0, 7, .8);
     b.archBlock(-6, 6, 0, 9, 17, 23, 0, 2.5, 3.2, 4.8, 12);
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const x = sx * 30, z = sz * 20; b.box("wall", x, 4.5, z, 3.6, 9, 3.6); b.box("wall", x, 10.3, z, 4.8, .3, 4.8); b.box("glass", x, 11.8, z, 4.4, 2.2, 4.4); b.box("roof", x, 13.15, z, 5.4, .3, 5.4); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = sx * 30, z = sz * 20;
+      b.box("wall", x, 4.5, z, 3.6, 9, 3.6);
+      b.box("floor", x, 10.3, z, 4.8, .3, 4.8);
+      b.box("roof", x, 13.15, z, 5.4, .3, 5.4);
+      for (const sign of [-1, 1]) {
+        b.wall("x", z + sign * 2.15, x - 2.2, x + 2.2, 10.45, 2.55, .15, [win(x, 3.8, 1.55, .72)]);
+        b.wall("z", x + sign * 2.15, z - 2.2, z + 2.2, 10.45, 2.55, .15, [win(z, 3.8, 1.55, .72)]);
+        for (const edge of [-1, 1]) b.segment("struct", [x + sign * 1.62, 8.65, z + edge * 1.62], [x + sign * 2.08, 10.28, z + edge * 2.08], .42, .42);
+      }
+    }
   }, ["监狱", "围墙", "岗楼", "越狱"]),
 
   mil("哨塔·木制·高9m·含爬梯", "木制哨塔：四根 0.3m 方柱（底部间距 3.6m、向上略收）高 8m，三层交叉斜撑，顶上 3.6m 见方的平台加 2.2m 高的板墙哨舍（每面一个 2.0m×1.0m 的瞭望窗、一面开 0.9m 门）和 25° 四坡屋面，平台带 1.05m 栏杆，一部 0.8m 宽的陡直木梯（28 级、踏步 0.29×0.22）从正面通到平台，边防、营地、战争和丛林戏", b => {
@@ -110,6 +155,12 @@ export const whiteIndustryDesigns: ArchitecturePrototype[] = [
       if (i === 0 || i === 1 || i === 5) { piece(0, 0, 1.2, W); piece(0, 1.5, 2.8, W); for (const s of [-1, 1]) piece(s * (.4 + (W - .8) / 4), 1.2, 1.5, (W - .8) / 2); }
       else if (i === 3) { piece(0, 1.8, 2.8, W); for (const s of [-1, 1]) piece(s * (.45 + (W - .9) / 4), 0, 1.8, (W - .9) / 2); }
       else piece(0, 0, 2.8, W);
+      const outer = pol(R + .33, a, 0);
+      if (i === 0 || i === 1 || i === 5) {
+        for (const y of [1.14, 1.56]) b.boxYaw("struct", outer[0], y, outer[2], 1.3, .11, .34, a);
+        for (const s of [-1, 1]) b.boxYaw("struct", outer[0] + s * tg[0] * .53, 1.35, outer[2] + s * tg[2] * .53, .18, .31, .26, a + s * 24);
+      }
+      b.boxYaw("trim", p[0], 2.71, p[2], W, .18, .88, a);
     }
     ringSlab(b, "roof", 0, R + .7, 3.2, .4, 6);
   }, ["碉堡", "战争", "海岸", "射孔"]),

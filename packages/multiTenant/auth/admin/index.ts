@@ -16,6 +16,7 @@ export default {
       title: translate("允许成员自行注册吗？"),
       description: translate("管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。"),
       component: setupUsers,
+      flow: { group: "launch", role: "option", order: 60 },
     }],
     searchLinks: () => [
       { label: translate("账号列表"), query: { section: "list" }, keywords: [translate("新增账号"), translate("重置密码"), translate("禁用账号")] },

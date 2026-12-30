@@ -1,3 +1,4 @@
+import { finishArchitecture } from "./masterArchitecture/architectureProfiles";
 import type { ModelDefinition } from "./modelGeometry";
 import type { AssetTheme, SceneAsset } from "./sceneDocument";
 import { architectureLayoutNames } from "./architectureStructures";
@@ -25,12 +26,13 @@ export function createArchitectureModel(design: number): ModelDefinition {
   if (!Number.isInteger(design) || design < 0 || design >= 7000) throw new Error("建筑设计编号必须是 0 到 6999 的整数");
   const { family, program, layout, massing } = describeArchitecture(design);
   const parts = factories[family]!(program, layout, massing);
-  if (parts.length < 10 || parts.length > 70) throw new Error("建筑结构须保持 10 到 70 个部件");
+  if (parts.length < 10) throw new Error("建筑结构至少需要 10 个部件");
   const name = architectureName(design);
-  // 体量块补门窗和线脚、坡屋顶换屋面套件；细化后最多 112 个部件，出错保持原样
+  // 给体量块补门窗和线脚，将坡屋顶换成屋面套件。
   refineArchitecture(parts, design, name);
   // 脚下的“地面基础台”原来比建筑多出四米，裁到主体范围外扩 0.6m，不再盖住街道和旁边的物件
   try { trimGroundSlabs(parts); } catch { /* 保持原样 */ }
+  finishArchitecture(parts);
   return { name, parts };
 }
 

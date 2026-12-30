@@ -154,6 +154,7 @@ function activateContentLink(event: MouseEvent) {
   color: var(--promotionText, var(--el-text-color-primary));
 
   &.banner {
+    container-type: inline-size;
     min-height: 44px;
     border-bottom: 1px solid var(--el-border-color-lighter);
     background: var(--promotionBackground, var(--el-bg-color-overlay));
@@ -290,7 +291,7 @@ function activateContentLink(event: MouseEvent) {
     }
   }
 
-  @media (max-width: 600px) {
+  @container (max-width: 600px) {
     &.banner .bannerContent {
       justify-content: flex-start;
       width: calc(100% - 56px);

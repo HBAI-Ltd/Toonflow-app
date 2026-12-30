@@ -21,6 +21,7 @@ import { computed, h, ref } from "vue";
 import { IconSearch } from "@tabler/icons-vue";
 import { ElAutoResizer, ElButton, ElCheckbox, ElDialog, ElInput, ElTableV2, ElText, type Column } from "element-plus";
 import { t, translate } from "@toonflow/i18n/vue";
+import { modelIcon } from "@toonflow/model-icons";
 import type { MediaProviderModel } from "@toonflow/provider-web/types";
 import "element-plus/es/components/table-v2/style/css";
 
@@ -47,7 +48,13 @@ const columns = computed<Column[]>(() => [
       },
     }),
   },
-  { key: "id", dataKey: "id", title: translate("模型 ID"), width: 240, flexGrow: 1 },
+  {
+    key: "id", dataKey: "id", title: translate("模型 ID"), width: 240, flexGrow: 1,
+    cellRenderer: ({ rowData }) => h("span", { class: "modelId", title: rowData.id }, [
+      h(modelIcon, { model: rowData.id, src: rowData.icon, size: 18, "aria-hidden": "true" }),
+      rowData.id,
+    ]),
+  },
   { key: "label", dataKey: "label", title: translate("显示名称"), width: 200, flexGrow: 1 },
 ]);
 
@@ -59,5 +66,11 @@ function confirmSelection() {
 </script>
 
 <style scoped lang="scss">
-.modelResults { height: min(420px, 55dvh); margin: 12px 0; }
+.modelResults {
+  height: min(420px, 55dvh); margin: 12px 0;
+  :deep(.modelId) {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    img { margin-inline-end: 8px; }
+  }
+}
 </style>

@@ -14,30 +14,34 @@
               <el-text class="providerName" tag="strong">{{ item.label }}</el-text>
               <el-tag size="small" type="info" effect="plain">第三方</el-tag>
             </div>
-            <el-text class="providerId" size="small" type="info" :title="item.fileName">{{ item.fileName }}</el-text>
+            <div class="providerMeta">
+              <el-text class="providerId" size="small" type="info" :title="item.fileName">{{ item.fileName }}</el-text>
+              <el-tag v-if="item.version" size="small" type="info" effect="plain">v{{ item.version }}</el-tag>
+              <el-tag v-if="upgradeVersion(item)" size="small" type="warning" effect="plain">可升级至 v{{ upgradeVersion(item) }}</el-tag>
+              <el-text size="small" type="info">{{ item.models.length }} 个模型</el-text>
+            </div>
           </div>
-          <providerSwitch v-if="!item.loadError" scope="media" :providerId="item.id" :label="item.label" />
-        </div>
-        <el-alert v-if="item.loadError" :title="item.loadError" type="error" :closable="false" showIcon />
-        <div class="providerFooter">
-          <div class="providerMeta">
-            <el-tag v-if="item.version" size="small" type="info" effect="plain">v{{ item.version }}</el-tag>
-            <el-tag v-if="upgradeVersion(item)" size="small" type="warning" effect="plain">可升级至 v{{ upgradeVersion(item) }}</el-tag>
-            <el-text size="small" type="info">{{ item.models.length }} 个模型</el-text>
-          </div>
-          <el-space class="itemActions" wrap>
+          <div class="itemActions">
             <providerCostSettings v-if="!item.loadError" :key="item.id" :providerId="item.id" :providerLabel="item.label" />
             <el-popconfirm v-if="upgradeVersion(item)" title="升级会用新版代码覆盖此供应商，自行修改的代码和模型不会保留，连接配置保留。确定升级？" width="280" confirmButtonText="升级" cancelButtonText="取消" @confirm="upgradeProvider(item)">
               <template #reference><el-button text type="warning" :icon="IconArrowUp" :loading="upgradingFile === item.fileName" :disabled="busy || !item.revision">升级</el-button></template>
             </el-popconfirm>
             <el-button v-if="item.modelsUrl" text :icon="IconDownload" :loading="fetchingFile === item.fileName" :disabled="busy || !!item.loadError || !item.revision" @click="fetchModels(item)">获取模型</el-button>
             <el-button text :icon="IconPencil" :disabled="busy || !!item.loadError" @click="editProvider(item)">编辑模型</el-button>
-            <el-button text :icon="IconCode" :disabled="busy || !item.revision" @click="editProviderCode(item)">编辑代码</el-button>
-            <el-popconfirm title="确定删除此供应商及其模型？" confirmButtonText="删除" cancelButtonText="取消" @confirm="deleteProvider(item)">
-              <template #reference><el-button text type="danger" :icon="IconTrash" :loading="deletingFile === item.fileName" :disabled="busy || !item.revision">删除</el-button></template>
-            </el-popconfirm>
-          </el-space>
+            <el-dropdown trigger="click" placement="bottom-end" :disabled="busy || !item.revision">
+              <el-button class="moreButton" text bg :icon="IconDots" :loading="deletingFile === item.fileName" :disabled="busy || !item.revision"
+                :aria-label="`更多操作 · ${item.label}`" title="更多操作" />
+              <template #dropdown>
+                <el-dropdown-menu :aria-label="item.label">
+                  <el-dropdown-item :icon="IconCode" :disabled="busy || !item.revision" @click="editProviderCode(item)">编辑代码</el-dropdown-item>
+                  <el-dropdown-item class="deleteAction" divided :icon="IconTrash" :disabled="busy || !item.revision" @click="deleteProvider(item)">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <providerSwitch v-if="!item.loadError" class="itemSwitch" scope="media" :providerId="item.id" :label="item.label" />
+          </div>
         </div>
+        <el-alert v-if="item.loadError" :title="item.loadError" type="error" :closable="false" showIcon />
       </el-card>
     </div>
     <div class="providerActions">
@@ -52,8 +56,8 @@
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, type Component } from "vue";
-import { ElMessage } from "element-plus";
-import { IconPlus, IconPencil, IconTrash, IconDownload, IconCode, IconArrowUp } from "@tabler/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { IconPlus, IconDots, IconPencil, IconTrash, IconDownload, IconCode, IconArrowUp } from "@tabler/icons-vue";
 import type { MediaProvider } from "@toonflow/provider-web/types";
 import { saveSettings } from "@/stores/settings";
 import { invalidateNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
@@ -158,6 +162,12 @@ async function upgradeProvider(provider: MediaProvider) {
 
 async function deleteProvider(provider: MediaProvider) {
   if (provider.id === "toonflow" || busy.value || !provider.revision) return;
+  try {
+    await ElMessageBox.confirm(`确定删除供应商“${provider.label}”及其模型？`, "删除供应商", {
+      confirmButtonText: "删除", cancelButtonText: "取消", type: "warning",
+    });
+  } catch { return; }
+  if (busy.value || !providers.value.includes(provider)) return;
   deletingFile.value = provider.fileName;
   let deleted = false;
   try {
@@ -187,4 +197,4 @@ function saveProviderItem(provider: MediaProvider) {
 }
 </script>
 
-<style lang="scss" scoped src="@toonflow/provider-web/providerList.scss"></style>
+<style lang="scss" scoped src="../../providerCards.scss"></style>

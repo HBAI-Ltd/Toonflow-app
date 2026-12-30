@@ -1,8 +1,34 @@
 <template>
-  <aside class="fileTree" aria-label="工作区文件">
+  <nav v-if="compact" class="treeRail" aria-label="文档工具" @keydown.esc="closeTree">
+    <panelSwitcher direction="vertical" />
+    <button ref="toggleButton" type="button" class="railButton" :aria-expanded="expanded" :aria-controls="treeId" aria-label="工作区文件" title="工作区文件" @click="expanded ? closeTree() : showTree()">
+      <icon-folder-open :size="19" aria-hidden="true" />
+    </button>
+    <button type="button" class="railButton" :disabled="!directory" aria-label="全文搜索" title="全文搜索" @click="search">
+      <icon-search :size="18" aria-hidden="true" />
+    </button>
+    <button type="button" class="railButton" :disabled="!directory || creating || busy" aria-label="新建文件" title="新建文件" @click="createEntry(false)">
+      <icon-file-plus :size="18" aria-hidden="true" />
+    </button>
+    <el-dropdown trigger="click" placement="right-start" :showArrow="false">
+      <button type="button" class="railButton" aria-label="更多文件操作" title="更多文件操作"><icon-dots :size="18" aria-hidden="true" /></button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item :icon="IconFileSearch" :disabled="!directory" @click="quickOpen">快速打开</el-dropdown-item>
+          <el-dropdown-item :icon="IconFolderPlus" :disabled="!directory || creating || busy" @click="createEntry(true)">新建文件夹</el-dropdown-item>
+          <el-dropdown-item :icon="IconFocus2" :disabled="!activeSelection" @click="showTree(); locateCurrent()">定位当前标签</el-dropdown-item>
+          <el-dropdown-item :icon="IconRefresh" :disabled="!directory" @click="refreshTree()">刷新文件树</el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
+  </nav>
+  <teleport :to="params?.params.treeOverlay ?? 'body'" :disabled="!compact">
+  <div v-if="compact && expanded" class="treeBackdrop" aria-hidden="true" @click="closeTree" />
+  <aside v-show="!compact || expanded" :id="treeId" class="fileTree" :class="{ overlay: compact }" aria-label="工作区文件" @keydown.esc="closeTree">
     <header class="treeHeader" :class="{ dropTarget: dropTargetKey === 'root' }" @dragover.stop="dragOver($event, rootItem)" @dragleave="dragLeave" @drop.stop="dropFiles($event, rootItem)">
       <!-- 画布与文档的切换按钮放在文件树顶部，文档页不再单独留一条顶栏。 -->
-      <panelSwitcher />
+      <el-button v-if="compact" text circle aria-label="收起文件树" title="收起文件树" @click="closeTree"><icon-chevron-left :size="18" aria-hidden="true" /></el-button>
+      <panelSwitcher v-else />
       <span class="treeActions">
         <el-button text circle size="small" :disabled="!directory || creating || busy" aria-label="新建文件" title="在当前目录新建文件" @click="createEntry(false)">
           <icon-file-plus :size="15" aria-hidden="true" />
@@ -15,8 +41,8 @@
     </header>
     <div class="treeTools">
       <el-input v-model="searchTerm" size="small" clearable placeholder="搜索文件与节点" aria-label="搜索工作区文件与节点" :prefixIcon="IconSearch" />
-      <el-button text circle size="small" :disabled="!directory" aria-label="快速打开" title="快速打开" @click="emit('quickOpen'); props.params?.params.quickOpen?.()"><icon-file-search :size="15" /></el-button>
-      <el-button text circle size="small" :disabled="!directory" aria-label="全文搜索" title="全文搜索" @click="emit('search'); props.params?.params.search?.()"><icon-search :size="15" /></el-button>
+      <el-button text circle size="small" :disabled="!directory" aria-label="快速打开" title="快速打开" @click="quickOpen"><icon-file-search :size="15" /></el-button>
+      <el-button text circle size="small" :disabled="!directory" aria-label="全文搜索" title="全文搜索" @click="search"><icon-search :size="15" /></el-button>
       <el-button text circle size="small" :disabled="!activeSelection" aria-label="定位当前标签" title="定位当前标签" @click="locateCurrent"><icon-focus-2 :size="15" /></el-button>
       <el-button text circle size="small" :aria-pressed="multiple" aria-label="勾选多个文件" title="多选" @click="toggleMultiple"><icon-list-check :size="15" /></el-button>
     </div>
@@ -27,9 +53,10 @@
       <el-button text size="small" :disabled="busy" @click="runChecked('delete')">删除</el-button>
     </div>
     <el-alert v-if="loadError" class="loadError" :title="loadError" type="error" :closable="false" showIcon />
-    <div ref="treeContent" v-loading="searching && !previousRows" class="treeContent" :class="{ dropTarget: dropTargetKey === 'root' }" role="tree" aria-label="工作区文件树" :aria-multiselectable="multiple" :aria-busy="searching || loadingKeys.size > 0" :aria-activedescendant="activeRowId" tabindex="0" @contextmenu.prevent="openBackgroundMenu" @keydown="onTreeKeydown" @pointerdown="locatingKey = undefined" @wheel.passive="locatingKey = undefined" @touchstart.passive="locatingKey = undefined"
+    <div ref="treeContent" class="treeContent" :class="{ dropTarget: dropTargetKey === 'root' }" role="tree" aria-label="工作区文件树" :aria-multiselectable="multiple" :aria-busy="searching || loadingKeys.size > 0" :aria-activedescendant="activeRowId" tabindex="0" @contextmenu.prevent="openBackgroundMenu" @keydown="onTreeKeydown" @pointerdown="startTreePointer" @wheel.passive="locatingKey = undefined" @touchstart.passive="locatingKey = undefined"
       @dragover.stop="dragOver($event, rootItem)" @dragleave="dragLeave" @drop.stop="dropFiles($event, rootItem)">
-      <div v-if="directory && !treeRows.length && !loadingKeys.size && !searching" class="emptyTree">{{ searchTerm.trim() ? '没有匹配的文件或节点' : '暂无文件' }}</div>
+      <div v-if="searching && !previousRows" class="emptyTree" role="status">正在搜索…</div>
+      <div v-else-if="directory && !treeRows.length && !loadingKeys.size && !searching" class="emptyTree">{{ searchTerm.trim() ? '没有匹配的文件或节点' : '暂无文件' }}</div>
       <div class="treeRows" :style="{ height: `${treeVirtualizer.getTotalSize()}px` }">
         <div v-for="{ row, data, index, start } in visibleRows" :id="`${treeId}-${index}`" :key="row.item.key" class="treeRow" :class="{ current: currentKey === row.item.key, focused: focusedItem?.key === row.item.key, dropTarget: dropTargetKey === row.item.key }" :data-key="row.item.key"
           :style="{ transform: `translateY(${start}px)`, height: `${rowHeight}px`, paddingLeft: `${(row.level - 1) * 16}px` }" role="treeitem" :aria-label="row.item.displayLabel || row.item.name" :aria-level="row.level" :aria-posinset="row.position" :aria-setsize="row.size"
@@ -94,6 +121,7 @@
       </template>
     </el-dialog>
   </aside>
+  </teleport>
 </template>
 
 <script setup lang="ts">
@@ -103,7 +131,7 @@ import type { IDockviewPanelProps } from "dockview-vue";
 import type { DropdownInstance, InputInstance } from "element-plus";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/vue-virtual";
-import { IconBox, IconChevronRight, IconDots, IconFile, IconFilePlus, IconFileSearch, IconFocus2, IconFolder, IconFolderOpen, IconFolderPlus, IconVector, IconListCheck, IconLoader2, IconRefresh, IconSearch } from "@tabler/icons-vue";
+import { IconBox, IconChevronLeft, IconChevronRight, IconDots, IconFile, IconFilePlus, IconFileSearch, IconFocus2, IconFolder, IconFolderOpen, IconFolderPlus, IconVector, IconListCheck, IconLoader2, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import useWorkspaceFiles, { canRevealWorkspaceFiles } from "@/lib/workspaceFiles";
 import { promptFileName, selectFileName } from "@/lib/fileNameInput";
 import { settingsStorage } from "@/stores/settings";
@@ -143,6 +171,8 @@ const props = defineProps<{
     revision?: number;
     remoteRevision?: string | number;
     selection: ShallowRef<TreeSelection | undefined>;
+    compactTree: ShallowRef<boolean>;
+    treeOverlay: HTMLElement;
     open: (selection: TreeSelection, preview?: boolean) => void;
     quickOpen?: () => void;
     search?: () => void;
@@ -156,6 +186,31 @@ const directory = computed(() => props.directory ?? props.params?.params.directo
 const activeSelection = computed(() => props.activeSelection ?? props.params?.params.selection.value);
 const treeContent = ref<HTMLDivElement>();
 const treeId = useId();
+const compact = computed(() => !!props.params?.params.compactTree.value);
+const expanded = ref(false);
+const toggleButton = ref<HTMLButtonElement>();
+watch(compact, () => { expanded.value = false; });
+
+function showTree() {
+  expanded.value = true;
+  void nextTick(() => treeContent.value?.focus({ preventScroll: true }));
+}
+function closeTree() {
+  if (!expanded.value) return;
+  expanded.value = false;
+  toggleButton.value?.focus({ preventScroll: true });
+}
+function quickOpen() {
+  closeTree();
+  emit("quickOpen");
+  props.params?.params.quickOpen?.();
+}
+function search() {
+  closeTree();
+  emit("search");
+  props.params?.params.search?.();
+}
+
 const treeVersion = ref(0);
 const loadError = ref("");
 const childrenByKey = shallowReactive(new Map<string, FileTreeItem[]>());
@@ -305,6 +360,11 @@ function toggleExpanded(item: FileTreeItem) {
   if (item.isLeaf || searchTerm.value.trim()) return;
   if (expandedSet.value.has(item.key)) collapseNode(item);
   else expandNode(item);
+}
+let touchSelection = false;
+function startTreePointer(event: PointerEvent) {
+  locatingKey = undefined;
+  touchSelection = event.pointerType === "touch";
 }
 function clickRow(item: FileTreeItem) {
   focusRow(item);
@@ -625,6 +685,8 @@ function selectNode(item: FileTreeItem, preview = false) {
     ? { canvasPath: item.path, nodeId: item.nodeId, label: item.name }
     : item.type === "file" || item.type === "canvas" ? { filePath: item.path, label: item.name } : undefined;
   if (!selection) return;
+  // 紧凑模式下保留鼠标预览的行供双击固定，触屏轻点或键盘打开后仍收起。
+  if (!multiple.value && (!preview || touchSelection)) closeTree();
   emit("selectNode", selection);
   emit("open", selection, preview);
   props.params?.params.open(selection, preview);
@@ -898,12 +960,11 @@ watch([searchTerm, directory, treeVersion], ([term, currentDirectory], [previous
     treeVirtualizer.value.scrollToOffset(0);
   }
   searchResults.value = [];
-  searching.value = !!previousRows.value && !!query && !!currentDirectory;
+  searching.value = !!query && !!currentDirectory;
   if (currentDirectory && !query && previousTerm.trim()) void loadChildren(rootItem.value);
   if (!query || !currentDirectory) return;
   const controller = new AbortController();
   const timer = setTimeout(async () => {
-    searching.value = true;
     const results: FileTreeItem[] = [];
     const pending = [""];
     try {
@@ -986,6 +1047,56 @@ function loadChildren(item: FileTreeItem): Promise<void> {
 
 <style scoped lang="scss">
 .createError { color: var(--el-color-danger); overflow-wrap: anywhere; }
+.treeRail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  gap: 4px;
+  padding-block: 8px;
+  background: var(--el-bg-color-overlay);
+  --buttonSize: 34px;
+  @media (any-pointer: coarse) { --buttonSize: 40px; }
+
+  .panelSwitcher {
+    flex: none;
+    border: none;
+    background: transparent;
+    padding: 0 0 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--el-border-color-light);
+    border-radius: 0;
+    --el-segmented-item-selected-color: var(--el-color-primary);
+    --el-segmented-item-selected-bg-color: var(--el-color-primary-light-9);
+
+    :deep(.el-segmented__group .el-segmented__item) { padding: 0; }
+    :deep(.panelOption) { width: var(--buttonSize); height: var(--buttonSize); }
+  }
+  .railButton {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--buttonSize);
+    height: var(--buttonSize);
+    border: none;
+    padding: 0;
+    border-radius: var(--ui-radius);
+    background: transparent;
+    color: var(--el-text-color-regular);
+    cursor: pointer;
+    &:hover:not(:disabled) { background: var(--el-fill-color-light); }
+    &[aria-expanded="true"] { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+    &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+    &:disabled { color: var(--el-text-color-disabled); cursor: not-allowed; }
+  }
+}
+.treeBackdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
 .fileTree {
   display: flex;
   flex-direction: column;
@@ -996,6 +1107,16 @@ function loadChildren(item: FileTreeItem): Promise<void> {
   overflow: hidden;
   background: var(--el-bg-color-overlay);
   color: var(--el-text-color-regular);
+
+  &.overlay {
+    position: relative;
+    width: min(300px, 100%);
+    pointer-events: auto;
+    box-shadow: var(--el-box-shadow-light);
+    border-inline-end: 1px solid var(--el-border-color);
+    .treeHeader { flex-wrap: wrap; }
+    .treeHeader .el-button { margin: 0; width: 32px; height: 32px; }
+  }
 
   .dropTarget { outline: 1px solid var(--el-color-primary); outline-offset: -1px; background: var(--el-color-primary-light-9); }
 

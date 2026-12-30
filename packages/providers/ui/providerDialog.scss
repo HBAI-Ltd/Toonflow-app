@@ -1,9 +1,38 @@
+html:root .el-overlay-dialog:has(> .providerDialog) {
+  top: max(var(--titleBarHeight, 0px), calc(var(--visibleTop, 0px) / var(--uiZoom, 1)));
+  bottom: max(0px, calc((100dvh - var(--visibleHeight, 100dvh) - var(--visibleTop, 0px)) / var(--uiZoom, 1)));
+}
+
 .providerDialog {
-  .thirdPartyNotice { margin-bottom: 16px; }
+  &.el-dialog {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    max-width: calc(100% - 24px);
+    max-height: calc(100% - 24px);
+    overflow: hidden;
+    > .el-dialog__header, > .el-dialog__footer { flex: none; }
+    > .el-dialog__body {
+      min-height: 0;
+      overflow: auto;
+      scroll-padding-block: 22px;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
+  }
+  .thirdPartyNotice { margin-bottom: 8px; }
+  .providerHelp, .providerAdvanced {
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--el-text-color-regular);
+    > summary { cursor: pointer; color: var(--el-color-primary); }
+    &[open] > summary { margin-bottom: 12px; }
+  }
 
   .providerTabs {
     > .el-tabs__header {
-      margin: 0 0 24px;
+      margin: 0 0 12px;
 
       .el-tabs__nav-wrap {
         margin-bottom: 0;
@@ -44,15 +73,14 @@
     display: grid;
     grid-template-columns: clamp(200px, 28vw, 260px) minmax(0, 1fr);
     gap: 24px;
-    height: min(540px, calc(100dvh - 230px));
-    min-height: 0;
+    min-height: min(430px, 40dvh);
+    align-items: start;
 
     &.providerEditing { grid-template-columns: minmax(0, 1fr); }
 
     .providerSidebar {
       min-height: 0;
       padding: 2px 12px 2px 2px;
-      overflow-y: auto;
       border-inline-end: 1px solid var(--el-border-color-lighter);
 
       .providerItem {
@@ -108,7 +136,7 @@
     }
 
     .providerDetails {
-      height: 100%;
+      height: auto;
       min-width: 0;
       min-height: 0;
 
@@ -118,7 +146,7 @@
           flex-wrap: wrap;
           align-items: center;
           gap: 10px;
-          margin-bottom: 20px;
+          margin-bottom: 10px;
 
           h3 {
             margin: 0;
@@ -131,7 +159,7 @@
         }
 
         .providerReadme {
-          margin-bottom: 20px;
+          margin-bottom: 12px;
           overflow-wrap: anywhere;
         }
 
@@ -159,8 +187,8 @@
   @media (max-width: 600px) {
     .providerLayout {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 16px;
+      grid-template-rows: auto auto;
+      gap: 12px;
 
       &.providerEditing { grid-template-rows: minmax(0, 1fr); }
 

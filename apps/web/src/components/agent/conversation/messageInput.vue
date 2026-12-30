@@ -808,6 +808,7 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
 
     .senderActions {
       display: flex;
+      flex-wrap: wrap;
       justify-content: flex-end;
       align-items: center;
       gap: 4px;
@@ -818,8 +819,8 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
       }
 
       .modelPopover {
-        flex: 1;
-        margin-right: auto;
+        flex: 1 1 120px;
+        margin-inline-end: auto;
       }
 
       .planButton {

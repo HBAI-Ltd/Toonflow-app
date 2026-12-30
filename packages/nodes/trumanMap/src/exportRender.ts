@@ -48,9 +48,9 @@ export function programFrames({ shots }: ProgramTimeline, request: ProgramReques
  * 首帧、尾帧和精灵图从同一遍渲染里取成片画面；精灵图边渲染边往格子里画，一张画满就编码，不攒整帧。帧时间按帧号给，渲染慢不会变成慢动作。
  * 已知上限：每镜、整场四路视频全勾时同时开8个编码器、内存里攒8份视频；成片时长由调用方限制。
  */
-export async function renderProgram(viewport: Viewport, plan: ProgramPlan, timeline: ProgramTimeline, request: ProgramRequest, options: { longEdge: number; signal: AbortSignal; step: (frame: HTMLCanvasElement, shotIndex: number) => Promise<void> }) {
+export async function renderProgram(viewport: Viewport, plan: ProgramPlan, timeline: ProgramTimeline, request: ProgramRequest, options: { longEdge: number; aspect: number; signal: AbortSignal; step: (frame: HTMLCanvasElement, shotIndex: number) => Promise<void> }) {
   const { cameras, range, segments } = plan;
-  const { width, height } = getFilmSize(options.longEdge);
+  const { width, height } = getFilmSize(options.longEdge, options.aspect);
   const frames = programFrames(timeline, request);
   const videoLayers = new Set([...request.shot, ...request.scene]);
   const layers = [...new Set<CaptureLayer>([...(request.stills.length || request.sprites.length ? ["color" as const] : []), ...videoLayers])];

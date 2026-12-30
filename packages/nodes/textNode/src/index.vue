@@ -536,8 +536,26 @@ nodeTools.register({
     if (documentState.error) throw new Error(documentState.error);
     if (generating.value || composing) throw new Error("正在生成或输入文本，请稍后修改");
     if (expectedText !== undefined && outputs.value.text.value !== expectedText) throw new Error("文档内容已变化，请重新读取后编辑");
-    if (outputs.value.text.value === text) await saveText(text);
-    else { outputs.value.text.value = text; await textSaving; }
+    const before = textSnapshot;
+    const canRestore = expectedText !== undefined && before?.text === expectedText && !documentState.dirty;
+    generatedPath = undefined;
+    displaySavedText(text);
+    const pending = saveText(text);
+    try { await pending; }
+    catch (error) {
+      // 搜索替换失败时，只有磁盘仍是原稿且期间没有新输入，才撤回本次替换。写入结果不明时继续保留草稿。
+      if (canRestore && textSaving === pending) {
+        const disk = await textFiles.readTextSnapshot(textPath).catch(() => undefined);
+        if (disk && disk.identity === before.identity && disk.revision === before.revision && disk.text === expectedText
+          && textSaving === pending && textSnapshot === before && !composing && !generating.value && outputs.value.text.value === text) {
+          displaySavedText(expectedText);
+          textSaving = Promise.resolve();
+          documentState.dirty = false;
+          documentState.error = "";
+        }
+      }
+      throw error;
+    }
     return { text };
   },
 });

@@ -4,9 +4,9 @@
     <div class="projectFields">
       <div class="projectField">
         <label for="dramaProjectName">项目名称</label>
-        <el-input id="dramaProjectName" v-model="projectName" size="large" clearable :disabled="busy" />
+        <el-input id="dramaProjectName" v-model="projectName" size="large" clearable :disabled="busy" autofocus />
       </div>
-      <div class="projectField">
+      <div v-if="folder.directory" class="projectField">
         <span id="dramaFolderLabel">项目文件夹</span>
         <button type="button" class="folderButton" :title="folder.directoryLabel" :disabled="busy"
           aria-labelledby="dramaFolderLabel dramaFolderValue" @click="emit('chooseFolder')">
@@ -40,12 +40,11 @@
 import { computed, getCurrentScope, ref } from "vue";
 import { ElButton, ElDialog, ElInput, ElOption, ElSelect } from "element-plus";
 import { notify } from "./notify";
-import type { DramaProject } from "./projects";
 
 const props = defineProps<{
-  folder: Pick<DramaProject, "directory" | "directoryLabel">;
+  folder: { directory?: string; directoryLabel?: string };
   selecting: boolean;
-  createProject: (directory: string, name: string) => Promise<void>;
+  createProject: (name: string) => Promise<void>;
 }>();
 const emit = defineEmits<{ chooseFolder: []; closed: [] }>();
 const scope = getCurrentScope()!;
@@ -60,7 +59,7 @@ async function submit() {
   if (!visible.value || requirement.value || busy.value) return;
   saving.value = true;
   try {
-    await props.createProject(props.folder.directory, projectName.value.trim());
+    await props.createProject(projectName.value.trim());
     visible.value = false;
   } catch (error) {
     if (scope.active) notify("error", error instanceof Error ? error.message : "无法保存短剧项目");

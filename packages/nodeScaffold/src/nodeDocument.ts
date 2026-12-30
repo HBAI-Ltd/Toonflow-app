@@ -15,9 +15,13 @@ export function useNodePersistence() {
 
 /**
  * 节点作为独立项目全屏打开（如白模预演），不在画布里；画布中为 undefined。
- * 支持此模式的节点须在 defineOptions 中声明 `nodeProject: true`，挂载后自行打开编辑界面，结束或失败时调用 close。
+ * 支持此模式的节点须在 defineOptions 中声明 `nodeProject: "tab"`，将编辑界面挂到 target，结束或失败时调用 close。
  */
 export type NodeProjectContext = {
+  /** 独立编辑器的挂载容器，随所属标签显示和隐藏。 */
+  readonly target: HTMLElement;
+  /** 仅当前标签在前台时为 true，后台应暂停绘制和全局快捷键。 */
+  readonly active: boolean;
   /** 退出项目；打开失败时带上原因，由宿主提示。 */
   close(error?: unknown): void;
   /** 让用户在全局素材库里选位置、给导出文件夹命名（默认 defaultName），返回素材库内路径；取消返回 undefined。无素材库权限时为 undefined。 */

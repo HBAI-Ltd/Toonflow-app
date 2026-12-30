@@ -29,6 +29,11 @@ export async function getAvailableModels(req: Request, purpose?: "providerAssist
   return withMediaMetadata(() => modelGateway.available(purpose));
 }
 
+export async function getPricingCatalog(req: Request, expectedRevision: number, refreshCloud: boolean, signal: AbortSignal) {
+  requireAdmin(req);
+  return withMediaMetadata(() => modelGateway.pricingCatalog(expectedRevision, refreshCloud, signal), true);
+}
+
 // 各转发目标的熔断状态（所有实例共用），后台在路由卡片和图谱上显示。
 export async function getModelCircuits(req: Request) {
   requireAdmin(req);
@@ -42,7 +47,7 @@ export async function saveModelRouting(req: Request, input: ModelRoute[], expect
 
 async function loginCloud(credentials: LoginParams, signal: AbortSignal) {
   try {
-    const { token } = await getChannel().login(credentials, { signal });
+    const { token } = await getChannel().loginWeb(credentials, { signal });
     return token;
   } catch (cause) {
     if (signal.aborted) throw Object.assign(new Error("请求已取消"), { status: 499 });

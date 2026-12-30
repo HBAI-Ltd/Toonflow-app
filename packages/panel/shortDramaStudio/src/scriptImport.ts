@@ -189,7 +189,9 @@ export async function splitScript(text: string, rule: string, signal: AbortSigna
     markers.push(...matches);
   } else {
     if (!text.trim()) return [];
-    for (const match of text.matchAll(/第\s*([0-9０-９零〇一二两三四五六七八九十百千万]+)\s*集/g)) {
+    // 默认只认行首的集标记，避免对白中提及后续集数时提前分集。标记后同一行的内容仍属于正文。
+    const headings = /^[ \t\u3000]*(?:#{1,6}[ \t\u3000]+)?[【\[]?第[ \t\u3000]*([0-9０-９零〇一二两三四五六七八九十百千万]+)[ \t\u3000]*集[】\]]?/gm;
+    for (const match of text.matchAll(headings)) {
       if (markers.length >= 5000) throw new Error("匹配超过 5000 处，请分批导入");
       markers.push({ start: match.index, end: match.index + match[0].length, number: match[1] });
     }

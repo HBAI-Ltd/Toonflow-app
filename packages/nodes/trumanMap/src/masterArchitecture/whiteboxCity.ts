@@ -1,5 +1,5 @@
 import type { P } from "./ruinKit";
-import { CLEAR, FH, PT, SLAB, WB, WT, door, getDetail, white, win, type Op, type Rect } from "./whitebox";
+import { CLEAR, FH, PT, SLAB, WB, WT, door, white, win, type Op, type Rect } from "./whitebox";
 import { bld, parapet } from "./whiteboxBuildings";
 import { whiteAnc } from "./whiteboxAncientKit";
 import type { ArchitecturePrototype } from "./structures";
@@ -9,7 +9,7 @@ import type { ArchitecturePrototype } from "./structures";
 const lo = Math.min, hi = Math.max;
 const site = (name: string, what: string, build: (b: WB) => void, tags: string[]) => white(`白模·场地·${name}`, `白模预演城市场地建筑：${what}；原点在平面中心，+z 为正面，地面标高 0，层高 3.0`, "现代", build, ["场地", ...tags]);
 
-/** 整面外墙（一个网格）：沿 axis（"x" 沿 x、z 固定；"z" 沿 z、x 固定）从 from 到 to，底 y0、高 h、厚 t；洞口只画内外两张面、侧壁和一片玻璃，比逐块方盒省三倍以上顶点。 */
+/** 整面外墙：沿 axis（"x" 沿 x、z 固定；"z" 沿 z、x 固定）从 from 到 to，底 y0、高 h、厚 t；洞口保留侧壁、内外饰面和一片双面玻璃。 */
 export function facade(b: WB, axis: "x" | "z", fixed: number, from: number, to: number, y0: number, h: number, t: number, ops: Op[], key = "wall") {
   const pt = (u: number, y: number, s: number): P => axis === "x" ? [u, y, fixed + s * t / 2] : [fixed + s * t / 2, y, u];
   const nr = (s: number): P => axis === "x" ? [0, 0, s] : [s, 0, 0], nu = (s: number): P => axis === "x" ? [s, 0, 0] : [0, 0, s];
@@ -27,31 +27,42 @@ export function facade(b: WB, axis: "x" | "z", fixed: number, from: number, to: 
   }
   face(cur, to, y0, y0 + h);
   for (const [u, s] of [[from, -1], [to, 1]] as [number, number][]) b.quad4(key, pt(u, y0, -1), pt(u, y0, 1), pt(u, y0 + h, 1), pt(u, y0 + h, -1), nu(s));
-  // 细化：窗套、门套、窗中梃（四边形，比方盒省顶点）、首层勒脚和每层檐口带；等级 1 只画朝外一侧，等级 2 起两面都画。
-  const lv = getDetail();
-  if (lv < 1) return;
-  const pl = (u: number, y: number, off: number): P => axis === "x" ? [u, y, fixed + off] : [fixed + off, y, u];
-  const sorted = [...ops].sort((p, q) => p.c - q.c), sides = lv >= 2 ? [1, -1] : [fixed >= 0 ? 1 : -1];
-  const strip = (k: string, s: number, ua: number, ub: number, ya: number, yb: number, d = .012) => { if (ub - ua > .005 && yb - ya > .005) b.quad4(k, pl(ua, ya, s * (t / 2 + d)), pl(ub, ya, s * (t / 2 + d)), pl(ub, yb, s * (t / 2 + d)), pl(ua, yb, s * (t / 2 + d)), nr(s)); };
-  const band = (k: string, s: number, ya: number, yb: number, d: number, blocked: (o: Op) => boolean) => {
-    let cur = from;
-    for (const o of sorted) { if (!blocked(o)) continue; const a = Math.max(from, o.c - o.w / 2), e = Math.min(to, o.c + o.w / 2); if (e <= a) continue; strip(k, s, cur, a, ya, yb, d); cur = Math.max(cur, e); }
-    strip(k, s, cur, to, ya, yb, d);
+  // 内外两面原有的八个角点共用索引，封闭窗框、门套与线脚的侧边。
+  const sorted = [...ops].sort((p, q) => p.c - q.c);
+  const strip = (k: string, ua: number, ub: number, ya: number, yb: number, depth = t + .024) => {
+    if (ub - ua <= .005 || yb - ya <= .005) return;
+    const u = (ua + ub) / 2, y = (ya + yb) / 2;
+    if (axis === "x") b.box(k, u, y, fixed, ub - ua, yb - ya, depth);
+    else b.box(k, fixed, y, u, depth, yb - ya, ub - ua);
   };
-  for (const s of sides) {
+  const band = (ya: number, yb: number, blocked: (o: Op) => boolean) => {
+    let cur = from;
     for (const o of sorted) {
-      const a = Math.max(from, o.c - o.w / 2), e = Math.min(to, o.c + o.w / 2); if (e <= a + .3) continue;
-      const ya = y0 + o.sill, yb = ya + o.h;
-      if (o.glass) {
-        const f = .07; strip("frame", s, a - f, a, ya - f, yb + f); strip("frame", s, e, e + f, ya - f, yb + f); strip("frame", s, a, e, yb, yb + f); strip("frame", s, a, e, ya - f, ya);
-        if (lv >= 3) {
-          const m = (a + e) / 2, ym = (ya + yb) / 2, mq = (u0: number, u1: number, v0: number, v1: number) => b.quad4("frame", pl(u0, v0, s * .02), pl(u1, v0, s * .02), pl(u1, v1, s * .02), pl(u0, v1, s * .02), nr(s));
-          if (e - a > 1.1) mq(m - .02, m + .02, ya, yb);
-          if (o.h > 1.3) mq(a, e, ym - .02, ym + .02);
-        }
-      } else if (o.sill < .05 && o.h >= 1.8) { const f = .08; strip("frame", s, a - f, a, y0, yb + f); strip("frame", s, e, e + f, y0, yb + f); strip("frame", s, a, e, yb, yb + f); }
+      if (!blocked(o)) continue;
+      const a = Math.max(from, o.c - o.w / 2), e = Math.min(to, o.c + o.w / 2);
+      if (e <= a) continue;
+      strip("trim", cur, a, ya, yb, t + .06);
+      cur = Math.max(cur, e);
     }
-    if (lv >= 3 && h >= 2.5) { if (y0 < .35) band("trim", s, y0, y0 + .5, .03, o => o.sill < .5); band("trim", s, y0 + h - .14, y0 + h, .03, o => o.sill + o.h > h - .14); }
+    strip("trim", cur, to, ya, yb, t + .06);
+  };
+  for (const o of sorted) {
+    const a = Math.max(from, o.c - o.w / 2), e = Math.min(to, o.c + o.w / 2);
+    if (e <= a + .3 || !o.glass && (o.sill >= .05 || o.h < 1.8)) continue;
+    const ya = y0 + o.sill, yb = ya + o.h, f = o.glass ? .07 : .08;
+    strip("frame", a - f, a, o.glass ? ya - f : y0, yb + f);
+    strip("frame", e, e + f, o.glass ? ya - f : y0, yb + f);
+    strip("frame", a, e, yb, yb + f);
+    if (o.glass) {
+      strip("frame", a, e, ya - f, ya);
+      const m = (a + e) / 2, ym = (ya + yb) / 2;
+      if (e - a > 1.1) strip("frame", m - .02, m + .02, ya, yb, .04);
+      if (o.h > 1.3) strip("frame", a, e, ym - .02, ym + .02, .034);
+    }
+  }
+  if (h >= 2.5) {
+    if (y0 < .35) band(y0, y0 + .5, o => o.sill < .5);
+    band(y0 + h - .14, y0 + h, o => o.sill + o.h > h - .14);
   }
 }
 
@@ -61,66 +72,285 @@ const shaftWalls = (b: WB, y: number) => { for (const [a, e] of shafts) { b.wall
 const towerHoles = (b: WB): Rect[] => [b.coreRect(-3, 0, {}, -2.9, .92, 1.4), ...shafts.map(([a, e]) => [1.8, a, 4.2, e] as Rect)];
 const stairCore = (b: WB, y: number) => b.doglegCore(-3, 0, y, { door: false, window: false, sideOps: [[], [door(2, 1, 2.1)]] });
 
-// 住宅点式塔楼：24m×24m 平面，每层四户（每户一扇户门朝向东西向电梯厅两侧的 3.3m 走廊），外墙每面五扇窗。
+// 门套落在洞口两边，雨棚的下缘高于门楣，支臂都从两侧门垛出挑。
+function entryCanopy(b: WB, face: number, y: number, opening: number, reach: number) {
+  const width = opening + 1.6, jamb = opening / 2 + .22;
+  const level = y + 2.58;
+  b.box("roof", 0, level, face + reach / 2, width, .12, reach);
+  b.box("trim", 0, level - .035, face + reach, width + .08, .2, .12);
+  b.box("struct", 0, y + 2.49, face + .1, width - .7, .18, .38);
+  for (const s of [-1, 1]) {
+    b.box("struct", s * jamb, y + 1.22, face + .085, .32, 2.44, .37);
+    b.box("frame", s * (jamb + .05), y + 1.22, face + .282, .095, 2.44, .05);
+    b.strut("rail", [s * jamb, y + 2.75, face], [s * jamb, level + .05, face + reach - .15], .065, .065);
+  }
+}
+
+// 楼板边沿与女儿墙外侧分开收口，标准层底部和屋顶模块共用同一个叠放基准。
+function slabEdge(b: WB, half: number, y: number, projection: number, key: string) {
+  for (const s of [-1, 1]) {
+    b.box(key, 0, y - SLAB / 2, s * (half + projection / 2), 2 * (half + projection), SLAB, projection);
+    b.box(key, s * (half + projection / 2), y - SLAB / 2, 0, projection, SLAB, 2 * half);
+  }
+}
+
+function towerRoof(b: WB, y: number, half: number, x: number, z: number, entry: Op) {
+  slabEdge(b, half, y, .45, "trim");
+  parapet(b, -half, -half, half, half, y);
+  b.wall("x", z, -x, x, y, CLEAR, WT, [entry]);
+  b.wall("x", -z, -x, x, y, CLEAR, WT);
+  for (const s of [-1, 1]) {
+    b.wall("z", s * x, -z, z, y, CLEAR, WT);
+    b.box("equip", s * (x + .12), y + 1.55, 0, .07, 1.25, z);
+    for (let i = 0; i < 6; i++) b.box("frame", s * (x + .2), y + 1.05 + .2 * i, 0, .19, .055, z + .08);
+  }
+  // 电梯井在机房内独立封顶；到达屋顶时第二跑的出口留在西边，东侧缺口设护栏。
+  if (z > 3) for (const side of [-1, 1]) b.wall("x", side * 3, 1.8, 4.2, y, CLEAR, PT);
+  for (const edge of [1.8, 4.2]) b.wall("z", edge, -3, 3, y, CLEAR, PT);
+  b.rail(-2.96, .98, -1.54, .98, y);
+  b.rail(-1.54, -2.9, -1.54, .98, y);
+  if (z > 3) {
+    b.rail(-4.46, -2.94, -1.54, -2.94, y);
+    b.rail(-4.46, -2.94, -4.46, .98, y);
+  }
+  b.slab(-x - .35, -z - .35, x + .35, z + .35, y + FH, SLAB, undefined, "roof");
+  b.box("trim", entry.c, y + entry.h + .2, z + .48, entry.w + .7, .12, .98);
+}
+
+// 一梯四户。由内向外依次是入户厅、起居区和双卧区，卫浴紧靠井道，厨房的开窗在阳台凹口旁。
+function towerFlat(b: WB, y: number, side: number, facing: number) {
+  const hall = side === 1 ? 1.8 : 1.5, core = side === 1 ? 4.2 : 4.5;
+  const across = (z: number, a: number, e: number, ops: Op[] = []) =>
+    b.wall("x", z * facing, side > 0 ? a : -e, side > 0 ? e : -a, y, CLEAR, PT, ops);
+  const along = (x: number, a: number, e: number, ops: Op[] = []) =>
+    b.wall("z", x * side, facing > 0 ? a : -e, facing > 0 ? e : -a, y, CLEAR, PT, ops);
+  along(hall, 3, 11.9, [door(facing * 7.5)]);
+  along(8.15, 0, 6.35, [door(facing * 1.48, .92), door(facing * 5.4, .92)]);
+  across(2.7, 8.15, 11.9);
+  across(6.35, 8.15, 11.9);
+  along(6.48, 0, 3, [door(facing * 1.68, .9)]);
+  across(3, core, 6.48);
+  across(5.62, hall, 4.7, [door(side * 3.75, .9)]);
+  along(4.7, 3, 5.62);
+  // 厨房门洞和透空传菜口分别接到餐厅，避开阳台门扇。
+  along(5.54, 9.05, 11.9);
+  across(9.05, hall, 5.54, [door(side * 2.65, 1.18), { c: side * 4.45, w: 1.3, h: 1.17, sill: .95, glass: false }]);
+}
+
+// 住宅南北面各两座内凹阳台，侧面压住曲边板，沿弧线分片安放栏板。
 const RX = 12;
+function loggia(b: WB, y: number, side: number, facing: number) {
+  const x = side * 8;
+  facade(b, "x", facing * 10.5, x - 2.2, x + 2.2, y, CLEAR, WT, [
+    door(x - side * 1.23, 1.1, 2.27), win(x + side * .65, 1.8, 1.5, .9),
+  ]);
+  for (const edge of [x - 2.2, x + 2.2]) {
+    b.box("wall", edge, y + CLEAR / 2, facing * 11.45, WT, CLEAR, 2.1);
+    b.box("struct", edge, y + CLEAR / 2, facing * 12.47, .24, CLEAR, .18);
+  }
+  b.box("struct", x, y + CLEAR - .11, facing * 12.26, 4.2, .22, .48);
+  const edge = (u: number) => facing * (13.14 - .62 * u * u);
+  for (let i = 0; i < 10; i++) {
+    const u = i / 5 - 1, v = u + .2;
+    const a = x + 2.32 * u, e = x + 2.32 * v, start = edge(u), end = edge(v);
+    for (const h of [y - SLAB, y]) b.quad4("floor", [a, h, facing * RX], [e, h, facing * RX], [e, h, end], [a, h, start], [0, h === y ? 1 : -1, 0]);
+    b.quad4("trim", [a, y, start], [e, y, end], [e, y - SLAB, end], [a, y - SLAB, start], [0, 0, facing]);
+    const from = (height: number): P => [x + 2.1 * u, y + height, start - facing * .06];
+    const to = (height: number): P => [x + 2.1 * v, y + height, end - facing * .06];
+    b.segment("rail", from(1.1), to(1.1), .072, .06);
+    b.segment("frame", from(.08), to(.08), .09, .16);
+    for (const sign of [-1, 1]) b.quad4("glass", from(.16), to(.16), to(1.07), from(1.07), [0, 0, sign]);
+    if (i > 0 && i % 2 === 0) b.post("rail", x + 2.1 * u, y + .16, y + 1.1, start - facing * .06, .06);
+  }
+  for (const s of [-1, 1]) {
+    const end = x + 2.32 * s;
+    b.quad4("trim", [end, y, facing * RX], [end, y, edge(1)], [end, y - SLAB, edge(1)], [end, y - SLAB, facing * RX], [s, 0, 0]);
+  }
+}
+
 const resFloor = (b: WB, y: number, ground: boolean) => {
-  const w5 = (): Op[] => [-8, -4, 0, 4, 8].map(c => win(c, 1.8, 1.5, .9)), w4 = (): Op[] => [-8, -4, 4, 8].map(c => win(c, 1.8, 1.5, .9));
-  facade(b, "x", RX, -RX, RX, y, CLEAR, WT, ground ? [door(0, 2.4, 2.4), ...w4()] : w5()); facade(b, "x", -RX, -RX, RX, y, CLEAR, WT, ground ? [door(0, 1.8, 2.4), ...w4()] : w5());
-  for (const s of [-1, 1]) facade(b, "z", s * RX, -RX, RX, y, CLEAR, WT, w5());
+  const windowAt = (c: number) => win(c, 1.8, 1.5, .9);
+  const centers = [-8, -4, 0, 4, 8];
+  for (const facing of [-1, 1]) {
+    const front = facing * RX;
+    if (ground) {
+      const entrance = facing > 0 ? 2.4 : 1.8;
+      facade(b, "x", front, -RX, RX, y, CLEAR, WT, centers.map(c => c === 0 ? door(0, entrance, 2.4) : windowAt(c)));
+      if (facing > 0) entryCanopy(b, front, y, entrance, 2.15);
+    } else {
+      facade(b, "x", front, -5.8, 5.8, y, CLEAR, WT, [-4, 0, 4].map(windowAt));
+      for (const side of [-1, 1]) {
+        b.box("wall", side * 11.1, y + CLEAR / 2, front, 1.8, CLEAR, WT);
+        loggia(b, y, side, facing);
+      }
+    }
+    // 中缝落在户间实墙上，两边次卧各留一扇完整采光窗。
+    const sideWindows = [-8, -4, 4, 8].map(windowAt).concat([win(-1.32, 1.48), win(1.32, 1.48)]);
+    facade(b, "z", front, -RX, RX, y, CLEAR, WT, sideWindows);
+    for (const { c: z } of sideWindows) {
+      b.box("trim", facing * (RX + .15), y + .86, z, .32, .08, 2.12);
+      b.box("struct", facing * (RX + .22), y + 2.52, z, .5, .095, 2.24);
+    }
+    for (const z of [-9.08, 9.08]) b.box("trim", facing * (RX + .18), y + CLEAR / 2, z, .36, CLEAR, .18);
+  }
   stairCore(b, y); shaftWalls(b, y);
-  for (const x of [-1.5, 1.8]) { b.wall("z", x, 3, RX - .1, y, CLEAR, PT, [door(7.5)]); b.wall("z", x, -RX + .1, -3, y, CLEAR, PT, [door(-7.5)]); }
-  for (const s of [-1, 1]) b.wall("x", 0, s > 0 ? 4.5 : -RX + .1, s > 0 ? RX - .1 : -4.5, y, CLEAR, PT);
+  for (const x of [1.8, 4.2]) b.wall("z", x, -.6, .6, y, CLEAR, PT);
+  b.wall("x", 0, -11.9, -4.5, y, CLEAR, PT);
+  b.wall("x", 0, 4.2, 11.9, y, CLEAR, PT);
+  for (const side of [-1, 1]) for (const facing of [-1, 1]) towerFlat(b, y, side, facing);
 };
+
 const resRoof = (b: WB, y: number) => {
-  parapet(b, -RX, -RX, RX, RX, y);
-  b.wall("x", 3, -4.5, 4.5, y, CLEAR, WT, [door(-3, 1, 2.1)]); b.wall("x", -3, -4.5, 4.5, y, CLEAR, WT); for (const x of [-4.5, 4.5]) b.wall("z", x, -3, 3, y, CLEAR, WT);
-  b.slab(-4.5, -3, 4.5, 3, y + FH, SLAB, undefined, "roof"); b.box("equip", 8, y + 1.2, 7, 3, 2.4, 3); b.box("equip", -8, y + .6, -7, 2.4, 1.2, 1.6);
+  towerRoof(b, y, RX, 4.5, 3, door(-3, 1, 2.1));
+  b.box("struct", 8, y + .15, 7, 3.35, .3, 3.35);
+  b.box("equip", 8, y + 1.3, 7, 3, 2, 3);
+  for (const h of [.4, 1.3, 2.3]) b.box("rail", 8, y + h, 7, 3.12, .1, 3.12);
+  b.box("equip", -8, y + .6, -7, 2.4, 1.2, 1.6);
 };
 const resTower = (b: WB, n: number) => {
   for (let k = 0; k <= n; k++) { const y = k * FH + SLAB; b.slab(-RX, -RX, RX, RX, y, SLAB, k ? towerHoles(b) : undefined, k === n ? "roof" : "floor"); if (k === n) { resRoof(b, y); break; } resFloor(b, y, k === 0); }
 };
 
-// 办公塔楼：36m×36m 平面，通长玻璃幕墙（每层一块玻璃、3m 一根竖梃），中央 12m×12m 核心筒（南北各一扇 1.8m 门进电梯厅）。
+// 办公塔楼的玻璃退到板边内侧，按三米开间分格。主竖梃伸出幕墙，横梁、层间背板和挑檐分别落在不同进深。
 const OX = 18;
-const mullions = (b: WB, y0: number, y1: number, entrance = false) => {
-  for (let x = -OX; x <= OX + .01; x += 3) for (const s of [-1, 1]) { if (entrance && s > 0 && Math.abs(x) < .1) continue; b.box("struct", x, (y0 + y1) / 2, s * OX, .15, y1 - y0, .2); }
-  for (let z = -OX + 3; z < OX - .01; z += 3) for (const s of [-1, 1]) b.box("struct", s * OX, (y0 + y1) / 2, z, .2, y1 - y0, .15);
-};
+const glazingLine = OX - .32;
+
+function curtainWall(b: WB, axis: "x" | "z", side: number, y: number, entrance: boolean) {
+  const place = (key: string, u: number, height: number, offset: number, width: number, h: number, depth: number) => {
+    const fixed = side * (glazingLine + offset);
+    if (axis === "x") b.box(key, u, y + height, fixed, width, h, depth);
+    else b.box(key, fixed, y + height, u, depth, h, width);
+  };
+  for (let x = -OX; x < OX; x += 3) {
+    if (entrance && (x === -3 || x === 0)) continue;
+    const a = hi(x + .035, -glazingLine), e = lo(x + 2.965, glazingLine);
+    place("glass", (a + e) / 2, 1.25, 0, e - a, 2.32, .04);
+  }
+  for (let u = -OX + 3; u < OX; u += 3) {
+    if (entrance && u === 0) continue;
+    const major = u % 6 === 0;
+    place("struct", u, CLEAR / 2, major ? .24 : .065, major ? .16 : .09, CLEAR, major ? .61 : .24);
+    if (major) {
+      // 以幕墙主梃为轴，朝向街角的外遮阳翼板逐步加深，首层中央入口上方不落支件。
+      const reach = Math.abs(u) > 10 ? .85 : .52;
+      place("frame", u, CLEAR / 2, .552, .095, CLEAR, .024);
+      if (u !== 0) {
+        const point = (du: number, h: number, out: number): P => axis === "x" ?
+          [u + du, y + h, side * (glazingLine + out)] : [side * (glazingLine + out), y + h, u + du];
+        const start = point(0, CLEAR / 2, .54), end = point(.45 * Math.sign(u), CLEAR / 2, .54 + reach);
+        b.segment("trim", start, end, .095, CLEAR);
+        b.segment("struct", point(0, .13, .48), point(.45 * Math.sign(u), .13, .54 + reach), .14, .16);
+      }
+    }
+  }
+  const spans: [number, number][] = entrance ? [[-glazingLine, -3], [3, glazingLine]] : [[-glazingLine, glazingLine]];
+  for (const [a, e] of spans) {
+    place("struct", (a + e) / 2, .06, .052, e - a, .12, .18);
+    place("frame", (a + e) / 2, 2.36, .054, e - a, .06, .16);
+  }
+  place("roof", 0, 2.6, .02, 2 * glazingLine, .4, .13);
+  place("struct", 0, 2.745, .21, 2 * glazingLine, .11, .47);
+}
+
+function officeLobby(b: WB, y: number) {
+  // 首层两跨向内让出门斗，两侧玻璃封回原幕墙，入口仍留 4.8 米净宽。
+  const rear = glazingLine - 1.5;
+  for (const side of [-1, 1]) {
+    b.box("glass", side * 3, y + 1.2, rear + .75, .04, 2.4, 1.5);
+    b.box("glass", side * 2.7, y + 1.2, rear, .6, 2.4, .04);
+    for (const x of [2.45, 3]) b.box("struct", side * x, y + 1.2, rear, .1, 2.4, .14);
+  }
+  b.box("ceil", 0, y + 2.47, rear + .75, 6, .14, 1.6);
+  b.box("struct", 0, y + 2.51, rear, 6, .22, .18);
+  entryCanopy(b, glazingLine, y, 4.8, 3.52);
+}
+
+/** 会议室内角退成四分之一圆，让环廊绕开核心筒。面向共享厅的玻璃隔断留通行门洞。 */
+function cornerSuite(b: WB, y: number, sx: number, sz: number) {
+  const edge = glazingLine - .03, angle = Math.PI / 12;
+  b.wall("z", sx * 9, sz < 0 ? -edge : 11, sz < 0 ? -11 : edge, y, CLEAR, PT, [
+    door(sz * 12.24, 1.46, 2.42), win(sz * 15.25, 3.76, 2.36, .12),
+  ]);
+  const at = (i: number, h: number): P => [sx * (11 - 2 * Math.cos(i * angle)), y + h, sz * (11 - 2 * Math.sin(i * angle))];
+  for (let i = 0; i < 6; i++) {
+    b.segment("trim", at(i, .06), at(i + 1, .06), .115, .12);
+    b.segment("wall", at(i, 2.64), at(i + 1, 2.64), .11, .32);
+    for (const sign of [-1, 1]) b.quad4("glass", at(i, .12), at(i, 2.48), at(i + 1, 2.48), at(i + 1, .12), [sign * sx, 0, sign * sz]);
+    if (i % 2 === 0) b.segment("frame", at(i, .12), at(i, 2.48), .052, .052);
+  }
+}
+
+function officePlan(b: WB, y: number, ground: boolean) {
+  for (const side of [-1, 1]) {
+    for (const facing of [-1, 1]) {
+      // 入口两边的前场留给大堂，标准层四角设置会议区。
+      if (!ground || facing < 0) cornerSuite(b, y, side, facing);
+      else b.cyl("struct", side * 9, 12, y, y + CLEAR, .28, 16);
+      b.wall("x", facing * 9, side < 0 ? -glazingLine + .03 : 9, side < 0 ? -9 : glazingLine - .03, y, CLEAR, PT);
+    }
+    const doors: Op[] = [];
+    for (const z of [-6, 0, 6]) doors.push(door(z - 1.55, 1.16, 2.26), win(z + .95, 3.05, 1.68, .72));
+    b.wall("z", side * 9, -9, 9, y, CLEAR, PT, doors);
+    for (const z of [-3, 3]) b.wall("x", z, side < 0 ? -glazingLine + .03 : 9, side < 0 ? -9 : glazingLine - .03, y, CLEAR, PT);
+  }
+}
+
 const offFloor = (b: WB, y: number, ground: boolean) => {
   for (const s of [-1, 1]) {
-    if (ground && s > 0) for (const [a, e] of [[-OX, -2.4], [2.4, OX]] as [number, number][]) b.box("glass", (a + e) / 2, y + CLEAR / 2, OX, e - a, CLEAR, .05); else b.box("glass", 0, y + CLEAR / 2, s * OX, 2 * OX, CLEAR, .05);
-    b.box("glass", s * OX, y + CLEAR / 2, 0, .05, CLEAR, 2 * OX);
+    curtainWall(b, "x", s, y, ground && s > 0);
+    curtainWall(b, "z", s, y, false);
+    for (const corner of [-1, 1]) b.box("struct", corner * 17.84, y + CLEAR / 2, s * 17.84, .46, CLEAR, .46);
   }
+  if (ground) officeLobby(b, y);
+  officePlan(b, y, ground);
+  slabEdge(b, OX, y, .28, "frame");
   for (const s of [-1, 1]) b.wall("x", s * 6, -6, 6, y, CLEAR, WT, [door(.15, 1.8, 2.4)]);
   for (const s of [-1, 1]) b.wall("z", s * 6, -6, 6, y, CLEAR, WT);
   stairCore(b, y); shaftWalls(b, y);
 };
-const offRoof = (b: WB, y: number, helipad: boolean) => {
-  parapet(b, -OX, -OX, OX, OX, y);
-  b.wall("x", 6, -6, 6, y, CLEAR, WT, [door(.15, 1.8, 2.4)]); b.wall("x", -6, -6, 6, y, CLEAR, WT); for (const x of [-6, 6]) b.wall("z", x, -6, 6, y, CLEAR, WT);
-  b.slab(-6, -6, 6, 6, y + FH, SLAB, undefined, "roof");
-  if (helipad) { b.cyl("floor", 0, 11, y, y + .3, 7.5, 24); for (const x of [-1.4, 1.4]) b.box("equip", x, y + .32, 11, .5, .04, 6); b.box("equip", 0, y + .32, 11, 2.3, .04, .5); }
-  else { for (const x of [-12, 12]) b.box("equip", x, y + 1.2, -12, 4, 2.4, 4); }
+
+const offRoof = (b: WB, y: number) => {
+  // 机房围住梯井和电梯洞，停机坪偏到屋顶一角，避开机房门、挑檐和女儿墙。
+  towerRoof(b, y, OX, 4.7, 3.4, door(.15, 1.8, 2.4));
+  const cx = -10.1, cz = 10.1;
+  b.cyl("floor", cx, cz, y, y + .3, 7.5, 64);
+  for (const x of [-1.4, 1.4]) b.box("frame", cx + x, y + .32, cz, .5, .04, 6);
+  b.box("frame", cx, y + .32, cz, 2.3, .04, .5);
 };
+
 const offTower = (b: WB, n: number) => {
-  for (let k = 0; k <= n; k++) { const y = k * FH + SLAB; b.slab(-OX, -OX, OX, OX, y, SLAB, k ? towerHoles(b) : undefined, k === n ? "roof" : "floor"); if (k === n) { offRoof(b, y, true); break; } offFloor(b, y, k === 0); }
-  mullions(b, SLAB, n * FH + SLAB, true);
+  for (let k = 0; k <= n; k++) {
+    const y = k * FH + SLAB;
+    b.slab(-OX, -OX, OX, OX, y, SLAB, k ? towerHoles(b) : undefined, k === n ? "roof" : "floor");
+    if (k === n) offRoof(b, y);
+    else offFloor(b, y, k === 0);
+  }
 };
 
 export const whiteCityDesigns: ArchitecturePrototype[] = [
-  bld("高层住宅塔楼·16层·点式·24m方·高49m", "一梯两井点式住宅塔楼：16 层、24m×24m 平面、总高 49.2m（含屋面机房 52m），每层四户（户间隔墙 0.1 厚、户门 1.0m 开向东西向 3.3m 走廊），外墙每面五扇 1.8m×1.5m 窗（窗台 0.9），中央核心筒（双跑楼梯间加两部电梯井、电梯厅 3.3m），首层南面 2.4m 大门，屋面 1.0m 女儿墙加楼梯电梯机房和水箱，屋顶追逐、楼梯间戏和住宅楼走廊", "现代", b => resTower(b, 16), ["高层", "塔楼", "住宅", "屋顶"]),
-  bld("高层办公塔楼·24层·玻璃幕墙·36m方·高72m", "玻璃幕墙办公塔楼：24 层、36m×36m 平面、总高 72.2m，通长玻璃幕墙（每层一块、3m 一根竖梃通高）、中央 12m×12m 核心筒（南北各一扇 1.8m 门、双跑楼梯间加两部电梯井）、首层南面留 4.8m 宽入口，开敞办公层可任意隔断，屋面 1.0m 女儿墙带直升机停机坪（直径 15m）和 3m 高设备机房，企业总部、天台对峙、直升机戏", "现代", b => offTower(b, 24), ["高层", "塔楼", "办公", "幕墙", "停机坪"]),
-  bld("塔楼模块·住宅标准层·24m方·层高3.0m", "住宅塔楼标准层模块：24m×24m、楼板（带楼梯和电梯井洞口）厚 0.2 在底、净高 2.8，四户、核心筒、外墙五窗，模块底面 y=0、上下楼板对齐，直接垂直堆叠成任意层数，最下面一层换成首层，最上面放「屋顶层」", "现代", b => { b.slab(-RX, -RX, RX, RX, SLAB, SLAB, towerHoles(b)); resFloor(b, SLAB, false); }, ["塔楼", "标准层", "模块", "住宅"]),
+  bld("高层住宅塔楼·16层·点式·24m方·高49m", "一梯两井点式住宅塔楼：16 层、24m×24m 平面、总高 49.2m（含屋面机房 52m），每层四户（双卧、起居厅、独立厨卫，户门 1.0m 开向南北向 3.3m 走廊），东西侧卧室分窗，标准层南北面每户一座内凹阳台，中央核心筒（双跑楼梯间加两部电梯井、电梯厅 3.3m），首层南面 2.4m 大门，屋面 1.0m 女儿墙加楼梯电梯机房和水箱，屋顶追逐、楼梯间戏和住宅楼走廊", "现代", b => resTower(b, 16), ["高层", "塔楼", "住宅", "屋顶"]),
+  bld("高层办公塔楼·24层·玻璃幕墙·36m方·高72m", "玻璃幕墙办公塔楼：24 层、36m×36m 平面、总高 72.2m，通长玻璃幕墙（玻璃内退 0.32m、3m 一根竖梃）、中央 12m×12m 核心筒（南北各一扇 1.8m 门、双跑楼梯间加两部电梯井）、首层南面设内退门斗和雨棚，入口净宽 4.8m，环廊连接两翼六间独立办公室、转角弧形玻璃会议室、南北共享厅，屋面 1.0m 女儿墙带直升机停机坪（直径 15m）和 3m 高设备机房，企业总部、天台对峙、直升机戏", "现代", b => offTower(b, 24), ["高层", "塔楼", "办公", "幕墙", "停机坪"]),
+  bld("塔楼模块·住宅标准层·24m方·层高3.0m", "住宅塔楼标准层模块：24m×24m、楼板（带楼梯和电梯井洞口）厚 0.2 在底、净高 2.8，四户双卧、起居厅、独立厨卫、核心筒、南北内凹阳台，模块底面 y=0、上下楼板对齐，直接垂直堆叠成任意层数，最下面一层换成首层，最上面放「屋顶层」", "现代", b => { b.slab(-RX, -RX, RX, RX, SLAB, SLAB, towerHoles(b)); resFloor(b, SLAB, false); }, ["塔楼", "标准层", "模块", "住宅"]),
   bld("塔楼模块·住宅屋顶层·24m方", "住宅塔楼屋顶层模块：24m×24m 屋面楼板（带楼梯和电梯井洞口）、1.0m 女儿墙、楼梯电梯机房、水箱和设备体量，模块底面 y=0，放在最上一层「标准层」上面", "现代", b => { b.slab(-RX, -RX, RX, RX, SLAB, SLAB, towerHoles(b), "roof"); resRoof(b, SLAB); }, ["塔楼", "屋顶层", "模块", "住宅"]),
-  bld("塔楼模块·办公标准层·36m方·幕墙·层高3.0m", "办公塔楼标准层模块：36m×36m、通长玻璃幕墙一圈（3m 一根竖梃）、楼板（带楼梯和电梯井洞口）厚 0.2 在底、净高 2.8、中央 12m 核心筒，模块底面 y=0、上下楼板对齐，直接垂直堆叠成任意层数", "现代", b => { b.slab(-OX, -OX, OX, OX, SLAB, SLAB, towerHoles(b)); offFloor(b, SLAB, false); mullions(b, SLAB, FH + SLAB); }, ["塔楼", "标准层", "模块", "办公", "幕墙"]),
-  bld("塔楼模块·办公屋顶层·36m方·停机坪", "办公塔楼屋顶层模块：36m×36m 屋面楼板（带楼梯和电梯井洞口）、1.0m 女儿墙、核心筒出屋面机房、直径 15m 的直升机停机坪（带 H 标线），模块底面 y=0，放在最上一层「标准层」上面", "现代", b => { b.slab(-OX, -OX, OX, OX, SLAB, SLAB, towerHoles(b), "roof"); offRoof(b, SLAB, true); }, ["塔楼", "屋顶层", "模块", "办公", "停机坪"]),
+  bld("塔楼模块·办公标准层·36m方·幕墙·层高3.0m", "办公塔楼标准层模块：36m×36m、通长玻璃幕墙一圈（3m 一根竖梃）、楼板（带楼梯和电梯井洞口）厚 0.2 在底、净高 2.8、中央 12m 核心筒、环廊、六间办公室和四处弧形玻璃会议室，模块底面 y=0、上下楼板对齐，直接垂直堆叠成任意层数", "现代", b => { b.slab(-OX, -OX, OX, OX, SLAB, SLAB, towerHoles(b)); offFloor(b, SLAB, false); }, ["塔楼", "标准层", "模块", "办公", "幕墙"]),
+  bld("塔楼模块·办公屋顶层·36m方·停机坪", "办公塔楼屋顶层模块：36m×36m 屋面楼板（带楼梯和电梯井洞口）、1.0m 女儿墙、核心筒出屋面机房、直径 15m 的直升机停机坪（带 H 标线），模块底面 y=0，放在最上一层「标准层」上面", "现代", b => { b.slab(-OX, -OX, OX, OX, SLAB, SLAB, towerHoles(b), "roof"); offRoof(b, SLAB); }, ["塔楼", "屋顶层", "模块", "办公", "停机坪"]),
 
   bld("骑楼街·两侧三层·街宽9m·长24m", "岭南和南洋骑楼街：24m 长、中间 9m 宽车行道、两侧各 3m 宽骑楼人行道（0.5m 方柱每 4m 一根、首层净高 2.8）、每侧三间 8m 宽的店铺（首层 4.0m 宽卷帘门洞、后门）、二三层悬挑在人行道上空（前窗六扇 1.5m×1.8m、后窗六扇），店间隔墙 0.2 厚，每间两跑直梯上楼，平屋面 1.0m 女儿墙，港片追逐、南洋市井、老城区街景", "现代", b => {
     for (const s of [-1, 1] as const) {
       const zf = s * 4.5, zs = s * 7.5, zb = s * 16.5, za = lo(zf, zb), zz = hi(zf, zb), sc = [-8, 0, 8], rooms = [-10, -6, -2, 2, 6, 10];
       b.slab(-12, za, 12, zz, SLAB, SLAB);
-      for (let x = -12; x <= 12.01; x += 4) b.col(x, zf, SLAB, FH + SLAB, .5);
-      b.wall("x", zs, -12, 12, SLAB, CLEAR, WT, sc.map(c => door(c, 4, 2.7))); b.wall("x", zb, -12, 12, SLAB, CLEAR, WT, sc.map(c => door(c, 1, 2.1)));
+      b.beamH("x", zf, -12, 12, FH, .58, .3);
+      for (let x = -12; x <= 12; x += 4) {
+        b.col(x, zf, SLAB, FH + SLAB, .5);
+        b.strut("struct", [x, 2.26, zf], [x, 2.96, zf + s * 1.04], .25, .21);
+      }
+      const shops = sc.flatMap(c => [door(c, 4, 2.7), win(c - 3, 1.4, 2.05, .35), win(c + 3, 1.4, 2.05, .35)]);
+      b.wall("x", zs, -12, 12, SLAB, CLEAR, WT, shops);
+      b.wall("x", zb, -12, 12, SLAB, CLEAR, WT, sc.map(c => door(c, 1, 2.1)));
+      for (const c of sc) {
+        b.box("trim", c, SLAB + 2.75, zs - s * .17, 7.85, .09, .25);
+        for (const side of [-1, 1]) b.box("struct", c + side * 3, SLAB + .15, zs - s * .16, 1.75, .3, .32);
+      }
       for (const x of [-12, -4, 4, 12]) b.wall("z", x, lo(zs, zb), hi(zs, zb), SLAB, CLEAR, WT);
       for (let k = 1; k <= 3; k++) {
         const y = k * FH + SLAB, off = k % 2 ? 3 : -3, holes = sc.map(c => [c + off - .5, lo(s * 10.7, s * 16), c + off + .5, hi(s * 10.7, s * 16)] as Rect);
@@ -128,20 +358,37 @@ export const whiteCityDesigns: ArchitecturePrototype[] = [
         for (const c of sc) b.flight(c + off, s * 16, s > 0 ? "-z" : "+z", y - FH, 18, 1, FH / 18, .28);
         if (k === 3) { parapet(b, -12, za, 12, zz, y); break; }
         b.wall("x", zf, -12, 12, y, CLEAR, WT, rooms.map(c => win(c, 1.5, 1.8, .6))); b.wall("x", zb, -12, 12, y, CLEAR, WT, rooms.map(c => win(c, 1.2, 1.2, 1.0)));
+        for (const x of rooms) {
+          b.box("trim", x, y + 2.55, zf - s * .28, 2.1, .105, .58);
+          for (const side of [-1, 1]) b.strut("struct", [x + side * .90, y + 2.22, zf], [x + side * .90, y + 2.53, zf - s * .45], .075, .075);
+        }
         for (const x of [-12, -4, 4, 12]) b.wall("z", x, za, zz, y, CLEAR, WT);
       }
     }
   }, ["骑楼", "街景", "港片", "追逐", "商铺"]),
 
-  bld("握手楼·三栋并立·楼间距0.9m·七八六层", "城中村握手楼：三栋 6m×12m 的窄楼并立、楼间距只有 0.9m（可侧身通过、可从窗口对跳），分别是 7、8、6 层，每层前后墙各两扇窗、侧墙（对着邻楼的窄缝）各两扇窗、每栋一座 3m×6m 双跑楼梯间贴后墙，首层前面是 3m 宽门面，屋面 1.0m 女儿墙加水箱，逼仄的市井追逐、窗口对视和楼缝打斗", "现代", b => {
+  bld("握手楼·三栋并立·楼间距0.9m·七八六层", "城中村握手楼：三栋 6m×12m 的窄楼并立、楼间距只有 0.9m（可侧身通过、可从窗口对跳），分别是 7、8、6 层，每层前后墙各两扇窗、侧墙（对着邻楼的窄缝）各两扇窗、每栋一座 3m×6m 双跑楼梯间贴后墙，首层前面是 3m 宽门面，楼上有临街阳台，屋面 1.0m 女儿墙加水箱，逼仄的市井追逐、窗口对视和楼缝打斗", "现代", b => {
     for (const d of [{ cx: -6.9, n: 7 }, { cx: 0, n: 8 }, { cx: 6.9, n: 6 }]) {
       const x0 = d.cx - 3, x1 = d.cx + 3, Z = 6;
       for (let k = 0; k <= d.n; k++) {
         const y = k * FH + SLAB;
         b.slab(x0, -Z, x1, Z, y, SLAB, k ? b.coreRect(d.cx, -3, {}, -2.9, .92, 1.4) : undefined, k === d.n ? "roof" : "floor");
+        if (k) b.box(k === d.n ? "roof" : "floor", d.cx, y - SLAB / 2, Z + .65, 5.64, SLAB, 1.3);
         if (k === d.n) { parapet(b, x0, -Z, x1, Z, y); b.box("equip", d.cx + 1.2, y + 1.1, 3.5, 1.6, 2.2, 1.6); break; }
         b.doglegCore(d.cx, -3, y, { back: false });
-        b.wall("x", Z, x0, x1, y, CLEAR, WT, k ? [win(d.cx - 1.5), win(d.cx + 1.5)] : [door(d.cx, 3, 2.7)]); b.wall("x", -Z, x0, x1, y, CLEAR, WT, [win(d.cx - 2.25, 1, 1.5), win(d.cx + 2.25, 1, 1.5)]);
+        // 阳台只向临街面出挑，楼间窄巷和两侧跳窗原样留空。
+        const front = k ? [win(d.cx - 1.5), door(d.cx, 1.05, 2.25), win(d.cx + 1.5)] : [door(d.cx, 3, 2.7)];
+        facade(b, "x", Z, x0, x1, y, CLEAR, WT, front);
+        if (k) {
+          b.rail(d.cx - 2.73, Z + 1.2, d.cx + 2.73, Z + 1.2, y);
+          for (const side of [-1, 1]) {
+            b.wall("z", d.cx + side * 2.73, Z, Z + 1.16, y, 1, .14);
+            b.strut("struct", [d.cx + side * 2.62, y + 2.32, Z], [d.cx + side * 2.62, y + CLEAR, Z + .95], .12, .15);
+          }
+        } else {
+          for (const s of [-1, 1]) b.box("struct", d.cx + s * 1.74, y + 1.35, Z + .1, .33, 2.7, .37);
+        }
+        b.wall("x", -Z, x0, x1, y, CLEAR, WT, [win(d.cx - 2.25, 1, 1.5), win(d.cx + 2.25, 1, 1.5)]);
         for (const x of [x0, x1]) b.wall("z", x, -Z, Z, y, CLEAR, WT, [win(-3, 1.2, 1.5), win(3, 1.2, 1.5)]);
       }
     }

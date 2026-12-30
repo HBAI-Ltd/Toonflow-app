@@ -2,9 +2,9 @@ import { createMultiTenantConfig } from "@toonflow/multi-tenant-scaffold/build";
 
 export default createMultiTenantConfig({
   name: "billing",
-  version: "2.1.1",
-  dataVersion: { writeVersion: 2, readRange: "2" },
-  contract: { methods: ["billing.teamUsage"] },
+  version: "2.7.4",
+  dataVersion: { writeVersion: 3, readRange: "2-3" },
+  contract: { methods: ["billing.teamUsage", "billing.readUnit"] },
   disableNotice: "停用后，新模型调用由平台承担费用，钱包、收款和定价入口将关闭。请先完成未结订单。",
   displayName: "账务管理",
   setupPrompt: { order: 50, afterLogin: true },

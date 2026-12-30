@@ -14,7 +14,7 @@
         :index="index + 1"
         :frame="frames?.[index]"
         tabindex="0"
-        aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+        aria-keyshortcuts="Alt+Enter Alt+ArrowLeft Alt+ArrowRight"
         @keydown.alt.left.stop.prevent="moveReference(index, index - 1)"
         @keydown.alt.right.stop.prevent="moveReference(index, index + 1)"
         @preview="url => emit('preview', item, url)"

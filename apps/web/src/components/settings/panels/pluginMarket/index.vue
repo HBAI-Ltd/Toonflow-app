@@ -1,5 +1,5 @@
 <template>
-  <div class="pluginMarket" :class="{ adminPlugins }">
+  <div class="pluginMarket" :class="{ adminPlugins, installed: activeTab === 'installed' }">
     <div class="marketToolbar">
       <div class="marketHeader">
         <nav class="marketNav" aria-label="插件列表">
@@ -9,45 +9,19 @@
           </button>
         </nav>
         <div class="marketLinks">
-          <el-button v-if="!publicWeb" tag="a" href="https://api.toonflow.net/console/plugIn" target="_blank" rel="noopener noreferrer" size="small" text :icon="IconExternalLink">
+          <el-button v-if="!publicWeb" tag="a" href="https://api.toonflow.net/console/plugIn" target="_blank" rel="noopener noreferrer" size="small" text :icon="IconExternalLink" aria-label="网页版市场" title="网页版市场">
             网页版市场
           </el-button>
-          <el-button tag="a" href="https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd" target="_blank" rel="noopener noreferrer" size="small" text :icon="IconBook">
+          <el-button tag="a" href="https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd" target="_blank" rel="noopener noreferrer" size="small" text :icon="IconBook" aria-label="开发者文档" title="开发者文档">
             开发者文档
           </el-button>
         </div>
       </div>
       <p v-if="adminPlugins && activeTab === 'installed'" class="scopeHint">{{ translate("在这里安装和管理站点插件。启用状态会影响本站成员。") }}</p>
-      <div v-if="isMarketTab || activeTab === 'installed'" class="marketControls">
-        <form v-if="!adminPlugins || installedPlugins.length || hasFilters" class="marketSearch" role="search" @submit.prevent="applySearch">
-          <el-input v-model="searchQuery" :size="adminPlugins ? 'default' : 'small'" :placeholder="adminPlugins ? translate('搜索插件名称、作者或说明') : translate('搜索插件')" aria-label="搜索插件" clearable @clear="applySearch" />
-          <el-button v-if="!adminPlugins" size="small" nativeType="submit">搜索</el-button>
-        </form>
-        <div class="marketActions">
-          <el-button
-            v-if="!publicWeb"
-            size="small"
-            type="primary"
-            plain
-            :icon="IconCloudUpload"
-            :disabled="!accountToken"
-            :title="accountToken ? '上传插件到市场' : '请先在账号与余额中登录'"
-            @click="openUpload()">上传插件</el-button>
-          <template v-if="activeTab === 'installed'">
-            <el-button v-if="canInstall" :size="adminPlugins ? 'default' : 'small'" type="primary" :icon="IconUpload" :loading="installing" aria-label="安装本地插件" @click="pluginFileInput?.click()">
-              安装插件
-            </el-button>
-            <input ref="pluginFileInput" type="file" :accept="pluginFileAccept" hidden @change="installFile" />
-            <template v-if="agentMarketEnabled && selectedType === 'agent'">
-              <el-button size="small" :icon="IconLink" :disabled="loading || !canManageAgents" @click="agentConnectVisible = true">连接远程 Agent</el-button>
-              <el-button size="small" :icon="IconSettings" :disabled="loading || !canManageAgents" @click="a2aSettingsVisible = true">A2A 服务</el-button>
-            </template>
-          </template>
-        </div>
-      </div>
       <div v-if="(isMarketTab || activeTab === 'installed') && (!adminPlugins || installedPlugins.length || hasFilters)" class="marketFilters">
         <div class="typeFilters" role="group" aria-label="插件类型">
           <button class="filterButton" type="button" :aria-pressed="selectedType === 'all'" @click="selectedType = 'all'">
+            <icon-layout-grid v-if="isMarketTab" :size="16" aria-hidden="true" />
             全部
             <span v-if="activeTab === 'installed' && installedCounts.all !== undefined" class="filterCount">{{ installedCounts.all }}</span>
           </button>
@@ -61,17 +35,51 @@
             :title="type === 'agent' && !agentMarketEnabled ? '测试阶段，暂未开放' : !isMarketTab ? disabledReason(type) : undefined"
             :aria-pressed="selectedType === type"
             @click="selectedType = type">
+            <component :is="category.icon" v-if="isMarketTab" :size="16" aria-hidden="true" />
             {{ category.label }}
             <span v-if="activeTab === 'installed' && installedCounts[type] !== undefined" class="filterCount">{{ installedCounts[type] }}</span>
           </button>
         </div>
         <div class="filterOptions">
           <div v-if="!publicWeb" class="personalFilters" role="group" aria-label="我的插件">
-            <button class="filterButton" type="button" :aria-pressed="selectedType === 'collection'" @click="selectedType = 'collection'">收藏</button>
-            <button class="filterButton" type="button" :aria-pressed="selectedType === 'my'" @click="selectedType = 'my'">我的</button>
+            <button class="filterButton" type="button" :aria-pressed="selectedType === 'collection'" @click="selectedType = 'collection'">
+              <icon-star :size="16" aria-hidden="true" />收藏
+            </button>
+            <button class="filterButton" type="button" :aria-pressed="selectedType === 'my'" @click="selectedType = 'my'">
+              <icon-user-circle :size="16" aria-hidden="true" />我的
+            </button>
           </div>
           <el-button v-if="adminPlugins && hasFilters" link type="primary" @click="clearFilters">{{ translate("清除筛选") }}</el-button>
           <el-checkbox v-if="activeTab === 'installed'" v-model="hideBuiltin" class="builtinFilter" size="small">隐藏内置插件</el-checkbox>
+        </div>
+      </div>
+      <div v-if="isMarketTab || activeTab === 'installed'" class="marketControls">
+        <form v-if="!adminPlugins || installedPlugins.length || hasFilters" class="marketSearch" role="search" @submit.prevent="applySearch">
+          <el-input v-model="searchQuery" :prefixIcon="IconSearch" :placeholder="adminPlugins ? translate('搜索插件名称、作者或说明') : translate('搜索插件')" aria-label="搜索插件" clearable @clear="applySearch">
+            <template v-if="!adminPlugins" #suffix>
+              <button type="submit" class="searchButton">搜索</button>
+            </template>
+          </el-input>
+        </form>
+        <div class="marketActions">
+          <el-button
+            v-if="!publicWeb"
+            type="primary"
+            :plain="!isMarketTab"
+            :icon="IconCloudUpload"
+            :disabled="!accountToken"
+            :title="accountToken ? '上传插件到市场' : '请先在账号与余额中登录'"
+            @click="openUpload()">上传插件</el-button>
+          <template v-if="activeTab === 'installed'">
+            <el-button v-if="canInstall" type="primary" :icon="IconUpload" :loading="installing" aria-label="安装本地插件" @click="pluginFileInput?.click()">
+              安装插件
+            </el-button>
+            <input ref="pluginFileInput" type="file" :accept="pluginFileAccept" hidden @change="installFile" />
+            <template v-if="agentMarketEnabled && selectedType === 'agent'">
+              <el-button size="small" :icon="IconLink" :disabled="loading || !canManageAgents" @click="agentConnectVisible = true">连接远程 Agent</el-button>
+              <el-button size="small" :icon="IconSettings" :disabled="loading || !canManageAgents" @click="a2aSettingsVisible = true">A2A 服务</el-button>
+            </template>
+          </template>
         </div>
       </div>
     </div>
@@ -110,12 +118,14 @@
           @click="openPlugin(plugin)"
           @keydown.enter.self.prevent="openPlugin(plugin)"
           @keydown.space.self.prevent="openPlugin(plugin)">
-          <img v-if="plugin.coverUrl" class="pluginCover" :src="plugin.coverUrl" :alt="`${plugin.displayName} 插件封面`" loading="lazy" referrerpolicy="no-referrer" />
+          <marketCover v-if="isMarketTab || plugin.coverUrl" :key="plugin.coverUrl" :plugin>
+            <component :is="pluginTypes[plugin.type].icon" :size="32" stroke="1.7" />
+          </marketCover>
           <div class="pluginHeader">
             <div class="pluginHeading">
               <h3 class="pluginName">
-                <component :is="pluginTypes[plugin.type].icon" :size="18" aria-hidden="true" />
-                <span class="pluginTitle">{{ plugin.displayName }}</span>
+                <component :is="pluginTypes[plugin.type].icon" v-if="!isMarketTab" :size="18" aria-hidden="true" />
+                <span class="pluginTitle" :title="plugin.displayName">{{ plugin.displayName }}</span>
                 <a
                   v-if="plugin.github"
                   class="repoLink"
@@ -140,7 +150,7 @@
                 size="small"
                 effect="plain"
                 :style="getPluginTagStyle(tag.color)">{{ tag.text }}</el-tag>
-              <el-tag :type="pluginTypes[plugin.type].tagType" size="small">{{ plugin.type === "node" && plugin.slotOnly ? translate("节点按钮") : pluginTypes[plugin.type].label }}</el-tag>
+              <el-tag class="typeLabel" :type="pluginTypes[plugin.type].tagType" size="small">{{ plugin.type === "node" && plugin.slotOnly ? translate("节点按钮") : pluginTypes[plugin.type].label }}</el-tag>
             </div>
           </div>
           <p v-if="plugin.description" class="pluginDescription">{{ plugin.description }}</p>
@@ -152,20 +162,35 @@
             <p v-if="plugin.state === 2 && plugin.rejectReason" class="reviewReason"><span>审核意见</span>{{ plugin.rejectReason }}</p>
           </div>
           <el-text v-if="plugin.loadError" type="danger" size="small">{{ plugin.loadError }}</el-text>
+          <el-text v-if="plugin.retainedLocalTool" type="warning" size="small">
+            已保留与内置包不同的本地工具。需要使用新版时，请先备份，再从当前安装包手动安装同名工具。
+          </el-text>
           <div v-if="plugin.author || plugin.version" class="pluginMeta">
-            <span v-if="plugin.author" class="pluginAuthor">{{ plugin.author }}</span>
-            <span v-if="plugin.version" class="pluginVersion" type="info" size="small" effect="plain">v{{ plugin.version }}</span>
+            <span v-if="plugin.author" class="pluginAuthor"><icon-user-circle :size="15" aria-hidden="true" />{{ plugin.author }}</span>
+            <span v-if="plugin.version" class="pluginVersion">v{{ plugin.version }}</span>
           </div>
           <div v-if="isMarketTab" class="pluginFooter" @click.stop>
-            <el-button size="small" :aria-label="`查看 ${plugin.displayName} 的详情`" @click="openPlugin(plugin)">查看详情</el-button>
+            <button
+              v-if="plugin.state === 1"
+              type="button"
+              class="collectionButton"
+              :disabled="collectingPlugins.has(plugin.key) || deletingPlugins.has(plugin.key)"
+              :aria-pressed="plugin.isCollected === true"
+              :aria-label="`${plugin.isCollected ? '取消收藏' : '添加收藏'} ${plugin.displayName}`"
+              :title="plugin.isCollected ? '取消收藏' : '添加收藏'"
+              @click="toggleCollection(plugin)">
+              <component :is="plugin.isCollected ? IconStarFilled : IconStar" :size="18" aria-hidden="true" />
+            </button>
+            <el-button class="detailButton" text :aria-label="`查看 ${plugin.displayName} 的详情`" @click="openPlugin(plugin)">查看详情</el-button>
             <el-button
               v-if="selectedType === 'my' && plugin.type !== 'panel'"
-              size="small"
               type="primary"
               :disabled="plugin.state === 0 || loading || deletingPlugins.has(plugin.key) || collectingPlugins.has(plugin.key) || pendingPlugins.has(plugin.key)"
               :aria-label="`${plugin.state === 1 ? '更新版本' : plugin.state === 2 ? '修改后重新提交' : '等待审核'} ${plugin.displayName}`"
               @click="openResubmit(plugin)">{{ plugin.state === 1 ? '更新版本' : plugin.state === 2 ? '修改后重新提交' : '等待审核' }}</el-button>
-            <el-text v-if="installLabel(plugin) === '已安装'" type="info" size="small">已安装</el-text>
+            <span v-if="installLabel(plugin) === '已安装'" class="installedLabel">
+              <icon-check :size="16" aria-hidden="true" />已安装
+            </span>
             <el-popconfirm
               v-else-if="canInstallMarketPlugin(plugin)"
               :title="`${translate(installLabel(plugin))}${pluginTypes[plugin.type].label}“${plugin.displayName}”（${plugin.fileName}）？${plugin.type === 'panel' && !browserOnly ? translate('请仅安装来源可信的面板。') : ''}`"
@@ -175,8 +200,8 @@
               @confirm="installMarketPlugin(plugin)">
               <template #reference>
                 <el-button
-                  size="small"
                   type="primary"
+                  :icon="installLabel(plugin) === '更新' ? IconRefresh : IconDownload"
                   :loading="pendingPlugins.has(plugin.key)"
                   :disabled="loading || pendingPlugins.has(plugin.key) || deletingPlugins.has(plugin.key)"
                   :aria-label="`${translate(installLabel(plugin))} ${plugin.displayName}`">
@@ -185,41 +210,24 @@
               </template>
             </el-popconfirm>
             <el-text v-else-if="canInstall" type="info" size="small">{{ plugin.type === 'agent' && !agentMarketEnabled ? '测试阶段，暂未开放' : '暂不支持安装' }}</el-text>
-            <div v-if="plugin.state === 1 || selectedType === 'my'" class="pluginActions">
-              <transition v-if="plugin.state === 1" name="collection">
-                <component
-                  :is="plugin.isCollected ? IconStarFilled : IconStar"
-                  class="collectionIcon"
-                  :size="18"
-                  role="button"
-                  tabindex="0"
-                  :aria-disabled="collectingPlugins.has(plugin.key) || deletingPlugins.has(plugin.key)"
-                  :aria-pressed="plugin.isCollected === true"
-                  :aria-label="`${plugin.isCollected ? '取消收藏' : '添加收藏'} ${plugin.displayName}`"
-                  :title="plugin.isCollected ? '取消收藏' : '添加收藏'"
-                  @click="toggleCollection(plugin)"
-                  @keydown.enter.prevent="toggleCollection(plugin)"
-                  @keydown.space.prevent="toggleCollection(plugin)" />
-              </transition>
-              <el-popconfirm
-                v-if="selectedType === 'my'"
-                :title="`确定从市场删除“${plugin.displayName}”吗？`"
-                width="280"
-                confirmButtonText="删除"
-                cancelButtonText="取消"
-                confirmButtonType="danger"
-                @confirm="deletePlugin(plugin)">
-                <template #reference>
-                  <el-button
-                    size="small"
-                    type="danger"
-                    plain
-                    :loading="deletingPlugins.has(plugin.key)"
-                    :disabled="deletingPlugins.has(plugin.key) || collectingPlugins.has(plugin.key) || pendingPlugins.has(plugin.key)"
-                    :aria-label="`从市场删除 ${plugin.displayName}`">删除</el-button>
-                </template>
-              </el-popconfirm>
-            </div>
+            <el-popconfirm
+              v-if="selectedType === 'my'"
+              :title="`确定从市场删除“${plugin.displayName}”吗？`"
+              width="280"
+              confirmButtonText="删除"
+              cancelButtonText="取消"
+              confirmButtonType="danger"
+              @confirm="deletePlugin(plugin)">
+              <template #reference>
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="deletingPlugins.has(plugin.key)"
+                  :disabled="deletingPlugins.has(plugin.key) || collectingPlugins.has(plugin.key) || pendingPlugins.has(plugin.key)"
+                  :aria-label="`从市场删除 ${plugin.displayName}`">删除</el-button>
+              </template>
+            </el-popconfirm>
           </div>
           <div v-else class="pluginFooter pluginControls" @click.stop>
             <label class="pluginToggle">
@@ -376,7 +384,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import axios from "axios";
 import parse from "semver/functions/parse";
 import { computed, defineAsyncComponent, markRaw, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { IconBox, IconBook, IconTool, IconFileText, IconLayoutSidebar, IconExternalLink, IconSparkles2, IconUpload, IconCloudUpload, IconShare, IconStar, IconStarFilled, IconLink, IconSettings, IconCopy } from "@tabler/icons-vue";
+import { IconSearch, IconDownload, IconRefresh, IconBox, IconBook, IconTool, IconFileText, IconLayoutSidebar, IconExternalLink, IconSparkles2, IconUpload, IconCloudUpload, IconShare, IconStar, IconStarFilled, IconLink, IconSettings, IconCopy } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { toonflowAccountToken } from "@/stores/settings";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
@@ -386,6 +394,7 @@ import videoPlayer from "@/components/videoPlayer.vue";
 import type { Plugin as MarketPlugin } from "@toonflow/contracts/channel";
 import saveFile from "@/lib/saveFile";
 import { writeClipboardText } from "@/lib/clipboard";
+import marketCover from "./marketCover.vue";
 import pluginConfigDialog from "./pluginConfigDialog.vue";
 import uploadPluginDialog from "./uploadPluginDialog.vue";
 import { getPluginExistence } from "./marketUpload";
@@ -1032,89 +1041,223 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
 
 <style lang="scss" scoped>
 .pluginMarket {
-  &.adminPlugins .marketToolbar {
-    background: var(--el-bg-color-page);
-    gap: 12px;
-    .marketHeader { padding: 0; border: 0; gap: 4px 12px; }
-    .scopeHint { margin: 0; color: var(--el-text-color-regular); font-size: 13px; }
-    .marketFilters { gap: 8px; }
-    .marketControls { gap: 8px; }
-    .marketSearch { flex-basis: 160px; }
-    .filterButton { min-height: 32px; padding: 4px 8px; }
-    @media (max-width: 900px) { position: static; }
-  }
+  container-type: inline-size;
+  --controlHeight: 34px;
+  --actionHeight: 32px;
+
+  @media (pointer: coarse) { --controlHeight: 40px; --actionHeight: 40px; }
+
+  &.installed:not(.adminPlugins) .marketToolbar .marketControls { flex-basis: 450px; }
+
   .marketToolbar {
-    position: sticky;
-    top: 0;
-    z-index: 1;
     display: flex;
-    flex-direction: column;
-    gap: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px 24px;
     padding-bottom: 20px;
     background: var(--el-bg-color);
 
-    .el-button { margin-left: 0; }
+    @container (max-width: 1120px) {
+      gap: 10px 14px;
+      padding-bottom: 12px;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--el-color-primary);
+      outline-offset: 1px;
+    }
+
+    .el-button {
+      margin: 0;
+      min-height: var(--controlHeight);
+    }
 
     .marketHeader {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex: 1 0 100%;
+      min-width: 0;
       flex-wrap: wrap;
-      gap: 12px 24px;
-      padding-bottom: 12px;
+      gap: 4px 16px;
       border-bottom: 1px solid var(--el-border-color-lighter);
 
       .marketNav {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px 24px;
+        gap: 4px 26px;
+        @container (max-width: 1120px) { column-gap: 18px; }
 
         .navButton {
           position: relative;
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          min-height: 30px;
-          padding: 0 0 6px;
+          min-height: calc(var(--controlHeight) + 8px);
+          padding: 4px 0 12px;
           border: 0;
           background: transparent;
           color: var(--el-text-color-secondary);
           font: inherit;
+          font-size: 15px;
+          font-weight: 500;
           cursor: pointer;
+
+          @container (max-width: 1120px) {
+            min-height: var(--controlHeight);
+            padding-bottom: 8px;
+            font-size: 14px;
+          }
 
           &[aria-pressed="true"] {
             color: var(--el-text-color-primary);
             font-weight: 600;
+
             &::after {
               position: absolute;
-              right: 0;
-              bottom: 0;
-              left: 0;
-              height: 2px;
-              border-radius: 2px;
-              background: currentColor;
+              inset: auto 0 -1px;
+              height: 3px;
+              border-radius: 3px;
+              background: var(--el-color-primary);
               content: "";
             }
           }
-          &:hover:not(:disabled) {
-            color: var(--el-text-color-primary);
-          }
-          &:disabled {
-            color: var(--el-text-color-disabled);
-            cursor: not-allowed;
-          }
-          &:focus-visible {
-            outline: 2px solid var(--el-color-primary);
-            outline-offset: 3px;
-          }
+          &:hover:not(:disabled) { color: var(--el-text-color-primary); }
+          &:disabled { color: var(--el-text-color-disabled); cursor: not-allowed; }
         }
       }
 
       .marketLinks {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
-        margin-left: auto;
+        gap: 4px;
+        margin-inline-start: auto;
+        padding-bottom: 8px;
+        @container (max-width: 1120px) { padding-bottom: 4px; }
+
+        .el-button {
+          color: var(--el-text-color-secondary);
+          text-decoration: none;
+          font-size: 13px;
+
+          &:hover { color: var(--el-text-color-primary); }
+        }
+      }
+
+      @container (max-width: 700px) {
+        flex-wrap: nowrap;
+        column-gap: 6px;
+
+        .marketNav {
+          flex-wrap: nowrap;
+          overflow-x: auto;
+          scrollbar-width: thin;
+
+          .navButton {
+            flex-shrink: 0;
+            &:focus-visible { outline-offset: -2px; }
+            &[aria-pressed="true"]::after { bottom: 0; }
+          }
+        }
+
+        .marketLinks {
+          flex-shrink: 0;
+          gap: 0;
+
+          .el-button {
+            width: var(--controlHeight);
+            padding: 0;
+            font-size: 16px;
+            :deep(> span) { display: none; }
+          }
+        }
+      }
+    }
+
+    .marketFilters {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      min-width: 0;
+      flex: 1 1 auto;
+
+      .typeFilters, .filterOptions, .personalFilters {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      @container (max-width: 1120px) {
+        gap: 4px 8px;
+        .typeFilters, .personalFilters { gap: 2px; }
+        .typeFilters svg { display: none; }
+      }
+
+      @container (max-width: 540px) {
+        .typeFilters {
+          flex-wrap: nowrap;
+          overflow-x: auto;
+          scrollbar-width: thin;
+
+          .filterButton {
+            flex-shrink: 0;
+            &:focus-visible { outline-offset: -2px; }
+          }
+        }
+      }
+
+      .filterOptions {
+        gap: 12px;
+
+        .builtinFilter { margin: 0; }
+        .personalFilters {
+          @container (min-width: 760px) {
+            &::before {
+              content: "";
+              width: 1px;
+              height: 18px;
+              background: var(--el-border-color);
+              margin-inline-end: 10px;
+            }
+          }
+        }
+      }
+
+      .filterButton {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: var(--controlHeight);
+        padding: 4px 11px;
+        border: 0;
+        border-radius: var(--el-border-radius-base);
+        background: transparent;
+        color: var(--el-text-color-regular);
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+
+        .filterCount {
+          color: var(--el-text-color-secondary);
+          font-size: 12px;
+          font-variant-numeric: tabular-nums;
+        }
+
+        &:hover:not(:disabled) { background: var(--el-fill-color); }
+        &:disabled {
+          color: var(--el-text-color-disabled);
+          cursor: not-allowed;
+        }
+        &[aria-pressed="true"] {
+          background: var(--el-color-primary-light-9);
+          color: var(--el-color-primary);
+          font-weight: 600;
+
+          .filterCount { color: inherit; }
+        }
+        @container (max-width: 1120px) {
+          padding-inline: 8px;
+          gap: 4px;
+        }
       }
     }
 
@@ -1122,16 +1265,54 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 12px 24px;
+      gap: 10px;
+      min-width: 0;
+      flex: 1 1 360px;
+
+      @container (max-width: 1120px) {
+        flex-basis: 310px;
+        gap: 8px;
+        .marketActions .el-button { padding-inline: 10px; font-size: 13px; }
+      }
 
       .marketSearch {
-        display: flex;
-        flex: 1 1 220px;
+        flex: 1 1 190px;
         min-width: 0;
-        max-width: 400px;
-        gap: 8px;
+        max-width: 340px;
 
-        .el-input { flex: 1; min-width: 0; }
+        .el-input {
+          --el-input-height: var(--controlHeight);
+          --el-input-border-color: var(--el-border-color-light);
+          --el-input-bg-color: var(--el-bg-color-overlay);
+        }
+
+        .searchButton {
+          position: relative;
+          height: 100%;
+          padding: 0 2px 0 12px;
+          border: 0;
+          background: transparent;
+          color: var(--el-text-color-regular);
+          font: inherit;
+          font-size: 13px;
+          cursor: pointer;
+
+          &::before {
+            content: "";
+            position: absolute;
+            inset-inline-start: 0;
+            top: 25%;
+            height: 50%;
+            width: 1px;
+            background: var(--el-border-color-light);
+          }
+
+          &:hover { color: var(--el-color-primary); }
+        }
+        @container (max-width: 600px) {
+          flex-basis: 155px;
+          max-width: none;
+        }
       }
 
       .marketActions {
@@ -1141,76 +1322,28 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         flex-wrap: wrap;
         max-width: 100%;
         gap: 8px;
-        margin-left: auto;
+        margin-inline-start: auto;
       }
     }
+  }
 
-    .marketFilters {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px 24px;
+  &.adminPlugins .marketToolbar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--el-bg-color-page);
+    gap: 12px;
 
-      .typeFilters {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-
-      .filterOptions {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 12px;
-        margin-left: auto;
-
-        .personalFilters {
-          display: flex;
-          gap: 6px;
-        }
-
-        .builtinFilter { margin: 0; }
-      }
-
-      .filterButton {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 5px 12px;
-        border: 0;
-        border-radius: var(--el-border-radius-base);
-        background: transparent;
-        color: var(--el-text-color-secondary);
-        font: inherit;
-        font-size: 12px;
-        cursor: pointer;
-
-        .filterCount {
-          padding: 1px 6px;
-          border-radius: 6px;
-          background: var(--el-fill-color);
-          font-size: 11px;
-          font-weight: 500;
-        }
-
-        &:hover:not(:disabled) {
-          background: var(--el-fill-color-light);
-        }
-        &:disabled {
-          color: var(--el-text-color-disabled);
-          cursor: not-allowed;
-        }
-        &[aria-pressed="true"] {
-          background: var(--el-color-primary-light-9);
-          color: var(--el-color-primary);
-        }
-        &:focus-visible {
-          outline: 2px solid var(--el-color-primary);
-          outline-offset: 2px;
-        }
-      }
+    .scopeHint {
+      width: 100%;
+      margin: 0;
+      color: var(--el-text-color-regular);
+      font-size: 13px;
     }
+    .marketFilters .filterButton { padding-inline: 8px; }
+    .marketControls .marketSearch { flex-basis: 160px; }
+    @media (max-width: 900px), (max-height: 620px) { position: static; }
+    @container (max-width: 760px) { position: static; }
   }
 
   .loadError {
@@ -1219,25 +1352,33 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
 
   .pluginList {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr));
+    gap: 18px;
     padding-bottom: 4px;
 
-    .pluginCard {
-      min-width: 0;
+    @container (max-width: 1120px) { gap: 12px; }
 
-      .pluginCover {
-        display: block;
-        width: 100%;
-        aspect-ratio: 16 / 9;
-        margin-bottom: 12px;
-        object-fit: contain;
-        background: var(--el-fill-color-light);
-        border-radius: var(--el-border-radius-base);
+    .pluginCard {
+      --cardInset: 16px;
+      min-width: 0;
+      border-color: var(--el-border-color-lighter);
+      background: var(--el-bg-color-overlay);
+      border-radius: calc(var(--ui-radius) * 2);
+
+      @container (max-width: 1120px) {
+        --cardInset: 12px;
+        border-radius: var(--ui-radius-large);
       }
 
       &.viewable {
         cursor: pointer;
+
+        @media (hover: hover) {
+          &:hover {
+            border-color: var(--el-color-primary-light-5);
+            box-shadow: var(--el-box-shadow-lighter);
+          }
+        }
 
         &:focus-visible {
           outline: 2px solid var(--el-color-primary);
@@ -1249,15 +1390,20 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         display: flex;
         flex-direction: column;
         height: 100%;
-        padding: 12px;
-        box-sizing: border-box;
+        padding: var(--cardInset);
+      }
+
+      .marketCover {
+        flex-shrink: 0;
+        margin: calc(-1 * var(--cardInset)) calc(-1 * var(--cardInset)) var(--cardInset);
       }
 
       .pluginHeader {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 12px;
+        gap: 8px;
 
         .pluginTags {
           display: flex;
@@ -1266,6 +1412,15 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
           gap: 4px;
           flex-shrink: 0;
           max-width: 50%;
+          margin-inline-start: auto;
+
+          .typeLabel {
+            height: 22px;
+            padding-inline: 8px;
+            border: none;
+            border-radius: var(--el-border-radius-small);
+            font-weight: 500;
+          }
 
           .pluginLabel {
             max-width: 100%;
@@ -1277,6 +1432,7 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         }
 
         .pluginHeading {
+          flex: 1 1 8em;
           min-width: 0;
 
           .pluginName {
@@ -1285,12 +1441,16 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
             gap: 6px;
             min-width: 0;
             margin: 0;
-            font-size: 14px;
+            font-size: 16px;
+            line-height: 1.4;
             font-weight: 600;
             overflow-wrap: anywhere;
 
+            @container (max-width: 1120px) { font-size: 14px; }
+
             .pluginTitle {
               min-width: 0;
+              text-wrap: pretty;
             }
 
             svg {
@@ -1312,13 +1472,13 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
 
           .pluginId {
             display: block;
-            margin-top: 6px;
+            margin-top: 3px;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
             font-size: 12px;
             line-height: 1.5;
-            color: var(--el-text-color-placeholder);
+            color: var(--el-text-color-secondary);
           }
         }
       }
@@ -1329,22 +1489,32 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 8px 12px;
-        margin-top: 12px;
+        margin-top: auto;
+        padding-top: 14px;
         font-size: 12px;
         line-height: 1.5;
         color: var(--el-text-color-secondary);
         overflow-wrap: anywhere;
 
+        @container (max-width: 1120px) { padding-top: 8px; }
+
         .pluginAuthor {
-          flex: 1;
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          flex: 1 1 auto;
           min-width: 0;
+
+          svg { flex-shrink: 0; }
         }
 
         .pluginVersion {
-          flex-shrink: 0;
-          margin-left: auto;
+          max-width: 100%;
+          margin-inline-start: auto;
+          font-variant-numeric: tabular-nums;
         }
       }
+
       .pluginDescription {
         display: -webkit-box;
         -webkit-box-orient: vertical;
@@ -1355,6 +1525,7 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         line-height: 1.6;
         color: var(--el-text-color-regular);
         overflow-wrap: anywhere;
+        @container (max-width: 1120px) { margin-top: 7px; }
       }
 
       .slotHint {
@@ -1402,13 +1573,61 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
         gap: 8px;
         margin-top: auto;
         padding-top: 12px;
+        cursor: default;
+
+        @container (max-width: 1120px) { padding-top: 7px; gap: 6px; }
+
+        .el-button {
+          margin: 0;
+          max-width: 100%;
+          height: auto;
+          min-height: var(--actionHeight);
+          padding: 6px 12px;
+          white-space: normal;
+          line-height: 1.4;
+          overflow-wrap: anywhere;
+          font-size: 13px;
+        }
+
+        .collectionButton {
+          display: grid;
+          place-items: center;
+          width: var(--actionHeight);
+          height: var(--actionHeight);
+          margin-inline-end: auto;
+          border: 0;
+          border-radius: var(--el-border-radius-base);
+          background: transparent;
+          color: var(--el-text-color-secondary);
+          cursor: pointer;
+
+          &:hover { background: var(--el-fill-color); color: var(--el-color-warning); }
+          &[aria-pressed="true"] {
+            color: var(--el-color-warning);
+
+            @media (prefers-reduced-motion: no-preference) {
+              svg { animation: selectionPop 220ms ease-out; }
+            }
+          }
+          &:disabled { opacity: 0.5; cursor: wait; }
+          &:focus-visible { outline: 2px solid var(--el-color-primary); }
+        }
+
+        .detailButton { color: var(--el-text-color-regular); }
+
+        .installedLabel {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          color: var(--el-text-color-secondary);
+          font-size: 13px;
+        }
 
         &.pluginControls {
-          align-items: stretch;
-          flex-direction: column;
-          gap: 12px;
+          row-gap: 10px;
 
           &::before {
+            width: 100%;
             border-top: 1px solid var(--el-border-color-lighter);
             content: "";
           }
@@ -1435,38 +1654,31 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
           gap: 8px;
           max-width: 100%;
           min-width: 0;
-          margin-left: auto;
-          .el-button {
-            margin-left: 0;
-          }
-          .collectionIcon {
-            color: var(--el-text-color-secondary);
-            cursor: pointer;
+          margin-inline-start: auto;
 
-            &.collection-leave-active { display: none; }
-            &[aria-pressed="true"] {
-              color: #f5c518;
-              @media (prefers-reduced-motion: no-preference) {
-                &.collection-enter-active { animation: selectionPop 220ms ease-out; }
-              }
-            }
-            &[aria-disabled="true"] {
-              opacity: 0.5;
-              cursor: wait;
-            }
-            &:focus-visible {
-              outline: 2px solid currentColor;
-              outline-offset: 3px;
-            }
-          }
+          .el-button { padding-inline: 8px; }
         }
       }
+
+      .pluginMeta + .pluginFooter { margin-top: 0; }
+    }
+  }
+
+  &:not(.installed) .pluginList .pluginCard {
+    .pluginDescription { -webkit-line-clamp: 2; }
+    .pluginHeader .pluginHeading .pluginTitle {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
     }
   }
 
   .marketPagination {
     justify-content: center;
-    margin-top: 16px;
+    flex-wrap: wrap;
+    gap: 8px 0;
+    margin-top: 20px;
   }
 
   .listStatus {

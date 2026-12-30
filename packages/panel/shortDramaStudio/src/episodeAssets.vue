@@ -85,7 +85,7 @@ import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessag
 import { notify } from "./notify";
 import { useAssetPage } from "./assetLists";
 import { assetEntries, bindAssets, drawBatch, saveAsset, type Asset, type AssetTab, type Character } from "./assets";
-import { uploadAssetFile } from "./assetUploads";
+import { replaceDroppedImage } from "./assetUploads";
 import { hasMention } from "./mentions";
 import { imageModelHint, textModelHint, type Episode, type StudioContext } from "./studioTypes";
 import assetEditor from "./assetEditor.vue";
@@ -151,12 +151,7 @@ function drop(event: DragEvent, asset: Asset, role?: Character) {
   over.value = undefined;
   const file = event.dataTransfer?.files[0];
   if (!file || props.ctx.busy || imageLocked(asset)) return;
-  const folder = tab.value;
-  void props.ctx.run(async job => {
-    const image = await uploadAssetFile(job, file, folder);
-    await saveAsset(props.ctx, { ...asset, ...image, imageError: undefined }, role);
-    notify("success", "图片已替换");
-  });
+  void replaceDroppedImage(props.ctx, file, asset, role);
 }
 
 async function unlink(asset: Asset, label: string) {
@@ -194,15 +189,15 @@ async function batch() {
 <style scoped lang="scss">
 .episodeAssets {
   max-height: var(--overviewHeight, 350px); box-sizing: border-box; container-type: inline-size;
-  display: flex; flex-direction: column; gap: 12px;
+  display: flex; flex-direction: column; gap: 8px;
   button:not(.el-button) {
     border: 0; background: transparent; color: inherit; padding: 0; font: inherit; cursor: pointer;
     &:disabled { cursor: default; }
     &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
   }
   header {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
-    .assetSearch { width: 148px; max-width: 100%; }
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px;
+    .assetSearch { flex: 1 1 124px; max-width: 180px; }
     nav {
       display: flex; gap: 2px; padding: 2px; max-width: 100%; overflow-x: auto;
       background: var(--el-fill-color-lighter);
@@ -229,18 +224,22 @@ async function batch() {
   }
   .el-pagination { flex: none; align-self: center; max-width: 100%; overflow-x: auto; }
   .grid {
-    min-height: 0; align-content: start;
+    min-height: 140px; align-content: start;
     display: grid; grid-template-columns: repeat(auto-fill, 100px); gap: 12px;
     grid-auto-rows: max-content; overflow: auto; scrollbar-width: thin;
     article {
       .thumbnail {
         position: relative;
+        &:has(.image :focus-visible) {
+          .image .choose:focus-visible, .image :deep(img:focus-visible) { outline: none; }
+          & + .name .assetName { text-decoration: underline 2px; text-underline-offset: 2px; }
+        }
         .image {
           position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; overflow: hidden;
           border: 1px solid var(--panelLine); border-radius: var(--ui-radius-large); background: var(--el-fill-color-lighter);
           font-size: 24px; color: var(--el-text-color-secondary);
           &.missing { border: 1px dashed var(--el-border-color); }
-          &:focus-within, &:not(.missing):hover { border-color: var(--el-color-primary); }
+          &:not(.missing):hover { border-color: var(--el-color-primary); }
           .choose {
             width: 100%; height: 100%; border-radius: inherit;
             &:enabled:hover { color: var(--el-color-primary); background: var(--el-fill-color-light); }
@@ -294,7 +293,13 @@ async function batch() {
     }
   }
   p { margin: 0; padding: 32px 0; text-align: center; color: var(--el-text-color-secondary); }
-  @container (max-width: 570px) { header small { display: none; } }
+  @container (max-width: 680px) {
+    header {
+      small { display: none; }
+      nav button:not(.el-button) { padding-inline: 6px; gap: 2px; }
+      .actions .el-button { padding-inline: 4px; font-size: 13px; }
+    }
+  }
   @media (any-pointer: coarse) { header small { display: none; } }
   @container (max-width: 388px) {
     header { gap: 6px; }

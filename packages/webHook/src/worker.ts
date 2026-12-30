@@ -2,6 +2,7 @@ import "./browser";
 import express from "express";
 import type { ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
+import { isGlbUpload } from "@toonflow/node-shared/glb";
 import { registerNodes } from "./nodes";
 import { registerPanels } from "./panels";
 import { registerAssets } from "./assets";
@@ -27,7 +28,9 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use("/api/workspaces/files/write", express.raw({ limit: "100mb" }));
+const readBinary = express.raw({ limit: "100mb" });
+app.use("/api/workspaces/files/write", (req, res, next) =>
+  req.method === "PUT" && isGlbUpload(req.query) ? next() : readBinary(req, res, next));
 app.use(express.json({ limit: "100mb" }));
 registerSettings(app);
 registerWorkspace(app);
