@@ -47,8 +47,8 @@
           <el-dropdown-item
             command="deleteSelection"
             :icon="IconTrash"
-            :disabled="selectionBusy || deleting || !selectedNodes.some((node) => node.deletable !== false)">
-            {{ deleting ? "删除中…" : `删除选中节点（${selectedNodes.length}）` }}
+            :disabled="selectionBusy || deleting || !deletableSelection.length">
+            {{ deleting ? "删除中…" : `删除选中节点（${deletableSelection.length}）` }}
           </el-dropdown-item>
           <el-dropdown-item divided command="copySelectionAssets" :icon="IconCopy" :disabled="selectionBusy || deleting || !canCopySelectionAssets">
             复制素材到剪贴板
@@ -194,6 +194,7 @@ const canArrangeSelection = computed(() => {
       && Number.isFinite(node.dimensions.height) && node.dimensions.height > 0);
 });
 const canSaveSelection = computed(() => getSelectionTree(selectedNodes.value, flow.getNodes.value).some(node => getAssetOutputs(node.data ?? {}).length));
+const deletableSelection = computed(() => getSelectionTree(selectedNodes.value.filter(node => node.deletable !== false), flow.getNodes.value));
 const canCopySelectionAssets = computed(() => !!canCopyAssets?.(selectedNodes.value));
 const filteredNodes = computed(() => {
   const nodes = remoteNodes.map(node => ({

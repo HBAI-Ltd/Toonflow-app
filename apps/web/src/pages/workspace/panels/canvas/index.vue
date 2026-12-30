@@ -2010,6 +2010,12 @@ function clearPendingNodeClick() {
   window.clearTimeout(pendingNodeClick.timer);
   pendingNodeClick = undefined;
 }
+// 显式反选组内节点时同步取消对应祖先分组的选中态，避免删除、复制等按选区树展开时重新带上该节点。
+function deselectNodeAncestors(node: GraphNode) {
+  for (const ancestor of getNodeAncestors(node, flow.nodeLookup.value)) {
+    if (ancestor.selected) ancestor.selected = false;
+  }
+}
 function applyPendingNodeClick() {
   const pending = pendingNodeClick;
   if (!pending) return;
@@ -2018,6 +2024,7 @@ function applyPendingNodeClick() {
   const node = flow.findNode(pending.nodeId);
   if (!node || node.selectable === false) return;
   if (node.selected !== pending.select) node.selected = pending.select;
+  if (!node.selected) deselectNodeAncestors(node);
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
 }
 function canDragNodeTarget(target: Element, nodeElement: HTMLElement, node: GraphNode) {
@@ -2107,9 +2114,17 @@ function startCanvasSelection(event: PointerEvent) {
 provide("mergeBoxSelection", (hits: Set<string>) => {
   if (!boxSelection) return false;
   const { ids, toggle } = boxSelection;
+  const deselectedAncestors = toggle ? new Set<string>() : undefined;
   for (const id of ids) {
-    if (toggle && hits.delete(id)) continue;
+    if (toggle && hits.delete(id)) {
+      const node = flow.findNode(id);
+      if (node) for (const ancestor of getNodeAncestors(node, flow.nodeLookup.value)) deselectedAncestors!.add(ancestor.id);
+      continue;
+    }
     hits.add(id);
+  }
+  if (deselectedAncestors?.size) {
+    for (const id of deselectedAncestors) hits.delete(id);
   }
   return true;
 });
@@ -2124,12 +2139,18 @@ flow.onSelectionEnd(() => {
 
 flow.onNodeClick(({ event, node }) => {
   clearPendingNodeClick();
-  if (node.selectable === false || !(event instanceof MouseEvent)) return;
+  if (node.selectable === false) return;
+  if (!(event instanceof MouseEvent)) {
+    if (!node.selected) deselectNodeAncestors(node);
+    flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+    return;
+  }
   // 控件点击完成后立即恢复修饰键和框选工具，下一次点按可能没有 pointermove。
   const mode = updateCanvasSelection(event);
   if (!(event.target instanceof Element && event.target.closest(nodeControlSelector))) {
     if (mode === "append" && !node.selected) flow.addSelectedNodes([node]);
     if (!clickDragged && !flow.multiSelectionActive.value && flow.getSelectedNodes.value.length > 1) flow.addSelectedNodes([node]);
+    if (!node.selected) deselectNodeAncestors(node);
   }
   // 编辑区点击也会经过 Vue Flow 的节点处理，需恢复多选外框和工具栏。
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
