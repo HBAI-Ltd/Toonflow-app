@@ -167,6 +167,41 @@ index c8213e0..ad7f65b 100644
      if (node.parentNode && !parentNode) {
        triggerError(new VueFlowError(ErrorCode.NODE_MISSING_PARENT, node.id, node.parentNode));
      }
+@@ -5017,30 +5018,30 @@ function useDrag(params) {
+       autoPan();
+     }
+     if (!dragStarted) {
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
++      const x = pointerPos.x - (lastPos.x ?? 0);
++      const y = pointerPos.y - (lastPos.y ?? 0);
+       const distance2 = Math.sqrt(x * x + y * y);
+       if (distance2 > nodeDragThreshold.value) {
+         startDrag(event, nodeEl);
+       }
+     }
+     if ((lastPos.x !== pointerPos.xSnapped || lastPos.y !== pointerPos.ySnapped) && dragItems.length && dragStarted) {
+       dragEvent = event.sourceEvent;
+       mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+       updateNodes(pointerPos);
+     }
+   };
+   const eventEnd = (event) => {
+     let isClick = false;
+     if (!dragStarted && !dragging.value && !multiSelectionActive.value) {
+       const evt = event.sourceEvent;
+       const pointerPos = getPointerPosition(evt);
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
++      const x = pointerPos.x - (lastPos.x ?? 0);
++      const y = pointerPos.y - (lastPos.y ?? 0);
+       const distance2 = Math.sqrt(x * x + y * y);
+       if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
+         onClick == null ? void 0 : onClick(evt);
+         isClick = true;
+       }
+     }
+     if (dragItems.length && !isClick) {
 @@ -5187,6 +5188,7 @@ function useGetPointerPosition() {
  function alwaysValid() {
    return true;
@@ -571,13 +606,14 @@ index c8213e0..ad7f65b 100644
          width: 0,
          height: 0,
 @@ -8299,13 +8278,27 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
-       emits.selectionStart(event);
+-      emits.selectionStart(event);
      }
      function onPointerMove(event) {
 +      if (selectionPointer?.pointerId !== event.pointerId || !userSelectionRect.value) {
 +        return;
 +      }
 +      selectionPointer = event;
++      if (!selectionInProgress) emits.selectionStart(event);
 +      selectionInProgress = true;
 +      updateSelection(getMousePosition(event, containerBounds.value));
 +      if (!panFrame && autoPanOnNodeDrag.value) panFrame = requestAnimationFrame(panSelection);
@@ -853,6 +889,41 @@ index 96b8e8d..c14ebe6 100644
      if (node.parentNode && !parentNode) {
        triggerError(new VueFlowError(ErrorCode.NODE_MISSING_PARENT, node.id, node.parentNode));
      }
+@@ -5015,30 +5016,30 @@ function useDrag(params) {
+       autoPan();
+     }
+     if (!dragStarted) {
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
++      const x = pointerPos.x - (lastPos.x ?? 0);
++      const y = pointerPos.y - (lastPos.y ?? 0);
+       const distance2 = Math.sqrt(x * x + y * y);
+       if (distance2 > nodeDragThreshold.value) {
+         startDrag(event, nodeEl);
+       }
+     }
+     if ((lastPos.x !== pointerPos.xSnapped || lastPos.y !== pointerPos.ySnapped) && dragItems.length && dragStarted) {
+       dragEvent = event.sourceEvent;
+       mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+       updateNodes(pointerPos);
+     }
+   };
+   const eventEnd = (event) => {
+     let isClick = false;
+     if (!dragStarted && !dragging.value && !multiSelectionActive.value) {
+       const evt = event.sourceEvent;
+       const pointerPos = getPointerPosition(evt);
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
++      const x = pointerPos.x - (lastPos.x ?? 0);
++      const y = pointerPos.y - (lastPos.y ?? 0);
+       const distance2 = Math.sqrt(x * x + y * y);
+       if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
+         onClick == null ? void 0 : onClick(evt);
+         isClick = true;
+       }
+     }
+     if (dragItems.length && !isClick) {
 @@ -5185,6 +5186,7 @@ function useGetPointerPosition() {
  function alwaysValid() {
    return true;
@@ -1257,13 +1328,14 @@ index 96b8e8d..c14ebe6 100644
          width: 0,
          height: 0,
 @@ -8297,13 +8276,27 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
-       emits.selectionStart(event);
+-      emits.selectionStart(event);
      }
      function onPointerMove(event) {
 +      if (selectionPointer?.pointerId !== event.pointerId || !userSelectionRect.value) {
 +        return;
 +      }
 +      selectionPointer = event;
++      if (!selectionInProgress) emits.selectionStart(event);
 +      selectionInProgress = true;
 +      updateSelection(getMousePosition(event, containerBounds.value));
 +      if (!panFrame && autoPanOnNodeDrag.value) panFrame = requestAnimationFrame(panSelection);

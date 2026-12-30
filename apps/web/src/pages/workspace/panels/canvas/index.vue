@@ -2129,11 +2129,14 @@ provide("mergeBoxSelection", (hits: Set<string>) => {
   return true;
 });
 
-flow.onSelectionEnd(() => {
+flow.onSelectionEnd(event => {
   if (!boxSelection) return;
   const selected = flow.getSelectedNodes.value;
   const sameSingle = selected.length === 1 && boxSelection.ids.size === 1 && boxSelection.ids.has(selected[0]!.id);
   flow.nodesSelectionActive.value = selected.length > 1 || (sameSingle && boxSelection.hadFrame);
+  if (sameSingle && !boxSelection.hadFrame && event instanceof PointerEvent && event.type === "pointerup") {
+    flow.emits.nodeClick({ event, node: selected[0]! });
+  }
   boxSelection = undefined;
 });
 
@@ -2161,7 +2164,7 @@ function handleCanvasClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
   // 让编辑器收到原始点击，同时避免 Vue Flow 把文字选择解释为节点反选。
   if (event.target.closest(nodeControlSelector)) {
-    if (event.target.closest(".vue-flow__node")) flow.multiSelectionActive.value = false;
+    if (event.target.closest(".vue-flow__node.selected")) flow.multiSelectionActive.value = false;
     return;
   }
   const mode = updateCanvasSelection(event);
@@ -2178,8 +2181,10 @@ function handleCanvasClick(event: MouseEvent) {
   const element = document.elementsFromPoint(event.clientX, event.clientY).find(item => item.classList.contains("vue-flow__node"));
   const node = element instanceof HTMLElement && element.dataset.id ? flow.findNode(element.dataset.id) : undefined;
   flow.nodesSelectionActive.value = false;
-  if (node && node.selectable !== false) flow.addSelectedNodes([node]);
-  else flow.removeSelectedElements();
+  if (node && node.selectable !== false) {
+    flow.addSelectedNodes([node]);
+    flow.emits.nodeClick({ event, node });
+  } else flow.removeSelectedElements();
 }
 
 async function deleteSelectedNodes() {
