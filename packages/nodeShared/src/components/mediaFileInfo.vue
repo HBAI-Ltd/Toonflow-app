@@ -29,7 +29,15 @@ const { getWorkspaceFiles } = useNodeFiles();
 const size = ref<number | null>();
 const duration = ref<number | null>();
 const dimensions = ref<{ width: number; height: number; preview?: boolean } | null>();
-const saved = computed(() => savedMediaSize(node.data, props.file.url));
+// 节点切换历史输出后会覆盖 node.data.mediaSize；组件按当前文件保留最后一次有效尺寸，换文件时重置。
+const saved = computed<{ url: string; width: number; height: number; preview?: boolean } | undefined>(previous => {
+  const path = props.file.url;
+  const current = savedMediaSize(node.data, path);
+  const retained = previous?.url === path ? previous : undefined;
+  if (!current) return retained;
+  if (retained?.preview === false && current.preview !== false) return retained;
+  return { url: path, ...current };
+});
 const metadata = computed(() => {
   if (saved.value?.preview === false) return saved.value;
   if (dimensions.value) return dimensions.value;
@@ -77,7 +85,7 @@ watch(() => props.src, async (src, previous, onCleanup) => {
 }, { immediate: true });
 
 watch([() => props.file.url, () => props.src, () => props.playerDuration], ([path, src, knownDuration], previous, onCleanup) => {
-  const cached = savedMediaSize(node.data, path);
+  const cached = saved.value;
   const trustedSaved = cached?.preview === false ? cached : undefined;
   dimensions.value = trustedSaved;
   duration.value = knownDuration && knownDuration > 0 && Number.isFinite(knownDuration) ? knownDuration : undefined;
