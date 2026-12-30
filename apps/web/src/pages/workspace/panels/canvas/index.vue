@@ -41,6 +41,7 @@
       :applyDefault="false"
       :nodes-draggable="true"
       :nodeTypes="flowNodeTypes"
+      :edgeTypes="flowEdgeTypes"
       :snap-to-grid="snapEnabled"
       :snap-grid="[16, 16]"
       :minZoom="0.1"
@@ -67,7 +68,6 @@
       :multi-selection-key-code="null"
       :zoomActivationKeyCode="zoomKeyPressed ? true : null"
       :pan-activation-key-code="null"
-      v-model="flowData"
       @connect="connectPorts"
       @edgeClick="showEdgeDisconnect"
       @paneClick="edgeDisconnect = undefined"
@@ -75,10 +75,6 @@
       :default-edge-options="defaultEdgeOptions">
       <template v-for="type in missingNodeTypes" :key="type" #[`node-${type}`]>
         <component :is="remoteWrapper(type)" />
-      </template>
-      <template #edge-simplebezier="edge">
-        <glowEdge v-if="isEdgeActive(edge) && visibleGlowEdges.has(edge.id)" :compact="compactGlow" v-bind="edge" />
-        <simple-bezier-edge v-else v-bind="edge" />
       </template>
       <canvasBackground v-if="canvasId" />
       <alignmentGuides :lines="nodeAlignment.lines" />
@@ -203,6 +199,7 @@ import "element-plus/dist/index.css";
 import {
   VueFlow,
   SimpleBezierEdge,
+  getSimpleBezierPath,
   PanOnScrollMode,
   ConnectionMode,
   SelectionMode,
@@ -213,6 +210,7 @@ import {
   type Connection,
   type Node,
   type Edge,
+  type EdgeProps,
   type GraphEdge,
   type GraphNode,
   type ElementChange,
@@ -293,7 +291,6 @@ const props = withDefaults(defineProps<{
 const project = useWorkspaceProject();
 
 const canvasElement = ref<HTMLElement>();
-const flowData = ref<(Node | Edge)[]>([]);
 const canvasId = ref("");
 const nodeMenuRef = ref<InstanceType<typeof nodeMenu>>();
 const canvasMenuRef = ref<InstanceType<typeof canvasMenu>>();
@@ -332,7 +329,7 @@ const slotButtons = computed(() => collectSlotButtons(enabledPlugins.value));
 const nodeListLoading = ref(true);
 // 插件通过类型表判断能否创建其他节点。缺失的类型只用插槽展示原节点的加载和错误状态。
 const missingNodeTypes = computed(() => [
-  ...new Set((flowData.value as { type?: string }[]).map(item => item.type).filter((type): type is string => !!type?.startsWith("remote-") && !flowNodeTypes.value[type])),
+  ...new Set(flow.nodes.value.map(node => node.type).filter(type => type.startsWith("remote-") && !flowNodeTypes.value[type])),
 ]);
 // 可用的远程节点用固定的包装组件交给 Vue Flow，动态插槽在画布每次重新渲染时都换成新函数，
 // 而 Vue Flow 在节点增删、撤销时都会重算节点类型表，各节点取到新函数就要全部重新渲染，几千个节点时一次撤销要卡一秒多。
@@ -1564,13 +1561,13 @@ watch(
         : () => {};
       let stopDimensions = () => {};
       if (isNode(element)) {
-        const parents = computed(() => getNodeAncestors(element, flow.nodeLookup.value));
+        const parents = computed(() => element.parentNode ? getNodeAncestors(element, flow.nodeLookup.value) : []);
         let dimensionsChanged = false;
         stopDimensions = watch(
           [
-            () => element.dimensions.width,
-            () => element.dimensions.height,
-            () => [element, ...parents.value].some(node => node.dragging || node.resizing),
+            () => element.parentNode ? element.dimensions.width : undefined,
+            () => element.parentNode ? element.dimensions.height : undefined,
+            () => !!element.parentNode && [element, ...parents.value].some(node => node.dragging || node.resizing),
           ],
           ([width, height, interacting], [previousWidth, previousHeight]) => {
             dimensionsChanged ||= width !== previousWidth || height !== previousHeight;
@@ -2318,6 +2315,24 @@ async function loadRemoteNodes(reloadName?: string, requireReload = false) {
 
 function isEdgeActive({ id, sourceNode, targetNode }: Pick<GraphEdge, "id" | "sourceNode" | "targetNode">) {
   return previewEdgeIds.has(id) || sourceNode.selected || sourceNode.dragging || targetNode.selected || targetNode.dragging;
+}
+
+// 普通连线直接绘制曲线和命中区，避免每条边再挂两层组件、把节点对象写入 SVG 属性。
+const flowEdgeTypes = markRaw({ simplebezier: renderCanvasEdge });
+function renderCanvasEdge(edge: EdgeProps) {
+  if (isEdgeActive(edge) && visibleGlowEdges.has(edge.id)) return h(glowEdge, { ...edge, compact: compactGlow.value });
+  if (edge.label) return h(SimpleBezierEdge, edge);
+  const [d] = getSimpleBezierPath(edge);
+  const { id, style, markerStart, markerEnd, interactionWidth = 20 } = edge;
+  const line = h("path", {
+    id, d, style, class: "vue-flow__edge-path",
+    "marker-start": markerStart,
+    "marker-end": markerEnd,
+  });
+  if (!interactionWidth) return line;
+  return [line, h("path", {
+    d, class: "vue-flow__edge-interaction", fill: "none", "stroke-width": interactionWidth, "stroke-opacity": 0,
+  })];
 }
 
 const defaultEdgeOptions = markRaw({

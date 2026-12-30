@@ -1,8 +1,20 @@
 diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
-index c8213e0..ad7f65b 100644
 --- a/dist/vue-flow-core.js
 +++ b/dist/vue-flow-core.js
-@@ -4512,57 +4512,61 @@ const alwaysValid$1 = () => true;
+@@ -3579,7 +3579,11 @@
+   const initialState = {
+     id: edge.id.toString(),
+     type: edge.type ?? (existingEdge == null ? void 0 : existingEdge.type) ?? "default",
+-    source: edge.source.toString(),
++    source: edge.source.toString(),
++    sourceX: void 0,
++    sourceY: void 0,
++    targetX: void 0,
++    targetY: void 0,
+     target: edge.target.toString(),
+     sourceHandle: (_a = edge.sourceHandle) == null ? void 0 : _a.toString(),
+     targetHandle: (_b = edge.targetHandle) == null ? void 0 : _b.toString(),
+@@ -4512,57 +4516,61 @@ const alwaysValid$1 = () => true;
  function resetRecentHandle(handleDomNode) {
    handleDomNode == null ? void 0 : handleDomNode.classList.remove("valid", "connecting", "vue-flow__handle-valid", "vue-flow__handle-connecting");
  }
@@ -112,7 +124,7 @@ index c8213e0..ad7f65b 100644
    connectionMode,
    fromNodeId,
    fromHandleId,
-@@ -4573,12 +4577,16 @@ function isValidHandle(event, {
+@@ -4573,12 +4581,16 @@ function isValidHandle(event, {
    isValidConnection = alwaysValid$1
  }, edges, nodes, findNode, nodeLookup) {
    const isTarget = fromType === "target";
@@ -131,7 +143,7 @@ index c8213e0..ad7f65b 100644
      isValid: false,
      connection: null,
      toHandle: null
-@@ -4630,15 +4638,6 @@ function getConnectionStatus(isInsideConnectionRadius, isHandleValid) {
+@@ -4630,15 +4642,6 @@ function getConnectionStatus(isInsideConnectionRadius, isHandleValid) {
    }
    return connectionStatus;
  }
@@ -147,7 +159,7 @@ index c8213e0..ad7f65b 100644
  function getHandle(nodeId, handleType, handleId, nodeLookup, connectionMode, withAbsolutePosition = false) {
    var _a, _b, _c;
    const node = nodeLookup.get(nodeId);
-@@ -4739,6 +4738,7 @@ function updateEdgeAction(edge, newConnection, prevEdge, shouldReplaceId, trigge
+@@ -4739,6 +4742,7 @@ function updateEdgeAction(edge, newConnection, prevEdge, shouldReplaceId, trigge
  function createGraphNodes(nodes, findNode, triggerError) {
    const parentNodes = {};
    const nextNodes = [];
@@ -155,7 +167,7 @@ index c8213e0..ad7f65b 100644
    for (let i = 0; i < nodes.length; ++i) {
      const node = nodes[i];
      if (!isNode(node)) {
-@@ -4752,9 +4752,10 @@ function createGraphNodes(nodes, findNode, triggerError) {
+@@ -4752,9 +4756,10 @@ function createGraphNodes(nodes, findNode, triggerError) {
        parentNodes[node.parentNode] = true;
      }
      nextNodes[i] = parsed;
@@ -167,7 +179,140 @@ index c8213e0..ad7f65b 100644
      if (node.parentNode && !parentNode) {
        triggerError(new VueFlowError(ErrorCode.NODE_MISSING_PARENT, node.id, node.parentNode));
      }
-@@ -5187,6 +5188,7 @@ function useGetPointerPosition() {
+@@ -4782,17 +4787,19 @@
+     connectionLookup.set(key, handleMap.set(connectionKey, connection));
+   }
+ }
+-function updateConnectionLookup(connectionLookup, edgeLookup, edges) {
+-  connectionLookup.clear();
+-  for (const edge of edges) {
+-    const { source: sourceNode, target: targetNode, sourceHandle = null, targetHandle = null } = edge;
+-    const connection = { edgeId: edge.id, source: sourceNode, target: targetNode, sourceHandle, targetHandle };
+-    const sourceKey = `${sourceNode}-${sourceHandle}--${targetNode}-${targetHandle}`;
+-    const targetKey = `${targetNode}-${targetHandle}--${sourceNode}-${sourceHandle}`;
+-    addConnectionToLookup("source", connection, targetKey, connectionLookup, sourceNode, sourceHandle);
+-    addConnectionToLookup("target", connection, sourceKey, connectionLookup, targetNode, targetHandle);
+-  }
+-}
++function updateConnectionLookup(connectionLookup, edgeLookup, edges) {
++  const next = new Map();
++  for (const edge of edges) {
++    const { source: sourceNode, target: targetNode, sourceHandle = null, targetHandle = null } = edge;
++    const connection = { edgeId: edge.id, source: sourceNode, target: targetNode, sourceHandle, targetHandle };
++    const sourceKey = `${sourceNode}-${sourceHandle}--${targetNode}-${targetHandle}`;
++    const targetKey = `${targetNode}-${targetHandle}--${sourceNode}-${sourceHandle}`;
++    addConnectionToLookup("source", connection, targetKey, next, sourceNode, sourceHandle);
++    addConnectionToLookup("target", connection, sourceKey, next, targetNode, targetHandle);
++  }
++  connectionLookup.clear();
++  for (const [key, connections] of next) connectionLookup.set(key, connections);
++}
+ function handleConnectionChange(a, b, cb) {
+   if (!cb) {
+     return;
+@@ -5099,75 +5106,32 @@
+     edgeEl
+   };
+ }
+-function createEdgeHooks() {
+-  return {
+-    doubleClick: createExtendedEventHook(),
+-    click: createExtendedEventHook(),
+-    mouseEnter: createExtendedEventHook(),
+-    mouseMove: createExtendedEventHook(),
+-    mouseLeave: createExtendedEventHook(),
+-    contextMenu: createExtendedEventHook(),
+-    updateStart: createExtendedEventHook(),
+-    update: createExtendedEventHook(),
+-    updateEnd: createExtendedEventHook()
+-  };
+-}
+-function useEdgeHooks(edge, emits) {
+-  const edgeHooks = createEdgeHooks();
+-  edgeHooks.doubleClick.on((event) => {
+-    var _a, _b;
+-    emits.edgeDoubleClick(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.doubleClick) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.click.on((event) => {
+-    var _a, _b;
+-    emits.edgeClick(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.click) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.mouseEnter.on((event) => {
+-    var _a, _b;
+-    emits.edgeMouseEnter(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.mouseEnter) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.mouseMove.on((event) => {
+-    var _a, _b;
+-    emits.edgeMouseMove(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.mouseMove) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.mouseLeave.on((event) => {
+-    var _a, _b;
+-    emits.edgeMouseLeave(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.mouseLeave) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.contextMenu.on((event) => {
+-    var _a, _b;
+-    emits.edgeContextMenu(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.contextMenu) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.updateStart.on((event) => {
+-    var _a, _b;
+-    emits.edgeUpdateStart(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.updateStart) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.update.on((event) => {
+-    var _a, _b;
+-    emits.edgeUpdate(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.update) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.updateEnd.on((event) => {
+-    var _a, _b;
+-    emits.edgeUpdateEnd(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.updateEnd) == null ? void 0 : _b.call(_a, event);
+-  });
+-  return Object.entries(edgeHooks).reduce(
+-    (hooks, [key, value]) => {
+-      hooks.emit[key] = value.trigger;
+-      hooks.on[key] = value.on;
+-      return hooks;
+-    },
+-    { emit: {}, on: {} }
+-  );
+-}
++// 像 v2 一样直接分发事件，只有自定义组件订阅时才为该事件分配局部监听器。
++const pointerEvents = ["doubleClick", "click", "mouseEnter", "mouseMove", "mouseLeave", "contextMenu"];
++const edgeEvents = [...pointerEvents, "updateStart", "update", "updateEnd"];
++const nodeEvents = [...pointerEvents, "dragStart", "drag", "dragStop"];
++function useElementHooks(element, emits, prefix, keys) {
++  const on = {};
++  const emit = {};
++  for (const key of keys) {
++    let local;
++    const name = prefix + key[0].toUpperCase() + key.slice(1);
++    const forward = (event) => {
++      emits[name](event);
++      element.events?.[key]?.(event);
++    };
++    emit[key] = forward;
++    on[key] = (listener) => {
++      if (!local) {
++        local = createExtendedEventHook();
++        local.setEmitter(forward);
++        emit[key] = local.trigger;
++      }
++      return local.on(listener);
++    };
++  }
++  return { emit, on };
++}
+ function useGetPointerPosition() {
+   const { viewport, snapGrid, snapToGrid, vueFlowRef } = useVueFlow();
+   return (event) => {
+@@ -5187,6 +5151,7 @@ function useGetPointerPosition() {
  function alwaysValid() {
    return true;
  }
@@ -175,14 +320,26 @@ index c8213e0..ad7f65b 100644
  function useHandle({
    handleId,
    nodeId,
-@@ -5216,182 +5218,140 @@ function useHandle({
+@@ -5194,8 +5159,8 @@
+   isValidConnection,
+   edgeUpdaterType,
+   onEdgeUpdate,
+-  onEdgeUpdateEnd
+-}) {
++  onEdgeUpdateEnd
++}, flow = useVueFlow()) {
+   const {
+     id: flowId,
+     vueFlowRef,
+@@ -5216,182 +5181,140 @@ function useHandle({
      edges,
      nodes,
      isValidConnection: isValidConnectionProp,
 -    nodeLookup
 +    nodeLookup,
 +    handleIndex
-   } = useVueFlow();
+-  } = useVueFlow();
++  } = flow;
 -  let connection = null;
 -  let isValid = false;
 -  let handleDomNode = null;
@@ -487,7 +644,92 @@ index c8213e0..ad7f65b 100644
    }
    function handleClick(event) {
      var _a, _b;
-@@ -6964,10 +6924,12 @@ const _sfc_main$f = /* @__PURE__ */ vue.defineComponent({
+@@ -5479,75 +5402,6 @@
+     connectedEdges: vue.computed(() => getConnectedEdges([node], edges.value))
+   };
+ }
+-function createNodeHooks() {
+-  return {
+-    doubleClick: createExtendedEventHook(),
+-    click: createExtendedEventHook(),
+-    mouseEnter: createExtendedEventHook(),
+-    mouseMove: createExtendedEventHook(),
+-    mouseLeave: createExtendedEventHook(),
+-    contextMenu: createExtendedEventHook(),
+-    dragStart: createExtendedEventHook(),
+-    drag: createExtendedEventHook(),
+-    dragStop: createExtendedEventHook()
+-  };
+-}
+-function useNodeHooks(node, emits) {
+-  const nodeHooks = createNodeHooks();
+-  nodeHooks.doubleClick.on((event) => {
+-    var _a, _b;
+-    emits.nodeDoubleClick(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.doubleClick) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.click.on((event) => {
+-    var _a, _b;
+-    emits.nodeClick(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.click) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.mouseEnter.on((event) => {
+-    var _a, _b;
+-    emits.nodeMouseEnter(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.mouseEnter) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.mouseMove.on((event) => {
+-    var _a, _b;
+-    emits.nodeMouseMove(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.mouseMove) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.mouseLeave.on((event) => {
+-    var _a, _b;
+-    emits.nodeMouseLeave(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.mouseLeave) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.contextMenu.on((event) => {
+-    var _a, _b;
+-    emits.nodeContextMenu(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.contextMenu) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.dragStart.on((event) => {
+-    var _a, _b;
+-    emits.nodeDragStart(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.dragStart) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.drag.on((event) => {
+-    var _a, _b;
+-    emits.nodeDrag(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.drag) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.dragStop.on((event) => {
+-    var _a, _b;
+-    emits.nodeDragStop(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.dragStop) == null ? void 0 : _b.call(_a, event);
+-  });
+-  return Object.entries(nodeHooks).reduce(
+-    (hooks, [key, value]) => {
+-      hooks.emit[key] = value.trigger;
+-      hooks.on[key] = value.on;
+-      return hooks;
+-    },
+-    { emit: {}, on: {} }
+-  );
+-}
+ function useUpdateNodePositions() {
+   const { getSelectedNodes, nodeExtent, updateNodePositions, findNode, snapGrid, snapToGrid, nodesDraggable, emits } = useVueFlow();
+   return (positionDiff, isShiftPressed = false) => {
+@@ -6622,7 +6476,7 @@
+         state.edges
+       );
+       state.edges = state.edges.map((edge, index) => index === prevEdgeIndex ? validEdge : edge);
+-      updateConnectionLookup(state.connectionLookup, edgeLookup.value, [validEdge]);
++      updateConnectionLookup(state.connectionLookup, edgeLookup.value, state.edges);
+       return validEdge;
+     }
+     return false;
+@@ -6964,10 +6818,12 @@ const _sfc_main$f = /* @__PURE__ */ vue.defineComponent({
      const handle = vue.ref();
      const isConnectableStart = vue.toRef(() => typeof __props.connectableStart !== "undefined" ? __props.connectableStart : true);
      const isConnectableEnd = vue.toRef(() => typeof __props.connectableEnd !== "undefined" ? __props.connectableEnd : true);
@@ -502,7 +744,7 @@ index c8213e0..ad7f65b 100644
        }
      );
      const isClickConnecting = vue.toRef(
-@@ -7073,7 +7035,7 @@ const _sfc_main$f = /* @__PURE__ */ vue.defineComponent({
+@@ -7073,7 +6929,7 @@ const _sfc_main$f = /* @__PURE__ */ vue.defineComponent({
              connecting: isClickConnecting.value,
              connectablestart: isConnectableStart.value,
              connectableend: isConnectableEnd.value,
@@ -511,7 +753,7 @@ index c8213e0..ad7f65b 100644
            }
          ]]),
          onMousedown: onPointerDown,
-@@ -7968,6 +7930,7 @@ function useGetters(state, nodeLookup, edgeLookup) {
+@@ -7968,6 +7824,7 @@ function useGetters(state, nodeLookup, edgeLookup) {
        ...actions,
        ...toRefs(reactiveState),
        nodeLookup,
@@ -519,7 +761,7 @@ index c8213e0..ad7f65b 100644
        edgeLookup,
        emits,
        id: id2,
-@@ -8226,6 +8189,9 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8226,6 +8083,9 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        connectionLookup,
        defaultEdgeOptions,
        connectionStartHandle,
@@ -529,7 +771,7 @@ index c8213e0..ad7f65b 100644
        panOnDrag
      } = useVueFlow();
      const container = vue.shallowRef(null);
-@@ -8235,7 +8201,13 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8235,7 +8095,13 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
      const hasActiveSelection = vue.toRef(() => elementsSelectable.value && (__props.isSelecting || userSelectionActive.value));
      const connectionInProgress = vue.toRef(() => connectionStartHandle.value !== null);
      let selectionInProgress = false;
@@ -544,7 +786,7 @@ index c8213e0..ad7f65b 100644
      const deleteKeyPressed = useKeyPress(deleteKeyCode, { actInsideInputWithModifier: false });
      const multiSelectKeyPressed = useKeyPress(multiSelectionKeyCode);
      vue.watch(deleteKeyPressed, (isKeyPressed) => {
-@@ -8279,15 +8251,21 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8279,15 +8145,21 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
      }
      function onPointerDown(event) {
        var _a, _b, _c;
@@ -568,7 +810,7 @@ index c8213e0..ad7f65b 100644
        userSelectionRect.value = {
          width: 0,
          height: 0,
-@@ -8299,13 +8277,27 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8299,13 +8171,27 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        emits.selectionStart(event);
      }
      function onPointerMove(event) {
@@ -602,7 +844,7 @@ index c8213e0..ad7f65b 100644
        const nextUserSelectRect = {
          startX,
          startY,
-@@ -8347,13 +8339,15 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8347,13 +8233,15 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        userSelectionActive.value = true;
        nodesSelectionActive.value = false;
      }
@@ -623,7 +865,7 @@ index c8213e0..ad7f65b 100644
          onClick(event);
        }
        userSelectionActive.value = false;
-@@ -8363,7 +8357,6 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8363,7 +8251,6 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
        if (__props.selectionKeyPressed) {
          selectionInProgress = false;
        }
@@ -631,7 +873,7 @@ index c8213e0..ad7f65b 100644
      }
      return (_ctx, _cache) => {
        return vue.openBlock(), vue.createElementBlock("div", {
-@@ -8376,7 +8369,9 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
+@@ -8376,7 +8263,9 @@ const _sfc_main$a = /* @__PURE__ */ vue.defineComponent({
          onPointerenter: _cache[3] || (_cache[3] = (event) => hasActiveSelection.value ? void 0 : vue.unref(emits).paneMouseEnter(event)),
          onPointerdown: _cache[4] || (_cache[4] = (event) => hasActiveSelection.value ? onPointerDown(event) : vue.unref(emits).paneMouseMove(event)),
          onPointermove: _cache[5] || (_cache[5] = (event) => hasActiveSelection.value ? onPointerMove(event) : vue.unref(emits).paneMouseMove(event)),
@@ -642,7 +884,7 @@ index c8213e0..ad7f65b 100644
          onPointerleave: _cache[7] || (_cache[7] = ($event) => vue.unref(emits).paneMouseLeave($event))
        }, [
          vue.renderSlot(_ctx.$slots, "default"),
-@@ -8576,23 +8571,14 @@ const _sfc_main$8 = /* @__PURE__ */ vue.defineComponent({
+@@ -8576,23 +8465,14 @@ const _sfc_main$8 = /* @__PURE__ */ vue.defineComponent({
          const buttonAllowed = Array.isArray(panOnDrag.value) && panOnDrag.value.includes(eventButton) || selectionKeyCode.value === true && Array.isArray(panOnDrag.value) && !panOnDrag.value.includes(0) || !eventButton || eventButton <= 1;
          return (!event.ctrlKey || panKeyPressed.value || isWheelEvent) && buttonAllowed;
        });
@@ -674,11 +916,147 @@ index c8213e0..ad7f65b 100644
        vue.watch(
          [userSelectionActive, shouldPanOnScroll, panOnScrollMode, zoomKeyPressed, zoomOnPinch, preventScrolling, noWheelClassName],
          () => {
+@@ -8804,8 +8684,9 @@
+ const EdgeWrapper = vue.defineComponent({
+   name: "Edge",
+   compatConfig: { MODE: 3 },
+-  props: ["id"],
+-  setup(props) {
++  props: ["id"],
++  setup(props) {
++    const flow = useVueFlow();
+     const {
+       id: vueFlowId,
+       addSelectedEdges,
+@@ -8823,18 +8704,17 @@
+       disableKeyboardA11y,
+       elementsSelectable,
+       edgesUpdatable,
+-      edgesFocusable,
+-      hooks
+-    } = useVueFlow();
++      edgesFocusable,
++      hooks
++    } = flow;
+     const edge = vue.computed(() => findEdge(props.id));
+-    const { emit, on } = useEdgeHooks(edge.value, emits);
++    const { emit, on } = useElementHooks(edge.value, emits, "edge", edgeEvents);
+     const slots = vue.inject(Slots);
+     const instance = vue.getCurrentInstance();
+     const mouseOver = vue.ref(false);
+     const updating = vue.ref(false);
+-    const nodeId = vue.ref("");
+-    const handleId = vue.ref(null);
+-    const edgeUpdaterType = vue.ref("source");
++    const scope = vue.getCurrentScope();
++    let updater;
+     const edgeEl = vue.ref(null);
+     const isSelectable = vue.toRef(
+       () => typeof edge.value.selectable === "undefined" ? elementsSelectable.value : edge.value.selectable
+@@ -8866,15 +8746,6 @@
+       emits.error(new VueFlowError(ErrorCode.EDGE_TYPE_MISSING, edgeType));
+       return false;
+     });
+-    const { handlePointerDown } = useHandle({
+-      nodeId,
+-      handleId,
+-      type: edgeUpdaterType,
+-      isValidConnection,
+-      edgeUpdaterType,
+-      onEdgeUpdate,
+-      onEdgeUpdateEnd
+-    });
+     return () => {
+       const sourceNode = findNode(edge.value.source);
+       const targetNode = findNode(edge.value.target);
+@@ -9040,11 +8911,21 @@
+         return;
+       }
+       updating.value = true;
+-      nodeId.value = isSourceHandle ? edge.value.target : edge.value.source;
+-      handleId.value = (isSourceHandle ? edge.value.targetHandle : edge.value.sourceHandle) ?? null;
+-      edgeUpdaterType.value = isSourceHandle ? "target" : "source";
+-      emit.updateStart({ event, edge: edge.value });
+-      handlePointerDown(event);
++      // 重连所需的状态只在首次拖动端点时创建，沿用本画布的注入和组件作用域。
++      if (!updater) {
++        const nodeId = vue.ref("");
++        const handleId = vue.ref(null);
++        const edgeUpdaterType = vue.ref("source");
++        const { handlePointerDown } = scope.run(() => useHandle({
++          nodeId, handleId, type: edgeUpdaterType, isValidConnection, edgeUpdaterType, onEdgeUpdate, onEdgeUpdateEnd
++        }, flow));
++        updater = { nodeId, handleId, edgeUpdaterType, handlePointerDown };
++      }
++      updater.nodeId.value = isSourceHandle ? edge.value.target : edge.value.source;
++      updater.handleId.value = (isSourceHandle ? edge.value.targetHandle : edge.value.sourceHandle) ?? null;
++      updater.edgeUpdaterType.value = isSourceHandle ? "target" : "source";
++      emit.updateStart({ event, edge: edge.value });
++      updater.handlePointerDown(event);
+     }
+     function onEdgeClick(event) {
+       var _a;
+@@ -9415,7 +9296,7 @@
+     const instance = vue.getCurrentInstance();
+     const updateNodePositions = useUpdateNodePositions();
+     const { node, parentNode } = useNode(props.id);
+-    const { emit, on } = useNodeHooks(node, emits);
++    const { emit, on } = useElementHooks(node, emits, "node", nodeEvents);
+     const isDraggable = vue.toRef(() => typeof node.draggable === "undefined" ? nodesDraggable.value : node.draggable);
+     const isSelectable = vue.toRef(() => typeof node.selectable === "undefined" ? elementsSelectable.value : node.selectable);
+     const isConnectable = vue.toRef(() => typeof node.connectable === "undefined" ? nodesConnectable.value : node.connectable);
+@@ -9522,16 +9403,7 @@
+         },
+         zIndex,
+         () => node.selected,
+-        () => node.dimensions.height,
+-        () => node.dimensions.width,
+-        () => {
+-          var _a;
+-          return (_a = parentNode.value) == null ? void 0 : _a.dimensions.height;
+-        },
+-        () => {
+-          var _a;
+-          return (_a = parentNode.value) == null ? void 0 : _a.dimensions.width;
+-        }
++        elevateNodesOnSelect
+       ],
+       ([newX, newY, parentX, parentY, parentZ, nodeZIndex]) => {
+         const xyzPos = {
+@@ -9539,11 +9411,11 @@
+           y: newY,
+           z: nodeZIndex + (elevateNodesOnSelect.value ? node.selected ? 1e3 : 0 : 0)
+         };
+-        if (typeof parentX !== "undefined" && typeof parentY !== "undefined") {
+-          node.computedPosition = getXYZPos({ x: parentX, y: parentY, z: parentZ }, xyzPos);
+-        } else {
+-          node.computedPosition = xyzPos;
+-        }
++        const next = typeof parentX !== "undefined" && typeof parentY !== "undefined"
++          ? getXYZPos({ x: parentX, y: parentY, z: parentZ }, xyzPos)
++          : xyzPos;
++        const prev = node.computedPosition;
++        if (prev.x !== next.x || prev.y !== next.y || prev.z !== next.z) node.computedPosition = next;
+       },
+       { flush: "post", immediate: true }
+     );
 diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
-index 96b8e8d..c14ebe6 100644
 --- a/dist/vue-flow-core.mjs
 +++ b/dist/vue-flow-core.mjs
-@@ -4510,57 +4510,61 @@ const alwaysValid$1 = () => true;
+@@ -3577,7 +3577,11 @@
+   const initialState = {
+     id: edge.id.toString(),
+     type: edge.type ?? (existingEdge == null ? void 0 : existingEdge.type) ?? "default",
+-    source: edge.source.toString(),
++    source: edge.source.toString(),
++    sourceX: void 0,
++    sourceY: void 0,
++    targetX: void 0,
++    targetY: void 0,
+     target: edge.target.toString(),
+     sourceHandle: (_a = edge.sourceHandle) == null ? void 0 : _a.toString(),
+     targetHandle: (_b = edge.targetHandle) == null ? void 0 : _b.toString(),
+@@ -4510,57 +4514,61 @@ const alwaysValid$1 = () => true;
  function resetRecentHandle(handleDomNode) {
    handleDomNode == null ? void 0 : handleDomNode.classList.remove("valid", "connecting", "vue-flow__handle-valid", "vue-flow__handle-connecting");
  }
@@ -788,7 +1166,7 @@ index 96b8e8d..c14ebe6 100644
    connectionMode,
    fromNodeId,
    fromHandleId,
-@@ -4571,12 +4575,16 @@ function isValidHandle(event, {
+@@ -4571,12 +4579,16 @@ function isValidHandle(event, {
    isValidConnection = alwaysValid$1
  }, edges, nodes, findNode, nodeLookup) {
    const isTarget = fromType === "target";
@@ -807,7 +1185,7 @@ index 96b8e8d..c14ebe6 100644
      isValid: false,
      connection: null,
      toHandle: null
-@@ -4628,15 +4636,6 @@ function getConnectionStatus(isInsideConnectionRadius, isHandleValid) {
+@@ -4628,15 +4640,6 @@ function getConnectionStatus(isInsideConnectionRadius, isHandleValid) {
    }
    return connectionStatus;
  }
@@ -823,7 +1201,7 @@ index 96b8e8d..c14ebe6 100644
  function getHandle(nodeId, handleType, handleId, nodeLookup, connectionMode, withAbsolutePosition = false) {
    var _a, _b, _c;
    const node = nodeLookup.get(nodeId);
-@@ -4737,6 +4736,7 @@ function updateEdgeAction(edge, newConnection, prevEdge, shouldReplaceId, trigge
+@@ -4737,6 +4740,7 @@ function updateEdgeAction(edge, newConnection, prevEdge, shouldReplaceId, trigge
  function createGraphNodes(nodes, findNode, triggerError) {
    const parentNodes = {};
    const nextNodes = [];
@@ -831,7 +1209,7 @@ index 96b8e8d..c14ebe6 100644
    for (let i = 0; i < nodes.length; ++i) {
      const node = nodes[i];
      if (!isNode(node)) {
-@@ -4750,9 +4750,10 @@ function createGraphNodes(nodes, findNode, triggerError) {
+@@ -4750,9 +4754,10 @@ function createGraphNodes(nodes, findNode, triggerError) {
        parentNodes[node.parentNode] = true;
      }
      nextNodes[i] = parsed;
@@ -843,7 +1221,140 @@ index 96b8e8d..c14ebe6 100644
      if (node.parentNode && !parentNode) {
        triggerError(new VueFlowError(ErrorCode.NODE_MISSING_PARENT, node.id, node.parentNode));
      }
-@@ -5185,6 +5186,7 @@ function useGetPointerPosition() {
+@@ -4780,17 +4785,19 @@
+     connectionLookup.set(key, handleMap.set(connectionKey, connection));
+   }
+ }
+-function updateConnectionLookup(connectionLookup, edgeLookup, edges) {
+-  connectionLookup.clear();
+-  for (const edge of edges) {
+-    const { source: sourceNode, target: targetNode, sourceHandle = null, targetHandle = null } = edge;
+-    const connection = { edgeId: edge.id, source: sourceNode, target: targetNode, sourceHandle, targetHandle };
+-    const sourceKey = `${sourceNode}-${sourceHandle}--${targetNode}-${targetHandle}`;
+-    const targetKey = `${targetNode}-${targetHandle}--${sourceNode}-${sourceHandle}`;
+-    addConnectionToLookup("source", connection, targetKey, connectionLookup, sourceNode, sourceHandle);
+-    addConnectionToLookup("target", connection, sourceKey, connectionLookup, targetNode, targetHandle);
+-  }
+-}
++function updateConnectionLookup(connectionLookup, edgeLookup, edges) {
++  const next = new Map();
++  for (const edge of edges) {
++    const { source: sourceNode, target: targetNode, sourceHandle = null, targetHandle = null } = edge;
++    const connection = { edgeId: edge.id, source: sourceNode, target: targetNode, sourceHandle, targetHandle };
++    const sourceKey = `${sourceNode}-${sourceHandle}--${targetNode}-${targetHandle}`;
++    const targetKey = `${targetNode}-${targetHandle}--${sourceNode}-${sourceHandle}`;
++    addConnectionToLookup("source", connection, targetKey, next, sourceNode, sourceHandle);
++    addConnectionToLookup("target", connection, sourceKey, next, targetNode, targetHandle);
++  }
++  connectionLookup.clear();
++  for (const [key, connections] of next) connectionLookup.set(key, connections);
++}
+ function handleConnectionChange(a, b, cb) {
+   if (!cb) {
+     return;
+@@ -5097,75 +5104,32 @@
+     edgeEl
+   };
+ }
+-function createEdgeHooks() {
+-  return {
+-    doubleClick: createExtendedEventHook(),
+-    click: createExtendedEventHook(),
+-    mouseEnter: createExtendedEventHook(),
+-    mouseMove: createExtendedEventHook(),
+-    mouseLeave: createExtendedEventHook(),
+-    contextMenu: createExtendedEventHook(),
+-    updateStart: createExtendedEventHook(),
+-    update: createExtendedEventHook(),
+-    updateEnd: createExtendedEventHook()
+-  };
+-}
+-function useEdgeHooks(edge, emits) {
+-  const edgeHooks = createEdgeHooks();
+-  edgeHooks.doubleClick.on((event) => {
+-    var _a, _b;
+-    emits.edgeDoubleClick(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.doubleClick) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.click.on((event) => {
+-    var _a, _b;
+-    emits.edgeClick(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.click) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.mouseEnter.on((event) => {
+-    var _a, _b;
+-    emits.edgeMouseEnter(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.mouseEnter) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.mouseMove.on((event) => {
+-    var _a, _b;
+-    emits.edgeMouseMove(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.mouseMove) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.mouseLeave.on((event) => {
+-    var _a, _b;
+-    emits.edgeMouseLeave(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.mouseLeave) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.contextMenu.on((event) => {
+-    var _a, _b;
+-    emits.edgeContextMenu(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.contextMenu) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.updateStart.on((event) => {
+-    var _a, _b;
+-    emits.edgeUpdateStart(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.updateStart) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.update.on((event) => {
+-    var _a, _b;
+-    emits.edgeUpdate(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.update) == null ? void 0 : _b.call(_a, event);
+-  });
+-  edgeHooks.updateEnd.on((event) => {
+-    var _a, _b;
+-    emits.edgeUpdateEnd(event);
+-    (_b = (_a = edge.events) == null ? void 0 : _a.updateEnd) == null ? void 0 : _b.call(_a, event);
+-  });
+-  return Object.entries(edgeHooks).reduce(
+-    (hooks, [key, value]) => {
+-      hooks.emit[key] = value.trigger;
+-      hooks.on[key] = value.on;
+-      return hooks;
+-    },
+-    { emit: {}, on: {} }
+-  );
+-}
++// 像 v2 一样直接分发事件，只有自定义组件订阅时才为该事件分配局部监听器。
++const pointerEvents = ["doubleClick", "click", "mouseEnter", "mouseMove", "mouseLeave", "contextMenu"];
++const edgeEvents = [...pointerEvents, "updateStart", "update", "updateEnd"];
++const nodeEvents = [...pointerEvents, "dragStart", "drag", "dragStop"];
++function useElementHooks(element, emits, prefix, keys) {
++  const on = {};
++  const emit = {};
++  for (const key of keys) {
++    let local;
++    const name = prefix + key[0].toUpperCase() + key.slice(1);
++    const forward = (event) => {
++      emits[name](event);
++      element.events?.[key]?.(event);
++    };
++    emit[key] = forward;
++    on[key] = (listener) => {
++      if (!local) {
++        local = createExtendedEventHook();
++        local.setEmitter(forward);
++        emit[key] = local.trigger;
++      }
++      return local.on(listener);
++    };
++  }
++  return { emit, on };
++}
+ function useGetPointerPosition() {
+   const { viewport, snapGrid, snapToGrid, vueFlowRef } = useVueFlow();
+   return (event) => {
+@@ -5185,6 +5149,7 @@ function useGetPointerPosition() {
  function alwaysValid() {
    return true;
  }
@@ -851,14 +1362,26 @@ index 96b8e8d..c14ebe6 100644
  function useHandle({
    handleId,
    nodeId,
-@@ -5214,182 +5216,140 @@ function useHandle({
+@@ -5192,8 +5157,8 @@
+   isValidConnection,
+   edgeUpdaterType,
+   onEdgeUpdate,
+-  onEdgeUpdateEnd
+-}) {
++  onEdgeUpdateEnd
++}, flow = useVueFlow()) {
+   const {
+     id: flowId,
+     vueFlowRef,
+@@ -5214,182 +5179,140 @@ function useHandle({
      edges,
      nodes,
      isValidConnection: isValidConnectionProp,
 -    nodeLookup
 +    nodeLookup,
 +    handleIndex
-   } = useVueFlow();
+-  } = useVueFlow();
++  } = flow;
 -  let connection = null;
 -  let isValid = false;
 -  let handleDomNode = null;
@@ -1163,7 +1686,92 @@ index 96b8e8d..c14ebe6 100644
    }
    function handleClick(event) {
      var _a, _b;
-@@ -6962,10 +6922,12 @@ const _sfc_main$f = /* @__PURE__ */ defineComponent({
+@@ -5477,75 +5400,6 @@
+     connectedEdges: computed(() => getConnectedEdges([node], edges.value))
+   };
+ }
+-function createNodeHooks() {
+-  return {
+-    doubleClick: createExtendedEventHook(),
+-    click: createExtendedEventHook(),
+-    mouseEnter: createExtendedEventHook(),
+-    mouseMove: createExtendedEventHook(),
+-    mouseLeave: createExtendedEventHook(),
+-    contextMenu: createExtendedEventHook(),
+-    dragStart: createExtendedEventHook(),
+-    drag: createExtendedEventHook(),
+-    dragStop: createExtendedEventHook()
+-  };
+-}
+-function useNodeHooks(node, emits) {
+-  const nodeHooks = createNodeHooks();
+-  nodeHooks.doubleClick.on((event) => {
+-    var _a, _b;
+-    emits.nodeDoubleClick(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.doubleClick) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.click.on((event) => {
+-    var _a, _b;
+-    emits.nodeClick(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.click) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.mouseEnter.on((event) => {
+-    var _a, _b;
+-    emits.nodeMouseEnter(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.mouseEnter) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.mouseMove.on((event) => {
+-    var _a, _b;
+-    emits.nodeMouseMove(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.mouseMove) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.mouseLeave.on((event) => {
+-    var _a, _b;
+-    emits.nodeMouseLeave(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.mouseLeave) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.contextMenu.on((event) => {
+-    var _a, _b;
+-    emits.nodeContextMenu(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.contextMenu) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.dragStart.on((event) => {
+-    var _a, _b;
+-    emits.nodeDragStart(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.dragStart) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.drag.on((event) => {
+-    var _a, _b;
+-    emits.nodeDrag(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.drag) == null ? void 0 : _b.call(_a, event);
+-  });
+-  nodeHooks.dragStop.on((event) => {
+-    var _a, _b;
+-    emits.nodeDragStop(event);
+-    (_b = (_a = node.events) == null ? void 0 : _a.dragStop) == null ? void 0 : _b.call(_a, event);
+-  });
+-  return Object.entries(nodeHooks).reduce(
+-    (hooks, [key, value]) => {
+-      hooks.emit[key] = value.trigger;
+-      hooks.on[key] = value.on;
+-      return hooks;
+-    },
+-    { emit: {}, on: {} }
+-  );
+-}
+ function useUpdateNodePositions() {
+   const { getSelectedNodes, nodeExtent, updateNodePositions, findNode, snapGrid, snapToGrid, nodesDraggable, emits } = useVueFlow();
+   return (positionDiff, isShiftPressed = false) => {
+@@ -6620,7 +6474,7 @@
+         state.edges
+       );
+       state.edges = state.edges.map((edge, index) => index === prevEdgeIndex ? validEdge : edge);
+-      updateConnectionLookup(state.connectionLookup, edgeLookup.value, [validEdge]);
++      updateConnectionLookup(state.connectionLookup, edgeLookup.value, state.edges);
+       return validEdge;
+     }
+     return false;
+@@ -6962,10 +6816,12 @@ const _sfc_main$f = /* @__PURE__ */ defineComponent({
      const handle = ref();
      const isConnectableStart = toRef(() => typeof __props.connectableStart !== "undefined" ? __props.connectableStart : true);
      const isConnectableEnd = toRef(() => typeof __props.connectableEnd !== "undefined" ? __props.connectableEnd : true);
@@ -1178,7 +1786,7 @@ index 96b8e8d..c14ebe6 100644
        }
      );
      const isClickConnecting = toRef(
-@@ -7071,7 +7033,7 @@ const _sfc_main$f = /* @__PURE__ */ defineComponent({
+@@ -7071,7 +6927,7 @@ const _sfc_main$f = /* @__PURE__ */ defineComponent({
              connecting: isClickConnecting.value,
              connectablestart: isConnectableStart.value,
              connectableend: isConnectableEnd.value,
@@ -1187,7 +1795,7 @@ index 96b8e8d..c14ebe6 100644
            }
          ]]),
          onMousedown: onPointerDown,
-@@ -7966,6 +7928,7 @@ function useGetters(state, nodeLookup, edgeLookup) {
+@@ -7966,6 +7822,7 @@ function useGetters(state, nodeLookup, edgeLookup) {
        ...actions,
        ...toRefs(reactiveState),
        nodeLookup,
@@ -1195,7 +1803,7 @@ index 96b8e8d..c14ebe6 100644
        edgeLookup,
        emits,
        id: id2,
-@@ -8224,6 +8187,9 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8224,6 +8081,9 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        connectionLookup,
        defaultEdgeOptions,
        connectionStartHandle,
@@ -1205,7 +1813,7 @@ index 96b8e8d..c14ebe6 100644
        panOnDrag
      } = useVueFlow();
      const container = shallowRef(null);
-@@ -8233,7 +8199,13 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8233,7 +8093,13 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
      const hasActiveSelection = toRef(() => elementsSelectable.value && (__props.isSelecting || userSelectionActive.value));
      const connectionInProgress = toRef(() => connectionStartHandle.value !== null);
      let selectionInProgress = false;
@@ -1220,7 +1828,7 @@ index 96b8e8d..c14ebe6 100644
      const deleteKeyPressed = useKeyPress(deleteKeyCode, { actInsideInputWithModifier: false });
      const multiSelectKeyPressed = useKeyPress(multiSelectionKeyCode);
      watch(deleteKeyPressed, (isKeyPressed) => {
-@@ -8277,15 +8249,21 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8277,15 +8143,21 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
      }
      function onPointerDown(event) {
        var _a, _b, _c;
@@ -1244,7 +1852,7 @@ index 96b8e8d..c14ebe6 100644
        userSelectionRect.value = {
          width: 0,
          height: 0,
-@@ -8297,13 +8275,27 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8297,13 +8169,27 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        emits.selectionStart(event);
      }
      function onPointerMove(event) {
@@ -1278,7 +1886,7 @@ index 96b8e8d..c14ebe6 100644
        const nextUserSelectRect = {
          startX,
          startY,
-@@ -8345,13 +8337,15 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8345,13 +8231,15 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        userSelectionActive.value = true;
        nodesSelectionActive.value = false;
      }
@@ -1299,7 +1907,7 @@ index 96b8e8d..c14ebe6 100644
          onClick(event);
        }
        userSelectionActive.value = false;
-@@ -8361,7 +8355,6 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8361,7 +8249,6 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
        if (__props.selectionKeyPressed) {
          selectionInProgress = false;
        }
@@ -1307,7 +1915,7 @@ index 96b8e8d..c14ebe6 100644
      }
      return (_ctx, _cache) => {
        return openBlock(), createElementBlock("div", {
-@@ -8374,7 +8367,9 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
+@@ -8374,7 +8261,9 @@ const _sfc_main$a = /* @__PURE__ */ defineComponent({
          onPointerenter: _cache[3] || (_cache[3] = (event) => hasActiveSelection.value ? void 0 : unref(emits).paneMouseEnter(event)),
          onPointerdown: _cache[4] || (_cache[4] = (event) => hasActiveSelection.value ? onPointerDown(event) : unref(emits).paneMouseMove(event)),
          onPointermove: _cache[5] || (_cache[5] = (event) => hasActiveSelection.value ? onPointerMove(event) : unref(emits).paneMouseMove(event)),
@@ -1318,7 +1926,7 @@ index 96b8e8d..c14ebe6 100644
          onPointerleave: _cache[7] || (_cache[7] = ($event) => unref(emits).paneMouseLeave($event))
        }, [
          renderSlot(_ctx.$slots, "default"),
-@@ -8574,23 +8569,14 @@ const _sfc_main$8 = /* @__PURE__ */ defineComponent({
+@@ -8574,23 +8463,14 @@ const _sfc_main$8 = /* @__PURE__ */ defineComponent({
          const buttonAllowed = Array.isArray(panOnDrag.value) && panOnDrag.value.includes(eventButton) || selectionKeyCode.value === true && Array.isArray(panOnDrag.value) && !panOnDrag.value.includes(0) || !eventButton || eventButton <= 1;
          return (!event.ctrlKey || panKeyPressed.value || isWheelEvent) && buttonAllowed;
        });
@@ -1350,3 +1958,127 @@ index 96b8e8d..c14ebe6 100644
        watch(
          [userSelectionActive, shouldPanOnScroll, panOnScrollMode, zoomKeyPressed, zoomOnPinch, preventScrolling, noWheelClassName],
          () => {
+@@ -8802,8 +8682,9 @@
+ const EdgeWrapper = defineComponent({
+   name: "Edge",
+   compatConfig: { MODE: 3 },
+-  props: ["id"],
+-  setup(props) {
++  props: ["id"],
++  setup(props) {
++    const flow = useVueFlow();
+     const {
+       id: vueFlowId,
+       addSelectedEdges,
+@@ -8821,18 +8702,17 @@
+       disableKeyboardA11y,
+       elementsSelectable,
+       edgesUpdatable,
+-      edgesFocusable,
+-      hooks
+-    } = useVueFlow();
++      edgesFocusable,
++      hooks
++    } = flow;
+     const edge = computed(() => findEdge(props.id));
+-    const { emit, on } = useEdgeHooks(edge.value, emits);
++    const { emit, on } = useElementHooks(edge.value, emits, "edge", edgeEvents);
+     const slots = inject(Slots);
+     const instance = getCurrentInstance();
+     const mouseOver = ref(false);
+     const updating = ref(false);
+-    const nodeId = ref("");
+-    const handleId = ref(null);
+-    const edgeUpdaterType = ref("source");
++    const scope = getCurrentScope();
++    let updater;
+     const edgeEl = ref(null);
+     const isSelectable = toRef(
+       () => typeof edge.value.selectable === "undefined" ? elementsSelectable.value : edge.value.selectable
+@@ -8864,15 +8744,6 @@
+       emits.error(new VueFlowError(ErrorCode.EDGE_TYPE_MISSING, edgeType));
+       return false;
+     });
+-    const { handlePointerDown } = useHandle({
+-      nodeId,
+-      handleId,
+-      type: edgeUpdaterType,
+-      isValidConnection,
+-      edgeUpdaterType,
+-      onEdgeUpdate,
+-      onEdgeUpdateEnd
+-    });
+     return () => {
+       const sourceNode = findNode(edge.value.source);
+       const targetNode = findNode(edge.value.target);
+@@ -9038,11 +8909,21 @@
+         return;
+       }
+       updating.value = true;
+-      nodeId.value = isSourceHandle ? edge.value.target : edge.value.source;
+-      handleId.value = (isSourceHandle ? edge.value.targetHandle : edge.value.sourceHandle) ?? null;
+-      edgeUpdaterType.value = isSourceHandle ? "target" : "source";
+-      emit.updateStart({ event, edge: edge.value });
+-      handlePointerDown(event);
++      // 重连所需的状态只在首次拖动端点时创建，沿用本画布的注入和组件作用域。
++      if (!updater) {
++        const nodeId = ref("");
++        const handleId = ref(null);
++        const edgeUpdaterType = ref("source");
++        const { handlePointerDown } = scope.run(() => useHandle({
++          nodeId, handleId, type: edgeUpdaterType, isValidConnection, edgeUpdaterType, onEdgeUpdate, onEdgeUpdateEnd
++        }, flow));
++        updater = { nodeId, handleId, edgeUpdaterType, handlePointerDown };
++      }
++      updater.nodeId.value = isSourceHandle ? edge.value.target : edge.value.source;
++      updater.handleId.value = (isSourceHandle ? edge.value.targetHandle : edge.value.sourceHandle) ?? null;
++      updater.edgeUpdaterType.value = isSourceHandle ? "target" : "source";
++      emit.updateStart({ event, edge: edge.value });
++      updater.handlePointerDown(event);
+     }
+     function onEdgeClick(event) {
+       var _a;
+@@ -9413,7 +9294,7 @@
+     const instance = getCurrentInstance();
+     const updateNodePositions = useUpdateNodePositions();
+     const { node, parentNode } = useNode(props.id);
+-    const { emit, on } = useNodeHooks(node, emits);
++    const { emit, on } = useElementHooks(node, emits, "node", nodeEvents);
+     const isDraggable = toRef(() => typeof node.draggable === "undefined" ? nodesDraggable.value : node.draggable);
+     const isSelectable = toRef(() => typeof node.selectable === "undefined" ? elementsSelectable.value : node.selectable);
+     const isConnectable = toRef(() => typeof node.connectable === "undefined" ? nodesConnectable.value : node.connectable);
+@@ -9520,16 +9401,7 @@
+         },
+         zIndex,
+         () => node.selected,
+-        () => node.dimensions.height,
+-        () => node.dimensions.width,
+-        () => {
+-          var _a;
+-          return (_a = parentNode.value) == null ? void 0 : _a.dimensions.height;
+-        },
+-        () => {
+-          var _a;
+-          return (_a = parentNode.value) == null ? void 0 : _a.dimensions.width;
+-        }
++        elevateNodesOnSelect
+       ],
+       ([newX, newY, parentX, parentY, parentZ, nodeZIndex]) => {
+         const xyzPos = {
+@@ -9537,11 +9409,11 @@
+           y: newY,
+           z: nodeZIndex + (elevateNodesOnSelect.value ? node.selected ? 1e3 : 0 : 0)
+         };
+-        if (typeof parentX !== "undefined" && typeof parentY !== "undefined") {
+-          node.computedPosition = getXYZPos({ x: parentX, y: parentY, z: parentZ }, xyzPos);
+-        } else {
+-          node.computedPosition = xyzPos;
+-        }
++        const next = typeof parentX !== "undefined" && typeof parentY !== "undefined"
++          ? getXYZPos({ x: parentX, y: parentY, z: parentZ }, xyzPos)
++          : xyzPos;
++        const prev = node.computedPosition;
++        if (prev.x !== next.x || prev.y !== next.y || prev.z !== next.z) node.computedPosition = next;
+       },
+       { flush: "post", immediate: true }
+     );
