@@ -1,6 +1,6 @@
 import { copyFile, cp, existsSync, mkdir, readFile, writeAtomic } from "@toonflow/file";
 import { dirname, join, resolve } from "node:path";
-import { appVersion } from "../../../appVersion";
+import rootPackage from "../../../package.json";
 import { buildPayload } from "./payload";
 
 const mobileRoot = resolve(import.meta.dir, "..");
@@ -11,7 +11,7 @@ const staging = join(buildRoot, ohos ? "payload" : "staging");
 const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
 const javaRoot = process.env.JAVA_HOME;
 const abis = ["arm64-v8a"];
-const version = appVersion;
+const version = process.env.appVersion?.trim() || rootPackage.version;
 const release = process.env.androidRelease === "1";
 
 if (ohos) {

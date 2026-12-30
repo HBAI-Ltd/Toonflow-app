@@ -4,7 +4,7 @@ import { CLEAR, DEG, FH, SLAB, WB, WT, door, win, type Op } from "./whitebox";
 import { parapet } from "./whiteboxBuildings";
 import { facade } from "./whiteboxCity";
 import { whiteAnc, type AB } from "./whiteboxAncientKit";
-import { cone, ringSlab, ringWall } from "./whiteboxRegional";
+import { cone, galleryRail, pol, ringSlab, ringWall, spiralSteps } from "./whiteboxRegional";
 import { prismoid } from "./whiteboxWorld";
 import type { ArchitecturePrototype } from "./structures";
 
@@ -13,7 +13,88 @@ const tan = (d: number) => Math.tan(d * DEG);
 const mk = (cat: string, theme: AssetTheme) => (name: string, what: string, build: (b: AB) => void, tags: string[]) => whiteAnc(`白模·${cat}·${name}`, `白模预演${cat}建筑：${what}；原点在平面中心，+z 为正面，地面标高 0`, theme, build, [cat, ...tags]);
 const vi = mk("住宅", "现代"), rel = mk("宗教", "异域"), lm = mk("地标", "现代");
 
-const stack = (b: AB, key: string, yb: number, R: number, steps: number, N: number, o: [number, number] = [0, 0], t = .2) => { for (let i = 0; i < steps; i++) { const a0 = 90 * i / steps, a1 = 90 * (i + 1) / steps; cone(b, key, R * Math.cos(a0 * DEG), yb + R * Math.sin(a0 * DEG), R * Math.cos(a1 * DEG), yb + R * Math.sin(a1 * DEG), N, t, o); } };
+/** 灯塔各段沿同一条锥母线收分，保留色带、门洞和错层采光口。 */
+function lighthouseShell(b: AB) {
+  const radius = (y: number) => 3.6 - .05 * (y - .6);
+  const point = (a: number, y: number, side: number) => pol(radius(y) + side * .45, a, y);
+  for (let k = 0; k < 11; k++) {
+    const key = k === 3 || k === 4 || k === 7 || k === 8 ? "band" : "wall";
+    const base = .6 + 2 * k;
+    for (let i = 0; i < 72; i++) {
+      const a = i * 5 - 2.5, e = a + 5;
+      const aperture = k === 0 ? Math.min(i, 72 - i) <= 2 : Math.abs(i - 18 * (k % 4)) <= 1 || (k % 4 === 0 && i === 71);
+      const wall = (low: number, high: number) => {
+        for (const side of [-1, 1]) b.quad4(key, point(a, low, side), point(e, low, side), point(e, high, side), point(a, high, side), pol(side, a, 0));
+      };
+      if (!aperture) { wall(base, base + 2); continue; }
+      const low = k === 0 ? base : base + .52, high = k === 0 ? base + 2 : base + 1.52;
+      if (k > 0) {
+        wall(base, low); wall(high, base + 2);
+        b.quad4("trim", point(a, low, -1), point(e, low, -1), point(e, low, 1), point(a, low, 1), [0, 1, 0]);
+        for (const side of [-1, 1]) b.quad4("glass", point(a, low, 0), point(e, low, 0), point(e, high, 0), point(a, high, 0), pol(side, a, 0));
+      }
+      b.quad4("trim", point(a, high, -1), point(e, high, -1), point(e, high, 1), point(a, high, 1), [0, -1, 0]);
+      const center = k === 0 ? 0 : 18 * (k % 4);
+      const offset = (i - center + 108) % 72 - 36;
+      if (Math.abs(offset) === (k === 0 ? 2 : 1)) {
+        const edge = offset < 0 ? a : e;
+        b.quad4("trim", point(edge, low, -1), point(edge, low, 1), point(edge, high, 1), point(edge, high, -1), pol(1, edge - Math.sign(offset) * 90, 0));
+      }
+    }
+  }
+}
+
+/** 方殿顶板围绕穹窿留洞，沿圆形承圈向外遇到方形檐口即止。 */
+function domeCeiling(b: AB, y: number) {
+  const edge = (angle: number, h: number) => pol(12.4 / Math.max(Math.abs(Math.cos(angle * DEG)), Math.abs(Math.sin(angle * DEG))), angle, h);
+  for (let i = 0; i < 64; i++) {
+    const a = i * 360 / 64, e = (i + 1) * 360 / 64;
+    for (const h of [y, y - .4]) b.quad4("roof", pol(8.1, a, h), pol(8.1, e, h), edge(e, h), edge(a, h), [0, h === y ? 1 : -1, 0]);
+    b.quad4("roof", edge(a, y), edge(e, y), edge(e, y - .4), edge(a, y - .4), pol(1, a, 0));
+  }
+  ringWall(b, "struct", 8.18, .3, y - .46, y + .39, 64);
+  // 四面拱券都落在礼拜殿已有支柱上，中央不加柱。
+  for (const cross of [false, true]) for (const side of [-1, 1]) {
+    const at = (i: number): P => {
+      const a = Math.PI * i / 20, u = 6 * Math.cos(a), h = y - 4 + 3.55 * Math.sin(a);
+      return cross ? [side * 6, h, u] : [u, h, side * 6];
+    };
+    for (let i = 0; i < 20; i++) b.segment("struct", at(i), at(i + 1), .68, .52);
+  }
+}
+
+/** 穹顶的内外弧分别按半径成形，承圈、采光窗和肋条落在同一套分格上。 */
+function prayerDome(b: AB, x: number, z: number, y: number, r: number, drum: number, count: number) {
+  const center: [number, number] = [x, z], n = count * 4, top = y + drum, t = r > 4 ? .6 : .35;
+  ringWall(b, "wall", r, t, y, y + drum * .18, n, undefined, center);
+  ringWall(b, "wall", r, t, y + drum * .18, y + drum * .81, n, i => i % 4 === 0 ? null : undefined, center);
+  ringWall(b, "wall", r, t, y + drum * .81, top, n, undefined, center);
+  ringSlab(b, "trim", r - t * .65, r + t * .92, top, .2, n, center);
+  const p = (radius: number, a: number, h: number): P => [x + radius * Math.sin(a * DEG), h, z + radius * Math.cos(a * DEG)];
+  for (let k = 0; k < count; k++) {
+    const a = k * 360 / count, mid = y + drum / 2;
+    b.segment("glass", p(r, a - 180 / n, mid), p(r, a + 180 / n, mid), .045, drum * .65);
+    for (const direction of [-1, 1]) {
+      const [cx, , cz] = p(r + t / 2, a + direction * 180 / n, mid);
+      b.boxYaw("frame", cx, mid, cz, .1, drum * .7, .14, a);
+    }
+  }
+  const point = (angle: number, j: number, offset = 0) => {
+    const v = j * Math.PI / 32;
+    return p((r + offset) * Math.cos(v), angle, top + (r + offset) * Math.sin(v));
+  };
+  for (let i = 0; i < n; i++) {
+    const angle = 360 * i / n, end = 360 * (i + 1) / n;
+    for (let j = 0; j < 16; j++) {
+      for (const offset of [0, -.16]) {
+        const sign = offset ? -1 : 1;
+        b.quad4("roof", point(angle, j, offset), point(end, j, offset), point(end, j + 1, offset), point(angle, j + 1, offset), pol(sign, angle, sign));
+      }
+      if (i % 4 === 2) b.segment("trim", point(angle, j), point(angle, j + 1), r * .019, r * .018);
+    }
+  }
+  b.cyl("trim", x, z, top + r - .05, top + r + .26, r * .072, 16);
+}
 
 export const whiteLandmarkDesigns: ArchitecturePrototype[] = [
   vi("现代别墅·两层·双车库·大玻璃客厅", "现代别墅：主楼 18m×10m 两层（层高 3.0、平屋面外挑 0.8 带 1.0m 女儿墙）、首层正面 8m 宽的落地玻璃客厅加一扇 1.2m 门和一扇 2.4m 窗、二层大窗，后部贴墙 3m×6m 双跑楼梯间，+x 接 7m×7m 的单层双车库（5.0m 宽 2.4m 高的车库门、与主楼相通），正面 15m×4m 的 0.45m 高木平台带栏杆和三级台阶、门口 3m×2.2m 的雨棚加两根立柱，悬疑、家庭、豪宅和入室戏", b => {
@@ -42,34 +123,71 @@ export const whiteLandmarkDesigns: ArchitecturePrototype[] = [
     b.strut("roof", [0, yT + .3, Z], [0, yT - .2, 8.4], 16.4, .12); b.hip(-X, -Z, X, Z, yT, 28, .8, .14); for (const x of [-4, 4]) b.box("wall", x, yT + 2.2, -1, 1, 2.4, 1);
   }, ["洋房", "民国", "官邸", "租界"]),
 
-  rel("清真寺·穹顶·双宣礼塔·礼拜殿24m方", "清真寺：24m 见方的礼拜殿（墙厚 0.6 高 9、正面一扇 3m 宽 3.6m 高的大门加四扇 1.4m×3.0m 高窗、两侧和后墙各四扇）、中央 17m 径的 3m 高鼓座和半球形主穹顶（24 面 6 圈，顶高约 23m）、四角各一个径 6m 的小穹顶，正面两侧各一座径 2.8 高 32m 的宣礼塔（两层环形阳台和 6m 高锥顶，顶到 38m），殿内四根径 2.0 的支柱，穹顶下是 9m 高的平顶（穹顶为外观体量、不含穹窿内腔），中东、中亚、异域和战争戏", b => {
+  rel("清真寺·穹顶·双宣礼塔·礼拜殿24m方", "清真寺：24m 见方的礼拜殿（墙厚 0.6 高 9、正面一扇 3m 宽 3.6m 高的大门加四扇 1.4m×3.0m 高窗、两侧和后墙各四扇）、中央 17m 径的 3m 高鼓座和带采光窗的半球形主穹顶（顶高约 21m）、四角各一个径 6m 的小穹顶，正面两侧各一座径 2.8 高 32m 的宣礼塔（两层环形阳台和 6m 高锥顶，顶到 38m），殿内四根径 2.0 的支柱，主穹顶下方开通，四向拱券托起穹窿，中东、中亚、异域和战争戏", b => {
     const H = 9, y0 = .3, yb = y0 + H;
-    b.slab(-12.4, -12.4, 12.4, 12.4, y0, .3); b.slab(-12.4, -12.4, 12.4, 12.4, yb, .4, undefined, "roof");
+    b.slab(-12.4, -12.4, 12.4, 12.4, y0, .3); domeCeiling(b, yb);
     b.wall("x", 12, -12, 12, y0, H, .6, [door(0, 3, 3.6), ...[-8, -4, 4, 8].map(c => win(c, 1.4, 3, 2.8))]); b.wall("x", -12, -12, 12, y0, H, .6, [-8, -4, 4, 8].map(c => win(c, 1.4, 3, 2.8))); for (const x of [-12, 12]) b.wall("z", x, -12, 12, y0, H, .6, [-8, -4, 4, 8].map(c => win(c, 1.4, 3, 2.8)));
     for (const x of [-6, 6]) for (const z of [-6, 6]) b.cyl("struct", x, z, y0, yb, 1, 12);
-    ringWall(b, "wall", 8.5, .6, yb, yb + 3, 24); stack(b, "roof", yb + 3, 8.5, 6, 24);
-    for (const x of [-9, 9]) for (const z of [-9, 9]) { ringWall(b, "wall", 3, .4, yb, yb + 1.5, 16, undefined, [x, z]); stack(b, "roof", yb + 1.5, 3, 4, 16, [x, z], .15); }
-    for (const x of [-14, 14]) { b.cyl("wall", x, 13, 0, 32, 1.4, 12); for (const y of [22, 28]) { ringSlab(b, "floor", 1.4, 2.4, y, .3, 12, [x, 13]); ringWall(b, "rail", 2.3, .1, y, y + 1, 12, undefined, [x, 13]); } cone(b, "roof", 1.9, 32, 0, 38, 12, .15, [x, 13]); b.col(x, 13, 38, 39.5, .1); }
+    prayerDome(b, 0, 0, yb, 8.5, 3, 16);
+    for (const x of [-9, 9]) for (const z of [-9, 9]) prayerDome(b, x, z, yb, 3, 1.5, 8);
+    for (const x of [-14, 14]) {
+      b.cyl("wall", x, 13, 0, 32, 1.4, 12);
+      for (const y of [22, 28]) {
+        cone(b, "struct", 2.37, y - .25, 1.39, y - 1.42, 40, .12, [x, 13]);
+        ringSlab(b, "floor", 1.36, 2.4, y, .3, 40, [x, 13]);
+        galleryRail(b, 2.29, y, 0, 360, [x, 13]);
+      }
+      ringSlab(b, "trim", 1.26, 1.93, 32.04, .21, 40, [x, 13]);
+      cone(b, "roof", 1.9, 32, 0, 38, 40, .15, [x, 13]);
+      b.col(x, 13, 38, 39.5, .1);
+    }
   }, ["清真寺", "穹顶", "宣礼塔", "中东"]),
 
-  lm("灯塔·白塔·高29m·守塔人小屋", "海岸灯塔（总高约 29.5m）：塔身 11 节从径 7.2 逐节收到 5.0（墙厚 0.9、16 面、总高 22m，底部正面一个 1.4m 宽 2.0m 高的门洞），塔内螺旋木梯（110 级、踏步高 0.2、中柱径 0.3）直通顶部，22m 处 4.2m 外挑的环形平台带 1.1m 栏杆、玻璃灯室径 3.8 高 3m 加锥顶和风向标，灯室中央一盏灯体量，塔基 0.6m 高圆台，旁边 6m×4m 的单层守塔人小屋（一门两窗、25° 双坡屋面），海岸、悬疑、恐怖和孤岛戏", b => {
+  lm("灯塔·白塔·高29m·守塔人小屋", "海岸灯塔（总高约 29.5m）：塔身 11 段从中心线径 7.2 连续收至 5.0（墙厚 0.9、错层采光口、总高 22m，底部正面一个 1.4m 宽 2.0m 高的门洞），塔内螺旋木梯（110 级、踏步高 0.2、中柱径 0.3）直通顶部，22m 处 4.2m 外挑的环形平台带 1.1m 栏杆、玻璃灯室径 3.8 高 3m 加锥顶和风向标，灯室中央一盏灯体量，塔基 0.6m 高圆台，旁边 6m×4m 的单层守塔人小屋（一门两窗、25° 双坡屋面），海岸、悬疑、恐怖和孤岛戏", b => {
     b.group("band", "红色条带", "#c0392b", { roughness: .9 }); b.cyl("base", 0, 0, 0, .6, 4.6, 16);
-    for (let i = 0; i < 11; i++) ringWall(b, i === 3 || i === 4 || i === 7 || i === 8 ? "band" : "wall", 3.6 - i * .11, .9, .6 + i * 2, .6 + (i + 1) * 2, 16, k => i === 0 && k === 0 ? null : undefined);
-    for (let k = 0; k < 110; k++) { const th = k * 20, r = 1.3; b.boxYaw("stair", r * Math.sin(th * DEG), .6 + (k + 1) * .2 - .04, r * Math.cos(th * DEG), 1.1, .08, .6, th + 90); }
-    b.cyl("struct", 0, 0, .6, 22.6, .15, 8);
-    ringSlab(b, "floor", 2.1, 4.2, 22.6, .3, 16); ringWall(b, "rail", 4.1, .1, 22.6, 23.7, 16);
-    ringWall(b, "glass", 1.9, .1, 22.6, 25.6, 16); cone(b, "roof", 2.4, 25.6, 0, 27.8, 16, .15); b.cyl("equip", 0, 0, 22.6, 23.8, .5, 12); b.col(0, 0, 27.8, 29.5, .1);
+    lighthouseShell(b);
+    b.steps(0, 4.5, "+z", 1.65, .6);
+    spiralSteps(b, [0, 0], 1.78, .6, 22.6, 110);
+    ringSlab(b, "floor", 1.77, 4.2, 22.6, .3, 64);
+    galleryRail(b, 4.11, 22.6, 0, 360);
+    for (let i = 0; i < 12; i++) {
+      const a = 30 * i + 15, p = pol(1.9, a, 0);
+      b.cyl("frame", p[0], p[2], 22.6, 25.6, .06, 8);
+      b.segment("struct", pol(2.96, a, 21.16), pol(4.06, a, 22.34), .14, .17);
+    }
+    ringWall(b, "glass", 1.9, .055, 22.6, 25.6, 36, i => i >= 2 && i <= 4 ? 24.91 : undefined);
+    ringSlab(b, "frame", 1.76, 2.36, 25.67, .18, 48);
+    cone(b, "roof", 2.4, 25.6, 0, 27.8, 48, .15);
+    b.cyl("equip", 0, 0, 22.6, 23.8, .5, 12);
+    b.col(0, 0, 27.8, 29.5, .1);
     b.slab(6, -2, 12, 2, SLAB, SLAB); b.wall("x", 2, 6, 12, SLAB, CLEAR, WT, [door(7.5, 1, 2.1), win(10.5, 1.5, 1.2, .9)]); b.wall("x", -2, 6, 12, SLAB, CLEAR, WT, [win(9, 1.5, 1.2, .9)]); for (const x of [6, 12]) b.wall("z", x, -2, 2, SLAB, CLEAR, WT);
     b.roofGable(6, -2, 12, 2, SLAB + CLEAR, 25, .5, .4, "x");
   }, ["灯塔", "海岸", "孤岛", "悬疑"]),
 
-  lm("风车·荷兰八角塔·塔高15m·四翼风叶", "荷兰风车：八角塔身（五节从径 9 收到 6.4、墙厚 0.7、总高 12m、正面底部一个 1.2m 宽 2.0m 高的门洞）、顶上 3m 高的锥形风车帽，帽前 +z 3.6m 处的风车轴（高 13.6m）上四根 0.25m 粗 12m 长的风车臂（呈 X 形）、每臂一侧带 2.2m 宽 9m 长的板条风叶，田园、乡村和欧洲古装戏", b => {
-    for (let i = 0; i < 5; i++) ringWall(b, "wall", 4.5 - i * .32, .7, i * 2.4, (i + 1) * 2.4, 8, k => i === 0 && k === 0 ? 2.0 : undefined);
-    cone(b, "roof", 3.7, 12, 0, 15, 8, .15); b.col(0, 0, 15, 16, .15);
+  lm("风车·荷兰八角塔·塔高15m·四翼风叶", "荷兰风车：八角塔身（五节从径 9 收到 6.4、五层环形楼板和旋梯、墙厚 0.7、总高 12m、正面底部一个 1.2m 宽 2.0m 高的门洞）、顶上 3m 高的锥形风车帽，帽前 +z 3.6m 处的风车轴（高 13.6m）上四根 0.25m 粗 12m 长的风车臂（呈 X 形）、每臂一侧带 2.2m 宽 9m 长的板条风叶，田园、乡村和欧洲古装戏", b => {
+    for (let i = 0; i < 5; i++) {
+      const radius = 4.5 - i * .32, y = i * 2.4;
+      ringWall(b, "wall", radius, .7, y, y + 2.4, 8, k => i === 0 && k === 0 ? 2 : undefined);
+      ringSlab(b, "floor", i ? 1.56 : 0, radius - .18, y + .12, .12, 8);
+      ringSlab(b, "trim", radius - .36, radius + .43, y + 2.4, .16, 8);
+      if (i < 4) spiralSteps(b, [0, 0], 1.6, y + .12, y + 2.52, 14, i * 280);
+      for (let j = 0; j < 8; j++) {
+        const a = j * 45 + 22.5;
+        b.segment("struct", pol(radius + .37, a, y), pol(radius + .37, a, y + 2.4), .17, .18);
+      }
+    }
+    cone(b, "roof", 3.7, 12, 2.86, 13.48, 16, .17);
+    cone(b, "roof", 2.86, 13.48, 0, 15, 16, .17);
+    b.col(0, 0, 15, 16, .15);
     const hub: P = [0, 13.6, 3.6];
     for (const [dx, dy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]] as [number, number][]) {
-      const L = 12, ex = hub[0] + dx * L / Math.SQRT2, ey = hub[1] + dy * L / Math.SQRT2, nx = -dy / Math.SQRT2, ny = dx / Math.SQRT2;
-      b.strut("struct", hub, [ex, ey, hub[2]], .25, .25); b.strut("roof", [hub[0] + dx * 3 / Math.SQRT2 + nx * 1.4, hub[1] + dy * 3 / Math.SQRT2 + ny * 1.4, hub[2] + .2], [hub[0] + dx * 12 / Math.SQRT2 + nx * 1.4, hub[1] + dy * 12 / Math.SQRT2 + ny * 1.4, hub[2] + .2], .08, 2.2);
+      const at = (r: number, w: number): P => [(dx * r - dy * w) / Math.SQRT2, hub[1] + (dy * r + dx * w) / Math.SQRT2, hub[2] + .09 * w];
+      b.segment("struct", hub, at(12, 0), .25, .25);
+      for (const width of [.68, 1.45, 2.2]) b.segment("frame", at(3, width), at(12, width), .09, .09);
+      for (let j = 0; j <= 18; j++) {
+        const r = 3 + j * .5;
+        b.segment("roof", at(r, -.22), at(r, 2.28), .1, .19);
+      }
     }
     b.box("struct", 0, 13.6, 3.2, .6, .6, 1.2);
   }, ["风车", "荷兰", "田园", "欧洲"]),

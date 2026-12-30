@@ -45,7 +45,7 @@
 import { computed, ref, watch } from "vue";
 import { ElButton, ElDialog, ElInput, ElMessageBox } from "element-plus";
 import { notify } from "./notify";
-import { saveCharacter, type Character } from "./assets";
+import { audioRemovalWarning, saveCharacter, type Character } from "./assets";
 import { StudioConflict } from "./documents";
 import { audioTypes, uploadAssetFile } from "./assetUploads";
 import type { StudioContext } from "./studioTypes";
@@ -95,7 +95,15 @@ function chooseAudio(event: Event) {
 }
 
 function clearAudio() {
-  file.value = undefined;
+  if (file.value) {
+    file.value = undefined;
+    return;
+  }
+  const current = latest.value;
+  if (current?.audioPath) {
+    const warning = audioRemovalWarning(props.ctx, current);
+    if (warning) return notify("warning", warning);
+  }
   draft.value.audioPath = draft.value.audioMimeType = undefined;
 }
 

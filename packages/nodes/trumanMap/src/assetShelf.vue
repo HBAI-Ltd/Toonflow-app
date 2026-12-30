@@ -2,7 +2,7 @@
   <section class="assetShelf" aria-label="素材库" @dragstart.prevent @pointermove="moveAssetDrag" @pointerup="finishAssetDrag" @pointercancel="cancelAssetDrag">
     <header class="shelfHeader">
       <h2>{{ selecting ? '选择笔刷素材' : '添加素材' }}</h2>
-      <el-button v-if="!selecting" size="small" :disabled="disabled" title="导入不超过 50 MB 的自包含 GLB" @click="fileInput?.click()"><icon-upload :size="15" />导入 GLB</el-button>
+      <el-button v-if="!selecting" size="small" :disabled="disabled" title="导入自包含 GLB 模型" @click="fileInput?.click()"><icon-upload :size="15" />导入 GLB</el-button>
       <input ref="fileInput" class="fileInput" type="file" accept=".glb,model/gltf-binary" @change="importAsset" />
     </header>
     <assetSearchControls v-model="search" v-model:category="categoryChoice" v-model:theme="theme" v-model:itemType="itemType" :disabled="disabled" :selecting="selecting" :hasRecent="!!recentIds.length" />
@@ -264,8 +264,8 @@ function importAsset(event: Event) {
   input.value = "";
   fileError.value = "";
   if (!file || props.disabled) return;
-  if (!/\.glb$/i.test(file.name) || !file.size || file.size > 50 * 1024 * 1024) {
-    fileError.value = "请选择不超过 50 MB 的自包含 GLB 模型";
+  if (!/\.glb$/i.test(file.name) || !file.size) {
+    fileError.value = "请选择非空的自包含 GLB 模型";
     return;
   }
   emit("import", file);

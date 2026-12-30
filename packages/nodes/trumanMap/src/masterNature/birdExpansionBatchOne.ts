@@ -21,6 +21,10 @@ export function calibrated(parts: ModelPart[], factor: number): ModelPart[] {
 export function foldedWings(parts: ModelPart[], root: Triple, width: number, length: number) {
   for (const side of [-1, 1]) {
     const feathers = Array.from({ length: 7 }, (_, index) => leaf("收叠初级飞羽", covert, [side * (width * 0.36 + index * width * 0.025), root[1] - index * length * 0.014, root[2] - index * length * 0.035], width * 0.4, length * (0.7 + index * 0.025), [-113, side * (index * 2 - 5), side * 7]));
+    const coverts = Array.from({ length: 6 }, (_, i) => leaf("覆羽", "#9ca993",
+      [side * width * (.42 + .026 * i), root[1] + length * (.059 - i * .025), root[2] + length * (.093 - i * .014)],
+      width * .31, length * (.46 + i * .02), [-106 - i * 2, -side * 9, side * 13]));
+    parts.push(combineMeshes("贴合肩翼的交叠大覆羽", "#9ca993", coverts));
     parts.push(lobe("肩臂与覆羽保持实体厚度的折翼", covert, [side * width * 0.36, root[1], root[2] - length * 0.08], [width * 0.6, length * 0.4, length * 0.8]), combineMeshes("分离羽缘相叠的整侧折翼", covert, feathers));
   }
 }

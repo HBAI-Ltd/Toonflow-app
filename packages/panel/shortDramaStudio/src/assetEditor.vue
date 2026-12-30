@@ -18,8 +18,8 @@
           <el-radio-button :value="true">自动生成</el-radio-button>
           <el-radio-button :value="false">手动输入</el-radio-button>
         </el-radio-group>
-        <template v-if="!auto">
-          <el-input id="dramaAssetPrompt" v-model="draft.prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }"
+        <template v-if="!auto || generatedPrompt !== undefined">
+          <el-input id="dramaAssetPrompt" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }"
             placeholder="描述想要生成的画面效果、风格、内容等" :disabled="ctx.busy" />
           <div v-if="generateMode && assetId" class="actions">
             <el-button :disabled="ctx.busy || !draft.name.trim()" @click="fillPrompt">
@@ -84,7 +84,7 @@ import { ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElImage
 import { useAssetPage } from "./assetLists";
 import { notify } from "./notify";
 import { imageModelHint, textModelHint, type StudioContext } from "./studioTypes";
-import { assetEntries, confirmAssetImage, drawPrompt, isAssetImage, saveAsset, type Asset, type AssetImage } from "./assets";
+import { assetEntries, assetFolders, confirmAssetImage, drawPrompt, isAssetImage, saveAsset, type Asset, type AssetImage } from "./assets";
 import { imageTypes, uploadAssetFile } from "./assetUploads";
 import mediaImage from "./mediaImage.vue";
 import studioIcon from "./studioIcon.vue";
@@ -102,7 +102,16 @@ const role = entry?.role ?? props.ctx.pool.characters.find(item => item.name ===
 const root = role?.outfits.find(asset => asset.id === role.rootId);
 const draft = ref<Asset>(entry ? { ...entry.asset } : { id: props.assetId, name: "", description: "", kind: props.kind });
 if (props.generateMode && !entry && isAssetImage(root)) draft.value.reference = { path: root.path, mimeType: root.mimeType };
-const auto = ref(!!(props.generateMode && entry));
+const auto = ref(!!(props.generateMode && entry && !draft.value.prompt?.trim()));
+// 两种模式各保留一份草稿。取消图片报价后可复用已付费生成的文本，也可切回原来的手工词。
+const generatedPrompt = ref<string>();
+const prompt = computed({
+  get: () => auto.value ? generatedPrompt.value : draft.value.prompt,
+  set(value: string) {
+    if (auto.value) generatedPrompt.value = value;
+    else draft.value.prompt = value;
+  },
+});
 const initial = JSON.stringify(draft.value);
 const picker = ref<HTMLInputElement>();
 const file = ref<File>();
@@ -155,6 +164,11 @@ function select(image?: AssetImage) {
   showPicker.value = false;
 }
 
+function useGeneratedPrompt(value: string) {
+  if (entry) auto.value = true;
+  prompt.value = value;
+}
+
 async function fillPrompt() {
   const { ctx } = props;
   if (ctx.busy) return;
@@ -162,8 +176,10 @@ async function fillPrompt() {
   filling.value = true;
   try {
     await ctx.run(async job => {
-      if (!await job.confirmText("生成图片提示词", draft.value.name, draft.value.prompt ? "成功后会替换当前提示词。" : undefined)) return;
-      draft.value.prompt = await drawPrompt(job, draft.value, role, !!(draft.value.reference || file.value));
+      const warning = entry ? (generatedPrompt.value ? "成功后会替换上次自动生成的提示词。" : "手动输入的内容会保留。")
+        : draft.value.prompt ? "成功后会替换当前提示词。" : undefined;
+      if (!await job.confirmText("生成图片提示词", draft.value.name, warning)) return;
+      useGeneratedPrompt(await drawPrompt(job, draft.value, role, !!(draft.value.reference || file.value)));
     });
   } finally {
     filling.value = false;
@@ -172,7 +188,7 @@ async function fillPrompt() {
 
 async function close() {
   if (props.ctx.busy) return;
-  if ((file.value || initial !== JSON.stringify(draft.value)) && !await ElMessageBox.confirm("资产信息尚未保存，确定放弃修改吗？", "放弃修改", {
+  if ((file.value || generatedPrompt.value || initial !== JSON.stringify(draft.value)) && !await ElMessageBox.confirm("资产信息尚未保存，确定放弃修改吗？", "放弃修改", {
     confirmButtonText: "放弃修改", cancelButtonText: "继续编辑",
   }).then(() => true, () => false)) return;
   visible.value = false;
@@ -183,24 +199,21 @@ function save() {
   if (!draft.value.name.trim()) return notify("warning", "请输入资产名称");
   if (!generateMode && !entry && !file.value && !draft.value.path) return notify("warning", "请上传资产图片");
   if (generateMode) {
-    if (!auto.value && !draft.value.prompt?.trim()) return notify("warning", "请输入提示词");
+    const needsPrompt = auto.value && generatedPrompt.value === undefined;
+    if (!needsPrompt && !prompt.value?.trim()) return notify("warning", "请输入提示词");
     if (!ctx.models.image) return notify("warning", imageModelHint);
-    if (auto.value && !ctx.models.prompt) return notify("warning", textModelHint);
+    if (needsPrompt && !ctx.models.prompt) return notify("warning", textModelHint);
   }
   return ctx.run(async job => {
-    const asset = { ...draft.value, prompt: auto.value ? undefined : draft.value.prompt?.trim() };
+    const asset = { ...draft.value, prompt: prompt.value?.trim() };
     if (file.value) {
-      const folder = { outfit: "characters", scene: "scenes", prop: "props" } as const;
-      const image = await uploadAssetFile(job, file.value, generateMode ? "references" : folder[asset.kind]);
+      const image = await uploadAssetFile(job, file.value, generateMode ? "references" : assetFolders[asset.kind]);
       if (generateMode) {
         asset.reference = image;
         select(image);
       } else Object.assign(asset, image, { imageError: undefined });
     }
-    const submit = generateMode ? await confirmAssetImage(job, asset, role, prompt => {
-      draft.value.prompt = prompt;
-      auto.value = false;
-    }) : undefined;
+    const submit = generateMode ? await confirmAssetImage(job, asset, role, useGeneratedPrompt) : undefined;
     if (generateMode && !submit) return;
     job.signal.throwIfAborted();
     await saveAsset(ctx, asset, role);

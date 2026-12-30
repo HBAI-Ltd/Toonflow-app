@@ -1,7 +1,81 @@
 import { Color, DataTexture, FloatType, MeshStandardMaterial, NearestFilter, NoColorSpace, RGBAFormat, UnsignedByteType, Vector2, Vector3 } from "three";
+import type { Material, WebGLProgramParametersWithUniforms } from "three";
 import type { SceneTerrain } from "./sceneDocument";
+import type { SurfaceMaps } from "./surfaceLibrary";
+import { surfaceFinishes } from "./surfaceKinds";
 import { terrainSurfaceOptions } from "./terrainSurfaces";
 import { getTerrainPaint } from "./terrainPaint";
+
+export const terrainMaterials = new WeakSet<Material>();
+
+// 程序纹理只承担自然表面的近景细节。先合并同类地表的覆盖率，纹理采样次数与笔刷混合层数无关。
+const terrainDetailShader = /* glsl */ `
+  #define terrainSurfaceDetail
+  uniform vec3 detailStrength;
+  uniform vec2 terrainGroundDetail;
+  uniform bool earthReady, stoneReady;
+  uniform sampler2D earthColor, earthRelief, stoneColor, stoneRelief;
+
+  vec2 terrainDetailWeight(float id, float elevation) {
+    if (id == 38.0) return terrainGroundDetail;
+    // 山石沿用 terrainSample 的高处积雪比例。草地与林地只露出少量土壤。
+    if (id == 1.0) return vec2(0.0, 1.0 - clamp((elevation - 13.0) / 8.0, 0.0, 0.8));
+    if (id == 13.0 || id == 25.0 || id == 34.0) return vec2(0.0, 0.88);
+    if (id == 5.0 || id == 12.0 || id == 22.0 || id == 24.0) return vec2(0.0, 0.46);
+    if (id == 0.0 || id == 3.0 || id == 18.0 || id == 19.0 || id == 36.0) return vec2(0.28, 0.0);
+    if ((id >= 8.0 && id <= 10.0) || id == 20.0 || id == 23.0 || id == 31.0 || id == 33.0) return vec2(0.86, 0.0);
+    return vec2(0.0);
+  }
+
+  void terrainDetailPlane(sampler2D albedo, sampler2D relief, float weight, vec2 p, vec2 dx, vec2 dy,
+                        inout vec4 tint, inout vec3 slope) {
+    if (weight < 0.004) return;
+    vec4 colorSample = textureGrad(albedo, p, dx, dy);
+    vec3 reliefSample = textureGrad(relief, p, dx, dy).rgb;
+    tint += (colorSample * vec4(vec3(255.0 / 128.0), 1.0) - 1.0) * weight;
+    slope += vec3((reliefSample.rg - 128.0 / 255.0) * 2.0, reliefSample.b * (255.0 / 128.0) - 1.0) * weight;
+  }
+
+  // 沿地表法线选投影，平地只读一对贴图，陡壁才混合侧面。第四分量累计相对粗糙度。
+  void terrainDetailLayer(sampler2D albedo, sampler2D relief, vec3 weight, vec3 p, vec3 dx, vec3 dy,
+                        inout vec4 tint, inout vec4 slope) {
+    terrainDetailPlane(albedo, relief, weight.y, p.xz, dx.xz, dy.xz, tint, slope.xzw);
+    terrainDetailPlane(albedo, relief, weight.x, p.zy, dx.zy, dy.zy, tint, slope.zyw);
+    terrainDetailPlane(albedo, relief, weight.z, p.xy, dx.xy, dy.xy, tint, slope.xyw);
+  }
+`;
+
+export function applyTerrainDetail(shader: WebGLProgramParametersWithUniforms, earth: SurfaceMaps, stone: SurfaceMaps, strength: Vector3) {
+  Object.assign(shader.uniforms, {
+    detailStrength: { value: strength },
+    earthReady: earth.ready, earthColor: earth.color, earthRelief: earth.relief,
+    stoneReady: stone.ready, stoneColor: stone.color, stoneRelief: stone.relief,
+  });
+  shader.fragmentShader = terrainDetailShader + shader.fragmentShader.replace("#include <clearcoat_normal_fragment_begin>", /* glsl */ `
+    float terrainOcclusion = 1.0;
+    {
+      vec3 p = terrainPosition + vec3(0.18, 0.11, -0.16) * (terrainNoiseValue.x - 0.5);
+      vec3 dx = dFdx(p), dy = dFdy(p);
+      float fade = 1.0 - smoothstep(0.035, 0.18, max(length(dx), length(dy)));
+      vec2 weights = terrainDetailWeights * fade / max(terrainTotal, 0.00001);
+      if ((earthReady && weights.x > 0.004) || (stoneReady && weights.y > 0.004)) {
+        vec3 axes = transpose(mat3(viewMatrix)) * nonPerturbedNormal;
+        axes *= axes;
+        axes = max(axes * axes - 0.035, vec3(0.0));
+        axes /= max(0.00001, dot(axes, vec3(1.0)));
+        vec4 tint = vec4(0.0), slope = vec4(0.0);
+        if (earthReady && weights.x > 0.004) terrainDetailLayer(earthColor, earthRelief, axes * weights.x, p / 1.8, dx / 1.8, dy / 1.8, tint, slope);
+        if (stoneReady && weights.y > 0.004) terrainDetailLayer(stoneColor, stoneRelief, axes * weights.y, p / 3.6, dx / 3.6, dy / 3.6, tint, slope);
+        diffuseColor.rgb *= 1.0 + tint.rgb * detailStrength.x;
+        terrainOcclusion += tint.a * detailStrength.x * 0.6;
+        roughnessFactor = clamp(roughnessFactor * (1.0 + slope.w * detailStrength.z), 0.0, 1.0);
+        vec3 detail = mat3(viewMatrix) * slope.xyz;
+        normal = normalize(normal + (detail - normal * dot(normal, detail)) * detailStrength.y * (1.0 - terrainRain * 0.25));
+      }
+    }
+    #include <clearcoat_normal_fragment_begin>
+  `).replace("#include <aomap_fragment>", "#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= terrainOcclusion;");
+}
 
 export function createTerrainMaterial(initial: SceneTerrain) {
   let width = initial.segments + 1;
@@ -54,6 +128,7 @@ export function createTerrainMaterial(initial: SceneTerrain) {
   paletteTexture.colorSpace = NoColorSpace;
   paletteTexture.needsUpdate = true;
   const uniforms = {
+    terrainGroundDetail: { value: new Vector2() },
     terrainSurfaces: { value: surfaceTexture }, terrainPalette: { value: paletteTexture },
     terrainPaintMap: { value: paintTexture }, terrainPaintSegments: { value: 0 },
     terrainStyles: { value: styleTexture }, terrainPaintStyled: { value: 0 }, terrainLayerLimit: { value: 16 },
@@ -64,6 +139,8 @@ export function createTerrainMaterial(initial: SceneTerrain) {
   // 地面往后推一点深度：模型的地板、地毯、魔法阵常和地面同高，不推就和地面抢深度闪条纹（圆形地板闪成放射状）。
   const material = new MeshStandardMaterial({ roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const previewMaterial = new MeshStandardMaterial({ roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  terrainMaterials.add(material);
+  terrainMaterials.add(previewMaterial);
   const sharedTerrainShader = /* glsl */ `
       uniform sampler2D terrainSurfaces;
       uniform sampler2D terrainPaintMap;
@@ -91,8 +168,13 @@ export function createTerrainMaterial(initial: SceneTerrain) {
       }
 
       vec4 terrainResolve(float sourceId) {
-        if (sourceId >= 256.0) return texelFetch(terrainStyles, ivec2(int(sourceId) - 256, 0), 0);
-        return vec4(texelFetch(terrainPalette, ivec2(int(sourceId), 0), 0).rgb, sourceId);
+        vec4 style = vec4(0.0, 0.0, 0.0, sourceId);
+        if (sourceId >= 256.0) {
+          style = texelFetch(terrainStyles, ivec2(int(sourceId) - 256, 0), 0);
+        } else {
+          style.rgb = texelFetch(terrainPalette, ivec2(int(sourceId), 0), 0).rgb;
+        }
+        return style;
       }
       vec3 terrainEnvironment(vec3 viewDirection, vec3 normal, float roughness) {
         vec3 reflected = normalize(mix(reflect(-viewDirection, normal), normal, pow(roughness, 4.0)));
@@ -299,8 +381,7 @@ export function createTerrainMaterial(initial: SceneTerrain) {
         return (sqrt(second) - sqrt(first)) * 0.5;
       }
 
-      TerrainSample terrainSample(float sourceId, vec3 worldPosition, vec2 terrainPixel, vec2 noiseValue) {
-        vec4 style = terrainResolve(sourceId);
+      TerrainSample terrainSample(vec4 style, vec3 worldPosition, vec2 terrainPixel, vec2 noiseValue) {
         float surfaceId = style.a;
         vec4 base = texelFetch(terrainPalette, ivec2(int(surfaceId), 0), 0);
         vec4 parameters = texelFetch(terrainPalette, ivec2(int(surfaceId), 1), 0);
@@ -519,8 +600,7 @@ export function createTerrainMaterial(initial: SceneTerrain) {
 
   `;
   const previewTerrainShader = /* glsl */ `
-      TerrainSample terrainSample(float sourceId, vec3 worldPosition, vec2 pixel, vec2 noiseValue) {
-        vec4 style = terrainResolve(sourceId);
+      TerrainSample terrainSample(vec4 style, vec3 worldPosition, vec2 pixel, vec2 noiseValue) {
         float surfaceId = style.a;
         vec4 base = texelFetch(terrainPalette, ivec2(int(surfaceId), 0), 0);
         vec4 parameters = texelFetch(terrainPalette, ivec2(int(surfaceId), 1), 0);
@@ -624,10 +704,17 @@ export function createTerrainMaterial(initial: SceneTerrain) {
         vec3 terrainAlbedo = vec3(0.0);
         float terrainRoughness = 0.0, terrainHeight = 0.0, terrainSaltHeight = 0.0, terrainTotal = 0.0, terrainMetalness = 0.0;
         vec3 terrainEmission = vec3(0.0);
+        #ifdef terrainSurfaceDetail
+          vec2 terrainDetailWeights = vec2(0.0);
+        #endif
         int terrainSlot = 0;
         while (terrainSlot < terrainUniqueCount && terrainSlot < terrainLayerLimit) {
           float weight = terrainWeights[terrainSlot];
-          TerrainSample layer = terrainSample(terrainIds[terrainSlot], terrainPosition, terrainPixel, terrainNoiseValue);
+          vec4 style = terrainResolve(terrainIds[terrainSlot]);
+          TerrainSample layer = terrainSample(style, terrainPosition, terrainPixel, terrainNoiseValue);
+          #ifdef terrainSurfaceDetail
+            terrainDetailWeights += terrainDetailWeight(style.a, terrainPosition.y) * weight;
+          #endif
           terrainAlbedo += layer.color * weight;
           terrainRoughness += layer.roughness * weight;
           terrainHeight += layer.height * weight;
@@ -655,7 +742,7 @@ export function createTerrainMaterial(initial: SceneTerrain) {
         totalEmissiveRadiance += terrainEmission;
       `).replace("#include <lights_fragment_maps>", `
         #include <lights_fragment_maps>
-        #if defined(RE_IndirectSpecular)
+        #if defined(RE_IndirectSpecular) && !defined(USE_ENVMAP)
           if (terrainMetalness > 0.0) radiance += terrainMetalness * terrainEnvironment(geometryViewDir, geometryNormal, material.roughness);
         #endif
       `).replace("#include <normal_fragment_maps>", detailed ? `
@@ -677,6 +764,30 @@ export function createTerrainMaterial(initial: SceneTerrain) {
   let disposed = false;
   const paletteColors = terrainSurfaceOptions.map(surface => surface.color);
   const paletteColor = new Color();
+  // 原始地面单独跟随底板，手绘或自定义的表面色板不受画质切换影响。
+  const originalGround = new Color("#f5f7fa").lerp(new Color("#dcdfe6"), 0.12);
+  // 只有原始地面的世界直接使用底板材质，不为调大场地而同步编译多层笔刷和地貌着色器。
+  const ground = new MeshStandardMaterial({ color: originalGround, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  let originalOnly = false;
+  function setGroundColor(color: Color, finish: "stone" | "earth" | "concrete" | "plain") {
+    if (disposed) return;
+    if (surfaceFinishes.get(ground) !== finish) {
+      surfaceFinishes.set(ground, finish);
+      // 开始绘制后，未被笔刷覆盖的底板继续沿用铺装周边的纹理。混凝土地肩只混入少量石粒。
+      uniforms.terrainGroundDetail.value.set(finish === "earth" ? 1 : 0, finish === "stone" ? 1 : finish === "concrete" ? 0.36 : 0);
+      ground.needsUpdate = true;
+    }
+    if (originalGround.equals(color)) return;
+    ground.color.copy(color).multiplyScalar(1 - uniforms.terrainRain.value * 0.15);
+    originalGround.copy(color).toArray(paletteValues, 38 * 4);
+    paletteTexture.needsUpdate = true;
+  }
+  function setRain(rain: number) {
+    const amount = Math.min(1, Math.max(0, rain));
+    uniforms.terrainRain.value = amount;
+    ground.color.copy(originalGround).multiplyScalar(1 - amount * 0.15);
+    ground.roughness = 0.95 - amount * 0.6;
+  }
   function setColors(colors?: Record<string, string>) {
     if (disposed) return;
     let changed = false;
@@ -703,6 +814,7 @@ export function createTerrainMaterial(initial: SceneTerrain) {
       uniforms.terrainSurfaces.value = surfaceTexture;
     }
     let changed = surfaceTexture.version === 0;
+    if (!materialOnly || gridChanged) originalOnly = true;
     if (!materialOnly || gridChanged) for (let index = 0; index < width * width; index++) {
       const value = terrain.surfaces[index];
       const id = typeof value === "number" && Number.isInteger(value) && value >= 0 && value < count ? value : 38;
@@ -710,6 +822,7 @@ export function createTerrainMaterial(initial: SceneTerrain) {
       const topId = typeof top === "number" && Number.isInteger(top) && top >= 0 && top < count ? top : id;
       const coverage = terrain.surfaceBlend?.weights[index] ?? 0;
       const weight = Number.isFinite(coverage) ? Math.round(Math.min(1, Math.max(0, coverage)) * 255) : 0;
+      if (id !== 38 || (weight > 0 && topId !== 38)) originalOnly = false;
       const offset = index * 4;
       if (surfaceValues[offset] !== id || surfaceValues[offset + 1] !== topId || surfaceValues[offset + 2] !== weight) {
         surfaceValues[offset] = id; surfaceValues[offset + 1] = topId; surfaceValues[offset + 2] = weight; changed = true;
@@ -759,9 +872,10 @@ export function createTerrainMaterial(initial: SceneTerrain) {
     paletteTexture.dispose();
     paintTexture.dispose();
     styleTexture.dispose();
+    ground.dispose();
     material.dispose();
     previewMaterial.dispose();
   }
   update(initial);
-  return { material, previewMaterial, update, setColors, setEnvironment, setRain(rain: number) { uniforms.terrainRain.value = Math.min(1, Math.max(0, rain)); }, dispose };
+  return { material, previewMaterial, ground, usesGround: () => originalOnly && !paintData, update, setColors, setGroundColor, setEnvironment, setRain, dispose };
 }

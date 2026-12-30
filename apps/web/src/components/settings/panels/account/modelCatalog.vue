@@ -246,6 +246,7 @@ defineExpose({ refresh });
 
       .modelHeader {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
         gap: 12px;
         min-width: 0;
@@ -261,7 +262,7 @@ defineExpose({ refresh });
         }
 
         .modelHeading {
-          flex: 1;
+          flex: 1 1 6em;
           min-width: 0;
 
           h3 { margin: 0 0 5px; color: var(--el-text-color-primary); font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
@@ -300,7 +301,7 @@ defineExpose({ refresh });
 
         .billingSummary {
           display: grid;
-          flex: 1;
+          flex: 1 1 auto;
           gap: 6px;
           min-width: 0;
           font-size: 12px;

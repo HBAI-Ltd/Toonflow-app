@@ -14,13 +14,13 @@
       </div>
       <div class="imageGrid" ref="imageGrid">
         <article v-for="item in items" :key="item.id" :class="{ selected: checked.has(item.id) }">
-          <button type="button" :aria-pressed="checked.has(item.id)" @click="toggle(item.id)">
-            <mediaImage :path="item.path" alt="" />
-            <studioIcon v-if="checked.has(item.id)" class="check" name="check" />
+          <div class="cover">
+            <mediaImage :path="item.path" :alt="item.name" preview />
+          </div>
+          <el-checkbox class="cardInfo" :modelValue="checked.has(item.id)" :aria-label="'选择 ' + item.name" @change="toggle(item.id)">
             <span class="imageName" :title="item.name">{{ item.name }}</span>
             <time>{{ new Date(item.id).toLocaleString() }}</time>
-          </button>
-          <el-button text :aria-label="'预览 ' + item.name" @click="preview = item">预览</el-button>
+          </el-checkbox>
         </article>
         <p v-if="!items.length" class="empty">{{ query.trim() ? "未找到匹配的截图" : "暂无截图" }}</p>
       </div>
@@ -29,9 +29,6 @@
           :pageSize="pageSize" layout="prev, pager, next" size="small" aria-label="截图分页" />
       </div>
     </div>
-    <el-dialog class="dramaEditorDialog" v-if="preview" :modelValue="true" :title="preview.name" width="min(92vw, 1100px)" appendToBody alignCenter @close="preview = undefined">
-      <div class="screenshotPreview"><mediaImage :path="preview.path" :alt="preview.name" /></div>
-    </el-dialog>
   </el-dialog>
 </template>
 
@@ -44,7 +41,6 @@ import { notify } from "./notify";
 import mediaImage from "./mediaImage.vue";
 import { hasMention } from "./mentions";
 import type { StudioContext } from "./studioTypes";
-import type { Screenshot } from "./video";
 
 const { ctx } = defineProps<{ ctx: StudioContext }>();
 const emit = defineEmits<{ closed: [] }>();
@@ -52,7 +48,6 @@ const visible = ref(true);
 const pageSize = 10;
 const checked = shallowReactive(new Set<number>());
 const query = ref("");
-const preview = ref<Screenshot>();
 const filtered = computed(() => {
   const keyword = query.value.trim().toLowerCase();
   if (!keyword) return ctx.pool.screenshots;
@@ -115,37 +110,30 @@ async function remove() {
     margin-block: 16px;
     .empty { grid-column: 1 / -1; padding: 40px 0; text-align: center; color: var(--el-text-color-secondary); }
     article {
-      position: relative;
+      overflow: hidden;
       border: 1px solid var(--el-border-color-lighter);
       border-radius: var(--ui-radius-large);
-      text-align: end;
-      padding-bottom: 4px;
       &:hover { background: var(--el-fill-color-lighter); border-color: var(--el-border-color); }
       &.selected { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
-      button:not(.el-button) {
+      .cover {
         display: grid;
-        grid-template-columns: minmax(0, 1fr);
+        place-items: center;
+        grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+        aspect-ratio: 16 / 9;
+        background: var(--el-fill-color-lighter);
+        .el-image { width: 100%; height: 100%; }
+        .el-image:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+      }
+      .cardInfo {
+        display: flex;
         width: 100%;
-        text-align: start;
-        gap: 4px;
-        padding: 8px 8px 4px;
-        cursor: pointer;
-        border: 0;
-        border-radius: inherit;
-        background: transparent;
-        color: var(--el-text-color-primary);
-        font: inherit;
-        &:disabled { cursor: default; }
-        &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
-        .el-image { width: 100%; height: 144px; background: var(--el-fill-color-lighter); border-radius: var(--ui-radius); }
-        .check {
-          position: absolute; inset-inline-start: 14px; top: 14px; width: 22px; height: 22px; padding: 4px;
-          border-radius: 50%; background: var(--el-color-primary); color: var(--el-color-white);
-        }
-        .imageName { margin-top: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        height: auto;
+        margin: 0;
+        padding: 8px;
+        :deep(.el-checkbox__label) { min-width: 0; line-height: 20px; }
+        .imageName, time { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
         time { color: var(--el-text-color-secondary); font-size: 13px; }
       }
-      .el-button { margin-inline-end: 4px; }
     }
   }
   .pagination {
@@ -154,5 +142,4 @@ async function remove() {
     .el-pagination { margin-inline: auto; }
   }
 }
-.screenshotPreview .el-image { width: 100%; height: 70dvh; }
 </style>

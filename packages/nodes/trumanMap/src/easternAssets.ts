@@ -109,11 +109,17 @@ function chineseBuildings(): SceneAsset[] {
   for (const z of [-1.6, 1.6]) for (const y of [1.15, 1.55]) hall.push(part("水榭栏板", "box", red, [0, y, z], [4.1, 0.08, 0.08]));
   for (let index = 0; index < 7; index++) hall.push(part("水榭栏杆小柱", "box", wood, [-1.8 + index * 0.6, 1.2, 1.6], [0.065, 0.65, 0.065]));
   const bridge: ModelPart[] = [];
-  const top = Array.from({ length: 9 }, (_, index) => ({ x: -3 + index * 0.75, y: 0.3 + Math.sin(index / 8 * Math.PI) * 0.9 }));
+  const top = Array.from({ length: 15 }, (_, index) => ({ x: -3 + index * 6 / 14, y: 0.3 + Math.sin(index / 14 * Math.PI) * 0.9 }));
   bridge.push(part("石桥拱券", "extrude", stone, [0, 0, 0], [1, 1, 1], [0, 0, 0], { depth: 1.9, profile: [...top, ...top.toReversed().map(point => ({ x: point.x, y: point.y - 0.26 }))] }));
-  for (const z of [-0.9, 0.9]) for (let index = 0; index < 8; index++) {
-    const a = top[index]!; const b = top[index + 1]!;
-    bridge.push(beam("石桥弧形扶手", "#c6c4ad", [a.x, a.y + 0.78, z], [b.x, b.y + 0.78, z], 0.1), part("石桥栏柱", "box", stone, [a.x, a.y + 0.38, z], [0.12, 0.76, 0.12]));
+  for (const z of [-0.9, 0.9]) for (let index = 0; index < top.length; index++) {
+    const a = top[index]!;
+    if (index % 2 === 0) {
+      bridge.push(part("石桥栏柱", "box", stone, [a.x, a.y + .4, z], [.135, .8, .135]));
+      bridge.push(part("栏柱须弥座", "box", "#b5b59d", [a.x, a.y + .085, z], [.215, .17, .205]));
+    }
+    if (index === 0) for (const offset of [.28, .78]) bridge.push(part("弧形扶手", "extrude", "#c6c4ad", [0, offset, z], [1, 1, 1], [0, 0, 0], {
+      depth: offset > .5 ? .15 : .08, profile: [...top, ...top.toReversed().map(p => ({ x: p.x, y: p.y - (offset > .5 ? .1 : .055) }))],
+    }));
   }
   const covered = [part("廊桥桥面", "box", wood, [0, 0.4, 0], [6.5, 0.22, 2]), part("廊桥石墩", "box", stone, [-2.3, 0.15, 0], [0.6, 0.3, 1.8]), part("廊桥石墩", "box", stone, [2.3, 0.15, 0], [0.6, 0.3, 1.8])];
   const bridgeRoof = pitchedRoof("廊桥长瓦顶", tile, 2.6, 7.1, 2.9, true); bridgeRoof.rotation.y = 90; covered.push(bridgeRoof);

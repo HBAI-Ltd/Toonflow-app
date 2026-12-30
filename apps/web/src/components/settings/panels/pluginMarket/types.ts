@@ -37,4 +37,5 @@ export interface Plugin extends NodeSlotMetadata {
   kind?: "local" | "remote";
   cardUrl?: string;
   loadError?: string;
+  retainedLocalTool?: boolean;
 }

@@ -14,23 +14,24 @@
           </div>
           <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="disabled" @change="selectAttachments" />
           <attachmentList v-if="promptAttachments.length" class="promptAttachments" :attachments="promptAttachments" removable restorable :disabled="disabled" @remove="promptAttachments.splice($event, 1)" @restore="restoreAttachment" />
-          <el-input ref="promptInput" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" resize="none" :disabled="disabled || !!agentLimit" :title="agentLimit" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
+          <p v-if="agentLimit" class="agentHint">{{ agentLimit }}，单网页版暂不可用。{{ hasWorkspace ? '已选择工作目录，可以新建空白画布。' : '请先选择工作目录，允许浏览器在该文件夹中保存画布和素材。' }}</p>
+          <el-input v-else ref="promptInput" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" resize="none" :disabled="disabled" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
           <template #footer>
             <div class="composerFooter">
               <div class="composerTools">
-                <el-button class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled || !!agentLimit" aria-label="添加附件" :title="agentLimit ?? '添加附件'" @click="attachmentInput?.click()" />
-                <workspacePicker v-if="!publicWeb" ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="disabled" />
+                <el-button v-if="!agentLimit" class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled || !!agentLimit" aria-label="添加附件" :title="agentLimit ?? '添加附件'" @click="attachmentInput?.click()" />
+                <workspacePicker v-if="!publicWeb" ref="promptWorkspacePicker" v-model="workspaceDirectory" :hideTrigger="!!agentLimit && !hasWorkspace" :disabled="disabled" />
               </div>
               <div class="sendActions">
-                <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="disabled" />
-                <el-button class="sendButton" type="primary" :circle="hasWorkspace" :icon="hasWorkspace ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (hasWorkspace && !canSend)" :aria-label="hasWorkspace ? agentLimit ? '新建空白画布' : '发送' : '选择工作目录'" @click="hasWorkspace ? submit() : promptWorkspacePicker?.chooseDirectory()">
-                  <template v-if="!hasWorkspace" #default>选择工作目录</template>
+                <modelPopover v-if="!agentLimit" v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="disabled" />
+                <el-button class="sendButton" type="primary" :circle="hasWorkspace && !agentLimit" :icon="hasWorkspace ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (hasWorkspace && !canSend)" :aria-label="hasWorkspace ? agentLimit ? '新建空白画布' : '发送' : '选择工作目录'" @click="hasWorkspace ? submit() : promptWorkspacePicker?.chooseDirectory()">
+                  <template v-if="!hasWorkspace || agentLimit" #default>{{ hasWorkspace ? '新建空白画布' : '选择工作目录' }}</template>
                 </el-button>
               </div>
             </div>
           </template>
         </el-card>
-        <p v-if="!hasWorkspace" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
+        <p v-if="!hasWorkspace && !agentLimit" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
         <p v-else-if="needsModel" class="workspaceHint" role="status">
           {{ missingModelHint }}
           <el-button link type="primary" size="small" :disabled="disabled" @click="emit('create')">新建空白画布</el-button>
@@ -42,10 +43,7 @@
         <h2 id="homeProjectsTitle">项目</h2>
         <button class="moreButton" type="button" @click="emit('showSection', 'projects')">更多<icon-chevron-right :size="16" aria-hidden="true" /></button>
       </div>
-      <div class="previewGrid">
-        <projectLaunchCard :createOnly="publicWeb" :disabled="disabled" :loading="loading" @create="emit('create')" />
-        <projectCard v-for="project in recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
-      </div>
+      <projectGrid class="previewGrid" :projects="recentProjects" :disabled="disabled" :loading="loading" @create="emit('create')" @open="emit('open', $event)" />
     </section>
     <section v-if="exploreProjects.length" class="previewSection" aria-labelledby="homeExploreTitle">
       <div class="sectionHeader">
@@ -81,8 +79,7 @@ import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { getClipboardFiles } from "@/lib/clipboard";
 import http from "@/lib/http";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
-import projectCard from "../projects/projectCard.vue";
-import projectLaunchCard from "../projects/projectLaunchCard.vue";
+import projectGrid from "../projects/projectGrid.vue";
 import exploreCard from "../explore/exploreCard.vue";
 import exploreDetail from "../explore/exploreDetail.vue";
 
@@ -150,6 +147,7 @@ onMounted(() => {
   window.addEventListener("dragend", clearAttachmentDrag, true);
   window.addEventListener("drop", clearAttachmentDrag, true);
   window.addEventListener("blur", clearAttachmentDrag);
+  if (agentLimit) return;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let phraseIndex = 0;
   watch([() => !!prompt.value, locale, shown, agentAvailable], ([hasInput, , visible, available], _previous, onCleanup) => {
@@ -320,22 +318,23 @@ async function restoreAttachment(index: number) {
 
 <style lang="scss" scoped>
 .homePanel {
+  container: homePreview / inline-size;
   max-width: 1040px;
-  margin: clamp(32px, 6vh, 64px) auto 0;
+  margin: clamp(8px, 1.25vh, 16px) auto 0;
 
   .creationPanel {
-    margin-bottom: 56px;
+    margin-bottom: 26px;
 
     .brand {
       display: flex;
       align-items: center;
       gap: clamp(8px, 1vw, 12px);
-      margin-bottom: 28px;
+      margin-bottom: 14px;
 
       .brandLogo {
         flex-shrink: 0;
-        width: clamp(28px, 3.4vw, 44px);
-        height: clamp(28px, 3.4vw, 44px);
+        width: clamp(28px, 4cqw, 36px);
+        height: clamp(28px, 4cqw, 36px);
 
         .dark &:not(.customLogo) {
           filter: invert(1);
@@ -344,7 +343,7 @@ async function restoreAttachment(index: number) {
 
       h1 {
         margin: 0;
-        font-size: clamp(22px, 3vw, 34px);
+        font-size: clamp(22px, 3.5cqw, 28px);
         font-weight: 500;
         line-height: 1.3;
         letter-spacing: -0.5px;
@@ -368,7 +367,7 @@ async function restoreAttachment(index: number) {
         }
 
         :deep(.el-card__body) {
-          padding: 20px 22px 8px;
+          padding: 14px 18px 2px;
         }
 
         .attachmentDropOverlay {
@@ -390,6 +389,8 @@ async function restoreAttachment(index: number) {
           span { color: var(--el-text-color-secondary); font-size: 12px; }
         }
 
+        .agentHint { margin: 0; padding: 4px 0 12px; line-height: 1.7; color: var(--el-text-color-regular); }
+
         .promptAttachments {
           margin-bottom: 12px;
         }
@@ -399,11 +400,11 @@ async function restoreAttachment(index: number) {
           box-shadow: none;
           background: transparent;
           font-size: 15px;
-          line-height: 1.9;
+          line-height: 1.6;
         }
 
         :deep(.el-card__footer) {
-          padding: 8px 14px 14px;
+          padding: 6px 14px 14px;
           border-top: 0;
           background: transparent;
         }
@@ -448,6 +449,7 @@ async function restoreAttachment(index: number) {
 
           .sendActions {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: flex-end;
             min-width: 0;
@@ -457,7 +459,7 @@ async function restoreAttachment(index: number) {
 
             .modelSelect {
               min-width: 0;
-              max-width: 280px;
+              max-width: min(100%, 280px);
 
               :deep(.modelButton) {
                 height: 36px;
@@ -475,14 +477,14 @@ async function restoreAttachment(index: number) {
             }
           }
 
-          @media (max-width: 560px) {
+          @container homePreview (max-width: 500px) {
             .composerTools { flex-basis: 100%; }
 
             .sendActions {
               width: 100%;
               justify-content: space-between;
 
-              .modelSelect { flex: 1; }
+              .modelSelect { flex: 1 1 120px; }
             }
           }
         }
@@ -502,14 +504,15 @@ async function restoreAttachment(index: number) {
   }
 
   .previewSection {
-    margin-bottom: 40px;
+    margin-bottom: 22px;
 
     .sectionHeader {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
 
       h2 {
         margin: 0;
@@ -543,13 +546,25 @@ async function restoreAttachment(index: number) {
       }
     }
 
-    // 最宽 1040px 时项目区排 4 列（新建卡片加最近 3 个项目），卡片接近正方形；探索区 3 个作品排满一行。
     .previewGrid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
 
-      &.exploreGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+      @container homePreview (width < 684px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      @container homePreview (width < 336px) {
+        grid-template-columns: 1fr;
+      }
+
+      &.exploreGrid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+
+        @container homePreview (width < 564px) {
+          grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+        }
+      }
     }
   }
 }

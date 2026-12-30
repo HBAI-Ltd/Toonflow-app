@@ -69,6 +69,7 @@ import { computed, nextTick, ref } from "vue";
 import { IconCheck, IconChevronDown, IconDeviceDesktop, IconLanguage, IconX } from "@tabler/icons-vue";
 import { detectLocale, isRtlLocale, supportedLocales, type Locale } from "@toonflow/i18n";
 import { locale, translate } from "@toonflow/i18n/vue";
+import { applyLanguage } from "@/lib/i18n";
 import { uiSettings, updateUiSettings } from "@/stores/settings";
 import languageFlags from "@/assets/languageFlags.svg?url";
 
@@ -86,9 +87,11 @@ const systemLanguageName = computed(() => supportedLocales.find(language => lang
 const selectedName = computed(() => supportedLocales.find(language => language.code === locale.value)?.name);
 const rtl = computed(() => isRtlLocale(locale.value));
 
-function changeLanguage(language: Locale | "system") {
+async function changeLanguage(language: Locale | "system", close = true) {
+  // 等译文加载成功后再触发设置自动保存，失败时仍可使用原语言。
+  if (!await applyLanguage(language)) return;
   if (uiSettings.value.language !== language) updateUiSettings({ language });
-  emit("select");
+  if (close) emit("select");
 }
 function focusSelected() {
   focusLanguage(panel.value?.querySelector<HTMLButtonElement>('[aria-checked="true"]'));
@@ -114,7 +117,7 @@ function navigateLanguages(event: KeyboardEvent) {
   event.preventDefault();
   const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (current + direction + buttons.length) % buttons.length;
   const button = buttons[index];
-  updateUiSettings({ language: button.dataset.language as Locale | "system" });
+  void changeLanguage(button.dataset.language as Locale | "system", false);
   void nextTick(() => focusLanguage(button));
 }
 function closePopover() {

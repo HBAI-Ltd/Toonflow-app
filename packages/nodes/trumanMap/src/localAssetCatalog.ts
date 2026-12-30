@@ -5,6 +5,7 @@ import { masterArchitectureAssets, createMasterArchitectureModel } from "./maste
 import { masterObjectAssets, createMasterObjectModel } from "./masterObjects/catalog";
 import { masterNatureAssets, createMasterNatureModel } from "./masterNature/catalog";
 import { masterTransportAssets, createMasterTransportModel } from "./masterTransport/catalog";
+import { refineObject } from "./objectDetails";
 import type { SceneAsset } from "./sceneDocument";
 
 const packs = [architectureAssets, objectAssets, natureAssets, masterArchitectureAssets, masterObjectAssets, masterNatureAssets, masterTransportAssets];
@@ -31,7 +32,8 @@ export function getLocalAssetDerivatives(asset: SceneAsset) {
 export function createLocalAssetModel(asset: SceneAsset) {
   const blueprint = asset.blueprint;
   if (!blueprint) return;
-  const registered = localAssetsById.get(asset.id)?.blueprint;
-  if (!registered || registered.pack !== blueprint.pack || registered.design !== blueprint.design || blueprint.revision !== 1) throw new Error("本地造型蓝图与素材目录不一致");
-  return builders[blueprint.pack](blueprint.design);
+  const source = localAssetsById.get(asset.id);
+  const registered = source?.blueprint;
+  if (!source || !registered || registered.pack !== blueprint.pack || registered.design !== blueprint.design || blueprint.revision !== 1) throw new Error("本地造型蓝图与素材目录不一致");
+  return refineObject(source, builders[blueprint.pack](blueprint.design));
 }

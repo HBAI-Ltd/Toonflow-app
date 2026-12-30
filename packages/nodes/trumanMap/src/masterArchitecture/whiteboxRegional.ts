@@ -16,25 +16,33 @@ const dir = (a: number): P => [Math.sin(a * DEG), 0, Math.cos(a * DEG)];
 /** 圆形函数的扩展参数：sc 把圆压成椭圆（x、z 方向缩放），arc 只画 [起,止] 度的一段弧（默认整圈）。 */
 export type RingExt = { sc?: [number, number]; arc?: [number, number] };
 const mkPol = (o: [number, number], ex: RingExt) => (r: number, a: number, y: number): P => { const q = polar(r, a, y), sc = ex.sc ?? [1, 1]; return [q[0] * sc[0] + o[0], q[1], q[2] * sc[1] + o[1]]; };
-/** 圆环楼板：内径 r1、外径 r2，顶面 yTop，厚 t，N 段（第 0 段居中在 a=0）。 */
+/** 圆环楼板：内半径 r1、外半径 r2，顶面 yTop，厚 t，N 段（第 0 段居中在 a=0）。 */
 export function ringSlab(b: AB, key: string, r1: number, r2: number, yTop: number, t: number, N: number, o: [number, number] = [0, 0], ex: RingExt = {}) {
   const pol = mkPol(o, ex), A0 = ex.arc ? ex.arc[0] : -180 / N, st = (ex.arc ? ex.arc[1] - ex.arc[0] : 360) / N;
   for (let i = 0; i < N; i++) {
     const a0 = A0 + i * st, a1 = a0 + st, d = dir((a0 + a1) / 2), nd: P = [-d[0], 0, -d[2]];
+    if (ex.arc && Math.abs(st * N) < 360) {
+      if (i === 0) b.quad4(key, pol(r1, a0, yTop), pol(r2, a0, yTop), pol(r2, a0, yTop - t), pol(r1, a0, yTop - t), dir(a0 - 90));
+      if (i === N - 1) b.quad4(key, pol(r1, a1, yTop), pol(r2, a1, yTop), pol(r2, a1, yTop - t), pol(r1, a1, yTop - t), dir(a1 + 90));
+    }
     b.quad4(key, pol(r1, a0, yTop), pol(r2, a0, yTop), pol(r2, a1, yTop), pol(r1, a1, yTop), [0, 1, 0]); b.quad4(key, pol(r1, a0, yTop - t), pol(r2, a0, yTop - t), pol(r2, a1, yTop - t), pol(r1, a1, yTop - t), [0, -1, 0]);
     b.quad4(key, pol(r2, a0, yTop - t), pol(r2, a1, yTop - t), pol(r2, a1, yTop), pol(r2, a0, yTop), d); b.quad4(key, pol(r1, a0, yTop - t), pol(r1, a1, yTop - t), pol(r1, a1, yTop), pol(r1, a0, yTop), nd);
   }
 }
 /** 圆弧墙：中心半径 r、厚 t、底 y0 顶 y1，N 段；gap(i) 返回 undefined 画整段，返回数字 yb 表示这一段只画 yb 以上（门洞），返回 null 表示整段留空。 */
 export function ringWall(b: AB, key: string, r: number, t: number, y0: number, y1: number, N: number, gap?: (i: number) => number | null | undefined, o: [number, number] = [0, 0], ex: RingExt = {}) {
-  const pol = mkPol(o, ex), A0 = ex.arc ? ex.arc[0] : -180 / N, st = (ex.arc ? ex.arc[1] - ex.arc[0] : 360) / N, ro = r + t / 2, ri = r - t / 2, g = (i: number) => gap?.(((i % N) + N) % N);
+  const pol = mkPol(o, ex), A0 = ex.arc ? ex.arc[0] : -180 / N, st = (ex.arc ? ex.arc[1] - ex.arc[0] : 360) / N, ro = r + t / 2, ri = r - t / 2, g = (i: number) => ex.arc && Math.abs(st * N) < 360 && (i < 0 || i >= N) ? null : gap?.(((i % N) + N) % N);
   for (let i = 0; i < N; i++) {
     const v = g(i); if (v === null) continue;
     const a0 = A0 + i * st, a1 = a0 + st, d = dir((a0 + a1) / 2), nd: P = [-d[0], 0, -d[2]], yb = typeof v === "number" ? v : y0;
     b.quad4(key, pol(ro, a0, yb), pol(ro, a1, yb), pol(ro, a1, y1), pol(ro, a0, y1), d); b.quad4(key, pol(ri, a0, yb), pol(ri, a1, yb), pol(ri, a1, y1), pol(ri, a0, y1), nd);
     b.quad4(key, pol(ri, a0, y1), pol(ro, a0, y1), pol(ro, a1, y1), pol(ri, a1, y1), [0, 1, 0]);
     if (typeof v === "number") b.quad4(key, pol(ri, a0, yb), pol(ro, a0, yb), pol(ro, a1, yb), pol(ri, a1, yb), [0, -1, 0]);
-    for (const [a, nb, n] of [[a0, g(i - 1), -1], [a1, g(i + 1), 1]] as [number, number | null | undefined, number][]) if (nb !== undefined) { const tg: P = [n * Math.cos((a0 + a1) / 2 * DEG), 0, -n * Math.sin((a0 + a1) / 2 * DEG)]; b.quad4(key, pol(ri, a, yb), pol(ro, a, yb), pol(ro, a, y1), pol(ri, a, y1), tg); }
+    // 只封门洞真正外露的侧壁，相邻的门楣之间不生成穿过墙身的面。
+    for (const [a, nb, n] of [[a0, g(i - 1), -1], [a1, g(i + 1), 1]] as const) {
+      const top = nb === null ? y1 : nb ?? y0;
+      if (top > yb) b.quad4(key, pol(ri, a, yb), pol(ro, a, yb), pol(ro, a, top), pol(ri, a, top), dir(a + 90 * n));
+    }
   }
 }
 /** 锥形（环形）屋面：从 (rBot,yBot) 到 (rTop,yTop)，N 段，厚 t。 */
@@ -43,6 +51,53 @@ export function cone(b: AB, key: string, rBot: number, yBot: number, rTop: numbe
   for (let i = 0; i < N; i++) {
     const a0 = A0 + i * st, a1 = a0 + st;
     b.quad4(key, pol(rBot, a0, yBot), pol(rBot, a1, yBot), pol(rTop, a1, yTop), pol(rTop, a0, yTop), [0, 1, 0]); b.quad4(key, pol(rBot, a0, yBot - t), pol(rBot, a1, yBot - t), pol(rTop, a1, yTop - t), pol(rTop, a0, yTop - t), [0, -1, 0]);
+  }
+}
+
+/** 梯级沿环形井道展开，踏步从中柱接到上层开口，留出一段无扶手出口。 */
+export function spiralSteps(b: AB, center: [number, number], outer: number, bottom: number, top: number, count: number, start = 0) {
+  const point = mkPol(center, {}), rise = (top - bottom) / count, step = 360 / 18;
+  b.cyl("struct", center[0], center[1], bottom, top, .15, 10);
+  for (let i = 0; i < count; i++) {
+    const a = start + i * step, y = bottom + (i + 1) * rise;
+    ringSlab(b, "stair", .14, outer, y, .09, 2, center, { arc: [a, a + step] });
+    if (i === 0 || i >= count - 2) continue;
+    const r = outer - .045;
+    b.segment("rail", point(r, a, y + .9), point(r, a + step, y + .9 + rise), .06, .06);
+    if (i % 2) b.segment("rail", point(r, a, y), point(r, a, y + .9), .045, .045);
+  }
+}
+
+/** 圆廊扶手、下槛和栏柱共用圆心及端点，楼梯口由调用方分弧留空。 */
+export function galleryRail(b: AB, r: number, y: number, from: number, to: number, center: [number, number] = [0, 0]) {
+  const n = Math.ceil((to - from) * DEG * r / .93), point = mkPol(center, {});
+  for (let i = 0; i <= n; i++) {
+    const a = from + (to - from) * i / n, e = from + (to - from) * (i + 1) / n;
+    const [x, , z] = point(r, a, y);
+    if (i !== n || to - from < 360) b.post("rail", x, y, y + 1.04, z, .08);
+    if (i === n) break;
+    for (const h of [.24, 1.04]) b.segment("rail", point(r, a, y + h), point(r, e, y + h), .09, .08);
+  }
+}
+
+function courtyardStairs(b: AB, floor: number, rise: number) {
+  const y = .2 + floor * rise;
+  if (floor > 0) {
+    for (const [start, end] of [[0, 73], [80, 100], [107, 253], [260, 280], [287, 360]] as const) galleryRail(b, 14.55, y, start, end);
+  }
+  for (const sign of [-1, 1]) {
+    const x = sign * 13.36;
+    if (floor < 3) {
+      b.flight(x, -2.52, "+z", y, 18, 1.52, rise / 18, .28, "stair", true);
+      b.stairRails(x, -2.52, "+z", y, 18, 1.52, [-1, 1], rise / 18);
+    }
+    if (!floor) continue;
+    for (const side of [-1, 1]) {
+      b.box("floor", sign * 13.5, y - .1, side * 3.4, 1.9, .2, 1.76);
+      b.rail(sign * 12.55, side * 2.52, sign * 12.55, side * 4.28, y);
+      b.rail(sign * 12.55, side * 4.28, sign * 13.92, side * 4.28, y);
+    }
+    if (floor === 3) b.rail(sign * 12.55, -2.52, sign * 14.24, -2.52, y);
   }
 }
 
@@ -61,18 +116,29 @@ export const whiteRegionalDesigns: ArchitecturePrototype[] = [
     b.roofGable(-6.75, -3, 6.75, 3, yE, 32, .9, .9, "x");
   }, ["吊脚楼", "湘西", "山地", "土家", "悬山"]),
 
-  reg("土楼·圆形·外径44m·四层·祖堂", "福建圆形土楼：外径 44m、外墙厚 1.4 高 14.6（只在正面开一个 2.8m 宽的大门洞，门上 3.6m 以上有墙），内圈四层房间（每层 36 间，每间进深 4.1m、一扇 1.45m 宽的门朝向内院走廊，层高 3.2），内院半径 14.5，上三层一圈 2m 宽走马廊带栏板和 36 根廊柱，向内院倾斜的环形屋面（坡度约 14°、出檐伸出走廊 1.5m），院中心一座 9m×7m 单层祖堂带四坡屋面，客家人聚居、围攻与防御、家族戏的经典场景", "中式", b => {
+  reg("土楼·圆形·外径44m·四层·祖堂", "福建圆形土楼：外径 44m、外墙厚 1.4 高 14.6（只在正面开一个 2.8m 宽的大门洞，门上 3.6m 以上有墙），内圈四层房间（每层 36 间，每间进深 4.1m、一扇 1.45m 宽的门朝向内院走廊，层高 3.2），内院半径 14.5，上三层一圈 2m 宽走马廊带透空栏杆和东西两侧贯通楼梯，向内院倾斜的环形屋面（坡度约 14°、出檐伸出走廊 1.5m），院中心一座 9m×7m 单层祖堂带四坡屋面，客家人聚居、围攻与防御、家族戏的经典场景", "中式", b => {
     const N = 48, M = 72, H = 3.2, rIn = 16.5, rg = 14.5, rOut = 20.6, y = (k: number) => k * H + .2, gate = (i: number) => i === 71 || i === 0 || i === 1;
     ringWall(b, "wall", 21.3, 1.4, 0, 14.6, N, i => i === 0 ? 3.6 : undefined);
-    ringSlab(b, "floor", rIn, rOut, .2, .2, N);
+    b.cyl("floor", 0, 0, 0, .2, rOut, 24);
     for (let k = 0; k < 4; k++) {
       if (k) ringSlab(b, "floor", rg, rOut, y(k), .2, N);
       ringWall(b, "wall", rIn, .3, y(k), y(k) + 2.8, M, i => k === 0 && gate(i) ? null : i % 2 ? y(k) + 2.4 : undefined);
       for (let m = 0; m < 36; m++) { if (k === 0 && m === 0) continue; const p = pol((rIn + rOut) / 2, m * 10, y(k) + 1.4); b.boxYaw("wall", p[0], p[1], p[2], rOut - rIn, 2.8, .2, m * 10 - 90); }
-      if (k) ringWall(b, "rail", rg + .05, .1, y(k), y(k) + 1, 36);
+      courtyardStairs(b, k, H);
     }
-    for (let m = 0; m < 36; m++) { const p = pol(rg, m * 10, 0); b.cyl("struct", p[0], p[2], 0, y(3) + 2.8, .14, 8); }
-    cone(b, "roof", 20.6, 14.2, 13, 12.2, N, .15);
+    for (let m = 0; m < 36; m++) {
+      const a = m * 10, [x, , z] = pol(rg, a, 0);
+      if (m) b.cyl("struct", x, z, 0, 12.5, .14, 8);
+      b.segment("struct", pol(13.15, a, 12.03), pol(20.6, a, 14), .14, .21);
+      b.segment("trim", pol(13, a, 12.2), pol(20.6, a, 14.2), .105, .095);
+    }
+    for (const a of [-5, 5]) {
+      const [x, , z] = pol(rg, a, 0);
+      b.cyl("struct", x, z, 0, 12.5, .14, 8);
+    }
+    cone(b, "roof", 20.6, 14.2, 13, 12.2, 108, .15);
+    ringWall(b, "frame", 13, .15, 12.04, 12.23, 108);
+    ringSlab(b, "trim", 20.46, 22.18, 14.72, .18, 96);
     b.wall("x", 3.5, -4.5, 4.5, .3, 3.6, .3, [door(0, 1.8, 2.4)]); b.wall("x", -3.5, -4.5, 4.5, .3, 3.6, .3); for (const x of [-4.5, 4.5]) b.wall("z", x, -3.5, 3.5, .3, 3.6, .3);
     b.base(-5.2, -4.2, 5.2, 4.2, .3); b.hip(-4.5, -3.5, 4.5, 3.5, 3.9, 28, 1, .12);
   }, ["土楼", "客家", "圆楼", "围攻", "福建"]),
@@ -85,11 +151,34 @@ export const whiteRegionalDesigns: ArchitecturePrototype[] = [
     b.base(-6.75, 6, 6.75, 10, .3); b.steps(0, 10, "+z", 3, .3);
   }, ["窑洞", "陕北", "黄土", "靠崖"]),
 
-  reg("毡房·蒙古包·直径6m·高3.8m", "蒙古包（毡房）：圆形、墙径 6.0m、墙高 2.0m（正面一个 1.2m 宽 1.95m 高的门洞，人能直接走进去）、16 段圆弧墙，锥形毡顶从墙顶 2.0m 升到 3.6m、顶上直径 1.6m 的天窗圈（中间敞开），四根 0.15 径的中柱撑着天窗圈，出檐 0.5，草原、游牧和边疆戏", "中式", b => {
-    const N = 16;
-    b.cyl("floor", 0, 0, 0, .1, 3, N); ringWall(b, "wall", 3, .12, 0, 2, N, i => i === 0 ? 1.95 : undefined);
-    cone(b, "roof", 3.5, 2, .75, 3.6, N, .08); ringWall(b, "roof", .75, .1, 3.4, 3.8, N);
-    for (const x of [-1, 1]) for (const z of [-1, 1]) b.cyl("struct", x, z, .1, 3.4, .07, 8);
+  reg("毡房·蒙古包·直径6m·高3.8m", "蒙古包（毡房）：圆形、墙径 6.0m、墙高 2.0m（正面一个 1.2m 宽 1.95m 高的门洞，人能直接走进去）、交叉格木撑墙，弧形毡顶从檐口升到 3.6m、顶上直径 1.6m 的天窗圈（中间敞开），四根 0.15 径的中柱撑着天窗圈，出檐 0.5，草原、游牧和边疆戏", "中式", b => {
+    const n = 80;
+    b.cyl("floor", 0, 0, 0, .1, 3, 16);
+    ringWall(b, "wall", 3, .12, 0, 2.13, n, i => i < 3 || i >= n - 2 ? 1.95 : undefined);
+    for (const y of [.33, 1.62]) ringWall(b, "trim", 3.07, .045, y, y + .085, n, i => i < 3 || i >= n - 2 ? null : undefined);
+    // 交叉墙架在门柱处止住；天窗圈、椽条和四根撑柱共用承托半径。
+    for (let i = 0; i < 42; i++) {
+      const a = 12 + i * 7.5;
+      for (const side of [-1, 1]) b.segment("struct", pol(2.91, a + 12 + 12 * side, .14), pol(2.91, a + 12 - 12 * side, 2.05), .045, .042);
+    }
+    const section = (v: number) => ({ r: 3.5 - 2.73 * v, h: 2.04 + 1.56 * v + .19 * Math.sin(Math.PI * v) });
+    for (let j = 0; j < 7; j++) {
+      const a = section(j / 7), e = section((j + 1) / 7);
+      cone(b, "roof", a.r, a.h, e.r, e.h, n, .085);
+      for (let i = 0; i < 32; i++) {
+        const angle = 360 * i / 32;
+        b.segment("struct", pol(a.r, angle, a.h - .102), pol(e.r, angle, e.h - .102), .058, .064);
+        if (i % 2 === 0) b.segment("trim", pol(a.r, angle, a.h), pol(e.r, angle, e.h), .056, .044);
+      }
+    }
+    ringWall(b, "trim", 3, .17, 2.1, 2.36, n);
+    ringWall(b, "roof", 3.47, .07, 1.94, 2.045, n);
+    ringWall(b, "struct", .8, .12, 3.37, 3.8, 48);
+    ringSlab(b, "trim", .72, .94, 3.78, .07, 48);
+    for (const a of [45, 135, 225, 315]) {
+      const [x, , z] = pol(.81, a, 0);
+      b.cyl("struct", x, z, .1, 3.4, .075, 12);
+    }
   }, ["毡房", "蒙古包", "草原", "游牧"]),
 
   reg("徽派民居·三合天井·马头墙·两层", "徽派天井民居：12m×11m、外墙厚 0.4 高 6.6（正面一扇 1.8m 门、两扇 0.6m×0.9m 高窗，后墙三扇高窗），两侧山墙顶做五级阶梯马头墙（最高 2.5m），中间 4m×3m 天井，两层（层高 3.0），前后各一个敞厅对着天井、左右各一间通长厢房（隔墙各开两个门洞），左厢房内一道直跑楼梯上二层，屋面向天井倾斜（四水归堂、坡度约 15°），江南、徽州古宅的院落戏", "中式", b => {

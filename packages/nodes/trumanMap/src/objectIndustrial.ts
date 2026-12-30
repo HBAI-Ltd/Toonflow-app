@@ -30,6 +30,9 @@ export function createIndustrial(kind: number, design: number): ModelPart[] {
     if (kind === 18) { objectCylinder(parts, "风机塔", x, 1.6, z, 0.15, 1.7); for (let blade = 0; blade < 3; blade++) objectBeam(parts, "风轮叶片", [x, 2.5, z], [x + Math.cos(blade * Math.PI * 2 / 3) * 0.9, 2.5 + Math.sin(blade * Math.PI * 2 / 3) * 0.9, z], 0.12, objectColors.wood); }
     if (kind === 19) { for (let blade = 0; blade < 6; blade++) { const angle = blade * Math.PI / 3; objectBeam(parts, "水轮辐条", [x, 1.4, z], [x + Math.cos(angle) * 0.65, 1.4 + Math.sin(angle) * 0.65, z], 0.065); objectBox(parts, "水轮斗板", x + Math.cos(angle) * 0.65, 1.4 + Math.sin(angle) * 0.65, z, 0.23, 0.12, 0.5, objectColors.wood, [0, 0, blade * 60]); } }
   }
-  objectPanel(parts, "机器控制箱", [width * 0.36, 0.98, -depth * 0.5 - 0.12], 0.24, 0.28, 2);
+  const consoleX = width * .36, front = -depth * .5;
+  objectBeam(parts, "操作面板斜托臂", [consoleX, .714, front + .021], [consoleX, .957, front - .093], .068);
+  objectBox(parts, "操作面板背板", consoleX, .98, front - .076, .21, .25, .031, objectColors.edge);
+  objectPanel(parts, "机器控制箱", [consoleX, .98, front - .12], .24, .28, 2);
   return parts;
 }

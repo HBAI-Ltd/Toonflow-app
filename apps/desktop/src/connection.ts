@@ -5,7 +5,7 @@ import { posix } from "node:path";
 import type { AddressInfo, Socket } from "node:net";
 import type { Server } from "node:http";
 import { createRemoteConnection } from "@toonflow/server/remoteConnection";
-import { getMobileLinkConfig, getMobileLinkStatus, startMobileLinkRuntime, stopMobileLinkRuntime, suspendMobileLinkRuntime } from "@toonflow/server/mobileLink";
+import { assertConnectionTarget, startMobileLinkRuntime, stopMobileLinkRuntime, suspendMobileLinkRuntime } from "@toonflow/server/mobileLink";
 import { initializeMcpRuntime, stopMcpRuntime } from "@toonflow/server/mcp";
 import { startAutomations, stopAutomations } from "@toonflow/server/agent/automations";
 import { languageRequest, translateError, translateMessage } from "@toonflow/server/i18n";
@@ -55,17 +55,7 @@ export default async function createDesktopConnection(app: express.Express, dire
       deviceName: `Toonflow ${hostname()}`,
       appVersion: app.locals.appVersion,
       validateTarget(source) {
-        const target = new URL(source);
-        const sharing = getMobileLinkStatus(app);
-        if (sharing.enabled || getMobileLinkConfig().enabled) {
-          throw Object.assign(new Error("请先在设置 → 设备互联中关闭“允许其他设备连接”"), { status: 409 });
-        }
-        const localHost = /^(127\.|localhost$|\[::1\]$)/.test(target.hostname);
-        const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
-        if ([...sharing.addresses, sharing.publicUrl].includes(target.origin) ||
-          localHost && (port === sharing.port || port === current?.port)) {
-          throw new Error("不能连接当前设备自己的服务地址");
-        }
+        assertConnectionTarget(app, source, current?.port);
       },
       async onChange() {
         suspendMobileLinkRuntime(app);

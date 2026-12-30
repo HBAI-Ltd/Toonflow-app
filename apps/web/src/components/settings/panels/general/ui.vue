@@ -70,7 +70,7 @@
             <el-slider v-model="scales[field]" v-bind="interfaceScale" :aria-label="scaleLabel(field)"
               :marks="{ 10: '10%', 100: '100%', 200: '200%', 300: '300%' }" tooltipClass="scaleTooltip"
               :formatTooltip="formatScale" :formatValueText="formatScale"
-              @change="value => typeof value === 'number' && updateUiSettings({ [field]: value })" />
+              @change="value => typeof value === 'number' && changeScale(field, value)" />
             <span>{{ formatScale(scales[field]) }}</span>
           </div>
         </settingRow>
@@ -107,10 +107,10 @@ import {
   IconSun, IconMoon, IconDeviceDesktop, IconSunMoon, IconLanguage, IconDeviceMobile,
   IconPalette, IconTextSize, IconBorderRadius, IconCheck, IconRestore, IconAdjustmentsHorizontal,
 } from "@tabler/icons-vue";
-import { memberDefaults } from "@/stores/settings";
+import { memberDefaults, previewScale } from "@/stores/settings";
 import { resetTheme, scaleField, useSettingsEditor } from "./editor";
 import { currentUser } from "@/stores/multiTenant";
-import { interfaceScale } from "@/lib/appearance";
+import { interfaceScale, needsScalePreview } from "@/lib/appearance";
 import themeFileSettings from "./themeFileSettings.vue";
 import settingGroup from "../../settingGroup.vue";
 import settingRow from "../../settingRow.vue";
@@ -132,6 +132,12 @@ if (!draft.value) watch(() => uiSettings.value[scaleField], () => {
 
 function formatScale(value: number) {
   return `${value}%`;
+}
+
+function changeScale(field: "mobileScale" | "desktopScale", value: number) {
+  if (uiSettings.value[field] === value) return;
+  if (!draft.value && needsScalePreview(value)) previewScale.value = value;
+  else updateUiSettings({ [field]: value });
 }
 
 function scaleLabel(field: "mobileScale" | "desktopScale") {

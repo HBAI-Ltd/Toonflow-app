@@ -101,7 +101,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentScope, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, getCurrentScope, nextTick, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCheckbox, ElDialog, ElDivider, ElInput, ElMessageBox, ElPagination } from "element-plus";
 import { useAssetPage } from "./assetLists";
 import { notify } from "./notify";
@@ -111,7 +111,7 @@ import { readScript, splitScript, type ImportedEpisode, type ParsedEpisode } fro
 type EpisodeDraft = ParsedEpisode & { selected: boolean };
 const props = defineProps<{
   importEpisodes: (episodes: ImportedEpisode[]) => Promise<void>;
-  parseRule: (script: string) => Promise<string | undefined>;
+  parseRule: (script: string, signal: AbortSignal) => Promise<string | undefined>;
 }>();
 const emit = defineEmits<{ closed: [] }>();
 const scope = getCurrentScope()!;
@@ -124,6 +124,8 @@ const fileName = ref("");
 const dragging = ref(false);
 const reading = ref(false);
 const recognizing = ref(false);
+const importSession = new AbortController();
+onScopeDispose(() => importSession.abort());
 const splitting = ref(false);
 const saving = ref(false);
 const busy = computed(() => reading.value || recognizing.value || saving.value);
@@ -180,7 +182,10 @@ async function confirmChange(message: string, action: string) {
 
 async function cancel() {
   if (saving.value) return;
-  if ((text.value.trim() || edited.value) && !await confirmChange("关闭后不会保存本次导入的内容，确定放弃吗？", "放弃导入")) return;
+  const message = recognizing.value ? "关闭将停止解析并放弃本次导入，已提交的模型请求仍可能计费。确定关闭吗？"
+    : "关闭后不会保存本次导入的内容，确定放弃吗？";
+  if ((text.value.trim() || edited.value) && !await confirmChange(message, "放弃导入")) return;
+  importSession.abort();
   visible.value = false;
 }
 
@@ -217,7 +222,7 @@ async function recognizeRule() {
   if (!text.value.trim()) return notify("warning", "请先粘贴或上传剧本内容");
   recognizing.value = true;
   try {
-    const result = await props.parseRule(text.value.slice(0, 2000));
+    const result = await props.parseRule(text.value.slice(0, 2000), importSession.signal);
     if (result === undefined || !scope.active || !visible.value) return;
     const value = result.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").trim();
     if (!value || value === '""') throw new Error("未能识别出拆分规则，请手动填写正则");

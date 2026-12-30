@@ -11,7 +11,7 @@
       :inert="entry.key !== activeKey"
       :runtimeKey="entry.key"
       :initialCanvasId="entry.fileName"
-      :preferredCanvasId="preferredCanvasId"
+      :preferredCanvasId="preferredCanvasId || activity.preferred"
       :active="active && entry.key === activeKey"
       :settingsVisible="settingsVisible"
       :activateCanvas="activateCanvas"
@@ -41,6 +41,7 @@ import { createCanvasMention, mentionNodeOutputs, mentionOutputValue, queryMenti
 import type { NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { copyCanvasFiles, findRemainingCanvas, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
 import { renameWithCanvasLocks } from "./canvasLocks";
+import { provideCanvasActivity } from "./useCanvasActivity";
 
 // preferredCanvasId：首个实例优先打开的画布（丢弃修改后重新载入时回到原来的画布），其余实例都指定了文件，不用它。
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean; preferredCanvasId?: string }>(), { active: true, settingsVisible: false });
@@ -62,6 +63,7 @@ const canvasReady = computed(() => activeInstance.value?.canvasReady ?? false);
 const canvasListReady = computed(() => activeInstance.value?.canvasListReady ?? false);
 const lifetime = new AbortController();
 const project = useWorkspaceProject();
+const activity = provideCanvasActivity(project.value?.directory ?? "", () => props.active ? canvasId.value : "", () => instances.values());
 const pendingUpload = providePluginUpload();
 const canvases = shallowRef<{ id: string; name: string }[]>([]);
 let fileActionBusy = false;
@@ -419,6 +421,7 @@ async function performFileAction(directory: string, action: "copy" | "rename" | 
           Object.assign(canvas, { id, name: canvasName(id) });
           for (const panel of instances.values()) panel.syncCanvasPath(previous, id);
         }
+        activity.move(path, target);
         for (const entry of entries.value) {
           if (entry.fileName && containsPath(path, entry.fileName)) entry.fileName = `${target}${entry.fileName.slice(path.length)}`;
         }
@@ -430,6 +433,7 @@ async function performFileAction(directory: string, action: "copy" | "rename" | 
         }
         await files.remove(path, true);
         checkDirectory(directory);
+        activity.move(path);
         // 共享列表移除会同步取消匹配实例的保存；只删除所选路径，不连带清理画布的素材。
         canvases.value = canvases.value.filter(canvas => !affected.includes(canvas));
         await nextTick();

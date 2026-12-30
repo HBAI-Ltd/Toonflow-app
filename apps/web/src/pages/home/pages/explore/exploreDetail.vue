@@ -329,6 +329,7 @@ onBeforeUnmount(() => controller.abort());
 
 .cloneActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;

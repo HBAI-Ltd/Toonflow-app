@@ -1,7 +1,6 @@
 import { part, type ModelPart, type Triple } from "../assetModelParts";
 import { base, box, design, type ArchitecturePrototype } from "./structures";
-import { polygon } from "../masterNature/shared";
-import { combineMeshes } from "../natureParts";
+import { Soup } from "./chineseRoofKit";
 import { turn, stairFlight } from "./historicSpaceBatchSeven";
 import { verticalPanel } from "./historicSpaceBatchNine";
 import { roofSpecs, wallSpecs } from "./roofRegistry";
@@ -35,7 +34,28 @@ export function openingWall(name: string, width: number, height: number, holes: 
   wallSpecs.set(wall, { width, height, depth: .3, holes });
   return wall;
 }
-export function postSet(name: string, positions: [number, number][], height: number, floor = .42): ModelPart { return combineMeshes(name, wood, positions.map(([x, z]) => polygon(name, wood, [[-.12, -.12], [.12, -.12], [.12, .12], [-.12, .12]], height, [x, floor, z]))); }
+export function postSet(name: string, positions: [number, number][], height: number, floor = .42): ModelPart {
+  // 保持柱芯 24 cm 见方。沿柱身倒棱，整高承柱下设束脚、上端放大承托梁枋，短支撑只倒棱。
+  const soup = new Soup(), top = floor + height;
+  const profile: [number, number][] = height < 2.2 ? [[floor, .12], [top, .12]] : [
+    [floor, .18], [floor + .09, .18], [floor + .13, .155], [floor + .22, .155], [floor + .26, .12],
+    [top - .28, .12], [top - .23, .15], [top - .16, .15], [top - .08, .19], [top, .19],
+  ];
+  for (const [x, z] of positions) {
+    const rings = profile.map(([y, r]) => {
+      const c = r - .023;
+      return [[-c, -r], [c, -r], [r, -c], [r, c], [c, r], [-c, r], [-r, c], [-r, -c]].map(([u, v]) => soup.vertex([x + u!, y, z + v!]));
+    });
+    for (let k = 1; k < rings.length; k++) for (let i = 0; i < 8; i++) {
+      const a = rings[k - 1]!, b = rings[k]!, j = (i + 1) % 8, p = soup.point(a[i]!);
+      soup.quad(a[i]!, a[j]!, b[j]!, b[i]!, [p[0] - x, 0, p[2] - z]);
+    }
+    for (const ring of [rings[0]!, rings[rings.length - 1]!]) {
+      for (let k = 1; k < 7; k++) soup.tri(ring[0]!, ring[k]!, ring[k + 1]!, [0, ring === rings[0] ? -1 : 1, 0]);
+    }
+  }
+  return soup.toPart(name, wood)!;
+}
 
 export function roomWing(length: number, rooms: number, floors: number, stairsX?: number, openStart = false, openEnd = false): ModelPart[] {
   const floor = .42, storey = 3.4, ceiling = floor + floors * storey, p: ModelPart[] = [], centers = Array.from({ length: rooms }, (_, i) => -length / 2 + (i + .5) * length / rooms);

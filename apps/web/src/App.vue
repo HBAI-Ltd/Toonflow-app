@@ -253,16 +253,16 @@ input[inputmode="decimal"],
   html[theme-mode="light"] & {
     .vue-flow__node {
       .contentCard,
-      .groupNode {
+      .groupNode:not(.selected) {
         border-color: var(--canvasCardBorder, color-mix(in srgb, var(--el-text-color-regular) 70%, var(--el-border-color)));
-
-        &.selected {
-          border-color: var(--canvasCardSelected, color-mix(in srgb, var(--el-color-primary) 40%, var(--el-text-color-primary)));
-          outline: 1px solid var(--canvasCardSelected, var(--el-color-primary));
-        }
       }
 
-      .groupLabel { color: var(--el-text-color-regular); }
+      .contentCard.selected {
+        border-color: var(--canvasCardSelected, color-mix(in srgb, var(--el-color-primary) 40%, var(--el-text-color-primary)));
+        outline: 1px solid var(--canvasCardSelected, var(--el-color-primary));
+      }
+
+      .groupNode:not(.selected) .groupLabel { color: var(--el-text-color-regular); }
     }
   }
 

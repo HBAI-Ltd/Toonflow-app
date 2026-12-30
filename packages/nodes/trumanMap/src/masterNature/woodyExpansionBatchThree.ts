@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from "three";
+import { foliage } from "../natureParts";
 import { cap, combineMeshes, design, leaf, lobe, needle, part, petals, polygon, tapered } from "./shared";
 import type { MasterNatureDesign, ModelPart, Triple } from "./shared";
 import { flatLeaf } from "./ediblePlants";
@@ -22,7 +23,12 @@ export function canopy(tips: Triple[], width: number, thickness: number): ModelP
   const pieces: ModelPart[] = [];
   for (let index = 0; index < tips.length; index++) {
     const p = tips[index]!, a = index * 2.4;
-    pieces.push(lobe("远景保持连续叶冠体积的低面叶簇", green, [p[0] * .8, p[1] + thickness * .15, p[2] * .8], [width, thickness, width * .9]), lobe("分枝末端相接的较小叶簇", green, [p[0] + Math.cos(a) * width * .18, p[1] + thickness * .12, p[2] + Math.sin(a) * width * .18], [width * .7, thickness * .85, width * .7]));
+    pieces.push(foliage([p[0] * .8, p[1] + thickness * .15, p[2] * .8], [width, thickness, width * .9], a));
+    for (let j = 0; j < 4; j++) {
+      const angle = a + j * 2.4, size = width * (.61 - j * .074);
+      pieces.push(foliage([p[0] + Math.cos(angle) * width * .18, p[1] + thickness * (.1 + j * .081), p[2] + Math.sin(angle) * width * .18],
+        [size, thickness * (.75 - j * .063), size * .86], angle));
+    }
   }
   return combineMeshes("整株大乔木真实空间分布的连续叶冠", green, pieces);
 }

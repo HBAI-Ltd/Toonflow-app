@@ -110,6 +110,10 @@ async function updateText(path: string, edit: (text: string) => string) {
 
 先用 `files.getWorkspaceFiles().write(path, file, true, signal)` 导入不超过 `media.maxSourceBytes` 的视频。调用 `usePanel().media.analyzeVideo({ source: path, signal, onProgress })` 获取原片宽高、时长、画面起始偏移和各镜头的起止秒数、缩略图及采样图路径。采样图保存在当前项目独立的素材目录内。播放原片时给镜头时间加上 `sourceVideoOffset`。单网页版在浏览器处理，其他模式由服务端执行。
 
+需要视频参考时调用 `media.clipVideo({ source: path, start: shot.start + sourceVideoOffset, end: shot.end + sourceVideoOffset, signal })`。起止秒数相对于原文件，包含起点，排除终点。返回的 `{ path, mimeType }` 指向项目 `assets/clips/` 中新建的静音 MP4。不足一秒的镜头仅使用本镜头画面放慢到一秒。报价和生成使用同一个片段，重复生成可复用该路径。
+
+合成成片时调用 `media.composeVideo({ clips, signal, onProgress })`。`clips` 按播放顺序传入 1 至 `media.maxComposeClips` 个 `{ path }`，路径必须来自当前项目的 `assets/videos/`。按各片段实际时长拼接，以第一段画幅等比缩放、补边，混合有声和无声片段时补静音。返回的 `{ path, mimeType }` 指向 `assets/exports/` 中新建的 MP4。每段和成片各限 100 MB，输入合计限 500 MB，服务端处理限时 120 秒。
+
 ### 工作区显示
 
 使用 `components.videoPlayer` 播放视频，传入 `src`、`label` 和工作区的 `active`。在组件实例上调用 `pause()` 暂停，`getVideoElement()` 可取得当前画面来源用于截图。弹窗关闭时卸载播放器并释放媒体地址。

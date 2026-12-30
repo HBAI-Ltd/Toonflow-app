@@ -1,12 +1,11 @@
 import { readdir, readFile, realpath } from "@toonflow/file";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
-import { supportedLocales, type Catalogs, type Locale } from "./index.ts";
+import { catalogName, supportedLocales, type Catalogs, type Locale } from "./index.ts";
 import { transformSource } from "./transform.ts";
 
 // 文件名与宿主 locales 一致：zh-CN → zhCn、zh-TW → zhTw，其余直接使用语言代码。
-const localeFiles = new Map(supportedLocales.map(({ code }) =>
-  [code.replace(/-(\w)(\w*)$/, (_, first: string, rest: string) => first + rest.toLowerCase()), code]));
+const localeFiles = new Map<string, Locale>(supportedLocales.map(({ code }) => [catalogName(code), code]));
 
 const normalizePath = (path: string) => `${resolve(path).replaceAll("\\", "/").toLowerCase()}/`;
 

@@ -72,6 +72,8 @@ function screwPileLighthouse(): ModelPart[] {
   for (let i = 0; i < 6; i++) {
     const a = i * Math.PI / 3, b = (i + 1) * Math.PI / 3, at = (angle: number, radius: number, y: number): Triple => [Math.cos(angle) * radius, y, Math.sin(angle) * radius];
     p.push({ ...beam("向外展脚的完整斜置承重铁桩", iron, at(a, 5.5, .15), at(a, 4.5, 5), .28), shape: "cylinder" });
+    braces.push(meshBeam("环廊外缘连续六角封边梁", at(a, 5.23, 4.84), at(b, 5.23, 4.84), .23, iron));
+    for (const angle of [a - Math.PI / 6, a + Math.PI / 6]) braces.push(meshBeam("外桩托起环廊底侧的斜撑", at(a, 4.75, 3.78), at(angle, 4.53, 4.84), .14, iron));
     const flight = helicalFlight(at(a, 5.5, .08), .14, .42, .45, 1.5, 1, .025); flight.name = "承重桩脚嵌地的连续螺旋叶"; flight.color = iron; p.push(flight);
     braces.push(meshBeam("相邻外桩之间的中段环向连接", at(a, 5, 2.575), at(b, 5, 2.575), .12, iron), meshBeam("相邻外桩交叉斜撑之一", at(a, 5.38, .73), at(b, 4.62, 4.42), .11, iron), meshBeam("相邻外桩交叉斜撑之二", at(b, 5.38, .73), at(a, 4.62, 4.42), .11, iron), meshBeam("由中央铁桩承台伸向六角地板的径向主梁", [0, 4.84, 0], at(a, 4.65, 4.84), .25, iron));
     const corners = hex(4.2), first = corners[i]!, next = corners[(i + 1) % 6]!, dx = next[0] - first[0], dz = next[1] - first[1], yaw = Math.atan2(dz, dx), cx = (first[0] + next[0]) / 2, cz = (first[1] + next[1]) / 2;

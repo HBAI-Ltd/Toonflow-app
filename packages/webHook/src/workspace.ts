@@ -1,4 +1,5 @@
 import { decodeTextFile } from "@toonflow/contracts/documentFormats";
+import { isGlbUpload, readGlbStream } from "@toonflow/node-shared/glb";
 import { cp, isAtomicTemporary, mkdir, probeStorage, readdir, rename, rm, rmdir, stat, withFileAccess, writeAtomic } from "@toonflow/file";
 import { getBrowserFile } from "./fileHook";
 import { thumbnailKind, thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
@@ -221,6 +222,12 @@ export function registerWorkspace(app: Express) {
     const query = writeFields.parse(req.query);
     const directory = await workspaceDirectory(query.directory);
     const path = `${directory}/${query.path}`;
+    if (isGlbUpload(query)) {
+      const { source } = req as unknown as BrowserRequest;
+      if ((req.get("content-encoding") ?? "identity") !== "identity") throw Object.assign(new Error("不支持压缩请求体"), { status: 415 });
+      req.body = Buffer.from(await readGlbStream(source.body, undefined, source.signal));
+      source.signal.throwIfAborted();
+    }
     const bytes = encodeContent(req.body ?? Buffer.alloc(0), query.encoding);
     const exclusive = query.exclusive === "true";
     const nextRevision = query.expectedRevision ? await revision(bytes) : undefined;

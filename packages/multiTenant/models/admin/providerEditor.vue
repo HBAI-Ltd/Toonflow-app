@@ -1,7 +1,7 @@
 <template>
   <el-dialog v-model="visible" class="providerDialog" :title="dialogTitle" :width="initial ? 'min(760px, calc(100vw - 32px))' : 'min(960px, calc(100vw - 32px))'" alignCenter appendToBody destroyOnClose :closeOnClickModal="false" :closeOnPressEscape="!busy" :showClose="!busy" @opened="focusSource" @closed="closeEditor">
     <el-tabs v-if="!initial" v-model="addMode" class="providerTabs">
-      <el-tab-pane :label="translate('内置供应商')" name="builtin" :disabled="busy" />
+      <el-tab-pane :label="translate('内置供应商')" name="builtin" :disabled="busy || noNewPresets" />
       <el-tab-pane :label="translate('自定义供应商')" name="custom" :disabled="busy" />
     </el-tabs>
     <div class="providerLayout" :class="{ providerEditing: addMode !== 'builtin' }">
@@ -101,7 +101,9 @@
                 </div>
               </div>
               <el-table v-if="models.length" class="modelList" :data="models" rowKey="id" :aria-label="translate('模型列表')">
-                <el-table-column prop="id" :label="translate('模型 ID')" minWidth="220" showOverflowTooltip />
+                <el-table-column prop="id" :label="translate('模型 ID')" minWidth="220" showOverflowTooltip>
+                  <template #default="{ row }"><modelIcon :model="row.id" :src="row.icon" :size="18" aria-hidden="true" /> {{ row.id }}</template>
+                </el-table-column>
                 <el-table-column prop="label" :label="translate('显示名称')" minWidth="180" showOverflowTooltip />
                 <el-table-column v-if="kind === 'media'" :label="translate('类型')" width="80"><template #default="{ row }">{{ modelTypeLabel(row.type) }}</template></el-table-column>
                 <el-table-column :label="translate('操作')" :width="kind === 'media' && providerTestPanel ? 162 : 114" align="right" fixed="right">
@@ -166,8 +168,8 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { modelIcon } from "@toonflow/model-icons";
 import { IconDownload, IconFolderOpen, IconPlus, IconTrash } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption, ElScrollbar, ElSegmented, ElSelect, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTag, ElText, type InputInstance } from "element-plus";
-import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
-import { copyProviderRules } from "@toonflow/provider-web/providerRules";
+import formCreate, { readValidatedForm, type Api } from "@toonflow/forms";
+import { copyProviderRules, providerFormOptions } from "@toonflow/provider-web/providerRules";
 import modelEditor from "@toonflow/provider-web/modelEditor";
 import type { MediaProviderModel } from "@toonflow/provider-web/types";
 import { providerAssistantKey, providerTestPanelKey, readmeRendererKey, type AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
@@ -206,6 +208,7 @@ const providerAssistant = inject(providerAssistantKey, null);
 const providerTestPanel = inject(providerTestPanelKey, null);
 const assistantActive = ref(false);
 const availablePresets = shallowRef<ProviderPreset[]>([]);
+const noNewPresets = ref(false);
 const presetsLoading = ref(false);
 const presetSourceLoading = ref(false);
 const presetError = ref("");
@@ -258,7 +261,7 @@ const busy = computed(() => props.saving || inspecting.value || validating.value
 const loadingPreset = computed(() => presetsLoading.value || presetSourceLoading.value || inspecting.value);
 const presetReady = computed(() => method.value !== "preset" || !presetsLoading.value && !presetSourceLoading.value && !!presetId.value && sourcePresetId.value === presetId.value);
 const inspected = computed(() => method.value !== "url" && !!description.value && source.value.trim() === inspectedSource.value.trim());
-const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: busy.value }, submitBtn: false, resetBtn: false }));
+const formOptions = computed(() => providerFormOptions(busy.value));
 const editingIndex = ref<number>();
 const editingModel = computed(() => editingIndex.value === undefined ? undefined : models.value[editingIndex.value]);
 const mediaEditorVisible = ref(false);
@@ -315,6 +318,7 @@ watch([visible, () => props.kind], ([value]) => {
   resetDraft();
   if (!value) return;
   availablePresets.value = [];
+  noNewPresets.value = false;
   presetId.value = sourcePresetId.value = presetError.value = "";
   method.value = props.initial ? (props.initial.source || props.kind === "media" ? "code" : "manual") : "preset";
   if (props.initial) applyDescription(props.initial);
@@ -338,6 +342,11 @@ async function loadPresets() {
     const presets = await props.listPresets(props.kind, request.signal);
     if (request.signal.aborted || !visible.value) return;
     availablePresets.value = presets;
+    if (!presets.length) {
+      noNewPresets.value = true;
+      addMode.value = "custom";
+      return;
+    }
     selectedId = [presetId.value, props.initial?.id].find(id => presets.some(preset => preset.id === id)) ?? presets[0]?.id ?? "";
     presetId.value = selectedId;
   } catch (cause) {
@@ -432,7 +441,7 @@ async function fetchModels() {
     if (formRules.value.length && !formApi.value) throw new Error(translate("请等待供应商表单加载完成"));
     const { apiUrl, protocol, apiKey, headers } = currentConfig();
     if (!apiUrl) throw new Error(translate("请填写接口地址"));
-    const results = await props.request<{ id: string; label: string; contextWindow?: number; maxOutputTokens?: number }[]>({
+    const results = await props.request<{ id: string; label: string; icon?: string; contextWindow?: number; maxOutputTokens?: number }[]>({
       method: "POST", url: "/api/providers/models", signal: request.signal, timeout: 35000,
       data: { apiUrl, protocol, apiKey: typeof apiKey === "string" ? apiKey.trim() : "", headers },
     });
@@ -545,15 +554,25 @@ function saveTextModel() {
     ...(reasoningMode.value === "inherit" ? {} : { reasoningEfforts: reasoningMode.value === "disabled" ? false
       : Object.fromEntries(levels.map(([level, value]) => [level, value.trim() || null])) }),
     ...(contextWindow != null ? { contextWindow } : {}), ...(maxOutputTokens != null ? { maxOutputTokens } : {}) };
-  if (editingIndex.value === undefined) models.value.push(model);
-  else models.value.splice(editingIndex.value, 1, model);
+  updateModel(models.value, model);
   textEditorVisible.value = false;
+}
+
+function updateModel(items: MediaProviderModel[], model: MediaProviderModel) {
+  const index = editingIndex.value;
+  if (index === undefined) {
+    items.push(model);
+    return;
+  }
+  // 供应商报价只对原模型有效，改名不影响报价，改 ID 或类型时不能沿用。
+  const previous = items[index];
+  if (previous?.id !== model.id || previous.type !== model.type) delete model.upstreamPrice;
+  items[index] = model;
 }
 
 async function saveMediaModel(model: MediaProviderModel) {
   const next = clone(models.value);
-  if (editingIndex.value === undefined) next.push(model);
-  else next.splice(editingIndex.value, 1, model);
+  updateModel(next, model);
   await inspectSource(next);
 }
 

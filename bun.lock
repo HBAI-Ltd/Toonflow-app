@@ -446,6 +446,7 @@
         "@toonflow/file": "workspace:*",
         "@toonflow/forms": "workspace:*",
         "@toonflow/i18n": "workspace:*",
+        "@toonflow/model-icons": "workspace:*",
         "@toonflow/multi-tenant-scaffold": "workspace:*",
         "express": "^5.2.1",
         "uqr": "^0.1.3",
@@ -658,6 +659,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
+        "@toonflow/contracts": "workspace:*",
         "@toonflow/file": "workspace:*",
         "@toonflow/i18n": "workspace:*",
         "@toonflow/providers": "workspace:*",

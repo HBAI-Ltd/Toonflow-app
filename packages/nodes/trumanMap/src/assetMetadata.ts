@@ -18,7 +18,7 @@ export function getAssetItemType(asset: Pick<SceneAsset, "category" | "name" | "
   return "器物";
 }
 
-export const isPersonShape = (object: SceneObject) => /^(person|riggedPerson|seatedPerson|kneelingPerson)$/.test(object.asset.shape ?? "");
+export const isPersonShape = (object: Pick<SceneObject, "asset">) => /^(person|riggedPerson|seatedPerson|kneelingPerson)$/.test(object.asset.shape ?? "");
 export const isStageActor = (object: SceneObject) => isPersonShape(object) || getAssetItemType(object.asset) === "人物" || getAssetItemType(object.asset) === "动物";
 
 export function getAssetPlacementScale(asset: SceneAsset, size: { x: number; y: number; z: number }) {

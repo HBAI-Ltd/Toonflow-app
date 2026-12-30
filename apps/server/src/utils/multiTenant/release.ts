@@ -18,12 +18,13 @@ import { eventHooks, type EventHandler } from "./eventExtension";
 import { bundlePrefix } from "@toonflow/multi-tenant-scaffold/installer";
 import { parseModuleManifest, removeModuleFiles, storeModule, uploadedPackage, type ModuleUpload } from "./moduleUpload";
 import { includesVersion, openPlan, planConflict, type ModuleSelection, type ModuleSelections } from "./modulePlan";
-import { currentModules, eventBus, indexCapabilities, nodeSlots, publish, stageModules } from "./registry";
+import { currentModules, eventBus, indexCapabilities, nodeSlots, publish, runModuleBackground, stageModules } from "./registry";
 import type { Adapter, Binding, Entry } from "./registry";
 import { notifyModelCatalogChange } from "@/utils/localModel/events";
 import { databaseWriteBlock } from "@/utils/database/settings";
 import { cloudStorageRoot } from "@/utils/storage";
-import { deploymentPaused } from "./deployment";
+import { storageWriteBlock } from "@/utils/storage/settings";
+import { admitWrite, deploymentPaused } from "./deployment";
 import { trackBackground } from "./transfer";
 import { readStartupFile, updateStartupFile } from "./startup";
 
@@ -794,11 +795,30 @@ export async function startModules(webRoot?: string, directory?: string) {
   syncPlan = checkPlan;
   let stopped = false;
   let error = "";
+  // 复用清单轮询与停机排空。候选版本不执行后台任务，网络等待不阻塞下一轮清单刷新。
+  const running = new Set<HostModule>();
+  async function runBatch(module: HostModule) {
+    const revision = await admitWrite(planSite);
+    if (stopped || deploymentPaused() || databaseWriteBlock() || storageWriteBlock() || sharedPlanPending
+      || revision !== undefined && currentModules()?.plan.revision !== revision) return;
+    await runModuleBackground(module);
+  }
+  function startBatches() {
+    if (stopped || deploymentPaused() || databaseWriteBlock() || storageWriteBlock() || sharedPlanPending) return;
+    for (const module of currentModules()?.registrations ?? []) {
+      if (!module.background || running.has(module)) continue;
+      running.add(module);
+      void track(trackBackground(runBatch(module))).catch(() => {
+        console.warn("[多租户] 模块后台任务暂时未完成，将稍后重试", module.name);
+      }).finally(() => running.delete(module));
+    }
+  }
   async function poll() {
     if (stopped) return;
     try {
       if (deploymentPaused()) return;
       await sync();
+      startBatches();
       error = "";
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "模块准备失败";

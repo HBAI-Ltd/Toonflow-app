@@ -21,7 +21,7 @@ export function clipBusy(ctx: StudioContext, clip: Clip, kind?: ClipJob["kind"])
 
 export function episodeBusy(ctx: StudioContext, episode: Episode) {
   return ctx.busy || ctx.signal.aborted || ctx.running.has(episode)
-    || episode.clips.some(clip => ctx.jobs.prompt.has(clip) || ctx.jobs.video.has(clip) || ctx.jobs.edit.has(clip));
+    || episode.clips.some(clip => ctx.unsavedPrompts.has(clip) || ctx.jobs.prompt.has(clip) || ctx.jobs.video.has(clip) || ctx.jobs.edit.has(clip));
 }
 
 export function useStudioSession() {
@@ -91,11 +91,17 @@ export function useStudioSession() {
           if (ctx.running.size || ctx.imageJobs.size || Object.values(ctx.jobs).some(jobs => jobs.size)) {
             throw new Error("工作室还有任务在运行，请等任务完成后再读取最新版本");
           }
-          if (episode) await docs.reloadEpisode(episode);
-          else await docs.reloadPool(ctx.pool);
+          if (!episode) return docs.reloadPool(ctx.pool);
+          const drafts = new Map(episode.clips.map(clip => [clip.id, ctx.unsavedPrompts.get(clip)]));
+          await docs.reloadEpisode(episode);
+          for (const clip of episode.clips) {
+            const draft = drafts.get(clip.id);
+            if (draft && draft.prompt !== clip.prompt) ctx.unsavedPrompts.set(clip, draft);
+          }
         });
       },
       running: shallowReactive(new Map()),
+      unsavedPrompts: shallowReactive(new WeakMap()),
       jobs: {
         prompt: shallowReactive(new Map()),
         video: shallowReactive(new Map()),
@@ -208,6 +214,12 @@ export function useStudioSession() {
         try {
           const job = await snapshot(controller.signal, scope?.kind !== "edit");
           job.signal.throwIfAborted();
+          // 点击前触发的失焦保存可能刚刚失败，整集运行和重新拆分也要在等待后复核。
+          if (scope && scope.kind !== "edit") {
+            const unsaved = (clip: Clip) => ctx.unsavedPrompts.has(clip) && !(scope.kind === "video" && clip.media?.pending);
+            const blocked = "clips" in scope ? scope.clips.some(unsaved) : scope.episodes.some(item => item.clips.some(unsaved));
+            if (blocked) throw new Error("有提示词尚未保存，请展开对应片段并保存后再操作");
+          }
           await action(job);
         } catch (error) {
           if (controller.signal.aborted || lifetime.signal.aborted) return;

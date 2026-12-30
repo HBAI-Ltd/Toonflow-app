@@ -3,9 +3,9 @@ import { Builder } from "./chineseArchKit";
 import { shade } from "./chineseRoofKit";
 
 // 夯土敌台、城台的平顶：沿顶板四周补女墙和垛口，顶面不再是一块光板。
-export function dressBattlement(parts: ModelPart[], room: number): ModelPart[] {
+export function dressBattlement(parts: ModelPart[]): ModelPart[] {
   const slabs = parts.filter(value => value.shape === "box" && /(敌台|城台|墩台).*顶$/.test(value.name) && value.scale.y <= .3 && value.scale.x * value.scale.z >= 30 && Math.abs(value.rotation.x) < 1e-6 && Math.abs(value.rotation.z) < 1e-6);
-  if (!slabs.length || room < 2) return [];
+  if (!slabs.length) return [];
   const b = new Builder();
   slabs.forEach((slab, index) => {
     const wallColor = shade(slab.color, 1.08);
@@ -20,5 +20,5 @@ export function dressBattlement(parts: ModelPart[], room: number): ModelPart[] {
     for (const z of [z0, z1]) { const count = Math.max(2, Math.round((x1 - x0) / 1.4)); for (let i = 0; i <= count; i++) merlon(x0 + (x1 - x0) * i / count, z, .82, .46); }
     for (const x of [x0, x1]) { const count = Math.max(2, Math.round((z1 - z0) / 1.4)); for (let i = 1; i < count; i++) merlon(x, z0 + (z1 - z0) * i / count, .46, .82); }
   });
-  return b.parts().slice(0, room);
+  return b.parts();
 }

@@ -19,24 +19,29 @@
         </el-dropdown>
       </h2>
       <div class="batchActions">
-        <el-button :disabled="!promptClips.length" @click="runBatch('prompt')"><studioIcon name="magic" />生成本集提示词</el-button>
-        <el-dropdown v-if="downloadCount && missingClips.length" trigger="click" :disabled="!videoClips.length">
-          <el-button class="videoOptions" type="primary" :disabled="!videoClips.length"><studioIcon name="video" />生成本集视频</el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item :disabled="!fillClips.length" @click="runBatch('video', true)">
-                {{ fillClips.length ? '仅补齐缺失的 ' + fillClips.length + ' 个片段' : '暂无可补齐的片段' }}
-              </el-dropdown-item>
-              <el-dropdown-item @click="runBatch('video')">生成全部可用片段（{{ videoClips.length }}）</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button v-else type="primary" :disabled="!videoClips.length" @click="runBatch('video')"><studioIcon name="video" />生成本集视频</el-button>
+        <template v-for="action in batchActions" :key="action.kind">
+          <el-dropdown v-if="action.partial" trigger="click" :disabled="!action.clips.length">
+            <el-button class="batchOptions" :type="action.type" :disabled="!action.clips.length">
+              <studioIcon :name="action.icon" />{{ action.label }}
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item :disabled="!action.missing.length" @click="runBatch(action.kind, true)">
+                  {{ action.missing.length ? '仅补齐缺失的 ' + action.missing.length + ' 个片段' : '暂无可补齐的片段' }}
+                </el-dropdown-item>
+                <el-dropdown-item @click="runBatch(action.kind)">生成全部可用片段（{{ action.clips.length }}）</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button v-else :type="action.type" :disabled="!action.clips.length" @click="runBatch(action.kind, action.empty)">
+            <studioIcon :name="action.icon" />{{ action.label }}
+          </el-button>
+        </template>
         <el-button :disabled="!downloadCount" @click="download">
           <studioIcon name="download" />下载本集视频（{{ downloadCount }}/{{ episode.clips.length }}）
         </el-button>
         <button v-if="missingClips.length" class="locateButton" type="button" title="定位下一个未完成的片段"
-          @click="locateNext(missingClips)">缺 {{ missingClips.length }} 个</button>
+          @click="locateNext(missingClips)">缺 {{ missingClips.length }} 个视频</button>
       </div>
       <div v-if="batchResults.length" class="batchResults" role="status">
         <span v-for="result in batchResults" :key="result.kind">
@@ -75,9 +80,10 @@
             </div>
           </header>
           <div class="blockMedia">
-            <span v-if="ctx.jobs.prompt.has(clip)" role="status">提示词{{ promptStatus(clip) }}…</span>
+            <span v-if="ctx.unsavedPrompts.has(clip)" class="clipError" role="alert">提示词未保存，请展开核对后保存</span>
+            <span v-else-if="ctx.jobs.prompt.has(clip)" role="status">提示词{{ promptStatus(clip) }}…</span>
             <span v-else-if="clip.error" class="clipError" role="alert">生成失败：{{ clip.error }}</span>
-            <clipPrompt v-if="clip.prompt || !ctx.jobs.prompt.has(clip)" :ctx="ctx" :prompt="clip.prompt" inline
+            <clipPrompt v-if="clip.prompt || !ctx.jobs.prompt.has(clip)" :ctx="ctx" :prompt="ctx.unsavedPrompts.get(clip)?.prompt ?? clip.prompt" inline
               :disabled="clipBusy(ctx, clip, 'prompt')" @save="savePrompt(clip, $event)" />
           </div>
         </section>
@@ -97,6 +103,7 @@ import { computed, ref, shallowReactive, shallowRef } from "vue";
 import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElSelectV2 } from "element-plus";
 import { providePromptReferences } from "./usePromptReferences";
 import { notify } from "./notify";
+import { StudioConflict } from "./documents";
 import clipEditor from "./clipEditor.vue";
 import clipPrompt from "./clipPrompt.vue";
 import clipVideo from "./clipVideo.vue";
@@ -145,12 +152,19 @@ const episodeLocked = computed(() => ctx.busy || ctx.signal.aborted || ctx.runni
 function batchRunning(kind: "video" | "prompt") {
   return [...ctx.jobs[kind].values()].some(job => job.batch === episode);
 }
-const promptClips = computed(() => batchRunning("prompt") ? [] : episode.clips.filter(clip => !clipBusy(ctx, clip, "prompt")));
-const videoClips = computed(() => batchRunning("video") ? [] : episode.clips.filter(clip =>
-  !clipBusy(ctx, clip, "video") && (clip.media?.pending || clip.prompt.trim())));
+const batchActions = computed(() => ([
+  { kind: "prompt", label: "生成本集提示词", icon: "magic", type: "default" },
+  { kind: "video", label: "生成本集视频", icon: "video", type: "primary" },
+] as const).map(action => {
+  const { kind } = action;
+  const needsResult = (clip: Clip) => kind === "prompt" ? !clip.prompt.trim() : !clip.media?.path;
+  const clips = batchRunning(kind) ? [] : episode.clips.filter(clip => !clipBusy(ctx, clip, kind)
+    && (kind === "prompt" || clip.media?.pending || clip.prompt.trim()));
+  const empty = episode.clips.every(needsResult);
+  return { ...action, clips, missing: clips.filter(needsResult), empty, partial: !empty && episode.clips.some(needsResult) };
+}));
 const missingClips = computed(() => episode.clips.filter(clip => !clip.media?.path));
 const downloadCount = computed(() => episode.clips.length - missingClips.value.length);
-const fillClips = computed(() => videoClips.value.filter(clip => !clip.media?.path));
 const batchResults = computed(() => {
   const current = new Set(episode.clips);
   return (["prompt", "video"] as const).flatMap(kind => {
@@ -171,7 +185,14 @@ async function edit(clip: Clip, mode: EditMode) {
 
 function savePrompt(clip: Clip, prompt: string) {
   saving = ctx.run(async job => {
-    await saveClip(job, episode, clip, { prompt });
+    try {
+      await saveClip(job, episode, clip, { prompt });
+      ctx.unsavedPrompts.delete(clip);
+    } catch (error) {
+      // 只在当前项目会话保留失败稿，切集后仍可展开处理文件冲突。
+      ctx.unsavedPrompts.set(clip, { prompt, conflict: error instanceof StudioConflict });
+      throw error;
+    }
     notify("success", "更新成功");
   }, "quiet");
 }
@@ -195,14 +216,17 @@ function generate(clip: Clip) {
   }, { clips: [clip], kind: "prompt" });
 }
 
-function runBatch(kind: "prompt" | "video", missingOnly = false) {
-  const clips = kind === "prompt" ? promptClips.value : missingOnly ? fillClips.value : videoClips.value;
+async function runBatch(kind: "prompt" | "video", missingOnly = false) {
+  // 先等行内提示词失焦保存，再决定哪些片段需要补齐，避免覆盖刚输入的内容。
+  await saving;
+  const action = batchActions.value.find(item => item.kind === kind)!;
+  const clips = missingOnly ? action.missing : action.clips;
   if (!clips.length) return;
   if (kind === "prompt" && !ctx.models.prompt) return notify("warning", textModelHint);
   if (kind === "video" && !ctx.models.video && clips.some(clip => !clip.media?.pending)) return notify("warning", videoModelHint);
   const queued = shallowReactive(new Set(clips));
   return ctx.run(async job => {
-    if (kind === "prompt" && !await job.confirmText("生成本集提示词", episode.name + " · " + clips.length + " 个片段",
+    if (kind === "prompt" && !await job.confirmText(missingOnly ? "补齐本集提示词" : "生成本集提示词", episode.name + " · " + clips.length + " 个片段",
       clips.some(clip => clip.prompt) ? "其中 " + clips.filter(clip => clip.prompt).length + " 个片段已有提示词，生成成功后会替换。" : undefined)) return;
     const generate = kind === "video" ? await confirmVideos(job, episode, clips) : (clip: Clip) => writePrompt(job, episode, clip);
     if (!generate) return;
@@ -285,7 +309,7 @@ function download() {
         font-variant-numeric: tabular-nums;
         svg { font-size: 16px; margin-inline-end: 6px; }
       }
-      .videoOptions::after {
+      .batchOptions::after {
         content: ""; width: 6px; height: 6px; margin: -3px 0 0 8px;
         border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
       }
@@ -350,7 +374,6 @@ function download() {
           border: 1px solid var(--panelLine); border-radius: var(--ui-radius-large);
           background: var(--el-fill-color-lighter); color: var(--el-text-color-secondary); font-size: 13px;
           &:hover { border-color: var(--el-border-color); }
-          &:focus-within { border-color: var(--el-color-primary); }
           > [role="status"] { flex: none; padding: 6px 8px; color: var(--el-text-color-regular); }
           > p {
             width: 100%; height: 100%; box-sizing: border-box;
@@ -362,6 +385,8 @@ function download() {
           .clipError { max-height: 40%; padding: 8px; color: var(--el-color-danger); overflow: auto; overflow-wrap: anywhere; }
         }
       }
+      // 只给本组件的剧本和提示词标出焦点，成片预览由播放按钮提示。
+      .clipBlock .blockMedia:focus-within { border-color: var(--el-color-primary); }
     }
   }
   .reachBottom { margin-top: 20px; padding: 12px 0; text-align: center; color: var(--el-text-color-secondary); font-size: 13px; }
@@ -402,6 +427,7 @@ function download() {
     .clipToolbar .batchActions {
       width: 100%;
       .el-button, .el-dropdown { flex: 1 1 auto; }
+      .batchOptions { width: 100%; }
     }
   }
   @container (max-width: max(460px, 28rem)) {

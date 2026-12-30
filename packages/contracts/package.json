@@ -7,6 +7,7 @@
     "./pluginDevelopment": "./src/pluginDevelopment.ts",
     "./documentFormats": "./src/documentFormats.ts",
     "./projectArchive": "./src/projectArchive.ts",
+    "./canvasImport": "./src/canvasImport.ts",
     "./nodeMenu": "./src/nodeMenu.ts",
     "./modelReasoning": "./src/modelReasoning.ts",
     "./localModels": "./src/localModels.ts",

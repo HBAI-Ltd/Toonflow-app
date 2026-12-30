@@ -125,7 +125,7 @@
   </a>
 </p>
 
-Toonflow 是免费开源的 AI 短剧、AI 漫剧与 AI 视频创作工具：无限画布写剧本分镜，3D 白模预演搭景排机位，按镜头生成视频，可本地部署。<br />
+<strong>剧本自动分集、3D 分镜预演、视频批量生成</strong>　·　支持本地创作与团队私有化部署<br />
 <sub>Open-source AI short drama &amp; comic video studio · infinite canvas · 3D previs · AI video generation</sub>
 
 </div>
@@ -148,21 +148,23 @@ Toonflow 是免费开源的 AI 短剧、AI 漫剧与 AI 视频创作工具：无
 </div>
 
 <p align="center">
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">下载客户端</a> ·
-  <a href="https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf">使用教程</a> ·
-  <a href="https://api.toonflow.net/console/plugIn">插件市场</a> ·
-  <a href="https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd">开发者文档</a> ·
-  <a href="https://api.toonflow.net/">官方模型平台</a>
+  <strong><a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">下载客户端</a></strong> · <strong><a href="#multitenant">团队部署</a></strong> · <strong><a href="#works">作品案例</a></strong> · <strong><a href="#business">商务合作</a></strong>
+</p>
+
+https://github.com/user-attachments/assets/56d81114-7521-454c-9ec9-972567eddda9
+
+<p align="center">
+  <a href="#works"><strong>热播短剧《悍妻进门，扶起一屋软骨头》</strong></a><br />
+  红果播放 <strong>35 亿</strong>　·　全网播放 <strong>50 亿</strong>
 </p>
 
 <p align="center">
-  📺 <a href="https://www.bilibili.com/video/BV1hbpb6xETF">产品介绍视频</a> ·
-  <a href="https://www.bilibili.com/video/BV1z4sS6NEA3">白模预演演示视频</a>
+  <a href="#canvas">无限画布</a> · <a href="#trumanmap">3D 白模预演</a> · <a href="#studio">工作室</a> · <a href="#team">团队协作</a>
 </p>
 
-<p align="center">🔥 基于 Toonflow 打造的短剧已在红果收获百万、千万到过亿播放。<a href="#works">看作品</a></p>
-
-https://github.com/user-attachments/assets/56d81114-7521-454c-9ec9-972567eddda9
+<p align="center">
+  <a href="https://www.bilibili.com/video/BV1hbpb6xETF">产品介绍</a> · <a href="https://www.bilibili.com/video/BV1z4sS6NEA3">白模预演实录</a> · <a href="#download">安装与部署</a> · <a href="https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf">使用教程</a>
+</p>
 
 ---
 
@@ -216,193 +218,301 @@ https://github.com/user-attachments/assets/56d81114-7521-454c-9ec9-972567eddda9
 
 ---
 
-## 2. 🌟 亮点
+<a id="canvas"></a>
 
-| 能力 | 说明 |
-| --- | --- |
-| 🎬 **白模预演** | 粘贴剧本，一键 3D 搭景、分镜、排走位。 |
-| 🖼️ **无限画布** | 剧本、角色、场景、视频片段连线复用。 |
-| ⚡ **大画布不卡** | 500 张图片节点堆满一屏，缩放、平移、拖动照样跟手。[看演示](#performance) |
-| 🗂️ **多项目标签** | 几个项目同时开着，标签一点即切。 |
-| 🎥 **AI 视频生成** | @ 引用资产，按镜头出片。 |
-| 🤖 **AI 助手** | 直接读写画布，支持 MCP 与 A2A。 |
-| 🔧 **自由接入模型** | 在线供应商、第三方 API、本地大模型、ComfyUI。 |
-| 🧩 **插件市场** | 节点、工具、技能一键安装。 |
-| 🏠 **本地部署** | Windows、macOS、Linux、Android、Docker。 |
-| 👥 **团队多租户** | 一台电脑或服务器开起来，成员用网址登录，项目各自隔离；后台统一管模型、价格和充值。[看说明](#multitenant) |
-| 🌐 **多语言** | 22 种界面语言。 |
+## 2. 🖼️ 无限画布
 
-**创作流程**：剧本分镜 → 角色与场景 → 白模预演 → 按镜头生成视频 → 剪辑下载。
+**一张画布管理全剧分镜，任一镜头都可独立重拍。**
 
-### 常见问题
+<p align="center">
+  <a href="./docs/images/gifs/canvasTour.gif"><img src="./docs/images/gifs/canvasTour.gif" alt="Toonflow 无限画布实录，镜头从全剧的角色设定拉近到单个视频节点，展开参考素材和生成提示词" width="100%" /></a><br />
+  《说谎者》项目实录　·　角色设定与镜头生成
+</p>
 
-**Toonflow 是什么？** 开源的 AI 短剧、AI 漫剧与 AI 视频创作平台。
-
-**免费吗？** MIT 开源，可免费自部署；第三方模型 API 可能收费。
-
-**支持哪些模型？** 内置 Seedance、Seedream、MiniMax、Wan 等，也能接第三方 API、本地大模型和 ComfyUI，详见[使用教程](https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf)。
-
-**支持哪些系统？** Windows、macOS、Linux、Android，以及 Docker 和服务器部署。
-
-**能给团队一起用吗？** 能。开启多租户后，成员从站点首页登录，各有各的项目和余额。管理员通过独立的后台地址统一配置模型和插件，见[团队多租户部署](#multitenant)。
-
-<a id="languages"></a>
-
-<sub>🌐 支持的语言：简体中文、繁體中文、English、日本語、Русский、Tiếng Việt、ไทย、한국어、हिन्दी、Bahasa Indonesia、Bahasa Melayu、Filipino、বাংলা、اردو、தமிழ்、తెలుగు、मराठी、ਪੰਜਾਬੀ、العربية、فارسی、Türkçe、Português (Brasil)。</sub>
-
----
-
-## 3. ⚡ 画布再满也不卡
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/canvasAgent.webp"><img src="./docs/images/screenshots/canvasAgent.webp" alt="《说谎者》角色与场景画布，齐夏、甜甜、章晨泽和李尚武的定妆照与三视图，右侧为密室和座钟" width="100%" /></a><br />
+      <strong>角色与场景资产</strong><br />
+      定妆照与场景设定跨集复用
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/videoGenerationNode.webp"><img src="./docs/images/screenshots/videoGenerationNode.webp" alt="并排预览古城长街的航拍全景和街面跟拍，选中视频后可提取声音、截取片段或逐帧拉片" width="100%" /></a><br />
+      <strong>多版本对照</strong><br />
+      逐帧对比画面，单独提取音轨
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/addNodeMention.gif"><img src="./docs/images/gifs/addNodeMention.gif" alt="两名角色连到同一生成节点，提示词用 @ 引用角色" width="100%" /></a><br />
+      <strong>多主体参考</strong><br />
+      用 @ 指定同一镜头中的演员、场景和道具
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/canvasImport.webp"><img src="./docs/images/screenshots/canvasImport.webp" alt="画布导入窗口，来源列表中已选中「其他平台」" width="100%" /></a><br />
+      <strong>画布迁移</strong><br />
+      支持其他画布一键导入
+    </td>
+  </tr>
+</table>
 
 <a id="performance"></a>
 
-做短剧，一个项目里动辄几百张角色图、分镜图和视频片段。哪怕 500 张图全堆在一屏里，放大看细节、平移找素材、把某张图拖出来，都和只有几张图时一样跟手。
+### 强劲性能 · 2000 个节点同屏
+
+可见区域优先加载，缩放、平移和拖动依然流畅。
 
 <p align="center">
-  <img src="./docs/images/gifs/canvasPerformance.gif" alt="Toonflow 画布：500 张图片节点堆成一团，缩放、平移、拖出单个节点依然流畅" width="100%" />
+  <a href="./docs/images/gifs/canvasPerformance.gif"><img src="./docs/images/gifs/canvasPerformance.gif" alt="缩放和平移画布，从重叠的图片节点中拖出一张图" width="100%" /></a><br />
+  性能实录　·　500 个图片节点同屏
 </p>
 
----
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/documentView.gif"><img src="./docs/images/gifs/documentView.gif" alt="从画布切到文档视图，展开项目文件、分集剧本和改编计划" width="100%" /></a><br />
+      <strong>剧本与分集管理</strong><br />
+      集中管理剧本、分集计划与分镜
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/projectTabs.gif"><img src="./docs/images/gifs/projectTabs.gif" alt="在项目标签间切换，查看不同项目的创作助手" width="100%" /></a><br />
+      <strong>多项目与创作助手</strong><br />
+      对话按项目保存，支持改写对白和编辑画布
+    </td>
+  </tr>
+</table>
 
-## 4. 📸 看点
+---
 
 <a id="trumanmap"></a>
 
-### 看点 1｜粘贴剧本，一键 3D 预演
+## 3. 🎥 3D 白模预演
 
-粘贴一场戏，点「一键预演」：按地点搭好古街，角色站好位，按台词切好分镜。播放时监看窗实时出画面和字幕，全程不用接 AI。📺 [看演示视频](https://www.bilibili.com/video/BV1z4sS6NEA3)
-
-<p align="center">
-  <img src="./docs/images/gifs/trumanMapScript.gif" alt="Toonflow 白模预演：在空场景粘贴古装剧本，一键预演搭出古街集市、安排两位角色站位并按台词分镜，播放时监看窗切换双人全景与过肩镜头并显示台词字幕" width="100%" />
-</p>
-
-### 看点 2｜一座看不到边的江南古镇
-
-城墙、街巷、水乡、寺庙、远山，1500 多件物体，从全景一路推到街面。
+**在本地预演演员走位、构图与运镜，无需调用 AI 模型。**
 
 <p align="center">
-  <img src="./docs/images/gifs/trumanMapTown.gif" alt="Toonflow 白模预演：江南古镇全景，城门、主街、水乡、寺庙与远山，镜头从高空推近到人来人往的古街" width="100%" />
+  <a href="./docs/images/gifs/townFlyover.webp"><img src="./docs/images/gifs/townFlyover.webp" alt="俯瞰古城双塔和灯笼长街，镜头从屋脊上方降到街面，一名红衣人偶从镜头前走过" width="100%" /></a><br />
+  古城外景　·　连续运镜与群演调度
 </p>
 
-### 看点 3｜64 套整套景 + 8 万多件素材
+### 剧本自动分镜
 
-空场景点一下就搭好整套景；素材库里搜一搜，拖进场景就放好。
+根据剧本搭景、安排角色和机位，按对白切换全景与过肩镜头。 [观看预演实录](https://www.bilibili.com/video/BV1z4sS6NEA3)
 
 <p align="center">
-  <img src="./docs/images/gifs/trumanMapSets.gif" alt="Toonflow 白模预演：空场景一键搭出四合院，再在 8 万多件素材里搜索宝塔并拖入场景" width="100%" />
+  <a href="./docs/images/screenshots/courtyardDialogue.webp"><img src="./docs/images/screenshots/courtyardDialogue.webp" alt="晚霞下的四合院，沈舟抬手回应阿梨，右侧监看窗显示全景和过肩镜头，下方是对白时间轴" width="100%" /></a>
 </p>
-
-### 看点 4｜天气、时间、地形随手改
 
 <table>
   <tr>
-    <td width="50%"><img src="./docs/images/gifs/trumanMapLighting.gif" alt="Toonflow 白模预演：古街在日戏、黄昏、夜戏、雨夜之间一键切换光照" width="100%" /></td>
-    <td width="50%"><img src="./docs/images/gifs/trumanMapBrush.gif" alt="Toonflow 白模预演：物件画笔在院后刷出一排树林，地形画笔在院前画出一条河" width="100%" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>日戏、黄昏、夜戏、雨夜，一键切换</sub></td>
-    <td align="center"><sub>画笔刷树林、画河流</sub></td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/scriptPrevis.webp"><img src="./docs/images/gifs/scriptPrevis.webp" alt="四合院里阿梨和沈舟对话，监看窗随台词切换过肩镜头" width="100%" /></a><br />
+      <strong>对白驱动切镜</strong><br />
+      台词与机位同步预览
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/setDressing.webp"><img src="./docs/images/gifs/setDressing.webp" alt="整座四合院落地后，院外添了一座宝塔，门内种了一棵樱花树" width="100%" /></a><br />
+      <strong>场景搭建</strong><br />
+      整套布景一键载入，单件道具独立编辑
+    </td>
   </tr>
 </table>
 
-### 看点 5｜预演直接导出给视频生成
-
-分镜图、四视图、白模视频、预演小样、镜头表，一键导回画布。
-
-### 看点 6｜无限画布：资产、分镜、视频连成一张网
-
-角色三视图、场景、道具和视频片段放在同一张画布上，连线就是引用。选中视频生成节点，参考素材、提示词和片段重拍、提取声音、逐帧拉片等操作都在手边。
+### 64 套布景，8 万多项素材
 
 <p align="center">
-  <img src="./docs/images/gifs/canvasTour.gif" alt="Toonflow 无限画布：从全景放大到角色三视图资产，平移到视频区，选中多参考视频生成节点查看 @ 引用与工具条" width="100%" />
+  <a href="./docs/images/gifs/assetFlythrough.webp"><img src="./docs/images/gifs/assetFlythrough.webp" alt="第一人称视角从牌坊下穿过，随弯道起伏转向，飞过摩天轮、恐龙、船队和航天飞机" width="100%" /></a><br />
+  <strong>2100 种内置模型</strong>　·　同一场景，22 秒连续穿行
 </p>
-
-### 看点 7｜双击加节点，连线后 @ 引用
-
-双击空白处添加节点，从角色资产拉线过来，提示词里输入 @ 就能点名引用。
-
-<p align="center">
-  <img src="./docs/images/gifs/addNodeMention.gif" alt="Toonflow：双击空白添加图片生成节点，连接两个角色参考，在提示词中 @ 引用角色" width="100%" />
-</p>
-
-### 看点 8｜剧本文档与工作区
-
-画布一键切到文档视图：工作区文件树、节点总览、Markdown 剧本富文本编辑。
-
-<p align="center">
-  <img src="./docs/images/gifs/documentView.gif" alt="Toonflow 文档视图：工作区文件树、节点总览、分集剧本与改编计划表格" width="100%" />
-</p>
-
-### 看点 9｜多项目标签 + AI 助手
-
-几个项目同时开着，标题栏标签一点即切，每个项目有自己的 AI 助手对话。
-
-<p align="center">
-  <img src="./docs/images/gifs/projectTabs.gif" alt="Toonflow：首页打开两个项目，标题栏项目标签来回切换，每个项目带 AI 助手面板" width="100%" />
-</p>
-
-### 看点 10｜素材库与插件
 
 <table>
   <tr>
-    <td width="50%"><img src="./docs/images/gifs/assetLibrary.gif" alt="Toonflow 素材库：按文件夹浏览角色、场景、视频片段" width="100%" /></td>
-    <td width="50%"><img src="./docs/images/gifs/pluginManager.gif" alt="Toonflow 插件：已安装的节点、工具、技能与本地模型" width="100%" /></td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/marketAssets.webp"><img src="./docs/images/screenshots/marketAssets.webp" alt="左侧为中式建筑素材，右侧古街上有青瓦牌坊、灯笼、摊车和行人" width="100%" /></a><br />
+      <strong>影视素材库</strong><br />
+      含多种款式与状态，支持 GLB 导入
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/lightingPresets.webp"><img src="./docs/images/screenshots/lightingPresets.webp" alt="客栈夜戏选用冷暖霓虹布光，青蓝色和玫红色灯光落在桌边的两名演员身上" width="100%" /></a><br />
+      <strong>片场布光</strong><br />
+      6 套布光预设，支持追光与灯光关键帧
+    </td>
   </tr>
   <tr>
-    <td align="center"><sub>素材库：全局素材按文件夹、类型、颜色标记管理</sub></td>
-    <td align="center"><sub>插件：节点、工具、技能、文件扩展与本地模型</sub></td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/streetLighting.webp"><img src="./docs/images/gifs/streetLighting.webp" alt="同一条古街从白天切换到黄昏、夜景和雨夜" width="100%" /></a><br />
+      <strong>日夜与天气</strong><br />
+      日景、黄昏、夜景与雨夜切换
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/sceneBrush.webp"><img src="./docs/images/gifs/sceneBrush.webp" alt="画笔在四合院周围种出树林，沿着院门前画出一条弯河" width="100%" /></a><br />
+      <strong>地形与植被</strong><br />
+      绘制树林、河道与山地
+    </td>
   </tr>
 </table>
 
-更多插件见[网页版插件市场](https://api.toonflow.net/console/plugIn)。
+<details>
+<summary>布光预设与天气效果</summary>
 
-### 看点 11｜22 种界面语言，切换即生效
+- **布光**　三点光、伦勃朗光、蝴蝶光、分割光、冷暖霓虹、月夜逆光。灯位、方向、颜色和亮度均可设置关键帧。
+- **天空**　支持日夜变化、火烧云与阴天，可叠加卷积云、积雨云、体积云和乌云。
+- **天气**　雨、雪、浓雾、冰雹、雷电、扬尘、沙尘暴、霾、暴风雪、极光、彩虹和流星。
 
-<p align="center">
-  <img src="./docs/images/gifs/languages.gif" alt="Toonflow 设置：在 English、日本語、한국어、العربية、Русский、हिन्दी、Português 与简体中文之间切换界面语言" width="80%" />
-</p>
+</details>
 
-### 看点 12｜团队多租户：一台主机，全员网址登录
-
-小团队找一台电脑、公司找一台服务器，开启多租户后，成员用创作地址登录，管理员用随机生成的后台地址登录。每个人的项目单独存放、互相看不到，空间上限可以按人设置。模型、供应商密钥和插件由管理员统一配好，成员打开就能用。
-
-后台该有的都有：模型路由与价格（一个模型可以挂多家上游，某家出错自动换下一家）、成员余额与任务记录、充值与兑换码、站点名称、标识和公告、作品审核、操作日志、一键维护。数据库默认 SQLite，可在后台一键迁到 MySQL 或阿里云、腾讯云、华为云、AWS 的云数据库；项目文件可以放在本机，也可以接阿里云 OSS、腾讯云 COS、飞牛 NAS、Amazon S3。
+### 分镜导出与视频生成
 
 <p align="center">
-  <img src="./docs/images/gifs/multiTenantAdmin.gif" alt="Toonflow 多租户后台：管理员登录后依次查看总览、用户管理、账户余额、模型定价、任务记录、模型路由、文件存储与数据库" width="100%" />
+  <a href="./docs/images/screenshots/storyboardFrames.webp"><img src="./docs/images/screenshots/storyboardFrames.webp" alt="四合院对白的三张分镜首帧，阿梨、沈舟、阿梨依次入镜" width="100%" /></a><br />
+  对白分镜　·　正反打机位与人物构图
 </p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/shotExport.webp"><img src="./docs/images/screenshots/shotExport.webp" alt="四合院预演导出设置，已勾选每镜首帧和整场分镜视频，分辨率为 1080p" width="100%" /></a><br />
+      <strong>预演交付</strong><br />
+      导出分镜图、分镜视频、线稿与深度视频
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/screenshots/shotReference.webp"><img src="./docs/images/screenshots/shotReference.webp" alt="第二镜的过肩画面连到视频生成节点，提示词引用沈舟的分镜首帧" width="100%" /></a><br />
+      <strong>首帧参考</strong><br />
+      分镜首帧可直接用于视频生成
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 5. 🚀 下载并安装
+<a id="studio"></a>
 
-### 5.1 客户端安装
+## 4. 🎞️ 制作工作室与团队协作
 
-| 操作系统 | GitHub                                                       |
-| -------- | ------------------------------------------------------------ |
-| Windows x64 | [EXE 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Windows ARM64 | [EXE 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| macOS Apple Silicon（ARM64，macOS 14 及以上） | [PKG 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| macOS Intel（x64，macOS 14 及以上） | [PKG 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Linux x64（Ubuntu 24.04 / Debian 13 及以上） | [DEB 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Linux ARM64（Ubuntu 24.04 / Debian 13 及以上） | [DEB 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Android ARM64 | [APK 下载](https://github.com/HBAI-Ltd/Toonflow-app/releases/latest) |
+<table>
+  <tr>
+    <td width="38%" valign="middle">
+      <a href="./packages/panel/shortDramaStudio/readme.md"><strong>短剧工作室</strong></a><br /><br />
+      剧本自动分集<br />跨集复用角色<br />批量生成分镜
+    </td>
+    <td width="62%"><a href="./docs/images/screenshots/episodeReview.webp"><img src="./docs/images/screenshots/episodeReview.webp" alt="短剧工作室的分集校对窗口，四集剧本中已勾选前三集" width="100%" /></a></td>
+  </tr>
+  <tr>
+    <td width="38%" valign="middle">
+      <a href="./packages/panel/videoRemake/readme.md"><strong>视频复刻</strong></a><br /><br />
+      视频自动拆镜<br />单镜替换<br />原片同步对照
+    </td>
+    <td width="62%"><a href="./docs/images/screenshots/remakeShot.webp"><img src="./docs/images/screenshots/remakeShot.webp" alt="视频复刻将《问伞》拆成两个镜头，右侧选中第一镜的第三张采样帧，底部显示镜头序列" width="100%" /></a></td>
+  </tr>
+  <tr>
+    <td width="38%" valign="middle">
+      <a href="./packages/panel/ecommerceStudio/readme.md"><strong>电商工作室</strong></a><br /><br />
+      商品图转视频<br />开箱与实测<br />同类商品对比
+    </td>
+    <td width="62%"><a href="./docs/images/screenshots/productFormats.webp"><img src="./docs/images/screenshots/productFormats.webp" alt="电商工作室展示商品实测和真人出镜两组共八种视频类型" width="100%" /></a></td>
+  </tr>
+</table>
+
+<a id="team"></a>
+
+### 多人实时协作
+
+多人共编同一张画布，实时同步节点、连线、光标和选区。助手对话按账号独立保存。
+
+<p align="center">
+  <a href="./docs/images/screenshots/canvasCollab.webp"><img src="./docs/images/screenshots/canvasCollab.webp" alt="协作示意图，小满选中角色设定，阿远选中故事分镜，林夏从角色节点拖出连线" width="100%" /></a><br />
+  协作示意　·　三位成员同步编辑角色设定与故事分镜
+</p>
+
+<a id="languages"></a>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/multiTenantAdmin.gif"><img src="./docs/images/gifs/multiTenantAdmin.gif" alt="多租户后台的成员、模型路由、定价、存储和任务记录" width="100%" /></a><br />
+      <strong>模型与费用管理</strong><br />
+      统一管理模型、成员额度与任务费用
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/languages.gif"><img src="./docs/images/gifs/languages.gif" alt="界面在中文、英文、日文、阿拉伯文等语言间切换" width="100%" /></a><br />
+      <strong>22 种界面语言</strong><br />
+      支持中文、英语、日语、阿拉伯语等
+    </td>
+  </tr>
+</table>
+
+> **团队素材权限**　创建或加入团队后，个人素材库中现有和新增的素材均对全队开放。所有成员均可移动或删除原件。
+
+<details>
+<summary>支持的界面语言</summary>
+
+简体中文、繁體中文、English、日本語、Русский、Tiếng Việt、ไทย、한국어、हिन्दी、Bahasa Indonesia、Bahasa Melayu、Filipino、বাংলা、اردو、தமிழ்、తెలుగు、मराठी、ਪੰਜਾਬੀ、العربية、فارسی、Türkçe、Português (Brasil)。
+
+单个 HTML 文件版保留简体中文和英语。[查看各语言的项目介绍](./docs/readme.md)
+
+</details>
+
+[部署团队站点](#multitenant) · [洽谈模型接入与定制](#business)
+
+### 模型接入与插件生态
+
+接入第三方 API、本地模型或 ComfyUI 工作流。创作助手支持 MCP 与 A2A。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/assetLibrary.gif"><img src="./docs/images/gifs/assetLibrary.gif" alt="素材库按文件夹浏览角色、场景和视频片段" width="100%" /></a><br />
+      <strong>跨项目素材库</strong><br />
+      按文件夹、类型和颜色管理角色、场景与成片
+    </td>
+    <td width="50%" valign="top">
+      <a href="./docs/images/gifs/pluginManager.gif"><img src="./docs/images/gifs/pluginManager.gif" alt="插件列表与本地模型管理界面" width="100%" /></a><br />
+      <strong>插件与本地工具</strong><br />
+      RIFE 补帧、Real-ESRGAN 放大与 Whisper 字幕
+    </td>
+  </tr>
+</table>
+
+[官方模型平台](https://api.toonflow.net/) · [插件市场](https://api.toonflow.net/console/plugIn) · [开发者文档](https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd) · [插件开发指南](./docs/development.md) · [MCP 接入说明](./packages/mcp/README.md)
+
+---
+
+<a id="download"></a>
+
+## 5. 🚀 下载与部署
+
+[下载客户端](https://github.com/HBAI-Ltd/Toonflow-app/releases) · [单网页版](#browser) · [Docker](#docker) · [Linux 服务器](#server) · [团队多租户](#multitenant) · [使用教程](https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf)
+
+Toonflow 采用 [MIT 许可证](./LICENSE)，可免费自部署。调用在线模型可能产生费用，以服务商或团队站点的定价为准。
+
+<table>
+  <tr><th width="72%">系统与架构</th><th width="28%">下载</th></tr>
+  <tr><td>Windows（x64、ARM64）</td><td align="center"><a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">EXE</a></td></tr>
+  <tr><td>macOS 14 及以上（Apple 芯片、Intel）</td><td align="center"><a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">PKG</a></td></tr>
+  <tr><td>Ubuntu 24.04、Debian 13 及以上（x64、ARM64）</td><td align="center"><a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">DEB</a></td></tr>
+  <tr><td>Android 8 及以上（ARM64）</td><td align="center"><a href="https://github.com/HBAI-Ltd/Toonflow-app/releases/latest">APK</a></td></tr>
+</table>
+
+<details>
+<summary><strong>各平台安装要求与设备互联</strong></summary>
 
 - **Windows**：Intel / AMD 选 `toonflow-版本号-Setup.exe`，ARM64 选 `toonflow-版本号-win-arm64-Setup.exe`。打开闪退请手动安装 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 - **macOS**：按架构选 `toonflow-版本号-macos-arm64.pkg` 或 `-macos-x64.pkg`，双击安装，安装时需联网准备运行时。旧版 Intel Mac 客户端须下载完整 PKG 覆盖安装，安装前先退出应用并备份数据目录。
 - **Linux**：需要 glibc 2.39 及以上的系统，例如 Ubuntu 24.04、Debian 13；Ubuntu 22.04、Debian 12 暂不支持。按架构下载 `.deb`，执行 `sudo apt install ./安装包文件名.deb`，安装需联网。
-- **Android**：仅支持 ARM64，内置本地后端可独立运行，也可在首页「设备互联」连接电脑或远程后端。
+- **Android** 支持 Android 8 及以上的 ARM64 设备，手机可以独立运行。[查看移动端说明](./apps/mobile/readme.md)
+
+项目在另一台设备上时，在存放项目的手机或电脑上打开「设置 → 设备互联 → 允许其他设备连接」。在另一台设备的首页点「设备互联」，扫码，或输入地址和 12 位配对码。连接后读写的是对方的工作目录，断开后项目仍在原设备上。
+
+</details>
 
 <details>
-<summary><strong>桌面端卡在 Logo 或白屏时，如何查看启动日志？</strong></summary>
+<summary><strong>桌面端启动日志与白屏排查</strong></summary>
 
 出现启动提示后，点击「显示日志文件」即可定位 `startup.log`。若提示页面尚未就绪，也可以点击「重新加载」。如果没有出现提示，可直接打开以下位置。
 
-| 系统 | 默认安装后的启动日志 |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\Toonflow\logs\startup.log` |
-| macOS | `~/Library/Logs/Toonflow/startup.log`（在访达中按 `Shift + Command + G` 输入路径） |
-| Linux | `~/.local/share/toonflow/data/logs/startup.log`（自定义了 `XDG_DATA_HOME` 时用它替换 `~/.local/share`） |
+- **Windows**　`%LOCALAPPDATA%\Toonflow\logs\startup.log`
+- **macOS**　`~/Library/Logs/Toonflow/startup.log`（在访达中按 `Shift + Command + G` 输入路径）
+- **Linux**　`~/.local/share/toonflow/data/logs/startup.log`（自定义了 `XDG_DATA_HOME` 时用它替换 `~/.local/share`）
 
 开发运行或指定了绝对路径 `TOONFLOW_DATA_DIR` 时，日志位于对应数据目录的 `logs/startup.log`。日志达到 1 MiB 后保留一份 `startup.log.1` 备份。
 
@@ -439,18 +549,32 @@ sudo spctl --master-disable
 
 </details>
 
-更多操作说明请查看 [使用教程](https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf)。
+### 网页版与服务器
 
----
+<a id="browser"></a>
 
-### 5.2 Docker 安装
+<details>
+<summary><strong>单网页版 · 静态站点或单个 HTML 文件</strong></summary>
+
+单网页版在浏览器里处理工作区文件，无需启动 Toonflow 服务端。请使用支持文件夹读写授权的浏览器。调用外部模型时，供应商的接口需要允许浏览器跨域请求。首次使用视频拆镜等功能时，需要联网下载 FFmpeg 运行库。
+
+克隆源码后，在仓库根目录运行 `bun install --frozen-lockfile` 安装依赖，然后选择一种构建方式。
+
+- 要部署**静态站点**，运行 `bun run build:browser`，将 `build/browser/` 的内容部署到 HTTPS 站点根目录。本机预览可运行 `bun run preview:browser`，再打开 `http://127.0.0.1:4174/`。
+- 要生成**单个 HTML 文件**，运行 `bun run build:html`，用浏览器打开 `build/html/index.html`。界面提供简体中文和英语。
+
+需要创作助手、电商工作室对话、工具插件、技能、MCP、设备互联、存储驱动或多租户时，请使用对应的客户端或服务端版本。用浏览器访问已部署的 Toonflow 服务，功能取决于该服务的运行模式。
+
+</details>
+
+<a id="docker"></a>
+
+<details>
+<summary><strong>Docker 安装与备份</strong></summary>
 
 先安装 Git、[Docker Engine](https://docs.docker.com/engine/install/) 和 Docker Compose；Windows / macOS 可使用 Docker Desktop 的 Linux 容器模式。仓库提供 [Dockerfile](./Dockerfile)、[Compose 配置](./compose.yaml) 和 [构建排除规则](./.dockerignore)，基于 Bun 1.4.5 构建，单机与多租户 Docker 镜像均内置 FFmpeg 和 `whisper-cli`。语音转字幕所需的 Whisper 模型权重仍在「本地模型」中下载或导入，多租户由管理员配置。
 
-<details>
-<summary><strong>展开 Docker 安装步骤</strong></summary>
-
-克隆源码后，在仓库根目录执行：
+克隆仓库并启动容器。
 
 ```sh
 git clone https://github.com/HBAI-Ltd/Toonflow-app.git
@@ -458,7 +582,7 @@ cd Toonflow-app
 docker compose up -d --build
 ```
 
-首次构建会安装依赖并编译内置节点、工具、Web 与 Server。启动后访问 `http://127.0.0.1:3000`；远程主机可按下方“访问与数据说明”通过 SSH 隧道访问。首次启动会初始化内置插件，并提供 `myProject` 工作目录。
+首次构建会安装依赖并编译内置插件、Web 与 Server。仓库提供的 Compose 配置只在主机的回环地址发布端口。启动后访问 `http://127.0.0.1:3000`；远程主机可按下方“访问与数据说明”通过 SSH 隧道访问。首次启动会初始化内置插件，并提供 `myProject` 工作目录。
 
 配置、插件和项目文件保存在 Docker 命名卷 `toonflowData` 中，挂载至容器的 `/app/data/`。卷的实际名称带有 Compose 项目前缀；停止或重建容器会保留数据，**请勿使用 `docker compose down -v`，该命令会删除数据卷**。
 
@@ -485,14 +609,12 @@ docker compose start
 
 </details>
 
----
-
-### 5.3 服务器安装
-
-适用于直接在 Linux 服务器上运行 Web 与 Server。以下以 Ubuntu / Debian 为例，使用项目指定的 [Bun 1.4.5](https://bun.sh/docs/installation)。
+<a id="server"></a>
 
 <details>
-<summary><strong>展开服务器安装步骤</strong></summary>
+<summary><strong>Linux 源码构建与启动</strong></summary>
+
+适用于直接在 Linux 服务器上运行 Web 与 Server。以下以 Ubuntu / Debian 为例，使用项目指定的 [Bun 1.4.5](https://bun.sh/docs/installation)。
 
 安装运行环境：
 
@@ -514,46 +636,65 @@ bun install --frozen-lockfile
 # 构建内置节点、工具、Web 与 Server
 bun run build:server
 mkdir -p data/workspaces/myProject
-bun run start:server
+TOONFLOW_SERVER_LOOPBACK=1 bun run start:server
 ```
 
 看到“服务启动成功”后，可在服务器本机访问 `http://127.0.0.1:3000`。上述命令以前台方式运行，按 `Ctrl+C` 停止；需要开机自启和进程托管时，可参考 [Bun 的 systemd 部署指南](https://bun.sh/guides/ecosystem/systemd)，将工作目录设为仓库目录，启动命令设为 Bun 的绝对路径加 `run start:server`，使用有权读写该目录的用户运行。
 
 </details>
 
----
+<details>
+<summary><strong>访问与数据说明 · 端口、远程连接和数据目录</strong></summary>
 
-### 5.4 访问与数据说明
-
-- 单机模式使用固定端口 `3000`，业务页面与 API 没有独立登录鉴权。服务器安装时，请通过防火墙或安全组限制 `3000` 端口的访问来源；公网访问需配置带认证的反向代理。多人共用、需要账号登录时，请按下方[团队多租户部署](#multitenant)启动。
+- 单机独立服务的默认端口是 `3000`，可以用 `TOONFLOW_SERVER_PORT` 修改。上面的启动命令通过 `TOONFLOW_SERVER_LOOPBACK=1` 只监听本机。单机页面和 API 没有独立登录鉴权，请勿直接暴露到公网。公网访问需配置带认证的反向代理。多人共用、需要账号登录时，请按下方[团队多租户部署](#multitenant)启动。
 - 个人远程使用可在自己的电脑上执行 `ssh -N -L 3000:127.0.0.1:3000 用户名@服务器地址`，保持连接后打开 `http://127.0.0.1:3000`，无需将服务器的 `3000` 端口向公网开放。
 - 直接安装时，配置、插件与工作区默认保存在仓库的 `data/`；Docker 安装则保存在数据卷内的 `/app/data/`。迁移或备份时请完整保留。进入页面后选择服务器工作区内的 `myProject`，更多项目可在对应的 `workspaces/` 下创建子目录。
 - 两种安装方式均包含系统 FFmpeg。模型服务的 API Key 仍需在页面内配置。
 
----
+</details>
 
-### 5.5 云平台部署
+<details>
+<summary><strong>云平台镜像部署</strong></summary>
 
 合作平台 [智星云](https://www.ai-galaxy.com/) 提供官方授权的 Toonflow 商用镜像，可直接使用预装环境。具体步骤见 [镜像部署图文教程](https://mp.weixin.qq.com/s/lq9X1ovQ1_TKeXMOLgicKg?scene=1)。
 
----
-
-### 5.6 团队多租户部署
+</details>
 
 <a id="multitenant"></a>
 
-多人共用一套 Toonflow 时开启：小团队用一台电脑当主机，成员在局域网里用 IP 地址访问；公司部署在有公网的 Linux 服务器上，成员在哪都能用网址访问。开启后所有人（包括管理员）都通过网址登录；原来的单机项目和设置不会带过去，切回单机模式后都还在。
+### 团队多租户部署
 
-- **桌面版**打开「设置 → 多租户能力」，按向导保存登录信息文件，确认开启后重启 Toonflow。桌面窗口会打开后台登录页。登录信息文件含后台地址，请只把创作地址发给成员。
-- **服务器**：按上方服务器安装准备好后，带上运行模式和首个管理员启动：
+支持局域网共享和 Linux 服务器部署。站点独立管理账号、模型、密钥与计费，单机项目和设置单独保存。
 
-```sh
-TOONFLOW_MODE=multiTenant TOONFLOW_ADMIN_USER=admin TOONFLOW_ADMIN_PASSWORD='至少 8 位的密码' bun run start:server
+<details>
+<summary><strong>开通团队站点 · 桌面向导与源码部署</strong></summary>
+
+用桌面版开通时，打开「设置 → 多租户能力 → 开启多租户」。选本机时，按向导保存登录信息，确认后重启。选「远程 Linux 服务器」时，可以生成直接运行或 Docker 部署的命令。站点地址和端口以启动后生成的登录文件为准。只把创作地址发给成员。
+
+如果从源码部署，先按上面的 Linux 安装步骤完成构建。首次启动时指定模式和管理员账号。用 Bash 执行下面的命令，在提示时输入 8 至 128 个字符的密码。
+
+```bash
+(
+  read -rs -p '管理员密码 ' adminPassword || exit 1
+  echo
+  TOONFLOW_MODE=multiTenant TOONFLOW_ADMIN_USER=admin TOONFLOW_ADMIN_PASSWORD="$adminPassword" bun run start:server
+)
 ```
 
-默认端口 `10888`，可用 `TOONFLOW_SERVER_PORT` 修改。管理员忘记密码时，用同一个账号名和新密码重启即可重置。这两个参数一直留在启动配置里时，后台改过的管理员密码会在下次启动时被改回参数值。数据库与文件存储在后台「数据库」「文件存储」页设置。
+默认端口为 `10888`，可用 `TOONFLOW_SERVER_PORT` 修改。**后续启动请保留运行模式，去掉管理员账号和密码。** 再次传入这两个参数会重置该账号的密码。忘记密码时，可以用首次启动的命令重新设置。
 
-**成员**访问站点根地址，例如 `https://example.com/`。**管理员**在站点域名和端口后加上数据目录中 `startup.json` 的 `adminPath`（已包含开头的 `/`）。首次多租户启动时会自动生成并保存这段路径，重启后不变。升级后请使用新地址重新登录，原来的 `/#/multiTenant` 不能进入后台。登录后可在「系统设置 → 运行模式」分别复制两个地址。
+```sh
+TOONFLOW_MODE=multiTenant bun run start:server
+```
+
+成员访问站点根地址。管理员在站点地址后加上数据目录中 `startup.json` 的 `adminPath`，该值已包含开头的 `/`。首次启动后会保存这段路径。旧地址 `/#/multiTenant` 已停用，登录后可在「系统设置 → 运行模式」分别复制两个地址。
+
+后台可查看[用户、模型路由、定价和任务记录](./docs/images/gifs/multiTenantAdmin.gif)。数据库默认使用 SQLite，文件存储可用本机目录或配置存储驱动。使用 MySQL 时，每次启动都要提供同一份 `TOONFLOW_MULTI_TENANT_SECRET`。从现有 SQLite 站点迁移到 MySQL 前，保留原站点的密钥。如果原来用的是数据目录中的 `multiTenant/modelSecret.key`，请用文件中的值设置该变量，重启后再选择空的目标库。
+
+</details>
+
+<details>
+<summary><strong>多实例部署、实时协作与已有站点升级</strong></summary>
 
 多实例部署需共用同一 MySQL 数据库、共享文件存储和 `TOONFLOW_MULTI_TENANT_SECRET`。首次启动用同一主密钥的实例会生成相同入口。扩容时请核对各实例的 `adminPath` 一致，已保存的值优先。反向代理需将后台路径及其下的 `/api/` 请求原样转发给应用，避免在公开日志里记录后台路径。可参考 [HAProxy 双实例配置](deploy/multiTenant/multiTenantProxy.cfg)。
 
@@ -571,6 +712,8 @@ TOONFLOW_MODE=multiTenant TOONFLOW_ADMIN_USER=admin TOONFLOW_ADMIN_PASSWORD='至
 团队成员在同一画布上实时共享节点、连线、光标和选区。每个账号的对话独立，刷新页面不会停止其他成员的对话生成。升级时请一并更新 Web、服务端和内置文本节点插件。
 
 跨机和机内两层代理都要把 `/api/events` 和 `/api/collab/` 下的请求转到同一个协作进程。上面两份配置已单独路由这些请求。成员只提交改动的节点字段和连线，服务端按画布排队保存并广播。协作进程切换后，页面自动重连，从共享存储补读画布，按原操作编号核对未确认的提交，并补发光标和选区。对话仍跟随各自的执行进程。
+
+</details>
 
 ---
 
@@ -613,21 +756,26 @@ https://github.com/user-attachments/assets/2d9fddac-dfdf-4640-b030-b09d7f7287e9
 
 ## 7. 👨‍👩‍👧‍👦 微信交流群
 
-拉群小助手:
+<p align="center">
+  <img src="./docs/images/qr.png" alt="Toonflow 微信交流群入群二维码" width="200" /><br />
+  <strong>微信扫码加入创作者交流群</strong>
+</p>
 
-<img src="./docs/images/qr.png" alt="Toonflow QR" height="400"/>
-
-也可以点击图标加入 Discord：
-
-[![Join our Discord](https://cdn.prod.website-files.com/6257adef93867e50d84d30e2/67d00cf7266d2c75571aebde_Example.svg)](https://discord.gg/HEjKmpNpAZ)
-
-或点击邀请链接：[https://discord.gg/HEjKmpNpAZ](https://discord.gg/HEjKmpNpAZ)
+<p align="center">
+  <a href="https://discord.gg/HEjKmpNpAZ"><img src="https://cdn.prod.website-files.com/6257adef93867e50d84d30e2/67d00cf7266d2c75571aebde_Example.svg" alt="Join our Discord" height="32" /></a><br />
+  <a href="https://discord.gg/HEjKmpNpAZ">加入 Discord</a> · <a href="https://github.com/HBAI-Ltd/Toonflow-app/issues">反馈问题</a>
+</p>
 
 ---
 
-## 8. 💌 联系我们
+<a id="business"></a>
 
-📧 邮箱：[ltlctools@outlook.com](mailto:ltlctools@outlook.com?subject=Toonflow咨询)
+## 8. 💌 商务合作
+
+**模型接入报价 · 产品定制 · 资源对接 · 项目赞助**
+
+[联系商务微信](https://work.weixin.qq.com/u/vc66e4c7f8432af0d8?v=5.0.13.84802&bb=c03c3ad130) · [查看商务二维码](./docs/images/businessQr.png)<br />
+[ltlctools@outlook.com](mailto:ltlctools@outlook.com?subject=Toonflow咨询)
 
 ---
 

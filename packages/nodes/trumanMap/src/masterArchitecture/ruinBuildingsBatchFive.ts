@@ -14,7 +14,20 @@ function tent(b: RuinBuilder, rng: Rng, cx: number, cz: number, yaw: number, w: 
   const dir = (lx: number, lz: number): P => { const [x, z] = loc(0, 0, yaw, lx, lz); return [x, 0, z]; };
   const gable = (key: string, z: number, a: P, c: P, d: P) => { b.tri(key, a, c, d, dir(0, z)); b.tri(key, a, d, c, dir(0, -z)); };
   for (const s of [-1, 1]) {
-    if (!(torn && s > 0)) b.plate("cv", p(s * w / 2, wh, -l / 2), p(0, h, -l / 2), p(0, h, l / 2), p(s * w / 2, wh, l / 2), .02);
+    const roof = (i: number, k: number) => {
+      const u = i / 6, v = k / 24;
+      return p(s * w * .5 * u, h + (wh - h) * u - .19 * Math.sin(Math.PI * u) * Math.abs(Math.sin(4 * Math.PI * v)), l * (v - .5));
+    };
+    for (let k = 0; k <= 24; k += 6) {
+      const z = l * (k / 24 - .5);
+      b.beam("wood", p(s * w / 2, 0, z), roof(6, k), .065, .065);
+      b.beam("wood", roof(0, k), roof(6, k), .07, .08);
+      b.beam("wood", p(s * w / 2, wh - .5, z), roof(4, k), .055, .055);
+    }
+    b.beam("wood", roof(6, 0), roof(6, 24), .08, .08);
+    if (!(torn && s > 0)) for (let k = 0; k < 24; k++) for (let i = 0; i < 6; i++) {
+      b.plate("cv", roof(i, k), roof(i + 1, k), roof(i + 1, k + 1), roof(i, k + 1), .02);
+    }
     if (!(torn && s > 0)) b.plate("cvD", p(s * w / 2, 0, -l / 2), p(s * w / 2, 0, l / 2), p(s * w / 2, wh, l / 2), p(s * w / 2, wh, -l / 2), .02);
     b.plate("cvD", p(s * w / 2, 0, l / 2), p(s * (w / 2 - 1.0), 0, l / 2), p(s * (w / 2 - 1.0), wh, l / 2), p(s * w / 2, wh, l / 2), .02);
     for (const z of [-1, 1]) { b.beam("cvD", p(s * w / 2, wh, z * l / 2), p(s * (w / 2 + 1.6), 0, z * l / 2 * 1.2), .02, .02); b.beam("wood", p(s * (w / 2 + 1.6), 0, z * l / 2 * 1.2), p(s * (w / 2 + 1.6), .3, z * l / 2 * 1.2), .06, .06); }
@@ -22,8 +35,15 @@ function tent(b: RuinBuilder, rng: Rng, cx: number, cz: number, yaw: number, w: 
   gable("cvD", -1, p(-w / 2, wh, -l / 2), p(w / 2, wh, -l / 2), p(0, h, -l / 2)); gable("cvD", 1, p(-w / 2, wh, l / 2), p(w / 2, wh, l / 2), p(0, h, l / 2));
   for (const z of [-1, 1]) b.beam("wood", p(0, 0, z * l / 2), p(0, h, z * l / 2), .1, .1);
   b.beam("wood", p(0, h, -l / 2), p(0, h, l / 2), .08, .08);
-  const sl = Math.hypot(-w / 2, wh - h), su: [number, number] = [-w / 2 / sl, (wh - h) / sl], sp = (lz: number, t: number): P => p(-w / 4 + su[0] * t, (wh + h) / 2 + su[1] * t + .03, lz);
-  if (!torn) { b.plate("rc", sp(-.9, -.25), sp(.9, -.25), sp(.9, .25), sp(-.9, .25), .01); b.plate("rc", sp(-.25, -.9), sp(.25, -.9), sp(.25, .9), sp(-.25, .9), .01); }
+  const cross = (x: number, z: number) => {
+    const u = .5 + x / Math.hypot(w / 2, h - wh);
+    return p(-w / 2 * u, h + (wh - h) * u - .19 * Math.sin(Math.PI * u) * Math.abs(Math.sin(4 * Math.PI * z / l)) + .036, z);
+  };
+  if (!torn) for (const side of [-1, 1]) {
+    for (const [start, end, width] of [[0, .25, .9], [.25, .5, .25], [.5, .9, .25]] as const) {
+      b.plate("rc", cross(-width, side * start), cross(width, side * start), cross(width, side * end), cross(-width, side * end), .01);
+    }
+  }
   const n = Math.max(2, Math.floor((l - 2.4) / 2));
   for (let k = 0; k < n; k++) for (const s of [-1, 1]) { const [x, z] = loc(cx, cz, yaw, s * w * .3, -l / 2 + 1.4 + k * (l - 2.6) / Math.max(1, n - 1)); b.boxYaw("cvD", x, .45, z, .8, .08, 1.9, yaw); b.boxYaw("wh", x, .53, z, .74, .1, 1.7, yaw); for (const q of [-.9, .9]) b.beam("metal", [x, 0, z + q * Math.cos(yaw * DEG)], [x, .42, z + q * Math.cos(yaw * DEG)], .04, .04); }
   void rng;

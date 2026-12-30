@@ -1,7 +1,7 @@
 import type { ModelPart } from "../assetModelParts";
 import type { AssetTheme } from "../sceneDocument";
 import type { P } from "./ruinKit";
-import { DEG, SLAB, WB, WT, buildBudget, getDetail, type Op } from "./whitebox";
+import { DEG, SLAB, WB, WT, buildWhitebox, type Op } from "./whitebox";
 import { design, type ArchitecturePrototype } from "./structures";
 
 // 建筑白模·古风内景套件（在白模套件 WB 上扩展）：棂花窗、纱幔、罗汉床、拔步床、架子床、妆台和铜镜、香几和香炉、博古架、屏风、宫灯、案几桌椅、书画、花瓶……
@@ -44,17 +44,15 @@ export class GB extends WB {
   // ---------- 墙面：棂花窗、裙板 ----------
   /** 棂花窗（装进墙洞）：沿 x 的墙在 z=fixed、沿 z 的墙在 x=fixed；a0..a1 是洞口范围，yb..yt 是洞口绝对标高，leaves 扇；外框和扇间立梃是木器，每扇内排方格棂条，后面一片窗纸。 */
   lattice(axis: "x" | "z", fixed: number, a0: number, a1: number, yb: number, yt: number, leaves: number, gap = .24) {
-    const W = a1 - a0, H = yt - yb, fw = .07, d = .06, lod = getDetail(), m = (a0 + a1) / 2, ym = (yb + yt) / 2;
+    const W = a1 - a0, H = yt - yb, fw = .07, d = .06, m = (a0 + a1) / 2, ym = (yb + yt) / 2;
     const B = (key: string, a: number, y: number, sa: number, sy: number, sd: number) => axis === "x" ? this.box(key, a, y, fixed, sa, sy, sd) : this.box(key, fixed, y, a, sd, sy, sa);
     B("wood", m, yb + fw / 2, W, fw, d); B("wood", m, yt - fw / 2, W, fw, d); B("wood", m, yt - .5, W, .05, d);
     for (let i = 0; i <= leaves; i++) B("wood", a0 + W * i / leaves, ym, i === 0 || i === leaves ? fw : fw * 1.3, H, d);
     B("paper", m, ym, W - .02, H - .02, .012);
-    if (lod >= 3) {
-      const rows = Math.max(2, Math.round((H - .5) / gap)), cols = Math.max(1, Math.round(W / leaves / gap));
-      for (let j = 1; j < rows; j++) B("wood", m, yb + (H - .5) * j / rows, W, .022, .04);
-      for (let i = 0; i < leaves; i++) for (let j = 1; j < cols; j++) B("wood", a0 + W * (i + j / cols) / leaves, yb + (H - .5) / 2, .022, H - .5, .04);
-      const tc = Math.max(2, Math.round(W / .35)); for (let j = 1; j < tc; j++) B("wood", a0 + W * j / tc, yt - .25, .022, .4, .04);
-    }
+    const rows = Math.max(2, Math.round((H - .5) / gap)), cols = Math.max(1, Math.round(W / leaves / gap));
+    for (let j = 1; j < rows; j++) B("wood", m, yb + (H - .5) * j / rows, W, .022, .04);
+    for (let i = 0; i < leaves; i++) for (let j = 1; j < cols; j++) B("wood", a0 + W * (i + j / cols) / leaves, yb + (H - .5) / 2, .022, H - .5, .04);
+    const tc = Math.max(2, Math.round(W / .35)); for (let j = 1; j < tc; j++) B("wood", a0 + W * j / tc, yt - .25, .022, .4, .04);
   }
   /** 裙板：墙内侧一圈木裙，h 高、顶压一道金边；ops 的洞口断开，窗台以下仍有裙板。 */
   wains(axis: "x" | "z", fixed: number, from: number, to: number, side: 1 | -1, ops: Op[], h = .85) {
@@ -70,10 +68,10 @@ export class GB extends WB {
     this.ceiling(-ox, -oz, ox, oz, yb, .1);
     for (let i = 1; i < nb; i++) { const z = -D / 2 + D * i / nb; this.beamH("x", z, -W / 2, W / 2, yb, .32, .44); this.box("gold", 0, yb - .46, z, W, .04, .36); }
     for (let i = 1; i < nc; i++) this.beamH("z", -W / 2 + W * i / nc, -D / 2, D / 2, yb - .14, .2, .3);
-    if (getDetail() >= 3) { for (let x = -W / 2 + 1.5; x < W / 2 - .6; x += 1.5) this.box("trim", x, yb - .04, 0, .05, .05, D); for (let z = -D / 2 + 1.5; z < D / 2 - .6; z += 1.5) this.box("trim", 0, yb - .04, z, W, .05, .05); }
+    for (let x = -W / 2 + 1.5; x < W / 2 - .6; x += 1.5) this.box("trim", x, yb - .04, 0, .05, .05, D); for (let z = -D / 2 + 1.5; z < D / 2 - .6; z += 1.5) this.box("trim", 0, yb - .04, z, W, .05, .05);
   }
   /** 地砖缝：每 gap 一道。 */
-  tiles(W: number, D: number, gap = 1.2) { if (getDetail() < 2) return; for (let x = -W / 2 + gap; x < W / 2 - .1; x += gap) this.K("tile", x, 0, 0, .03, .012, D); for (let z = -D / 2 + gap; z < D / 2 - .1; z += gap) this.K("tile", 0, z, 0, W, .012, .03); }
+  tiles(W: number, D: number, gap = 1.2) { for (let x = -W / 2 + gap; x < W / 2 - .1; x += gap) this.K("tile", x, 0, 0, .03, .012, D); for (let z = -D / 2 + gap; z < D / 2 - .1; z += gap) this.K("tile", 0, z, 0, W, .012, .03); }
   /** 红柱：圆柱、石础、柱头小枋。 */
   pillar(x: number, z: number, h: number, r = .22) { this.Cy("lac", x, z, 0, h, r, 12); this.Cy("trim", x, z, 0, .2, r * 1.35, 12); this.K("gold", x, z, h - .35, r * 2.7, .1, r * 2.7); this.K("wood", x, z, h - .25, r * 3.2, .25, r * 3.2); }
 
@@ -104,7 +102,7 @@ export class GB extends WB {
   scroll(x: number, z: number, yaw: number, y0: number, w = .7, h = 1.5) {
     const q = (key: string, u: number, v: number, yy: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, yy, sx, sy, sz);
     q("silk", 0, .012, y0, w + .14, h + .16, .014); q("art", 0, .024, y0 + .08, w, h, .012); q("wood", 0, .035, y0 - .01, w + .2, .04, .04); q("wood", 0, .035, y0 + h + .15, w + .2, .04, .04);
-    if (getDetail() >= 3) { q("ink", -w * .15, .032, y0 + h * .3, w * .1, h * .5, .008); q("leaf", w * .12, .032, y0 + h * .45, w * .32, h * .3, .008); q("bloom", w * .18, .034, y0 + h * .7, w * .08, h * .08, .008); }
+    q("ink", -w * .15, .032, y0 + h * .3, w * .1, h * .5, .008); q("leaf", w * .12, .032, y0 + h * .45, w * .32, h * .3, .008); q("bloom", w * .18, .034, y0 + h * .7, w * .08, h * .08, .008);
   }
   /** 匾额：黑底金字的横匾。 */
   plaque(x: number, z: number, yaw: number, y0: number, w = 1.6, h = .5) { this.Q("lac", x, z, yaw, 0, .02, y0, w, h, .05); this.Q("gold", x, z, yaw, 0, .05, y0 + .05, w - .16, h - .1, .012); this.Q("ink", x, z, yaw, 0, .058, y0 + .12, w * .6, h * .3, .008); }
@@ -133,12 +131,12 @@ export class GB extends WB {
   }
   /** 拔步床：踏步、围板、四柱、顶板和挂落，两侧帷帐束起，床内锦褥和枕；w 宽（局部 x）、d 总深（含前廊）。 */
   babuchuang(x: number, z: number, yaw: number, w = 2.4, d = 3.2) {
-    const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), bd = d - 1.1, vb = -d / 2 + bd, lod = getDetail();
+    const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), bd = d - 1.1, vb = -d / 2 + bd;
     q("wood", 0, 0, 0, w, .24, d); q("wood", 0, d / 2 + .14, 0, 1.4, .12, .28);
     for (const a of [-1, 1]) for (const v of [-d / 2 + .05, vb, d / 2 - .05]) q("wood", a * (w / 2 - .05), v, .24, .09, 2.2, .09);
     q("wood", 0, 0, 2.44, w, .1, d); q("wood", 0, d / 2 - .02, 2.18, w, .26, .05); q("wood", 0, vb, 2.18, w, .26, .05); q("gold", 0, d / 2 - .02, 2.14, w - .1, .03, .05);
     q("wood", 0, -d / 2 + .04, .24, w - .1, 1.5, .05); for (const a of [-1, 1]) q("wood", a * (w / 2 - .04), -d / 2 + bd / 2, .24, .05, 1.3, bd);
-    if (lod >= 3) for (let i = 0; i < 12; i++) { const u = -w / 2 + .2 + i * (w - .4) / 11; q("wood", u, d / 2 - .02, 1.88, .03, .3, .03); q("wood", u, vb, 1.88, .03, .3, .03); }
+    for (let i = 0; i < 12; i++) { const u = -w / 2 + .2 + i * (w - .4) / 11; q("wood", u, d / 2 - .02, 1.88, .03, .3, .03); q("wood", u, vb, 1.88, .03, .3, .03); }
     q("silk", 0, -d / 2 + bd / 2, .24, w - .3, .13, bd - .2); q("cush", 0, -d / 2 + .5, .37, w - .5, .06, .5); q("cush", 0, -d / 2 + .3, .4, w * .6, .16, .28); q("silk", 0, -d / 2 + bd * .68, .37, w - .35, .07, bd * .5);
     for (const a of [-1, 1] as (1 | -1)[]) { const [cx, cz] = this.W2(x, z, yaw, a * (w / 2 - .12), vb); this.dropCurtain(cx, cz, yaw, a, 1.1, 2.18, "drape"); }
     q("wood", w * .22, d / 2 - .45, .24, .5, .3, .38); q("wood", -w * .2, d / 2 - .45, .24, .4, .2, .3);
@@ -151,12 +149,12 @@ export class GB extends WB {
   }
   /** 架子床：四柱、顶架、三面矮围栏、两侧帐幔束起。 */
   jiazichuang(x: number, z: number, yaw: number, w = 2, d = 2.3) {
-    const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), lod = getDetail();
+    const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz);
     q("wood", 0, 0, 0, w, .38, d); q("silk", 0, .03, .38, w - .1, .13, d - .12); q("cush", 0, -d / 2 + .3, .5, w * .6, .17, .3); q("cush", 0, .1, .5, w - .3, .07, d * .5);
     for (const a of [-1, 1]) for (const b of [-1, 1]) q("wood", a * (w / 2 - .04), b * (d / 2 - .04), .38, .08, 1.95, .08);
     q("wood", 0, 0, 2.3, w, .1, d); q("gold", 0, d / 2 - .02, 2.24, w - .1, .04, .05); q("wood", 0, d / 2 - .02, 2.0, w, .24, .04);
     q("wood", 0, -d / 2 + .03, .51, w - .1, .8, .04); for (const a of [-1, 1]) q("wood", a * (w / 2 - .03), 0, .51, .04, .6, d - .1);
-    if (lod >= 3) for (let i = 0; i < 9; i++) q("wood", -w / 2 + .15 + i * (w - .3) / 8, d / 2 - .02, 1.76, .03, .26, .03);
+    for (let i = 0; i < 9; i++) q("wood", -w / 2 + .15 + i * (w - .3) / 8, d / 2 - .02, 1.76, .03, .26, .03);
     for (const a of [-1, 1] as (1 | -1)[]) { const [cx, cz] = this.W2(x, z, yaw, a * (w / 2 - .08), d / 2 - .06); this.dropCurtain(cx, cz, yaw, a, .9, 2.0, "drape"); }
   }
   /** 梳妆台：台面、抽屉、镜架和铜镜（半径 .3 的圆镜），台面摆首饰盒、玉碗和簪钗。 */
@@ -180,16 +178,16 @@ export class GB extends WB {
     this.Cy("wood", x, z, h - .05, .05, .24, 12); this.Cy("wood", x, z, 0, .05, .2, 12); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; this.Cy("wood", x + Math.cos(a) * .15, z + Math.sin(a) * .15, .05, h - .1, .025, 6); }
     this.Cy("brass", x, z, h, .13, .11, 10); this.Cy("brass", x, z, h + .13, .06, .15, 10); this.Cy("brass", x, z, h + .19, .06, .1, 10); this.Ball("brass", x, h + .28, z, .035);
     for (const s of [-1, 1]) this.K("brass", x + s * .16, z, h + .12, .035, .06, .035);
-    if (getDetail() >= 3) for (let i = 0; i < 6; i++) this.Ball("smoke", x + Math.sin(i * 1.3) * .05, h + .42 + i * .17, z + Math.cos(i * 1.1) * .04, .022 + i * .012);
+    for (let i = 0; i < 6; i++) this.Ball("smoke", x + Math.sin(i * 1.3) * .05, h + .42 + i * .17, z + Math.cos(i * 1.1) * .04, .022 + i * .012);
   }
   /** 博古架：外框、竖隔板、错落的横板，格子里摆瓶、玉碗、铜鼎和书册。 */
   bogu(x: number, z: number, yaw: number, w: number, h: number, d = .42) {
-    const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), cols = Math.max(2, Math.round(w / .62)), rows = Math.max(3, Math.round(h / .5)), cw = w / cols, lod = getDetail();
+    const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), cols = Math.max(2, Math.round(w / .62)), rows = Math.max(3, Math.round(h / .5)), cw = w / cols;
     q("wood", -w / 2 + .03, 0, 0, .06, h, d); q("wood", w / 2 - .03, 0, 0, .06, h, d); q("wood", 0, 0, h - .04, w, .08, d); q("wood", 0, 0, 0, w, .14, d); q("wood", 0, -d / 2 + .01, 0, w, h, .02);
     for (let i = 1; i < cols; i++) q("wood", -w / 2 + cw * i, 0, .14, .035, h - .18, d - .04);
     const sy = (i: number, j: number) => j === 0 ? .14 : j >= rows ? h - .04 : .14 + (h - .18) * (j + (((i + j) % 2) * .34 - .17)) / rows;
     for (let i = 0; i < cols; i++) for (let j = 1; j < rows; j++) q("wood", -w / 2 + cw * (i + .5), 0, sy(i, j), cw - .02, .03, d - .04);
-    if (lod >= 3) for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
       const t = (i * 3 + j * 2) % 5, y0 = sy(i, j) + .03, hh = Math.min(.34, sy(i, j + 1) - y0 - .06); if (t === 4 || hh < .12) continue;
       const [px, pz] = this.W2(x, z, yaw, -w / 2 + cw * (i + .5), 0);
       if (t === 0) { this.Cy("blue", px, pz, y0, hh * .7, .055, 8); this.Cy("porc", px, pz, y0 + hh * .7, hh * .3, .03, 8); } else if (t === 1) { this.Cy("jade", px, pz, y0, .07, .11, 10); } else if (t === 2) { this.Cy("brass", px, pz, y0, hh * .6, .08, 8); this.K("brass", px + .09, pz, y0 + hh * .4, .03, .06, .03); } else { this.Q("art", px, pz, yaw, 0, 0, y0, .26, .05, .18); this.Q("ink", px, pz, yaw, 0, 0, y0 + .05, .22, .05, .15); }
@@ -200,7 +198,7 @@ export class GB extends WB {
     for (let i = 0; i < n; i++) {
       const u = (i - (n - 1) / 2) * pw * .93, v = i % 2 ? .07 : -.07, yw = yaw + (i % 2 ? 13 : -13), [px, pz] = this.W2(x, z, yaw, u, v), sy = Math.sin(yw * DEG), cy = Math.cos(yw * DEG);
       this.boxYaw("wood", px, this.fl + h / 2 + .06, pz, pw, h, .05, yw); this.boxYaw("art", px + sy * .03, this.fl + h / 2 + .06, pz + cy * .03, pw - .12, h - .2, .02, yw); this.boxYaw("wood", px, this.fl + .03, pz, pw * .5, .06, .22, yw);
-      if (getDetail() >= 3) { this.boxYaw(i % 2 ? "leaf" : "ink", px + sy * .042, this.fl + h * .5, pz + cy * .042, pw * .4, h * .35, .008, yw); this.boxYaw("bloom", px + sy * .044, this.fl + h * .72, pz + cy * .044, pw * .1, h * .06, .008, yw); }
+      this.boxYaw(i % 2 ? "leaf" : "ink", px + sy * .042, this.fl + h * .5, pz + cy * .042, pw * .4, h * .35, .008, yw); this.boxYaw("bloom", px + sy * .044, this.fl + h * .72, pz + cy * .044, pw * .1, h * .06, .008, yw);
     }
   }
   /** 官帽椅 / 圈椅 / 太师椅：w 宽，靠背和扶手随椅型。 */
@@ -240,7 +238,7 @@ export class GB extends WB {
   /** 花瓶：瓶身、瓶颈和一束开花的枝条；base 是瓶底标高。 */
   huaping(x: number, z: number, base: number, h = .4, flower = "bloom") {
     this.Cy("porc", x, z, base, .04, .07, 10); this.Ball("porc", x, base + h * .35, z, h * .26); this.Cy("porc", x, z, base + h * .5, h * .5, .045, 8);
-    if (getDetail() >= 3) for (let i = 0; i < 5; i++) { const a = i * 1.26, tx = x + Math.cos(a) * .22, tz = z + Math.sin(a) * .22, ty = base + h + .45 + (i % 2) * .15; this.segment("leaf", [x, this.fl + base + h, z], [tx, this.fl + ty, tz], .02, .02); this.Ball(flower, tx, ty, tz, .06); this.Ball("leaf", tx + .05, ty - .08, tz, .04); }
+    for (let i = 0; i < 5; i++) { const a = i * 1.26, tx = x + Math.cos(a) * .22, tz = z + Math.sin(a) * .22, ty = base + h + .45 + (i % 2) * .15; this.segment("leaf", [x, this.fl + base + h, z], [tx, this.fl + ty, tz], .02, .02); this.Ball(flower, tx, ty, tz, .06); this.Ball("leaf", tx + .05, ty - .08, tz, .04); }
   }
   /** 花几（高脚方几）加花瓶。 */
   huaji(x: number, z: number, h = .85) { this.Cy("wood", x, z, h - .05, .05, .22, 8); this.Cy("wood", x, z, 0, h - .05, .045, 6); this.Cy("wood", x, z, 0, .05, .2, 8); this.huaping(x, z, h, .42); }
@@ -254,13 +252,13 @@ export class GB extends WB {
   yijia(x: number, z: number, yaw: number, w = 1.2) {
     for (const s of [-1, 1]) { this.Q("wood", x, z, yaw, s * w / 2, 0, 0, .06, 1.7, .06); this.Q("wood", x, z, yaw, s * w / 2, 0, 0, .06, .06, .4); }
     this.Q("wood", x, z, yaw, 0, 0, 1.6, w + .3, .05, .05); this.Q("wood", x, z, yaw, 0, 0, .8, w, .04, .04);
-    if (getDetail() >= 3) this.Q("drape", x, z, yaw, 0, .02, .55, w * .75, 1.1, .05);
+    this.Q("drape", x, z, yaw, 0, .02, .55, w * .75, 1.1, .05);
   }
   /** 一排书架：宽 w 高 h，每层摆一排书脊。 */
   shujia(x: number, z: number, yaw: number, w = 2.4, h = 2.2, d = .38, kind: "book" | "bowl" = "book") {
     const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), rows = Math.round(h / .42);
     q("wood", -w / 2 + .03, 0, 0, .06, h, d); q("wood", w / 2 - .03, 0, 0, .06, h, d); q("wood", 0, -d / 2 + .01, 0, w, h, .02); q("wood", 0, 0, h - .03, w, .06, d);
-    for (let j = 0; j <= rows; j++) { const y = .04 + j * (h - .1) / rows; q("wood", 0, 0, y, w - .1, .03, d - .02); if (j < rows && kind === "bowl" && getDetail() >= 3) for (let i = 0; i < 5; i++) { const [px, pz] = this.W2(x, z, yaw, -w / 2 + .3 + i * (w - .6) / 4, 0); for (let t = 0; t < 3; t++) this.Cy(i % 2 ? "blue" : "porc", px, pz, y + .03 + t * .045, .045, .09, 8); } else if (j < rows && getDetail() >= 3) for (let i = 0; i < 6; i++) q((i + j) % 3 === 0 ? "cush" : (i + j) % 3 === 1 ? "art" : "ink", -w / 2 + .3 + i * (w - .6) / 5.2, 0, y + .03, (w - .6) / 6, (h - .1) / rows - .12, d - .12); }
+    for (let j = 0; j <= rows; j++) { const y = .04 + j * (h - .1) / rows; q("wood", 0, 0, y, w - .1, .03, d - .02); if (j < rows && kind === "bowl") for (let i = 0; i < 5; i++) { const [px, pz] = this.W2(x, z, yaw, -w / 2 + .3 + i * (w - .6) / 4, 0); for (let t = 0; t < 3; t++) this.Cy(i % 2 ? "blue" : "porc", px, pz, y + .03 + t * .045, .045, .09, 8); } else if (j < rows) for (let i = 0; i < 6; i++) q((i + j) % 3 === 0 ? "cush" : (i + j) % 3 === 1 ? "art" : "ink", -w / 2 + .3 + i * (w - .6) / 5.2, 0, y + .03, (w - .6) / 6, (h - .1) / rows - .12, d - .12); }
   }
   /** 蒲团：圆形跪垫。 */
   putuan(x: number, z: number, r = .24) { this.Cy("cush", x, z, 0, .07, r, 10); this.Cy("gold", x, z, .05, .015, r + .005, 10); }
@@ -279,7 +277,7 @@ export class GB extends WB {
   dalu(x: number, z: number, r = .38) {
     for (let k = 0; k < 3; k++) { const a = k * Math.PI * 2 / 3 + .5; this.Cy("brass", x + Math.cos(a) * r * .6, z + Math.sin(a) * r * .6, 0, .3, .06, 6); }
     this.Cy("brass", x, z, .3, .5, r, 12); this.Cy("brass", x, z, .8, .08, r * 1.12, 12); for (const s of [-1, 1]) this.K("brass", x + s * (r + .06), z, .72, .06, .16, .06);
-    if (getDetail() >= 3) for (let i = 0; i < 6; i++) this.Ball("smoke", x + Math.sin(i * 1.3) * .07, 1.15 + i * .22, z + Math.cos(i * 1.1) * .06, .035 + i * .014);
+    for (let i = 0; i < 6; i++) this.Ball("smoke", x + Math.sin(i * 1.3) * .07, 1.15 + i * .22, z + Math.cos(i * 1.1) * .06, .035 + i * .014);
   }
   /** 佛像：莲座、坐身、头、肉髻和背光，s 是放大系数。 */
   foshang(x: number, z: number, yaw: number, s = 1) {
@@ -327,7 +325,7 @@ export class GB extends WB {
   /** 浴桶：箍铜圈的木桶，水面漂着花瓣。 */
   yutong(x: number, z: number) {
     this.Cy("wood", x, z, 0, .85, .62, 14); for (const y of [.25, .6]) this.Cy("brass", x, z, y, .03, .635, 14); this.Cy("brass", x, z, .83, .04, .65, 14); this.Cy("water", x, z, .74, .04, .56, 14);
-    if (getDetail() >= 3) for (let i = 0; i < 10; i++) { const a = i * 2.4; this.Ball(i % 3 ? "bloom" : "cush", x + Math.cos(a) * (.08 + (i % 4) * .11), .8, z + Math.sin(a) * (.08 + (i % 3) * .13), .035); }
+    for (let i = 0; i < 10; i++) { const a = i * 2.4; this.Ball(i % 3 ? "bloom" : "cush", x + Math.cos(a) * (.08 + (i % 4) * .11), .8, z + Math.sin(a) * (.08 + (i % 3) * .13), .035); }
   }
   /** 灶台：砖砌灶身、两口黑铁锅、后面一根烟囱。 */
   zaotai(x: number, z: number, yaw: number) {
@@ -346,7 +344,7 @@ export class GB extends WB {
   yaogui(x: number, z: number, yaw: number, w = 6, h = 2.7, d = .5) {
     const q = (key: string, u: number, v: number, y0: number, sx: number, sy: number, sz: number) => this.Q(key, x, z, yaw, u, v, y0, sx, sy, sz), cols = Math.max(2, Math.round(w / .5)), rows = Math.max(3, Math.round(h / .34)), cw = w / cols, rh = (h - .1) / rows;
     q("wood", 0, 0, 0, w, h, d - .04);
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const u = -w / 2 + cw * (i + .5); q("lac", u, d / 2 - .01, .05 + rh * j + .02, cw - .04, rh - .05, .03); if (getDetail() >= 3) q("gold", u, d / 2 + .01, .05 + rh * j + rh * .5, .07, .03, .015); }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const u = -w / 2 + cw * (i + .5); q("lac", u, d / 2 - .01, .05 + rh * j + .02, cw - .04, rh - .05, .03); q("gold", u, d / 2 + .01, .05 + rh * j + rh * .5, .07, .03, .015); }
   }
   /** 药碾：木槽加一个竖立的铁碾轮。 */
   yaonian(x: number, z: number) { this.K("wood", x, z, .78, .7, .1, .2); this.K("wood", x, z, .72, .5, .08, .14); this.disc("brass", x, .98, z, .17, 90, 0, 14); this.K("wood", x, z, .94, .04, .04, .24); }
@@ -359,7 +357,7 @@ const variants = ["四壁封顶", "三壁封顶·前侧敞开", "三壁敞顶·�
 const hole = (c: number, w: number, h: number, sill: number): Op => ({ c, w, h, sill, glass: false });
 const spec = "原点在平面中心，+z 为正面，楼板顶面标高 0.2；比真实房间放大，留出机位和打光空间";
 const whiteGB = (name: string, purpose: string, theme: AssetTheme, build: (g: GB) => void, tags: string[]): ArchitecturePrototype => ({
-  ...design(name, purpose, (): ModelPart[] => buildBudget(name, () => new GB(), build), "建筑", theme), raw: true, state: "原始", tags: ["白模", "预演", "建筑白模", ...tags],
+  ...design(name, purpose, (): ModelPart[] => buildWhitebox(name, new GB(), build), "建筑", theme), raw: true, state: "原始", tags: ["白模", "预演", "建筑白模", ...tags],
 });
 /** 一种古风房间出三个版本：四壁封顶、三壁封顶前侧敞开、三壁敞顶前侧敞开（封顶的带「天花板」和「灯位格栅」独立材质组）。 */
 export function guFengSet(r: GRoom): ArchitecturePrototype[] {

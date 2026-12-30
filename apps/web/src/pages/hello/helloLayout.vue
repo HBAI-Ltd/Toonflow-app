@@ -1,6 +1,10 @@
 <template>
   <main class="hello" :class="{ configuring: !!$slots.configuration, guided }">
     <div class="pageLanguage"><languageSelect popover /></div>
+    <div v-if="guided" class="guideBrand">
+      <img :src="brandLogo" alt="" :class="{ customLogo }" />
+      <span>{{ brandName }}</span>
+    </div>
     <section class="welcomePanel" aria-labelledby="welcomeTitle">
       <slot name="configuration">
         <div class="welcomeContent">
@@ -12,7 +16,7 @@
       </slot>
       <footer class="pageFooter"><slot name="footer" /></footer>
     </section>
-    <div class="artPanel" aria-hidden="true">
+    <div v-if="!guided" class="artPanel" aria-hidden="true">
       <bg />
       <div class="artBrand">
         <img class="artLogo" :class="{ customLogo }" :src="brandLogo" alt="" />
@@ -133,24 +137,33 @@ defineProps<{ title?: string; description?: string; guided?: boolean }>();
   }
 
   &.guided {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    grid-template-rows: minmax(380px, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(min-content, 1fr);
     overflow-y: auto;
 
-    .pageLanguage { inset-inline-end: calc(40% + 8px); }
+    .guideBrand {
+      position: absolute; inset: 18px auto auto 26px; display: flex; align-items: center; gap: 9px;
+      max-width: calc(100% - 190px); font-size: 17px; font-weight: 600;
+      img {
+        width: 26px; height: 26px; object-fit: contain;
+        .dark &:not(.customLogo) { filter: invert(1); }
+      }
+      span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    }
+    .pageLanguage { inset-inline-end: 16px; }
     .welcomePanel {
       grid-template-rows: minmax(0, auto) auto;
       align-content: center;
       width: 100%;
       max-width: 960px;
       justify-self: center;
-      padding: 52px clamp(24px, 3.5vw, 64px) 32px;
+      padding: 68px clamp(24px, 3.5vw, 64px) 32px;
     }
     @media (max-width: 900px) {
       grid-template-columns: minmax(0, 1fr);
       .pageLanguage { inset-inline-end: 16px; max-width: calc(100% - 32px); }
-      .welcomePanel { padding: 48px 12px 16px; gap: 16px; }
-      .artPanel { display: none; }
+      .guideBrand { inset-inline-start: 15px; }
+      .welcomePanel { padding: 62px 12px 16px; gap: 16px; }
     }
   }
 

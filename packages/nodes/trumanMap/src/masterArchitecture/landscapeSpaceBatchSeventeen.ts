@@ -35,7 +35,7 @@ function sweptTrack(name: string, color: string, points: TrackPoint[], section: 
     const p = points[index]!, a = points[Math.max(0, index - 1)]!, b = points[Math.min(points.length - 1, index + 1)]!, length = Math.hypot(b.x - a.x, b.z - a.z), nx = (b.z - a.z) / length, nz = -(b.x - a.x) / length, [u, v] = section[side]!, bank = p.bank ?? 0, offset = u * Math.cos(bank) - v * Math.sin(bank);
     return { x: p.x + nx * offset, y: p.y + u * Math.sin(bank) + v * Math.cos(bank), z: p.z + nz * offset };
   };
-  // ACT: 15段一件，按截面各边分硬顶点。15点截面的完整冰槽每件510顶点，不截细节或放宽schema。
+  // ACT: 15段一件，按截面各边分硬顶点。15点截面的完整冰槽每件510顶点。
   for (let start = 0; start < points.length - 1; start += 15) {
     const end = Math.min(points.length - 1, start + 15), centerX = Math.max(-95, Math.min(95, (points[start]!.x + points[end]!.x) / 2)), centerZ = Math.max(-95, Math.min(95, (points[start]!.z + points[end]!.z) / 2)), vertices: { x: number; y: number; z: number }[] = [], indices: number[] = [];
     for (let row = start; row <= end; row++) {

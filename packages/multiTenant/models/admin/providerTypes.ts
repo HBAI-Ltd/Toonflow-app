@@ -1,7 +1,17 @@
 import type { MediaProviderModel } from "@toonflow/provider-web/types";
 import type { ModelProvider } from "../config";
+import type { AvailableModel } from "../types";
 
 export type ProviderKind = ModelProvider["kind"];
+export type ProviderChoice = {
+  key: string;
+  id: string;
+  label: string;
+  icon?: string;
+  kind?: ProviderKind;
+  disabled: boolean;
+  models: AvailableModel[];
+};
 export type ProviderPreset = {
   id: string;
   version?: string;

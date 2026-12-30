@@ -12,11 +12,13 @@ import { openPluginUploadKey } from "@/components/settings/panels/pluginMarket/m
 import { useWorkspaceProject } from "@/stores/workspace";
 import { agentNodeToolPermissions } from "@/stores/settings";
 import { arrangeCanvas } from "./arrangeCanvas";
+import type { FitCanvasView } from "./useCanvasView";
 import { deleteCanvasNodes } from "./selectionNodes";
 import { canConnectNode, mountRemoteNode } from "./useDeferredNodes";
 import { canvasEdgeSummary, canvasNodeSummary, createCanvasQueries, isCanvasRead } from "./canvasQueries";
 
 export function useCanvasTools(options: {
+  fitView: FitCanvasView;
   availableNodes: Ref<{ type: string; label: string }[]>;
   nodes: Ref<GraphNode[]>;
   findNode(id: string): GraphNode | undefined;
@@ -315,7 +317,7 @@ export function useCanvasTools(options: {
       }
       case "arrangeCanvas": {
         canvasSchemas.arrangeCanvas.parse(request.args);
-        const { arrangedNodeIds, viewport } = await arrangeCanvas(flow, signal, () => options.nodes.value);
+        const { arrangedNodeIds, viewport } = await arrangeCanvas(flow, options.fitView, signal, () => options.nodes.value);
         return { arrangedNodeIds: arrangedNodeIds.slice(0, 100), arrangedCount: arrangedNodeIds.length, truncated: arrangedNodeIds.length > 100, viewport };
       }
       case "fitCanvas": {
@@ -325,7 +327,7 @@ export function useCanvasTools(options: {
         signal.throwIfAborted();
         const targetIds = nodeIds ?? options.nodes.value.map(node => node.id);
         flow.updateNodeInternals(targetIds);
-        const fitted = await flow.fitView({ nodes: targetIds, padding: 0.2, duration: 0 });
+        const fitted = await options.fitView({ nodes: targetIds, padding: 0.2, duration: 0 });
         signal.throwIfAborted();
         return { fitted, nodeIds: nodeIds?.slice(0, 100), nodeCount: targetIds.length, truncated: (nodeIds?.length ?? 0) > 100, viewport: { ...flow.viewport.value } };
       }

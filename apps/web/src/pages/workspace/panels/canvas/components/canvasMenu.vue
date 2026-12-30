@@ -32,6 +32,7 @@
                     <el-input v-if="data.draft" ref="folderInput" v-model="folderDraft" class="nameEditor" size="small" aria-label="文件夹名称" :disabled="busy" :maxlength="120" @click.stop @keydown.stop @keydown.enter.prevent="saveFolder" @keydown.esc.prevent="cancelFolder" @blur="saveFolder" />
                     <el-input v-else-if="editingId === data.path" ref="nameInput" v-model="canvasName" class="nameEditor" size="small" :disabled="busy" :maxlength="120" :aria-label="newCanvasId === data.path ? '新画布名称' : '画布名称'" @click.stop @keydown.stop @keydown.enter="saveCanvas" @keydown.esc.prevent="finishEdit" @blur="saveCanvas" />
                     <span v-else class="entryName">{{ data.name }}</span>
+                    <span v-if="!data.draft && editingId !== data.path" class="taskNotice">{{ activity.label(data.path, data.type === 'directory') }}</span>
                     <icon-check v-if="activeCanvasId === data.path" class="selectedIcon" :size="16" aria-hidden="true" />
                     <el-button v-if="!data.draft && editingId !== data.path" class="moreButton" text :icon="IconDots" :disabled="pickerBusy || editingId !== null || folderDraft !== null" :aria-label="'更多 ' + data.name" title="更多" @click.stop="openItemMenu($event, data)" />
                   </div>
@@ -74,6 +75,7 @@ import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from "vue";
 import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
+import { debounce } from "lodash-es";
 import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFunction, type InputInstance, type LoadFunction, type TreeInstance } from "element-plus";
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
 import { useWorkspaceProject, useWorkspaceStore } from "@/stores/workspace";
@@ -83,6 +85,7 @@ import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
 import type { RoomDraft } from "@/lib/canvasDelta";
 import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
 import { findRemainingCanvas } from "../canvasFiles";
+import { useCanvasActivity } from "../useCanvasActivity";
 import { lockCanvas, renameWithCanvasLocks } from "../canvasLocks";
 import providerBalances from "@/components/providerBalances.vue";
 import panelSwitcher from "@/pages/workspace/components/panelSwitcher.vue";
@@ -128,6 +131,7 @@ watch(canvases, () => {
   if (boundCanvas.value) activeCanvasId.value = canvases.value.includes(boundCanvas.value) ? boundCanvas.value.id : "";
 }, { flush: "sync" });
 const canvasListVisible = ref(false);
+const activity = useCanvasActivity();
 const activeCanvasName = computed(() => canvases.value.find(canvas => canvas.id === activeCanvasId.value)?.name || translate("选择画布"));
 const busy = ref(false);
 const initialized = ref(false);
@@ -137,7 +141,7 @@ const newCanvasId = ref<string | null>(null);
 const nameInput = ref<InputInstance>();
 const canvasName = ref("");
 const renameError = ref("");
-const { setNodes, setEdges, setViewport, viewport } = useVueFlow();
+const { setNodes, setEdges, setViewport, viewport, viewportHelper } = useVueFlow();
 const draftOwner = currentUser.value?.id;
 const draftHost = mobileConnection.value.mode === "remote" ? mobileConnection.value.url : "local";
 function draftKey(directory: string, id: string) {
@@ -146,6 +150,7 @@ function draftKey(directory: string, id: string) {
 
 // ACT: 刷新时只暂存本标签页的未确认内容。浏览器禁用临时存储或容量不足时仍由离开提示保护。
 function storeDraft() {
+  saveViewport.flush();
   if (!props.directory || !activeCanvasId.value || (publicWeb.value && !draftOwner)) return;
   const draft = props.getDraft();
   if (!draft) return;
@@ -183,22 +188,30 @@ function readDraft(key: string, snapshot: TextSnapshot) {
 }
 
 function viewportKey(directory: string, id: string) {
-  return JSON.stringify(["toonflow.canvasViewport", currentUser.value?.id, directory, id]);
+  return JSON.stringify(["toonflow.canvasViewport", draftHost, draftOwner, directory, id]);
 }
 
+// 从首页重开时，工作区可能还在 KeepAlive 的隐藏容器里，Vue Flow 暂时无法设置视口。
+// 先让后台画布按文件中的位置工作，首次取得窗口尺寸后再同步到手势控制器。
+let pendingViewport: FlowExportObject["viewport"] | undefined;
+watch(() => viewportHelper.value.viewportInitialized, ready => {
+  if (!ready || !pendingViewport) return;
+  void setViewport(pendingViewport);
+  pendingViewport = undefined;
+});
+
 // 工具栏缩放不会触发手势结束事件。直接观察视口，等动画停止后再记住本标签页的位置。
-if (publicWeb.value) watch(viewport, ({ x, y, zoom }, _, onCleanup) => {
-  if (!props.directory || !activeCanvasId.value || !currentUser.value) return;
-  const key = viewportKey(props.directory, activeCanvasId.value);
-  const timer = setTimeout(() => {
-    try { sessionStorage.setItem(key, JSON.stringify({ x, y, zoom })); }
-    catch { /* 浏览器禁用临时存储时不影响编辑。 */ }
-  }, 150);
-  onCleanup(() => clearTimeout(timer));
+const saveViewport = debounce((key: string, view: FlowExportObject["viewport"]) => {
+  try { sessionStorage.setItem(key, JSON.stringify(view)); }
+  catch { /* 浏览器禁用临时存储时不影响编辑。 */ }
+}, 150);
+if (publicWeb.value) watch(viewport, ({ x, y, zoom }) => {
+  if (!props.directory || !activeCanvasId.value || !draftOwner || pendingViewport) return;
+  saveViewport(viewportKey(props.directory, activeCanvasId.value), { x, y, zoom });
 }, { deep: true });
 
 function restoredViewport(directory: string, id: string) {
-  if (!publicWeb.value || !currentUser.value) return;
+  if (!publicWeb.value || !draftOwner) return;
   try {
     const raw = sessionStorage.getItem(viewportKey(directory, id));
     if (!raw) return;
@@ -249,8 +262,11 @@ const moveFolders = computed(() => [{ path: "", label: translate("画布根目�
 function parentPath(path: string) { return path.slice(0, path.lastIndexOf("/") + 1).replace(/\/$/, ""); }
 const filterEntry: FilterNodeMethodFunction = (query: string, entry) => !!entry.draft || String(entry.path).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 watch([searchQuery, treeEntries], async () => { await nextTick(); canvasTree.value?.filter(searchQuery.value); });
-watch(canvasListVisible, opened => {
+watch(canvasListVisible, (opened, _, onCleanup) => {
   if (!opened) { treeRequest++; loadingTree.value = false; itemMenu.value?.handleClose(); cancelFolder(); return; }
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  void activity.refresh(controller.signal);
   // 多人协同时其他成员可能新建了画布，每次打开列表重新扫描。
   if (!busy.value) void refreshTree().catch(error => {
     if (!axios.isCancel(error) && !(error instanceof Error && error.name === "AbortError")) renameError.value = errorMessage(error, "读取文件夹失败");
@@ -258,6 +274,7 @@ watch(canvasListVisible, opened => {
 });
 let releaseCanvas: (() => void) | undefined;
 onBeforeUnmount(() => {
+  saveViewport.flush();
   window.removeEventListener("pagehide", storeDraft);
   treeController.abort();
   releaseCanvas?.();
@@ -426,7 +443,16 @@ watch(() => props.directory, async (directory, _previous, onCleanup) => {
     }
     if (cancelled) return;
     const first = canvases.value.find(canvas => canvas.id === preferred) ?? canvases.value[0];
-    if (first) await applyCanvas(first.id, directory, controller.signal);
+    if (first) {
+      try { await applyCanvas(first.id, directory, controller.signal); }
+      catch (error) {
+        if (cancelled || first.id !== preferred || activeCanvasId.value) throw error;
+        const fallback = canvases.value.find(canvas => canvas.id !== preferred);
+        if (!fallback) throw error;
+        await applyCanvas(fallback.id, directory, controller.signal);
+        ElMessage.warning("上次使用的画布暂时无法打开，已切换到其他画布");
+      }
+    }
   } catch (err) {
     if (!cancelled) {
       loadError.value = errorMessage(err, "读取画布失败");
@@ -521,7 +547,12 @@ async function loadCanvas(nextCanvas: Canvas, directory: string, lifetime: Abort
   setNodes(data.nodes);
   // 命中宽度由画布统一配置，不使用旧文件中的覆盖值。
   setEdges(data.edges.map(({ interactionWidth, ...edge }) => edge));
-  await setViewport(restoredViewport(directory, nextCanvas.id) ?? data.viewport);
+  const view = restoredViewport(directory, nextCanvas.id) ?? data.viewport;
+  if (viewportHelper.value.viewportInitialized) await setViewport(view);
+  else {
+    pendingViewport = view;
+    viewport.value = view;
+  }
   await nextTick();
   checkCanvasDirectory(directory, lifetime);
   boundCanvas.value = nextCanvas;
@@ -993,6 +1024,7 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 
       .folderIcon, .canvasIcon { flex-shrink: 0; color: var(--el-text-color-secondary); }
       .entryName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+      .taskNotice { color: var(--el-color-primary); font-size: 12px; &:empty { display: none; } }
       .nameEditor { flex: 1; min-width: 0; }
       .selectedIcon { flex-shrink: 0; color: var(--el-color-primary); }
       .moreButton { width: 24px; height: 24px; padding: 0; margin: 0; flex-shrink: 0; opacity: 0; }

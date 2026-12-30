@@ -61,7 +61,7 @@ function trackSleepers(paths: Triple[][]): ModelPart[] {
     }
   }
   const result: ModelPart[] = [];
-  // ACT: 保留全部真实枕木，20根合批为480顶点；每批独立局部中心，不放宽坐标/几何预算。
+  // ACT: 保留全部真实枕木，20根合批为480顶点，每批独立局部中心。
   for (let offset = 0; offset < sleepers.length; offset += 20) {
     const batch = sleepers.slice(offset, offset + 20), centerX = Math.max(-95, Math.min(95, batch.reduce((v, item) => v + item.center[0], 0) / batch.length)), centerZ = Math.max(-95, Math.min(95, batch.reduce((v, item) => v + item.center[2], 0) / batch.length)), vertices: { x: number; y: number; z: number }[] = [], indices: number[] = [];
     for (const { center, yaw } of batch) {

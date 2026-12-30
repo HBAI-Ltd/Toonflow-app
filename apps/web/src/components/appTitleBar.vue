@@ -8,8 +8,9 @@
       </button>
       <div v-for="tab in titleTabs" :key="tab.key" class="projectTab"
         :class="{ active: tab.key === activeKey, overflowed: overflowKeys.has(tab.key), menuOpen: menuVisible && tab.project && menuProject?.directory === tab.project.directory }"
+        @mousedown.middle.stop.prevent="closeTab(tab)" @auxclick.middle.stop.prevent
         @contextmenu.stop="tab.project && renaming?.directory !== tab.project.directory && openMenu($event, tab.project)">
-        <label v-if="tab.project && renaming?.directory === tab.project.directory" class="tabOpen">
+        <label v-if="tab.project && renaming?.directory === tab.project.directory" class="tabOpen" @mousedown.middle.stop @auxclick.middle.stop>
           <component :is="tab.icon" class="tabIcon" aria-hidden="true" />
           <span class="tabName renameField" :data-name="renaming.name">
             <input ref="renameInput" v-model="renaming.name" aria-label="项目名称" @keydown.stop @keydown.enter="saveRename" @keydown.esc.prevent="renaming = undefined" @blur="saveRename" />
@@ -23,7 +24,7 @@
         <button v-if="tab.project && !tab.project.shared && renaming?.directory !== tab.project.directory" type="button" class="tabMenu" :aria-label="`更多 ${tab.name}`" title="更多" aria-haspopup="menu" @click="openMenu($event, tab.project)">
           <icon-dots :size="14" aria-hidden="true" />
         </button>
-        <button type="button" class="tabClose" :aria-label="`关闭 ${tab.name}`" :title="`关闭 ${tab.name}`" @click="tab.project ? closeProject(tab.project) : closePanelTab(tab.panel)">
+        <button type="button" class="tabClose" :aria-label="`关闭 ${tab.name}`" :title="`关闭 ${tab.name}`" @click="closeTab(tab)">
           <icon-x :size="12" aria-hidden="true" />
         </button>
       </div>
@@ -163,9 +164,11 @@ async function openTab(tab: TitleTab) {
   await router.push("/workspace");
 }
 
-// 关闭标签先保存该项目，再卸载它的工作区；不删除项目文件，也不移出首页的项目列表。
-async function closeProject(project: Project) {
+async function closeTab(tab: TitleTab) {
+  if (tab.panel) return closePanelTab(tab.panel);
   if (closing) return;
+  // 先保存该项目，再卸载它的工作区；不删除项目文件，也不移出首页的项目列表。
+  const { project } = tab;
   closing = true;
   try {
     const leave = workspaceStore.leaveChecks.get(project.directory);

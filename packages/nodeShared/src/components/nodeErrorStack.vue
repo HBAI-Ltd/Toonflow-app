@@ -36,6 +36,10 @@ async function locate() {
 // 最多露出两层卡片边缘。
 const layers = computed(() => [2, 1].filter(layer => layer < props.items.length));
 
+// 新请求或复查只撤下本节点的过期提示，不影响其他节点的错误和历史记录。
+watch(() => props.items.find(item => item.source?.isCurrent?.() === false), item => {
+  if (item) emit("remove", item);
+}, { immediate: true });
 watch([() => props.items.length, top], () => ElNotification.updateOffsets(), { flush: "post" });
 </script>
 
@@ -83,8 +87,7 @@ watch([() => props.items.length, top], () => ElNotification.updateOffsets(), { f
   .stackActions {
     display: flex;
     justify-content: flex-end;
-    // 给卡片右上角探出的关闭按钮留出间距。
-    margin-bottom: 14px;
+    margin-bottom: 6px;
 
     .closeAllButton {
       display: inline-flex;
@@ -140,19 +143,15 @@ watch([() => props.items.length, top], () => ElNotification.updateOffsets(), { f
       backdrop-filter: saturate(180%) blur(24px);
       animation: stackCardIn 0.25s ease-out;
 
-      &:hover .closeButton {
-        opacity: 1;
-      }
-
       .closeButton {
         position: absolute;
-        top: -8px;
-        right: -8px;
+        top: 6px;
+        right: 6px;
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 20px;
-        height: 20px;
+        width: 34px;
+        height: 34px;
         padding: 0;
         border: 0.5px solid var(--stackBorder);
         border-radius: 50%;
@@ -160,15 +159,14 @@ watch([() => props.items.length, top], () => ElNotification.updateOffsets(), { f
         box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
         color: var(--el-text-color-secondary);
         cursor: pointer;
-        opacity: 0;
-        transition: opacity 0.15s;
 
         &:hover {
           color: var(--el-text-color-primary);
         }
 
         &:focus-visible {
-          opacity: 1;
+          outline: 2px solid var(--el-color-primary);
+          outline-offset: 2px;
         }
       }
 
@@ -183,6 +181,8 @@ watch([() => props.items.length, top], () => ElNotification.updateOffsets(), { f
 
         .cardTitle {
           margin-bottom: 4px;
+          padding-right: 34px;
+          overflow-wrap: anywhere;
           color: var(--el-text-color-primary);
           font-weight: 600;
           line-height: 22px;

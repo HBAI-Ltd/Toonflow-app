@@ -84,6 +84,13 @@ export const landscapeSpaceBatchTwoDesigns = [
       const z = -12 + i * 1.3, h = 10 - i * .55;
       parts.push(box("第一段逐级下降的完整混凝土阶床", 0, h / 2, z, 6, h, 1.32), box("第一段各阶面静态浅水", 0, h + .04, z, 5.55, .035, 1.3, colors.water));
     }
+    for (const side of [-1, 1]) {
+      parts.push(section("挡水墙顶随坡外挑的整段压顶", [[-12.65, 11.07], [-12.65, 11.24], [-2.25, 6.84], [-2.25, 6.67]], .37, side * 3, colors.stone));
+      for (let i = 0; i < 4; i++) {
+        const h = 10.73 - i * 1.1;
+        parts.push(box("外挑墙肋与溢流明渠咬合", side * 3.18, h / 2, -12 + i * 2.6, .21, h, .32));
+      }
+    }
     parts.push(section("上段左侧连续斜顶挡水墙", upper, .22, -3, colors.stone), section("上段右侧连续斜顶挡水墙", upper, .22, 3, colors.stone));
     parts.push(box("中间折流池完整承台", 0, 2.95, 0, 6.2, 5.9, 4.6), box("折流池上方开放水面", 0, 5.97, 0, 5.7, .035, 4.1, colors.water), box("折流池封住正向的撞水端墙", 0, 6.35, 2.2, 6.2, 1, .25), box("折流池背向侧墙", -3, 6.35, .1, .25, 1, 4.6));
     const lower: [number, number][] = [[2.8, 0], [2.8, 6.8], [12.7, 2.5], [12.7, 0]];

@@ -134,14 +134,16 @@ async function submitDialog(event: Event) {
   background: var(--el-bg-color);
   .extError {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 6px 12px;
     padding: 8px 12px;
     color: var(--el-color-danger);
     background: var(--el-color-danger-light-9);
     font-size: 12px;
     overflow-wrap: anywhere;
-    .errorActions { display: flex; flex-shrink: 0; flex-wrap: wrap; }
+    .errorActions { display: flex; flex-wrap: wrap; max-width: 100%; margin-inline-start: auto; }
   }
   .extensionNotice { padding: 6px 12px; color: var(--el-color-warning); font-size: 12px; overflow-wrap: anywhere; }
   .extContent { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }

@@ -5,14 +5,14 @@
       <textarea ref="input" :value="content" :disabled="disabled" :aria-label="label" spellcheck="false"
         @input="update" @select="select" @click="select" @keyup="select" @scroll="scroll" />
     </div>
-    <div v-if="!disabled && (selected || replacing || highlight)" class="replaceBar" @keydown.esc.stop="reset">
-      <el-button v-if="highlight" text type="danger" @click="undo(highlight)">取消高光</el-button>
+    <div v-if="!disabled && (selected || replacing || highlight)" class="replaceBar" @keydown.esc.stop="!$event.isComposing && reset()">
+      <el-button v-if="highlight" text type="danger" @click="undo(highlight)">撤销本次替换（{{ undoCount }} 处）</el-button>
       <template v-else-if="replacing">
-        <el-input ref="replaceInput" v-model="replacement" aria-label="替换为" @keydown.enter.prevent="replace" />
-        <el-button type="primary" :disabled="!replacement.trim()" @click="replace">确定</el-button>
+        <el-input ref="replaceInput" v-model="replacement" aria-label="替换为" placeholder="替换为" @keydown.enter="confirmReplace" />
+        <el-button type="primary" :disabled="!canReplace" @click="replace">替换 {{ segments.length - 1 }} 处</el-button>
         <el-button @click="reset">取消</el-button>
       </template>
-      <el-button v-else type="primary" text title="替换本集所有相同的原文" @click="start">全局替换</el-button>
+      <el-button v-else type="primary" text @click="start">在{{ label }}中替换</el-button>
     </div>
   </div>
 </template>
@@ -29,9 +29,13 @@ const selected = ref("");
 const replacement = ref("");
 const replacing = ref(false);
 const replaceInput = ref<InstanceType<typeof ElInput>>();
-type Change = { start: number; end: number; original: string };
+const segments = computed(() => selected.value ? content.value.split(selected.value) : [content.value]);
+const canReplace = computed(() => !!replacement.value.trim() && replacement.value.trim() !== selected.value && segments.value.length > 1);
+type Change = { start: number; end: number; original: string; batch: number };
+let lastBatch = 0;
 const changes = ref<Change[]>([]);
 const highlight = ref<Change>();
+const undoCount = computed(() => changes.value.filter(item => item.batch === highlight.value?.batch).length);
 
 const parts = computed(() => {
   const result: { text: string; marked: boolean }[] = [];
@@ -88,27 +92,35 @@ async function start() {
   replaceInput.value?.focus();
 }
 
+function confirmReplace(event: Event) {
+  if (!(event instanceof KeyboardEvent) || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  replace();
+}
+
 function replace() {
+  if (!canReplace.value) return;
   const original = selected.value;
   const text = replacement.value.trim();
-  if (!original || !text) return;
-  const source = content.value;
+  const batch = ++lastBatch;
+  const pieces = segments.value;
   const next: Change[] = [];
   let pos = 0;
   let offset = 0;
   let marker = 0;
-  for (let index = source.indexOf(original); index >= 0; index = source.indexOf(original, pos)) {
+  for (let i = 0; i < pieces.length - 1; i++) {
+    const index = pos + pieces[i].length;
     while (marker < changes.value.length && changes.value[marker].start < index + original.length) {
       const item = changes.value[marker++];
       if (item.end <= index) next.push({ ...item, start: item.start + offset, end: item.end + offset });
     }
-    next.push({ start: index + offset, end: index + offset + text.length, original });
+    next.push({ start: index + offset, end: index + offset + text.length, original, batch });
     pos = index + original.length;
     offset += text.length - original.length;
   }
   for (const item of changes.value.slice(marker)) next.push({ ...item, start: item.start + offset, end: item.end + offset });
   changes.value = next;
-  content.value = source.split(original).join(text);
+  content.value = pieces.join(text);
   reset();
   void nextTick(scroll);
 }
@@ -120,7 +132,7 @@ function undo(target: Change) {
   const next: Change[] = [];
   for (const item of changes.value) {
     value += source.slice(pos, item.start);
-    if (item.original === target.original) value += item.original;
+    if (item.batch === target.batch) value += item.original;
     else {
       next.push({ ...item, start: value.length, end: value.length + item.end - item.start });
       value += source.slice(item.start, item.end);
@@ -174,7 +186,10 @@ watch(content, () => {
   .replaceBar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     .el-input { flex: 1; min-width: 0; }
-    .el-button { margin: 0; }
+    .el-button {
+      margin: 0;
+      &.is-text { max-width: 100%; padding-inline: 6px; white-space: normal; height: auto; line-height: 1.4; }
+    }
     @container (max-width: 268px) {
       .el-input { flex-basis: 100%; }
     }

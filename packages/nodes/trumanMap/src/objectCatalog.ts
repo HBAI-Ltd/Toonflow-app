@@ -48,5 +48,5 @@ export const objectAssets: SceneAsset[] = Array.from({ length: 8000 }, (_, index
 export function createObjectModel(design: number): ModelDefinition {
   if (!Number.isInteger(design) || design < 0 || design >= 8000) throw new Error("本地道具设计编号无效");
   const pack = packs[Math.floor(design / 800)]!;
-  return finishObjectModel(objectName(design), pack.create(Math.floor(design % 800 / 40), design % 40));
+  return finishObjectModel(objectName(design), pack.create(Math.floor(design % 800 / 40), design % 40), true);
 }

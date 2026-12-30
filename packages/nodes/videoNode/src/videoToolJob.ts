@@ -101,7 +101,7 @@ export async function prepareJob(tool: MediaTool, context: VideoToolContext) {
     if (af && audio) cmd.audioFilters(af);
     return mp4(cmd, [`[0:${video?.index}]${vf}[v]`]);
   }
-  return { source, attachments, workspace, duration, video, audio, width, height, signal, reportOutputs: context.reportOutputs,
+  return { source, attachments, workspace, media, duration, video, audio, width, height, signal, reportOutputs: context.reportOutputs,
     n: (key: string) => Number(values[key]), s: (key: string) => String(values[key] ?? ""), command, probe, run, file, output, mp4, filter };
 }
 

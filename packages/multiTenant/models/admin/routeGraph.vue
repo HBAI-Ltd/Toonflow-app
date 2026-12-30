@@ -2,7 +2,7 @@
   <figure class="routeGraph" :aria-label="translate('转发图谱')">
     <div v-if="tiers.length" class="graphCanvas" :style="{ height: `${layout.height}px` }">
       <div class="publicNode" :style="{ top: `${layout.publicTop}px` }">
-        <modelIcon :model="publicId || label" :size="22" />
+        <modelIcon :model="singleModel?.modelId || publicId || label" :src="singleModel?.icon" :size="22" />
         <div class="nodeText">
           <strong>{{ publicId || translate("未命名") }}</strong>
           <span>{{ label }}</span>
@@ -19,7 +19,7 @@
         </p>
       </template>
       <div v-for="node in layout.nodes" :key="node.target.key" class="targetNode" :class="{ openNode: node.target.open }" :style="{ top: `${node.top}px` }">
-        <modelIcon :model="node.target.modelId" :size="18" />
+        <modelIcon :model="node.target.modelId" :src="node.target.icon" :size="18" />
         <div class="nodeText">
           <strong :title="node.target.modelId">{{ node.target.modelId }}</strong>
           <span :title="node.target.providerLabel">{{ node.target.providerLabel }}</span>
@@ -40,8 +40,9 @@ import { modelIcon } from "@toonflow/model-icons";
 import { ElTag } from "element-plus";
 import "element-plus/es/components/tag/style/css";
 
-export type GraphTarget = { key: string; modelId: string; providerLabel: string; weight: number; open: boolean; failures: number };
+export type GraphTarget = { key: string; modelId: string; icon?: string; providerLabel: string; weight: number; open: boolean; failures: number };
 const props = defineProps<{ publicId: string; label: string; targets: GraphTarget[] }>();
+const singleModel = computed(() => props.targets.length === 1 ? props.targets[0] : undefined);
 const connectorWidth = 72;
 const nodeHeight = 48;
 const nodeGap = 8;

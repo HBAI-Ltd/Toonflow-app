@@ -10,7 +10,7 @@
       <el-button :disabled="busy" @click="showPrompts">提示词设置</el-button>
     </header>
     <div class="projectGrid" :aria-busy="busy">
-      <projectLaunchCard :loading="loading" :disabled="busy" @create="openProject" />
+      <projectLaunchCard :loading="loading" :disabled="busy" @create="openProject($event, undefined, true)" @choose="openProject" />
       <projectCard v-for="project in items" :key="project.directory" :project="project" :icon="projectIcon"
         :disabled="busy" :beforeExport="() => validateExport(project)"
         @select="openProject($event, project)" @remove="removeFromList(project)" />
@@ -53,7 +53,7 @@ const { page, items } = useAssetPage(matches, pageSize, () => query.value);
 watch(page, () => header.value?.scrollIntoView({ block: "nearest" }), { flush: "post" });
 const loading = ref(true);
 const pending = ref(false);
-const { draft, selectProject } = useProjectLaunch(projectFile);
+const { draft, selectProject, bindDraft } = useProjectLaunch(projectFile);
 const prompts = shallowRef<StudioPrompts>();
 const busy = computed(() => loading.value || pending.value || !!draft.value || !!prompts.value);
 const scope = getCurrentScope()!;
@@ -77,11 +77,11 @@ async function showPrompts() {
   } finally { pending.value = false; }
 }
 
-async function openProject(trigger: HTMLElement, entry?: DramaProject) {
+async function openProject(trigger: HTMLElement, entry?: DramaProject, create = false) {
   if (loading.value || pending.value || prompts.value) return;
   pending.value = true;
   try {
-    const workspace = await selectProject(trigger, entry);
+    const workspace = await selectProject(trigger, entry, create);
     if (!workspace || !scope.active) return;
     const project = await loadProject(workspace);
     if (!entry || entry.name !== project.name || entry.directoryLabel !== project.directoryLabel) {
@@ -116,7 +116,7 @@ async function removeFromList(project: DramaProject) {
   pending.value = true;
   try {
     const confirmed = await ElMessageBox.confirm(
-      `从短剧工作室移除“${project.name}”？项目文件夹和素材都会保留，之后可点击「新建项目」卡片重新选择该文件夹。`,
+      `从短剧工作室移除“${project.name}”？项目文件夹和素材都会保留，之后可通过「打开已有项目」重新选择。`,
       "移除项目", { confirmButtonText: "移除", cancelButtonText: "取消" },
     ).then(() => true, () => false);
     if (!confirmed || !scope.active) return;
@@ -127,16 +127,18 @@ async function removeFromList(project: DramaProject) {
   } finally { pending.value = false; }
 }
 
-async function createProject(directory: string, name: string) {
-  const workspace = await files.bindDirectory(directory);
+async function createProject(name: string) {
+  const trigger = draft.value?.trigger;
+  const workspace = await bindDraft(name);
   const created = await createProjectFiles(workspace, name);
   try {
     projects.value = await registerProject(db, created);
     query.value = "";
     page.value = 1;
   } catch (cause) {
-    throw new Error("项目文件已创建，但未能保存到列表。请点击「新建项目」卡片，重新选择该目录", { cause });
+    throw new Error("项目文件已创建，但未能保存到列表。请通过「打开已有项目」重新选择该项目", { cause });
   }
+  if (scope.active) openWorkspace({ id: workspace.directory, title: created.name, icon: projectIcon, component: projectDetail, workspace, trigger });
 }
 </script>
 

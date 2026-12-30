@@ -271,8 +271,20 @@ export const whiteFolkChinaDesigns: ArchitecturePrototype[] = [
     b.box("struct", cx, cy, 0, .3, .3, 3.4); b.box("water", cx, .3, 0, 3, .2, 3.2); b.box("base", cx + 2.8, .4, 1.8, .6, .8, 1.2);
   }, ["水磨坊", "水轮", "磨房", "乡村", "水边", "磨面"]),
 
-  ch("敖包·石堆经幡·草原祭祀·直径7m·高6.5m", "蒙古敖包：直径 7m、高 2.6 的圆形石堆（锥形外壳），中央一束 6.5m 高的树枝杆，杆顶向四周拉出五道长 4m 的经幡绳，周围一圈 0.4m 高的矮石围；草原祭祀、那达慕、游牧和荒野诡异戏", b => {
-    cone(b, "base", 3.5, 0, .5, 2.6, 16, .3); b.cyl("base", 0, 0, 2.4, 2.7, .6, 12); ringWall(b, "wall", 4.6, .5, 0, .4, 16);
+  ch("敖包·石堆经幡·草原祭祀·直径7m·高6.5m", "蒙古敖包：直径 7m、高 2.6 的圆形石堆（层叠收分，底部外撇），中央一束 6.5m 高的树枝杆，杆顶向四周拉出五道长 4m 的经幡绳，周围一圈 0.4m 高的矮石围；草原祭祀、那达慕、游牧和荒野诡异戏", b => {
+    const profile = [[3.5, 0], [3.32, .29], [2.96, .49], [2.68, .88], [2.32, 1.18], [2.12, 1.5], [1.7, 1.84], [1.44, 2.18], [1.01, 2.42], [.56, 2.62]] as const;
+    const at = (i: number, j: number): [number, number, number] => {
+      const [radius, y] = profile[j]!, a = Math.PI * i / 18;
+      const r = radius + .08 * Math.sin(7 * a + j) + .055 * Math.cos(11 * a - j * 2);
+      return [r * Math.sin(a), y + (j ? .061 * Math.sin(5 * a + j) : 0), r * Math.cos(a)];
+    };
+    for (let j = 1; j < profile.length; j++) for (let i = 0; i < 36; i++) {
+      const p = at(i, j - 1);
+      b.quad4("base", p, at(i + 1, j - 1), at(i + 1, j), at(i, j), [p[0], 1, p[2]]);
+    }
+    b.cyl("base", 0, 0, 2.48, 2.7, .62, 12);
+    ringWall(b, "wall", 4.6, .5, 0, .4, 48, i => i === 0 || i === 1 || i === 47 ? null : undefined);
+    ringSlab(b, "trim", 4.3, 4.9, .46, .1, 45, [0, 0], { arc: [11.25, 348.75] });
     for (const [x, z] of [[0, 0], [.4, .3], [-.4, .2], [.2, -.4], [-.3, -.3]] as [number, number][]) b.cyl("struct", x, z, 2.5, 6.5, .08, 6);
     for (const a of [0, 72, 144, 216, 288]) b.strut("rail", [0, 6.2, 0], [4 * Math.sin(a * Math.PI / 180), 2, 4 * Math.cos(a * Math.PI / 180)], .05, .05);
   }, ["敖包", "草原", "经幡", "祭祀", "蒙古", "游牧"]),

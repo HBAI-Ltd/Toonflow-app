@@ -59,7 +59,7 @@ import { locale, t, translate } from "@toonflow/i18n/vue";
 import { computed, h, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { IconRefresh } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElTable, ElTableColumn, vLoading, type InputInstance } from "element-plus";
-import { billingCreditSchema, billingUnit, type BillingCredit, type BillingSnapshot, type BillingTransaction } from "../config";
+import { billingCreditSchema, type BillingCredit, type BillingSnapshot, type BillingTransaction } from "../config";
 import type { AdminRequest, AdminUser } from "@toonflow/multi-tenant-scaffold/admin/types";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
@@ -78,6 +78,7 @@ const props = defineProps<{ request: AdminRequest; user?: AdminUser }>();
 const emit = defineEmits<{ saved: []; sessionExpired: [] }>();
 const visible = defineModel<boolean>({ default: false });
 const balanceSnapshot = shallowRef<BillingSnapshot | null>(null);
+const billingUnit = computed(() => balanceSnapshot.value?.unit);
 const balanceLoading = ref(false);
 const balanceError = ref("");
 const adding = ref(false);
@@ -198,7 +199,7 @@ async function saveCredit() {
     try {
       await ElMessageBox.confirm(({ close }) => {
         closeCreditPrompt = close;
-        return h("span", t`确认向账号“${account}”增加 ${parsed.data.amount} ${billingUnit}？`);
+        return h("span", t`确认向账号“${account}”增加 ${parsed.data.amount} ${billingUnit.value}？`);
       }, translate("增加余额"), {
         confirmButtonText: translate("确认入账"), cancelButtonText: translate("返回修改"), closeOnClickModal: false,
       });

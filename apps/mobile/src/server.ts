@@ -5,12 +5,13 @@ import { isAbsolute, resolve } from "node:path";
 import { mkdir, readFile, readdir, rm, writeAtomic } from "@toonflow/file";
 import { getMissingBrowserFeatures } from "@toonflow/web/browserCapabilities";
 import { createRemoteConnection } from "@toonflow/server/remoteConnection";
-import { languageRequest, translateError, translateMessage } from "@toonflow/server/i18n";
+import { languageRequest, translateError, translateMessage, useFileCatalogs } from "@toonflow/server/i18n";
 import { getRuntimePlatform, setRuntimeHost } from "@toonflow/server/platform";
-import { appVersion } from "../../../appVersion";
+import { version } from "../../../package.json";
 import { prepareIosHost } from "../../../compat/ios/host";
 
 setRuntimeHost("mobile");
+const appVersion = process.env.appVersion?.trim() || version;
 const iosHost = prepareIosHost();
 const { os } = getRuntimePlatform();
 // 预编译入口在可执行文件内，宿主通过绝对路径指定随包分发的只读资源。
@@ -28,8 +29,20 @@ let origin = "";
 
 process.env.TOONFLOW_DATA_DIR = directory;
 await mkdir(exportDirectory, { recursive: true });
-const deviceName = os === "ios" ? "Toonflow iOS" : os === "ohos" ? "Toonflow HarmonyOS" : "Toonflow Android";
-const connection = await createRemoteConnection(directory, { deviceName: process.env.TOONFLOW_MOBILE_DEVICE_NAME || deviceName, appVersion });
+const deviceName = process.env.TOONFLOW_MOBILE_DEVICE_NAME?.trim() ||
+  (os === "ios" ? "Toonflow iOS" : os === "ohos" ? "Toonflow HarmonyOS" : "Toonflow Android");
+let toonflow: express.Express | undefined;
+let mobileLink: typeof import("@toonflow/server/mobileLink") | undefined;
+const connection = await createRemoteConnection(directory, {
+  deviceName,
+  appVersion,
+  validateTarget(source) {
+    if (toonflow && mobileLink) mobileLink.assertConnectionTarget(toonflow, source, Number(new URL(origin).port));
+  },
+  onChange(remote) {
+    if (remote && toonflow && mobileLink) mobileLink.suspendMobileLinkRuntime(toonflow);
+  },
+});
 // ACT: 临时导出不属于项目数据；应用被系统终止后，下次启动清理未完成的导出。
 for (const entry of await readdir(exportDirectory, { withFileTypes: true })) {
   if (entry.isFile() && exportId.test(entry.name)) await rm(resolve(exportDirectory, entry.name));
@@ -108,9 +121,10 @@ app.route("/api/mobile/exports/:id")
   });
 app.use("/api/connection", connection.router);
 
-let toonflow: express.Express | undefined;
 let stopAutomations: (() => Promise<void>) | undefined;
 if (connection.proxy) {
+  // 远程模式不创建内嵌应用，连接失败页仍要使用设备自带的译文。
+  useFileCatalogs(resolve(resources, "web/locales"));
   app.use(connection.proxy);
 } else {
   const { createApp } = await import("@toonflow/server/app");
@@ -124,7 +138,7 @@ if (connection.proxy) {
     panelRoot: resolve(resources, "panel"),
     skillsRoot: resolve(resources, "skills"),
     pluginRevision: fromSource ? undefined : (await readFile(resolve(resources, "revision.txt"), "utf8")).trim(),
-    // 移动端只作为单机或设备互联客户端运行，不承担多租户主机。
+    // 手机可以在单机模式共享项目，不承担多租户主机。
     mode: "standalone",
   });
   app.use(toonflow);
@@ -141,6 +155,9 @@ const address = server.address();
 if (!address || typeof address === "string") throw new Error("无法获取本地服务端口");
 origin = `http://127.0.0.1:${address.port}`;
 if (toonflow) {
+  // 只共享业务应用，带启动凭据的本机网关、导出和连接切换接口不对外开放。
+  mobileLink = await import("@toonflow/server/mobileLink");
+  await mobileLink.startMobileLinkRuntime(toonflow, deviceName).catch(error => console.error("设备互联启动失败：", error));
   const { initializeMcpRuntime } = await import("@toonflow/server/mcp");
   await initializeMcpRuntime(toonflow, origin, resolve(resources, fromSource ? "mcp/stdio.js" : "stdio.js"), undefined, { Cookie: `toonflowMobile=${token}` });
   const automations = await import("@toonflow/server/agent/automations");
@@ -150,6 +167,7 @@ if (toonflow) {
 const url = `${origin}/?token=${token}`;
 async function stopService() {
   connection.stop();
+  if (toonflow) mobileLink?.stopMobileLinkRuntime(toonflow);
   await stopAutomations?.();
   server.close(() => process.exit(0));
   if (os === "ohos") server.closeAllConnections();

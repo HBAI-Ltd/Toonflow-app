@@ -42,9 +42,9 @@
     </div>
     <div v-if="loading || visibleRows.length" v-loading="loading" class="catalogGrid" :aria-busy="loading">
       <article v-for="row in visibleRows" :key="row.key" class="modelCard" :class="{ unconfigured: !row.configured, selected: selectedKeys.has(row.key), disabled: row.configured && !row.route.enabled }" :aria-label="getPublicModelId(row.route)" @click="batchMode ? toggleRow(row) : openRoute(row.route, row.configured)">
-        <div class="modelGlow" aria-hidden="true"><modelIcon :model="getPublicModelId(row.route)" :size="112" /></div>
+        <div class="modelGlow" aria-hidden="true"><modelIcon :model="row.model?.modelId ?? getPublicModelId(row.route)" :src="row.model?.icon" :size="112" /></div>
         <header class="modelHeader">
-          <div class="modelIconBox" aria-hidden="true"><modelIcon :model="getPublicModelId(row.route)" :size="24" /></div>
+          <div class="modelIconBox" aria-hidden="true"><modelIcon :model="row.model?.modelId ?? getPublicModelId(row.route)" :src="row.model?.icon" :size="24" /></div>
           <div class="modelHeading">
             <h3><span v-if="batchMode">{{ getPublicModelId(row.route) || row.route.label }}</span><button v-else class="cardOpen" type="button" :disabled="busy" :aria-label="`${row.configured ? translate('编辑') : configureLabel} ${getPublicModelId(row.route)}`">{{ getPublicModelId(row.route) || row.route.label }}</button></h3>
             <span class="modelType">{{ row.route.label !== getPublicModelId(row.route) ? `${row.route.label} · ` : "" }}{{ typeLabel(row.route.type) }}</span>
@@ -65,7 +65,7 @@
         <ul class="routeTargets" :aria-label="translate('转发到')">
           <li v-for="target in sortedTargets(row.route)" :key="targetKey(target)" :class="{ openTarget: circuitOf(row.route, target).open }">
             <span class="targetTier" :class="{ primaryTier: target.weight === sortedTargets(row.route)[0]!.weight }">{{ target.weight === sortedTargets(row.route)[0]!.weight ? translate("优先") : translate("备用") }}</span>
-            <modelIcon :model="target.upstreamModelId" :size="16" />
+            <modelIcon :model="target.upstreamModelId" :src="availableByKey.get(catalogKey(row.route.type, target))?.icon" :size="16" />
             <span class="targetModel" :title="target.upstreamModelId">{{ target.upstreamModelId }}</span>
             <span class="targetProvider" :title="providerLabel(row.route, target)">{{ providerLabel(row.route, target) }}</span>
             <span v-if="circuitOf(row.route, target).open" class="targetWeight openWeight">{{ translate("熔断中") }}</span>
@@ -113,7 +113,7 @@
                 <p class="pickerGroup">{{ group.label }}</p>
                 <div v-for="item in group.items" :key="item.key" class="pickerRow" :class="{ selected: !!selectedTarget(item.key) }" role="listitem">
                   <el-checkbox :modelValue="!!selectedTarget(item.key)" :aria-label="item.label" @update:modelValue="toggleTarget(item, !!$event)">
-                    <span class="pickerModel"><modelIcon :model="item.modelId" :size="16" /><strong>{{ item.label }}</strong><span>{{ item.modelId }}</span></span>
+                    <span class="pickerModel"><modelIcon :model="item.modelId" :src="item.icon" :size="16" /><strong>{{ item.label }}</strong><span>{{ item.modelId }}</span></span>
                   </el-checkbox>
                   <label v-if="selectedTarget(item.key)" class="weightField">
                     <span>{{ translate("权重") }}</span>
@@ -152,7 +152,8 @@
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
-import { defaultModelCircuit, getPublicModelId, getTargetKey, modelRouteSchema, modelRoutesSchema, type AdminModelRouting, type ModelCircuit, type ModelRoute, type ModelRouteTarget, type RouteAvailability } from "../config";
+import { defaultModelCircuit, getPublicModelId, modelRouteSchema, modelRoutesSchema, type AdminModelRouting, type ModelCircuit, type ModelRoute, type ModelRouteTarget, type RouteAvailability } from "../config";
+import { catalogKey, defaultPublicId, defaultRoute, routeId, targetKey, writeRoutes } from "./routeDraft";
 import { modelIcon } from "@toonflow/model-icons";
 import { IconPlus, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElMessageBox, ElOption, ElSegmented, ElSelect, ElSwitch, ElTag, vLoading } from "element-plus";
@@ -178,7 +179,7 @@ import "element-plus/es/components/select/style/css";
 import "element-plus/es/components/switch/style/css";
 import "element-plus/es/components/tag/style/css";
 
-type RouteRow = { key: string; route: ModelRoute; configured: boolean };
+type RouteRow = { key: string; route: ModelRoute; configured: boolean; model?: AvailableModel };
 type RouteState = "all" | "enabled" | "disabled" | "unconfigured" | RouteAvailability;
 type RouteForm = { publicId: string; label: string; type: ModelRoute["type"]; enabled: boolean; targets: ModelRouteTarget[]; circuit: ModelCircuit };
 const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string; setupStep?: string }>();
@@ -224,9 +225,6 @@ const search = ref("");
 const typeOptions = computed(() => [{ label: translate("全部"), value: "all" }, ...modelTypes.map(type => ({ label: typeLabel(type), value: type }))]);
 const routeTypeOptions = computed(() => modelTypes.map(type => ({ label: typeLabel(type), value: type })));
 // 同一路由内的目标共用分类，跨路由查目录时还要区分模型分类。
-function catalogKey(type: ModelRoute["type"], target: ModelRouteTarget | AvailableModel) {
-  return `${type}:${targetKey(target)}`;
-}
 const availableByKey = computed(() => new Map(availableModels.value.map(item => [catalogKey(item.type, item), item])));
 const setupStatus = computed<AdminSetupStatus>(() => {
   if (busy.value) return { busy: true };
@@ -251,16 +249,15 @@ defineExpose({ setupStatus });
 const rows = computed<RouteRow[]>(() => {
   const routed = new Set(routes.value.flatMap(route => route.targets.map(target => catalogKey(route.type, target))));
   const taken = new Set(routes.value.map(getPublicModelId));
-  const result: RouteRow[] = routes.value.map(route => ({ key: route.id, route, configured: true }));
+  const result: RouteRow[] = routes.value.map(route => ({
+    key: route.id, route, configured: true,
+    model: route.targets.length === 1 ? availableByKey.value.get(catalogKey(route.type, route.targets[0]!)) : undefined,
+  }));
   for (const item of availableModels.value) {
     const key = catalogKey(item.type, item);
     const publicId = defaultPublicId(item.modelId);
     if (routed.has(key) || taken.has(publicId)) continue;
-    result.push({ key, configured: false, route: {
-      id: "", publicId, label: item.label, type: item.type, enabled: true,
-      targets: [{ target: item.target, providerId: item.providerId, upstreamModelId: item.modelId, weight: 0 }],
-      circuit: { ...defaultModelCircuit },
-    } });
+    result.push({ key, configured: false, route: defaultRoute(item), model: item });
   }
   return result;
 });
@@ -312,7 +309,7 @@ function toggleRow(row: RouteRow) {
 }
 async function saveBatch() {
   if (busy.value || !batchMode.value || !selectedRows.value.length || batchError.value) return;
-  const added = selectedRows.value.map(({ route }) => ({ ...route, id: crypto.randomUUID() }));
+  const added = selectedRows.value.map(({ route }) => ({ ...route, id: routeId() }));
   formSaving.value = true;
   requestError.value = "";
   try {
@@ -343,17 +340,13 @@ const missingTargets = computed(() => availableError.value ? [] : form.value.tar
 const graphTargets = computed<GraphTarget[]>(() => form.value.targets.map(target => {
   const state = editingId.value ? circuitOf({ id: editingId.value }, target) : { open: false, failures: 0 };
   return { key: targetKey(target), modelId: target.upstreamModelId, providerLabel: providerLabel(form.value, target),
+    icon: availableByKey.value.get(catalogKey(form.value.type, target))?.icon,
     weight: target.weight, open: state.open, failures: state.failures };
 }));
 
 function blankForm(type: ModelRoute["type"] = "text"): RouteForm {
   return { publicId: "", label: "", type, enabled: true, targets: [], circuit: { ...defaultModelCircuit } };
 }
-function targetKey(target: ModelRouteTarget | AvailableModel) {
-  return getTargetKey("modelId" in target ? { ...target, upstreamModelId: target.modelId } : target);
-}
-// 对外模型 ID 只允许字母、数字和 ._:-，上游 ID 里的其他字符（如 openai/gpt-4o 的斜线）换成短横线。
-function defaultPublicId(modelId: string) { return modelId.replace(/[^a-zA-Z0-9._:-]+/g, "-").replace(/^[^a-zA-Z0-9]+/, "").slice(0, 128); }
 function sortedTargets(route: ModelRoute) { return [...route.targets].sort((left, right) => left.weight - right.weight); }
 function circuitOf(route: Pick<ModelRoute, "id">, target: ModelRouteTarget) {
   const state = circuits.value.find(item => item.routeId === route.id && targetKey(item.target) === targetKey(target));
@@ -381,9 +374,7 @@ function applySnapshot(snapshot: AdminModelRouting) {
   loaded.value = true;
 }
 async function saveRoutes(next: ModelRoute[]) {
-  const checked = modelRoutesSchema.safeParse(next);
-  if (!checked.success) throw new Error(checked.error.issues.map(issue => translate(issue.message)).join("；"));
-  const result = await props.request<AdminModelRouting>({ method: "PUT", url: "/api/multiTenant/models/save", data: { routes: checked.data, expectedRevision: revision.value }, signal: controller.signal });
+  const result = await writeRoutes(props.request, next, revision.value, controller.signal);
   if (!controller.signal.aborted) applySnapshot(result);
 }
 function showError(cause: unknown, fallback: string, inForm = false) {
@@ -434,7 +425,7 @@ function clearForm() { if (!formVisible.value) { editingId.value = ""; formId.va
 function openRoute(route?: ModelRoute, configured = true) {
   if (busy.value || !loaded.value) return;
   editingId.value = route?.id ?? "";
-  formId.value = editingId.value || crypto.randomUUID();
+  formId.value = editingId.value || routeId();
   dialogTitle.value = !route ? translate("新增模型路由") : configured ? translate("编辑模型路由") : configureLabel.value;
   const type = route?.type ?? (selectedType.value === "all" ? availableModels.value[0]?.type ?? "text" : selectedType.value);
   form.value = route ? { publicId: getPublicModelId(route), label: route.label, type, enabled: route.enabled, targets: route.targets.map(target => ({ ...target })), circuit: { ...route.circuit } }
@@ -549,13 +540,14 @@ onBeforeUnmount(() => { controller.abort(); closeReloadPrompt?.(); });
       .modelGlow { position: absolute; z-index: -1; top: -32px; inset-inline-start: -24px; width: 112px; height: 112px; opacity: 0.18; filter: blur(24px); pointer-events: none; }
       .modelHeader {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
         gap: 12px;
         min-width: 0;
 
         .modelIconBox { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; border-radius: var(--ui-radius, 8px); background: var(--el-fill-color-light); }
         .modelHeading {
-          flex: 1;
+          flex: 1 1 7em;
           min-width: 0;
 
           h3 {
@@ -567,7 +559,7 @@ onBeforeUnmount(() => { controller.abort(); closeReloadPrompt?.(); });
           }
           .modelType { color: var(--el-text-color-secondary); font-size: 12px; overflow-wrap: anywhere; }
         }
-        .statusTag, .stateSwitch { flex-shrink: 0; }
+        .statusTag, .stateSwitch { flex-shrink: 0; margin-inline-start: auto; }
         .stateSwitch { display: flex; align-items: center; gap: 6px; height: 24px; cursor: default; }
       }
       .routeTargets {

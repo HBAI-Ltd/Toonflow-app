@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeAtomicSync } from "@toonflow/file";
 import { dirname, relative, resolve } from "node:path";
+import { buildBytecode } from "../../../scripts/buildBytecode";
 import copyDocumentPackages from "../../../scripts/copyDocumentPackages";
 import copySandboxPackages from "../../../scripts/copySandboxPackages";
 import signWindows from "./signWindows";
@@ -22,6 +23,9 @@ if (mode === "typecheck") {
 }
 if (!["darwin", "win32", "linux"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)) {
   throw new Error("桌面构建需要 Windows、macOS 或 Linux 的 x64/arm64 环境。");
+}
+if (mode !== "dev" && Bun.version !== desktopConfig.build.bun.version) {
+  throw new Error(`桌面字节码需要使用与客户端一致的 Bun ${desktopConfig.build.bun.version} 构建，当前为 ${Bun.version}。`);
 }
 if (mode === "dev") process.env.TOONFLOW_DATA_DIR = resolve(projectDir, "data");
 if (isMac) {
@@ -120,7 +124,10 @@ if (mode === "dev") {
 }
 await $`${process.execPath} run build`.cwd(resolve(projectDir, "apps/web"));
 await $`${process.execPath} run build:modules`.cwd(resolve(projectDir, "apps/server"));
-await $`${process.execPath} run build`.cwd(resolve(projectDir, "packages/mcp"));
+await $`${process.execPath} run build --host=desktop`.cwd(resolve(projectDir, "packages/mcp"));
+if (mode !== "dev") {
+  await buildBytecode(resolve(projectDir, desktopConfig.build.bun.entrypoint), resolve(projectDir, "build/desktop/bytecode"));
+}
 const agentDirectory = dirname(realpathSync(Bun.resolveSync("@earendil-works/pi-coding-agent", resolve(projectDir, "apps/server"))));
 const photonDirectory = dirname(Bun.resolveSync("@silvia-odwyer/photon-node", agentDirectory));
 const photonOutput = resolve(projectDir, "build/desktop/photon");
@@ -132,7 +139,11 @@ const cli = resolve(projectDir, "apps/desktop/node_modules/electrobun/bin/electr
 if (isMac && mode !== "dev" && process.env.TOONFLOW_EXTERNAL_RUNTIME === "1") await prepareMacRuntime();
 // ACT: SDK 调用 Windows PowerShell 压缩产物，避免继承 PowerShell 7 的同名模块。
 const modules = (await $`${process.execPath} apps/server/scripts/stageModules.ts`.cwd(projectDir).quiet()).text().trim();
-const buildEnv: NodeJS.ProcessEnv = { ...process.env, TOONFLOW_STAGED_MODULES: relative(projectDir, modules).replaceAll("\\", "/") };
+const buildEnv: NodeJS.ProcessEnv = {
+  ...process.env,
+  TOONFLOW_STAGED_MODULES: relative(projectDir, modules).replaceAll("\\", "/"),
+  TOONFLOW_DESKTOP_BYTECODE: mode === "dev" ? "0" : "1",
+};
 if (isWindows && mode !== "dev") buildEnv.PSModulePath = resolve(process.env.WINDIR!, "System32/WindowsPowerShell/v1.0/Modules");
 await $`${process.execPath} ${cli} ${mode === "dev" ? "dev" : "build"} ${mode === "dev" ? [] : ["--env=stable"]}`.cwd(projectDir).env(buildEnv);
 if (mode === "package") {

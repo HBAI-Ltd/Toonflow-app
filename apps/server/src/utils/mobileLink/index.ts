@@ -8,6 +8,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { isAbsolute, posix } from "node:path";
 import { realpath, stat } from "@toonflow/file";
 import conf from "@/utils/conf";
+import { getRuntimePlatform } from "@/lib/platform";
 import { errorFromCause } from "@/lib/responseFormat";
 import { isEnabled } from "@/utils/multiTenant/mode";
 
@@ -21,6 +22,7 @@ export type MobileLinkConfig = {
 type Listener = { server: Server; sockets: Map<Socket, Set<string>> };
 type Runtime = {
   supported: boolean; changing: boolean; lastSeen: Map<string, { at: number; appVersion?: string }>; listener?: Listener;
+  deviceName?: string;
   pairing?: { codeHash: string; manualCodeHash: string; manualAttempts: number; manualWindowStartedAt: number };
 };
 const runtimes = new WeakMap<Application, Runtime>();
@@ -57,21 +59,50 @@ export function assertMobileLinkControl(req: Request) {
   if (!getRuntime(req.app).supported) throw Object.assign(new Error("当前运行环境不支持共享后端"), { status: 403 });
 }
 
+function localAddresses(port: number) {
+  const mobile = getRuntimePlatform().mobile;
+  let interfaces;
+  try { interfaces = networkInterfaces(); }
+  catch (error) {
+    // 手机系统限制网卡枚举时，仍可关闭共享、使用公网地址或主动连接其他设备。
+    if (!mobile) throw error;
+    return [];
+  }
+  const addresses = Object.entries(interfaces).flatMap(([name, entries]) => {
+    // 蜂窝网络也可能分配私网地址，手机优先展示 Wi-Fi 地址。
+    const wifi = mobile && /^(wlan|wifi|ap\d|en0$)/i.test(name);
+    return (entries ?? [])
+      .filter(entry => entry.family === "IPv4" && !entry.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address))
+      .map(({ address }) => ({ address, priority: (wifi ? 2 : 0) + Number(address.startsWith("192.168.")) }));
+  });
+  return [...new Set(addresses.sort((a, b) => b.priority - a.priority).map(({ address }) => `http://${address}:${port}`))];
+}
+
 export function getMobileLinkStatus(app: Application) {
   const runtime = getRuntime(app);
   const config = getMobileLinkConfig();
   const enabled = Boolean(runtime.listener?.server.listening);
   const now = Date.now();
-  const addresses = Object.values(networkInterfaces()).flatMap(entries => entries ?? [])
-    .filter(entry => entry.family === "IPv4" && !entry.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address))
-    .sort((left, right) => Number(right.address.startsWith("192.168.")) - Number(left.address.startsWith("192.168.")))
-    .map(entry => `http://${entry.address}:${config.port}`);
   return { initialized: conf.has("mobileLink"), enabled, hubEnabled: config.enabled || enabled, pairingAvailable: enabled && Boolean(runtime.pairing), port: config.port,
-    addresses: [...new Set(addresses)], publicUrl: config.publicUrl, directories: config.directories, appVersion: app.locals.appVersion,
+    addresses: localAddresses(config.port), publicUrl: config.publicUrl, directories: config.directories, appVersion: app.locals.appVersion,
     devices: config.devices.map(({ id, name }) => {
       const seen = runtime.lastSeen.get(id);
       return { id, name, online: enabled && seen !== undefined && now - seen.at < 15000, lastSeen: seen?.at, appVersion: seen?.appVersion };
     }) };
+}
+
+export function assertConnectionTarget(app: Application, source: string, localPort?: number) {
+  const sharing = getMobileLinkStatus(app);
+  if (sharing.hubEnabled || getRuntime(app).changing) {
+    throw Object.assign(new Error("请先在设置 → 设备互联中关闭“允许其他设备连接”"), { status: 409 });
+  }
+  const target = new URL(source);
+  const localHost = /^(127\.|localhost$|\[::1\]$)/.test(target.hostname);
+  const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+  if ([...sharing.addresses, sharing.publicUrl].includes(target.origin) ||
+    localHost && (port === sharing.port || port === localPort)) {
+    throw new Error("不能连接当前设备自己的服务地址");
+  }
 }
 
 function digest(value: string) {
@@ -135,9 +166,10 @@ async function listen(app: Application, port: number) {
   return listener;
 }
 
-export async function startMobileLinkRuntime(app: Application) {
+export async function startMobileLinkRuntime(app: Application, deviceName?: string) {
   if (isEnabled()) { stopMobileLinkRuntime(app); return; }
   const runtime = getRuntime(app);
+  runtime.deviceName = deviceName?.trim().slice(0, 100) || hostname();
   runtime.supported = true;
   const config = getMobileLinkConfig();
   if (config.enabled && !runtime.listener) {
@@ -164,6 +196,9 @@ export function suspendMobileLinkRuntime(app: Application) {
 
 export async function configureMobileLink(app: Application, value: Omit<MobileLinkConfig, "devices">) {
   if (isEnabled()) throw Object.assign(new Error("当前账号尚未开放此功能"), { status: 403 });
+  if (getRuntimePlatform().mobile && value.directories.length) {
+    throw Object.assign(new Error("手机只能共享应用内的工作区"), { status: 403 });
+  }
   const runtime = getRuntime(app);
   if (!runtime.supported) throw Object.assign(new Error("当前运行环境不支持共享后端"), { status: 403 });
   if (runtime.changing) throw Object.assign(new Error("设备互联配置正在保存，请稍后重试"), { status: 409 });
@@ -220,7 +255,7 @@ export function createMobilePairing(app: Application, source: string) {
   const code = randomBytes(32).toString("base64url");
   const manualCode = randomInt(1_000_000_000_000).toString().padStart(12, "0");
   runtime.pairing = { codeHash: digest(code), manualCodeHash: digest(manualCode), manualAttempts: 0, manualWindowStartedAt: Date.now() };
-  return { qrCode: JSON.stringify({ type: "toonflowMobile", version: 1, appVersion: app.locals.appVersion, url: url.origin, name: hostname(), code }), manualCode, url: url.origin };
+  return { qrCode: JSON.stringify({ type: "toonflowMobile", version: 1, appVersion: app.locals.appVersion, url: url.origin, name: runtime.deviceName, code }), manualCode, url: url.origin };
 }
 
 export function pairMobileDevice(req: Request, code: string, name: string) {
@@ -251,7 +286,7 @@ export function pairMobileDevice(req: Request, code: string, name: string) {
   const config = getMobileLinkConfig();
   config.devices.push({ id: crypto.randomUUID(), name: name.trim(), tokenHash: digest(deviceToken) });
   conf.set("mobileLink", config);
-  return { deviceToken, name: hostname(), appVersion: req.app.locals.appVersion };
+  return { deviceToken, name: runtime.deviceName, appVersion: req.app.locals.appVersion };
 }
 
 export function revokeMobileDevice(app: Application, id: string) {

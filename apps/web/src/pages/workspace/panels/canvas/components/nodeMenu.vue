@@ -9,7 +9,8 @@
       v-for="group in groups"
       :key="group.id"
       ref="groupHandleRefs"
-      :nodes="[group]"
+      :node="group"
+      :selectionAnchor="selectionHandleRef?.visibleAnchor"
       @start="startSelectionConnection"
       @release="(event, nodes) => openMenu(event, true, [], undefined, nodes)" />
   </div>
@@ -31,7 +32,7 @@
       <el-dropdown-menu
         ref="menuList"
         class="nodeMenu"
-        @focus.self="menuLevel === 'nodes' && nodeMenuItemsRef?.focusFirst()"
+        @focus.self="focusCreationMenu"
         :aria-label="menuLevel === 'selection' ? '选区操作' : menuLevel === 'arrange' ? '整理选中节点' : menuLevel === 'actions' ? '操作菜单' : '添加节点'">
         <template v-if="menuLevel === 'selection'">
           <el-dropdown-item v-if="saveSelection" command="saveSelection" :icon="IconLibraryPlus" :disabled="selectionBusy || deleting || !canSaveSelection">
@@ -82,11 +83,15 @@
         </template>
         <template v-else>
           <el-dropdown-item v-if="!directNodes" command="actions" :icon="IconChevronLeft">返回操作菜单</el-dropdown-item>
-          <el-dropdown-item v-else disabled>添加节点</el-dropdown-item>
-          <el-dropdown-item v-if="!menuItems.length" disabled>{{ pendingHandle || pendingGroup.length ? "没有可连接的节点" : "没有可显示的节点" }}</el-dropdown-item>
+          <li v-if="menuItems.length" class="nodeFilter" role="none" @keydown.stop="filterKey" @pointerdown.stop @mousedown.stop @click.stop>
+            <el-input ref="filterInput" v-model="filterText" :prefixIcon="IconSearch" placeholder="搜索要添加的节点" aria-label="搜索要添加的节点" clearable />
+          </li>
+          <el-dropdown-item v-else disabled>{{ pendingHandle || pendingGroup.length ? "没有可连接的节点" : "没有可显示的节点" }}</el-dropdown-item>
+          <el-dropdown-item v-if="!creationMenu.length" disabled>没有匹配的节点</el-dropdown-item>
           <cascadeMenuItems
-            v-if="menuVisible"
+            v-else-if="menuVisible"
             ref="nodeMenuItemsRef"
+            class="creationMenu"
             :items="creationMenu"
             :icons="nodeIcons"
             :appendTo="menuContainer"
@@ -103,11 +108,12 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffec
 import { useVueFlow, type ConnectingHandle, type GraphNode, type HandleType } from "@vue-flow/core";
 import { connectionError, getAssetOutputs, isTypeCompatible, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { ElMessage } from "element-plus";
-import type { DropdownInstance } from "element-plus";
+import type { DropdownInstance, InputInstance } from "element-plus";
 import selectionHandle from "./selectionHandle.vue";
 import cascadeMenuItems, { type CascadeMenuItem } from "@toonflow/node-shared/cascadeMenuItems";
 import { translate } from "@toonflow/i18n/vue";
 import { generalSettings } from "@/stores/settings";
+import { isMobile } from "@/lib/platform";
 import extensionMenu from "@/pages/workspace/components/extensionMenu.vue";
 import { nodeTarget, type WorkspaceTarget } from "@/pages/workspace/tenantTarget";
 import { filterNodeMenu, resolveNodeMenu } from "@toonflow/contracts/nodeMenu";
@@ -122,6 +128,7 @@ import {
   IconTrash,
   IconBox,
   IconLibraryPlus,
+  IconSearch,
   IconUpload,
   IconPlus,
   IconArrowBackUp,
@@ -152,6 +159,9 @@ const emit = defineEmits<{ history: []; undo: []; redo: []; duplicateSelection: 
 const menu = ref<DropdownInstance>();
 const menuList = ref<{ $el: HTMLElement }>();
 const menuVisible = ref(false);
+const filterInput = ref<InputInstance>();
+const filterText = ref("");
+let touchMenu = false;
 const nodeMenuItemsRef = ref<InstanceType<typeof cascadeMenuItems>>();
 const menuContainer = computed(() => menuList.value?.$el.closest<HTMLElement>(".el-dropdown__popper") ?? undefined);
 const menuLevel = ref<"actions" | "nodes" | "selection" | "arrange">("actions");
@@ -225,15 +235,44 @@ const menuItems = computed(() => filterNodeMenu(
 ));
 
 const nodeIcons = computed(() => new Map(filteredNodes.value.map(node => [node.type, node.icon])));
-const creationMenu = computed<CascadeMenuItem[]>(() => [...menuItems.value, {
-  id: "upload", label: translate("上传"), type: "upload", icon: IconUpload, disabled: !uploadFiles, divided: true,
-}]);
+const creationMenu = computed<CascadeMenuItem[]>(() => {
+  const query = filterText.value.trim().toLocaleLowerCase();
+  if (!query) return [...menuItems.value, {
+    id: "upload", label: translate("上传"), type: "upload", icon: IconUpload, disabled: !uploadFiles, divided: true,
+  }];
+  // 从已过滤端口类型和隐藏设置的菜单取叶子，保留自定义顺序，支持用别名或原名查找。
+  const labels = new Map(remoteNodes.map(node => [node.type, node.label]));
+  const matches = (items: CascadeMenuItem[]): CascadeMenuItem[] => items.flatMap(item => {
+    if (!item.type) return matches(item.children ?? []);
+    return [item.label, labels.get(item.type)].some(label => label?.toLocaleLowerCase().includes(query)) ? [item] : [];
+  });
+  return matches(menuItems.value);
+});
+
+function focusCreationMenu() {
+  if (menuLevel.value !== "nodes" || !menuVisible.value) return;
+  if (touchMenu || !filterInput.value) nodeMenuItemsRef.value?.focusFirst();
+  else filterInput.value.focus();
+}
+
+function filterKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Tab" || event.key === "Escape") return menu.value?.handleClose();
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
+  event.preventDefault();
+  if (event.key === "ArrowDown") return nodeMenuItemsRef.value?.focusFirst(true);
+  const buttons = menuList.value?.$el.querySelectorAll<HTMLButtonElement>('.creationMenu [role="menuitem"]');
+  if (!buttons?.length) return;
+  if (event.key === "ArrowUp") return buttons[buttons.length - 1].focus();
+  // 复用首项的点击逻辑，自定义排序后首项也可能是分组。
+  if (!event.repeat) buttons[0].click();
+}
 
 async function onMenuVisibleChange(visible: boolean) {
   menuVisible.value = visible;
   if (!visible) return clearConnection();
   await nextTick();
-  if (menuLevel.value === "nodes") nodeMenuItemsRef.value?.focusFirst();
+  focusCreationMenu();
 }
 
 function clearSelectionHandles() {
@@ -309,6 +348,8 @@ async function openMenu(event: MouseEvent | TouchEvent, nodesOnly = false, selec
   if (disabled || !menu.value || (handle && flow.findNode(handle.node.id) !== handle.node)) return;
   pendingHandle.value = handle;
   pendingGroup.value = group;
+  touchMenu = isMobile || "changedTouches" in event || ("pointerType" in event && event.pointerType === "touch");
+  filterText.value = "";
   directNodes.value = nodesOnly;
   selectedNodes.value = [...selection];
   menuLevel.value = selection.length ? "selection" : nodesOnly ? "nodes" : "actions";
@@ -348,9 +389,10 @@ async function handleCommand(command: unknown) {
   if (disabled || typeof command !== "string") return;
   if (command === "nodes" || command === "actions" || command === "selection" || command === "arrange") {
     if (command === "arrange" && !canArrangeSelection.value) return;
+    filterText.value = "";
     menuLevel.value = command;
     await nextTick();
-    if (command === "nodes") nodeMenuItemsRef.value?.focusFirst();
+    if (command === "nodes") focusCreationMenu();
     else menuList.value?.$el.focus();
     return;
   }
@@ -391,6 +433,14 @@ async function handleCommand(command: unknown) {
   await runCommand(command);
 }
 
+function finishNodeCreation(node: GraphNode) {
+  clearConnection();
+  flow.removeSelectedElements();
+  flow.nodesSelectionActive.value = false;
+  flow.addSelectedNodes([node]);
+  menu.value?.handleClose();
+}
+
 async function runCommand(command: unknown) {
   if (command === "horizontal" || command === "vertical" || command === "grid") {
     if (!canArrangeSelection.value) return;
@@ -421,13 +471,9 @@ async function runCommand(command: unknown) {
   const id = crypto.randomUUID();
   addNodes({ id, type: node.type, position: { ...nodePosition }, data: { label: node.label } });
   const added = flow.findNode(id);
-  if (added) emit("manualCreate", added);
-  if (!handle && !group.length) {
-    flow.removeSelectedElements();
-    flow.nodesSelectionActive.value = false;
-    if (added) flow.addSelectedNodes([added]);
-    return menu.value?.handleClose();
-  }
+  if (!added) return void ElMessage.error("节点创建失败");
+  emit("manualCreate", added);
+  if (!handle && !group.length) return finishNodeCreation(added);
   // 关菜单、重新拖线或切换画布会清掉本次连接，旧加载完成后不能操作新的菜单和选区。
   connectingId = id;
   let created: GraphNode;
@@ -452,10 +498,7 @@ async function runCommand(command: unknown) {
       : undefined;
     if (result?.connections) {
       flow.addEdges(result.connections);
-      flow.removeSelectedElements();
-      flow.nodesSelectionActive.value = false;
-      clearConnection();
-      menu.value?.handleClose();
+      finishNodeCreation(created);
     } else {
       flow.removeNodes(id, true);
       flow.removeSelectedElements();
@@ -484,8 +527,7 @@ async function runCommand(command: unknown) {
     });
   if (connection) flow.addEdges(connection);
   else ElMessage.warning(reason ? `节点已创建，${reason}` : "节点已创建，但没有兼容的端口可连接。");
-  clearConnection();
-  menu.value?.handleClose();
+  finishNodeCreation(created);
 }
 
 async function deleteSelection(selection = selectedNodes.value) {
@@ -518,6 +560,17 @@ async function deleteSelection(selection = selectedNodes.value) {
 
 .nodeMenu {
   min-width: 180px;
+
+  .nodeFilter {
+    padding: 4px 8px 8px;
+    list-style: none;
+    width: min(224px, calc(100vw - 36px));
+
+    &:focus-within + .creationMenu :deep(.menuButton:first-child) {
+      color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+    }
+  }
 
   :deep(.el-divider--horizontal) {
     margin: 4px 0;

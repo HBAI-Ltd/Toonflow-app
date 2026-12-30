@@ -69,5 +69,5 @@ export function piercedPanel(name: string, position: Triple, outline: [number, n
 }
 
 export function finishMasterObject(name: string, parts: ModelPart[]): ModelDefinition {
-  return finishObjectModel(name, parts);
+  return finishObjectModel(name, parts, true);
 }

@@ -23,21 +23,22 @@ export function roundTowers(parts: ModelPart[]): Round[] {
   return result;
 }
 
-export function dressRoundTowers(parts: ModelPart[], theme: string | undefined, room: number, glass: { pane: string; frame: string }): ModelPart[] {
+export function dressRoundTowers(parts: ModelPart[], theme: string | undefined, glass: { pane: string; frame: string }): ModelPart[] {
   const towers = roundTowers(parts);
-  if (!towers.length || room < 3) return [];
+  if (!towers.length) return [];
   const b = new FacadeBuilder();
   b.group("course", "塔身砌层环线", "#8d887a", { roughness: .95 })
     .group("cornice", "塔顶檐口", "#a29d8e", { roughness: .9 })
     .group("tFrame", "塔窗框", glass.frame, { roughness: .6 })
     .group("tPane", "塔窗暗面", glass.pane, { roughness: .25 });
   const slit = theme === "欧式" || theme === "奇幻" || theme === "中式" || theme === "异域" || theme === "废土";
-  for (const tower of towers.slice(0, 3)) {
+  for (const tower of towers) {
     const H = tower.y1 - tower.y0, { cx, cz, r } = tower;
     const storeys = Math.max(1, Math.round(H / (slit ? 2.6 : 3)));
     const ring = (y: number, radius: number, tube: number, key: string) => {
       const path: [number, number, number][] = [];
-      for (let k = 0; k <= 16; k++) { const a = Math.PI * 2 * k / 16; path.push([cx + radius * Math.cos(a), y, cz + radius * Math.sin(a)]); }
+      const segments = Math.max(24, 4 * Math.ceil(3 * Math.sqrt(radius)));
+      for (let k = 0; k <= segments; k++) { const a = Math.PI * 2 * k / segments; path.push([cx + radius * Math.cos(a), y, cz + radius * Math.sin(a)]); }
       b.sweep(key, path, path.map(() => tube));
     };
     // 勒脚与砌层环线
@@ -53,18 +54,20 @@ export function dressRoundTowers(parts: ModelPart[], theme: string | undefined, 
       for (let i = 0; i < count; i++) {
         const angle = (i + (k % 2) * .5) / count * Math.PI * 2, dirDeg = angle / DEG;
         const at = (n: number): [number, number] => [cx + (r + n) * Math.sin(angle), cz + (r + n) * Math.cos(angle)];
-        const [px, pz] = at(.02), [fx, fz] = at(.045), ft = .06;
+        // 外沿仍在塔面前方 4.5 厘米，框背按圆塔弧度向内延伸到墙面。
+        const ft = .06, depth = r + .045 - Math.sqrt(Math.max(0, r * r - (w / 2 + ft) ** 2));
+        const [px, pz] = at(.02), [fx, fz] = at(.045 - depth / 2);
         b.rect("tPane", px, y, pz, w, h, dirDeg);
         // 窗框：左右、上下四条，沿切向偏移
         const tx = Math.cos(angle), tz = -Math.sin(angle);
-        b.rect("tFrame", fx - tx * (w / 2 + ft / 2), y, fz - tz * (w / 2 + ft / 2), ft, h, dirDeg); b.rect("tFrame", fx + tx * (w / 2 + ft / 2), y, fz + tz * (w / 2 + ft / 2), ft, h, dirDeg);
-        b.rect("tFrame", fx, y + h / 2 + ft / 2, fz, w + ft * 2, ft, dirDeg); b.rect("tFrame", fx, y - h / 2 - ft / 2, fz, w + ft * 2, ft, dirDeg);
-        if (!slit) b.rect("tFrame", fx, y, fz, .05, h, dirDeg);
+        b.boxYaw("tFrame", fx - tx * (w / 2 + ft / 2), y, fz - tz * (w / 2 + ft / 2), ft, h, depth, dirDeg); b.boxYaw("tFrame", fx + tx * (w / 2 + ft / 2), y, fz + tz * (w / 2 + ft / 2), ft, h, depth, dirDeg);
+        b.boxYaw("tFrame", fx, y + h / 2 + ft / 2, fz, w + ft * 2, ft, depth, dirDeg); b.boxYaw("tFrame", fx, y - h / 2 - ft / 2, fz, w + ft * 2, ft, depth, dirDeg);
+        if (!slit) b.boxYaw("tFrame", px, y, pz, .05, h, .032, dirDeg);
       }
     }
   }
   const made = b.parts();
   const tint = shade(towers[0]!.color, .8);
   for (const value of made) if (value.name === "塔身砌层环线") value.color = tint;
-  return made.slice(0, room);
+  return made;
 }

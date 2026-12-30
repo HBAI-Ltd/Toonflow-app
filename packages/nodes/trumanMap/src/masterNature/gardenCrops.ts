@@ -19,9 +19,6 @@ function attach(parts: ModelPart[], source: MasterNatureDesign[], key: string, r
     value.scale = { x: value.scale.x * factor, y: value.scale.y * factor, z: value.scale.z * factor };
     if (value.shape !== "mesh") { parts.push(value); continue; }
     const batch = groups.get(value.color) ?? [];
-    if (batch.reduce((sum, item) => sum + item.vertices!.length, 0) + value.vertices!.length > 512 || batch.reduce((sum, item) => sum + item.indices!.length, 0) + value.indices!.length > 3072) {
-      parts.push(combineMeshes("果实的完整同材质外形", value.color, batch)); batch.length = 0;
-    }
     batch.push(value); groups.set(value.color, batch);
   }
   for (const [color, batch] of groups) parts.push(combineMeshes("果实的完整同材质外形", color, batch));

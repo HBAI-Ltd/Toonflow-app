@@ -146,6 +146,26 @@ export const ruinBuildingTwoDesigns: ArchitecturePrototype[] = [
   ruin("老旧居民楼空调外机锈迹", "影视破败：六层老居民楼没倒，只是脏旧——外墙雨痕锈迹、水泥剥落，立面挂满空调外机、防盗网和乱拉的电线，楼顶水箱锈蚀", "现代", "老旧",
     house({ seed: "老旧居民楼空调外机锈迹", pal: CONCRETE, w: 22, d: 11, storeys: 6, hs: 2.9, found: .35, thick: .35, damage: .02, roof: "flat", roofLoss: 0, door: "closed", doorW: 1.6, doorH: 2.3, windows: 6, win: { w: 1.3, h: 1.4, sill: .9 }, winKind: ["glass", "shutter", "empty"], patches: 16, moss: .4, vines: .5, soot: 0, rubble: .1, weeds: .4 }, (b, rng, ctx) => {
       const y = ctx.found, fr = ctx.frames[0]!;
+      for (let floor = 1; floor <= 6; floor++) {
+        const level = y + floor * 2.9;
+        b.box("wallC", 0, level - .2, 5.68, 22.42, .18, .28);
+        b.box("stone", 0, level - .32, 5.7, 22.38, .055, .24);
+        for (const side of [-1, 1]) b.box("wallC", 11.08 * side, level - .2, 0, .26, .18, 11.48);
+      }
+      for (const x of [-10.87, -7.2, -3.6, 3.6, 7.2, 10.87]) {
+        b.box("wallB", x, y + 8.7, 5.68, .3, 17.4, .31);
+        b.box("wallC", x, y + 8.7, 5.83, .15, 17.4, .09);
+      }
+      const canopy = (i: number, z: number): [number, number, number] =>
+        [1.42 * Math.sin(i * Math.PI / 24), y + 2.43 + .38 * Math.cos(i * Math.PI / 24), z];
+      for (let i = -12; i < 12; i++) {
+        b.plate("metal", canopy(i, 5.54), canopy(i + 1, 5.54), canopy(i + 1, 7.06), canopy(i, 7.06), .04);
+        for (const z of [5.8, 6.94]) b.beam("rust", canopy(i, z), canopy(i + 1, z), .09, .09);
+      }
+      for (const side of [-1, 1]) {
+        b.beam("metal", [side * 1.42, y + 1.92, 5.62], canopy(side * 12, 6.94), .07, .08);
+        b.beam("metal", canopy(side * 12, 5.6), canopy(side * 12, 7.06), .1, .1);
+      }
       for (let k = 0; k < 18; k++) { const u = -9 + (k % 6) * 3.6 + rng.pick([-.95, .95]), kk = Math.floor(k / 6) + 1 + rng.int(3); acUnit(b, u, y + kk * 2.9 + .8, 5.65, 0); b.streak("rust", fr, 1, ctx.t / 2, u, y + kk * 2.9 + .5, rng.range(.8, 1.8), .35); }
       for (let k = 0; k < 8; k++) cable(b, [-10 + k * 2.8, y + 12, 5.6], [-9 + k * 2.8, y + 7, 5.9], .6);
       pillar(b, "rust", 6, 0, y + 17.4, y + 19.2, 1.2); b.beam("metal", [-6, y + 17.4, 0], [-6, y + 20.2, 0], .06, .06);
