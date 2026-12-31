@@ -14150,6 +14150,15 @@
   "在 dsh 中登录 DeepSeek 账号，或配置 API 密钥": [
     "apps/server/src/utils/ai/cli/dsh.ts"
   ],
+  "模型 ID 填 Codex 的模型名，例如 gpt-5.4；填 default 使用 Codex 的默认模型。": [
+    "apps/server/src/utils/ai/cli/codex.ts"
+  ],
+  "在终端运行 codex login": [
+    "apps/server/src/utils/ai/cli/codex.ts"
+  ],
+  "Codex 未确认工具隔离，未发送提示词。请升级 Codex CLI 后重试。": [
+    "apps/server/src/utils/ai/cli/codex.ts"
+  ],
   "CLI 调用了 Toonflow 以外的工具，已强制结束": [
     "apps/server/src/utils/ai/cli/index.ts"
   ],
