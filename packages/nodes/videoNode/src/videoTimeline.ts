@@ -1,5 +1,6 @@
 import { markMessages } from "@toonflow/i18n";
 import type { BrowserFfmpegCommand, BrowserFfmpegFactory, FfprobeData } from "@toonflow/ffmpeg/browser";
+import { videoTiming } from "@toonflow/ffmpeg/videoTrim";
 import type { MediaToolResult } from "@toonflow/node-shared/mediaToolTypes";
 import { choice, durationField, fitSize, imageAttachment, numeric, prepareJob, tempo, timeField, tool, videoAttachment, videoFrameRate, type VideoJob } from "./videoToolJob";
 
@@ -24,16 +25,31 @@ export const timelineTools = markMessages([
   tool("剪辑", "add-intro-image-to-video", "插入片头图片", [durationField], { ...imageAttachment }),
 ]);
 
-function audioClip(index: number, duration: number, hasAudio: boolean) {
-  const input = hasAudio ? `[${index}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad` : "anullsrc=r=48000:cl=stereo";
+function audioClip(index: number, duration: number, hasAudio: boolean, start = 0) {
+  // 先移除两路共有的空白，再补齐首条音轨相对画面晚到的静音。
+  const shift = start ? `asetpts=PTS-${start.toFixed(6)}/TB,` : "";
+  const input = hasAudio ? `[${index}:a:0]${shift}aresample=48000:first_pts=0,aformat=channel_layouts=stereo,apad` : "anullsrc=r=48000:cl=stereo";
   return `${input},atrim=duration=${duration},asetpts=PTS-STARTPTS[a${index}]`;
+}
+
+function nodeSegment(media: FfprobeData, duration: number): Segment {
+  const video = media.streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
+  if (!video) throw new Error("合并列表中存在没有画面的视频");
+  const audio = media.streams.find(s => s.codec_type === "audio");
+  const segment = { duration, audio: !!audio, videoIndex: video.index };
+  // 其他音轨可能早于选中的两路。FFmpeg 默认以容器起点为零，取两路中较早的起点对齐。
+  const offset = videoTiming(media).offset;
+  const audioStart = Number(audio?.start_time) - Number(media.format.start_time ?? 0);
+  if (!offset || !Number.isFinite(audioStart)) return segment;
+  const start = Math.min(offset, Math.max(0, audioStart));
+  return { ...segment, start, duration: duration - start };
 }
 
 async function concatenate(job: VideoJob, intro: boolean) {
   const { command, attachments, duration, n } = job;
   const cmd = command();
-  const rate = videoFrameRate(job.video)?.expression ?? "30";
-  const inputs = [{ duration, audio: !!job.audio }];
+  const { expression: rate, fps } = videoFrameRate(job.video) ?? { expression: "30", fps: 30 };
+  const inputs = [nodeSegment(job.media, duration)];
   for (const path of attachments) {
     cmd.input(path);
     if (intro) {
@@ -41,23 +57,36 @@ async function concatenate(job: VideoJob, intro: boolean) {
       inputs.push({ duration: n("seconds"), audio: false });
     } else {
       const data = await job.probe(path);
-      if (!data.streams.some(s => s.codec_type === "video" && !s.disposition?.attached_pic)) throw new Error("合并列表中存在没有画面的视频");
       const length = Number(data.format.duration);
       if (!Number.isFinite(length) || length <= 0) throw new Error("无法读取待合并视频的时长");
-      inputs.push({ duration: length, audio: data.streams.some(s => s.codec_type === "audio") });
+      inputs.push(nodeSegment(data, length));
     }
   }
-  return joinVideos(job, cmd, inputs, rate, intro);
+  // concat 的输出可能没有帧率，显式沿用目标帧率，避免 MP4 最后一帧时长为零。
+  return joinVideos(job, cmd.outputOptions("-r", rate), inputs, rate, { intro, fps });
 }
 
-type Segment = { duration: number; audio: boolean; videoIndex?: number; hold?: number };
+type Segment = { duration: number; audio: boolean; videoIndex?: number; hold?: number; start?: number };
 
-function joinVideos(job: VideoJob, cmd: BrowserFfmpegCommand, inputs: Segment[], rate: string, intro: boolean, name?: string) {
+function joinVideos(job: VideoJob, cmd: BrowserFfmpegCommand, inputs: Segment[], rate: string, options: { intro: boolean; fps: number } | { name: string }) {
   const { width, height } = job;
   const resize = fitSize(Math.max(2, width - width % 2), Math.max(2, height - height % 2));
   const graph: string[] = [];
   const sound = inputs.some(input => input.audio);
+  const node = "fps" in options;
   for (const [index, input] of inputs.entries()) {
+    if (node) {
+      // FFmpeg 7.1 的 scale 会改变流结束时间。先转换帧率，在 fps 的时间基下按帧编号从零计时。
+      // 在原始时间基上移除共同偏移，避免 fps 分别取整起点和终点时丢掉末帧。
+      const timing = input.start === undefined ? `fps=${rate}` : `setpts=PTS-${input.start.toFixed(6)}/TB,fps=${rate}:start_time=0`;
+      graph.push(`[${index}:${input.videoIndex ?? "v:0"}]split[s${index}],${timing},setpts=N[f${index}]`);
+      // 视频流时长可能缺失或包含音频尾部，直接保留一份解码首帧作为兜底。
+      graph.push(`[s${index}]trim=end_frame=1,setpts=0[b${index}]`);
+      // 时间戳为零时只取第一帧，正常输出优先。仅当 fps 没有输出时才使用兜底帧。
+      graph.push(`[f${index}][b${index}]interleave,select='not(n)+gt(pts,0)',${resize},format=yuv420p[v${index}]`);
+      if (sound) graph.push(audioClip(index, Math.max(input.duration, 1 / options.fps), input.audio, input.start));
+      continue;
+    }
     // 成片保留音画相对起点。音轨比画面长时延续最后一帧，短时仅补静音，不裁音频。
     const fps = input.videoIndex === undefined ? rate : `${rate}:start_time=0:eof_action=pass`;
     const hold = input.hold ? `,tpad=stop_mode=clone:stop_duration=${input.hold}` : "";
@@ -67,9 +96,11 @@ function joinVideos(job: VideoJob, cmd: BrowserFfmpegCommand, inputs: Segment[],
     } else if (sound) graph.push(audioClip(index, input.duration, input.audio));
   }
   let order = inputs.map((_, index) => `[v${index}]${sound ? `[a${index}]` : ""}`);
-  if (intro) order = order.reverse();
-  graph.push(`${order.join("")}concat=n=${inputs.length}:v=1:a=${Number(sound)}[v]${sound ? "[a]" : ""}`);
-  return job.mp4(cmd, graph, sound ? "[a]" : "", name);
+  if (node && options.intro) order = order.reverse();
+  // 无声单帧片段没有帧间隔供 concat 推断长度，按输出帧序号计时，避免时间戳重叠。
+  const video = node && !sound ? `,setpts=N/((${rate})*TB)[v]` : "[v]";
+  graph.push(`${order.join("")}concat=n=${inputs.length}:v=1:a=${Number(sound)}${video}${sound ? "[a]" : ""}`);
+  return job.mp4(cmd, graph, sound ? "[a]" : "", node ? undefined : options.name);
 }
 
 export const maxComposeClips = 64;
@@ -123,7 +154,7 @@ export async function composeVideo(ffmpeg: BrowserFfmpegFactory, paths: string[]
     const elapsed = timemark.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
     if (Number.isFinite(elapsed) && elapsed >= 0) progress(10 + Math.min(1, elapsed / duration) * 88, 100);
   });
-  await joinVideos(job, cmd, inputs, rate, false, output.slice(separator + 1));
+  await joinVideos(job, cmd, inputs, rate, { name: output.slice(separator + 1) });
   const result = await job.probe(output);
   const video = result.streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
   const audio = result.streams.find(stream => stream.codec_type === "audio");
