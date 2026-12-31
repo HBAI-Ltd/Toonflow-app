@@ -1,4 +1,4 @@
-import { objectError, type StorageBackend, type StorageObject } from "./storage.ts";
+import { objectError, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
 
 export type WebdavStorageOptions = {
   /** 存放文件的目录地址，例如 http://192.168.1.10:5005/toonflow；路径里的中文和空格须已按网址编码。 */
@@ -7,18 +7,20 @@ export type WebdavStorageOptions = {
   password: string;
 };
 
-type Entry = { path: string; name: string; directory: boolean; size: number; modifiedAt: number };
+type Entry = { path: string; name: string; directory: boolean; size: number; modifiedAt: number; etag?: string };
 type ByteRange = { start: number; end?: number };
 
-const propfindBody = `<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>`;
+const propfindBody = `<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>`;
 // 各家服务用的命名空间前缀不一样（D:、d:、lp1:，或者没有），按元素名匹配。
 const element = (name: string, flags = "i") => new RegExp(`<(?:[\\w.-]+:)?${name}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w.-]+:)?${name}>`, flags);
 const responsePattern = element("response", "gi");
 const hrefPattern = element("href");
 const lengthPattern = element("getcontentlength");
 const modifiedPattern = element("getlastmodified");
+const etagPattern = element("getetag");
 const collectionPattern = /<(?:[\w.-]+:)?collection[\s/>]/i;
 const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&apos;": "'" };
+const decodeEntities = (value: string) => value.replace(/&(?:amp|lt|gt|quot|apos);/g, entity => entities[entity]!);
 const decoded = (path: string) => { try { return decodeURIComponent(path); } catch { return path; } };
 const trimmed = (path: string) => path.replace(/\/+$/, "");
 const parent = (key: string) => key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : "";
@@ -44,19 +46,21 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
     if (response.status === 404) return [];
     if (response.status !== 207) return failed(response);
     return [...(await response.text()).matchAll(responsePattern)].flatMap(([, body = ""]) => {
-      const href = hrefPattern.exec(body)?.[1]?.trim().replace(/&(?:amp|lt|gt|quot|apos);/g, entity => entities[entity]!);
+      const href = decodeEntities(hrefPattern.exec(body)?.[1]?.trim() ?? "");
       if (!href) return [];
       const path = trimmed(decoded(new URL(href, `${root}/`).pathname));
+      const etag = decodeEntities(etagPattern.exec(body)?.[1]?.trim() ?? "") || undefined;
       return [{
         path, name: path.slice(path.lastIndexOf("/") + 1), directory: collectionPattern.test(body),
         size: Number(lengthPattern.exec(body)?.[1]) || 0, modifiedAt: Date.parse(modifiedPattern.exec(body)?.[1] ?? "") || 0,
+        ...(etag ? { etag } : {}),
       }];
     });
   }
 
   async function head(key: string) {
     const [entry] = await propfind(key, 0);
-    return entry && !entry.directory ? { key, size: entry.size, modifiedAt: entry.modifiedAt } : undefined;
+    return entry && !entry.directory ? { key, size: entry.size, modifiedAt: entry.modifiedAt, ...(entry.etag ? { etag: entry.etag } : {}) } : undefined;
   }
 
   // 目录（空，或以 / 结尾）的直接成员，文件排在前面；目录不存在时是空的。
@@ -77,12 +81,17 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
     if (!response.ok && response.status !== 405) return failed(response);
   }
 
-  async function open(key: string, range?: ByteRange) {
+  async function open(key: string, range?: ByteRange, signal?: AbortSignal) {
     const response = await fetch(address(key), {
       headers: { ...headers, ...(range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : {}) },
+      signal,
     });
+    if (signal?.aborted) {
+      await response.body?.cancel().catch(() => {});
+      throw signal.reason ?? new DOMException("请求已中止", "AbortError");
+    }
     // 405：这个地址是目录，不是文件。
-    if (response.status === 404 || response.status === 405) throw objectError("ENOENT", key);
+    if (response.status === 404 || response.status === 405) { await response.body?.cancel().catch(() => {}); throw objectError("ENOENT", key); }
     if (!response.ok) return failed(response);
     return response;
   }
@@ -104,22 +113,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
       return await ranged(response, range) ?? new Uint8Array(await response.arrayBuffer());
     },
     stream(key, range) {
-      // 同步返回一个流，请求到第一次读取时才发。
-      let reader: { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(reason?: unknown): Promise<void> } | undefined;
-      const start = async () => {
-        const response = await open(key, range);
-        const slice = await ranged(response, range);
-        return (slice ? new Response(slice) : response).body!.getReader();
-      };
-      return new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          reader ??= await start();
-          const { done, value } = await reader.read();
-          if (done || !value) controller.close();
-          else controller.enqueue(value);
-        },
-        async cancel(reason) { await reader?.cancel(reason); },
-      });
+      return storageStream(signal => open(key, range, signal), response => ranged(response, range));
     },
     async write(key, content, settings) {
       // ACT: 只允许新建靠条件写入（If-None-Match: *）实现；不认这个请求头的服务会直接覆盖，所以先查一次是否存在来缩小窗口。

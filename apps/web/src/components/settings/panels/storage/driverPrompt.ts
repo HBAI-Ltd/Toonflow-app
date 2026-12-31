@@ -13,8 +13,8 @@ export const driverPrompt = `你是 Toonflow 的文件存储接入助手，也�
 驱动是一个默认导出的对象，按下面的类型实现（这是 Toonflow 的接口约定，不需要我阅读或修改）：
 
 \`\`\`typescript
-/** 存储里的一个对象；key 是相对存储根、以 / 分隔的路径，不以 / 开头。 */
-type StorageObject = { key: string; size: number; modifiedAt: number };
+/** 存储里的一个对象；key 是相对存储根、以 / 分隔的路径，不以 / 开头；etag 为可选的存储原生版本标记。 */
+type StorageObject = { key: string; size: number; modifiedAt: number; etag?: string };
 
 type StorageBackend = {
   /** 对象不存在时返回 undefined；key 指向的是目录时也返回 undefined。 */
@@ -78,7 +78,7 @@ type StorageDriver = {
 下面是一个只演示结构的最小示例，接口是虚构的；真实实现必须依据我确认过的资料，不要照抄示例里的地址、参数和返回格式。
 
 \`\`\`typescript
-type StorageObject = { key: string; size: number; modifiedAt: number };
+type StorageObject = { key: string; size: number; modifiedAt: number; etag?: string };
 type ByteRange = { start: number; end?: number };
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";

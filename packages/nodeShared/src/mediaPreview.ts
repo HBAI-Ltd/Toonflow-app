@@ -6,18 +6,18 @@ type PreviewResult = { url: string; sourceVersion: string };
 const previews = new Map<string, { users: number; controller: AbortController; result: Promise<PreviewResult> }>();
 
 export function mediaVersionFromHeaders(headers: Headers) {
-  // 同一秒内可能用等长文件覆盖，单凭长度或修改时间不能复用预览。
-  return headers.get("etag")?.trim() ?? "";
+  // 弱 ETag（W/"..."）通常由大小与修改时间拼出，同秒等长覆盖会碰撞；只认可强 ETag 作为可靠版本。
+  const etag = headers.get("etag")?.trim() ?? "";
+  return /^"[^"\r\n]+"$/.test(etag) ? etag : "";
 }
 
 async function fetchMediaPreview(source: string, kind: MediaPreviewKind, signal: AbortSignal) {
-  const original = await nodeFetch(source, { signal });
+  const original = await nodeFetch(source, source.startsWith("blob:") ? { signal } : { cache: "no-store", signal });
   if (!original.ok) {
     // 原文件直接来自文件接口：文件不存在、登录失效等原因以服务端的说明为准。
     const details = await original.json().catch(() => null) as { message?: string } | null;
     throw new Error(details?.message || "无法读取原文件以生成兼容预览");
   }
-  const sourceVersion = source.startsWith("blob:") ? source : mediaVersionFromHeaders(original.headers);
   const maxBytes = 100 * 1024 * 1024;
   const sizeError = "兼容预览仅支持 100 MB 以内的非空媒体文件";
   if (Number(original.headers.get("content-length")) > maxBytes) {
@@ -56,6 +56,11 @@ async function fetchMediaPreview(source: string, kind: MediaPreviewKind, signal:
   const preview = new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") ?? "" });
   signal.throwIfAborted();
   if (!preview.size) throw new Error("生成的兼容预览为空");
+  const digest = response.headers.get("x-toonflow-source-digest")?.trim() ?? "";
+  // 优先使用转码接口对实际转码字节计算的摘要，防止 stat 与开流窗口把旧 ETag 错标到新字节预览上。
+  const sourceVersion = source.startsWith("blob:")
+    ? source
+    : (/^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "");
   return { blob: preview, sourceVersion };
 }
 

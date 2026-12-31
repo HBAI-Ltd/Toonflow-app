@@ -8,7 +8,7 @@ import { assertLocal, isStoragePath, remote, remoteCopyFile, remoteCp, remoteRen
 
 export { withFileAccess } from "./access.ts";
 export { isAtomicTemporary } from "./atomicTemporary.ts";
-export { isStoragePath, mountStorage } from "./storage.ts";
+export { isStoragePath, mountStorage, storageEtag } from "./storage.ts";
 export type { StorageBackend, StorageDriver, StorageObject } from "./storage.ts";
 export { constants } from "node:fs";
 export type { Dirent, Stats, PathLike, Dir, ReadStream, WriteStream } from "node:fs";

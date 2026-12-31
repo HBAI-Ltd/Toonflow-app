@@ -119,7 +119,7 @@ const driver: StorageDriver = {
     const label = "阿里云 OSS ";
     // 发一个带 V4 签名的请求。请求路径里没有 Bucket 名（它在域名里，或者自定义域名就绑定着它），
     // 但规范化请求里的资源路径总是 /Bucket/Object（与官方 SDK 一致）。
-    function send({ method, key, query = {}, headers = {}, body }: ObjectRequest) {
+    function send({ method, key, query = {}, headers = {}, body, signal }: ObjectRequest) {
       const datetime = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
       const date = datetime.slice(0, 8);
       const all: Record<string, string> = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
@@ -134,7 +134,7 @@ const driver: StorageDriver = {
       const stringToSign = ["OSS4-HMAC-SHA256", datetime, scope, sha256(canonicalRequest)].join("\n");
       const signingKey = hmac(hmac(hmac(hmac(`aliyun_v4${config.accessKeySecret}`, date), config.region), "oss"), "aliyun_v4_request");
       all.authorization = `OSS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope},Signature=${createHmac("sha256", signingKey).update(stringToSign).digest("hex")}`;
-      return fetch(`${origin}/${percentEncode(key ?? "", true)}${queryString ? `?${queryString}` : ""}`, { method, headers: all, body: body as unknown as RequestInit["body"] });
+      return fetch(`${origin}/${percentEncode(key ?? "", true)}${queryString ? `?${queryString}` : ""}`, { method, headers: all, body: body as unknown as RequestInit["body"], signal });
     }
     return createObjectStore({
       label, prefix: config.prefix, send, exclusiveHeaders: { "x-oss-forbid-overwrite": "true" },

@@ -68,7 +68,7 @@ const driver: StorageDriver = {
     const label = "腾讯云 COS ";
     // 发一个带签名的请求：Host 与这次带上的请求头、请求参数都参与签名；签名里的路径是未编码的“/对象键”。
     // 签名有效期从一分钟前开始，避开本机与服务端的时钟误差。
-    function send({ method, key, query = {}, headers = {}, body }: ObjectRequest) {
+    function send({ method, key, query = {}, headers = {}, body, signal }: ObjectRequest) {
       const now = Math.floor(Date.now() / 1000);
       const keyTime = `${now - 60};${now + 900}`;
       const params = encodedPairs(query);
@@ -81,7 +81,7 @@ const driver: StorageDriver = {
         `q-signature=${hmacSha1(hmacSha1(config.secretKey, keyTime), stringToSign)}`,
       ].join("&");
       const queryString = params.map(([name, value]) => `${name}=${value}`).join("&");
-      return fetch(`https://${host}/${percentEncode(key ?? "", true)}${queryString ? `?${queryString}` : ""}`, { method, headers: { ...headers, authorization }, body: body as unknown as RequestInit["body"] });
+      return fetch(`https://${host}/${percentEncode(key ?? "", true)}${queryString ? `?${queryString}` : ""}`, { method, headers: { ...headers, authorization }, body: body as unknown as RequestInit["body"], signal });
     }
     return createObjectStore({
       label, prefix: config.prefix, send, exclusiveHeaders: { "x-cos-forbid-overwrite": "true" },

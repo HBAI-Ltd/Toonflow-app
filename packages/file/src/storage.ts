@@ -4,8 +4,38 @@ import { Readable } from "node:stream";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// 取消挂载文件读取时，同时中止等待响应头的请求和已经开始传输的响应体。
+export function storageStream(open: (signal: AbortSignal) => Promise<Response>, slice: (response: Response) => Promise<Uint8Array<ArrayBuffer> | undefined>) {
+  const cancellation = new AbortController();
+  const { signal } = cancellation;
+  let reader: Pick<ReadableStreamDefaultReader<Uint8Array>, "read" | "cancel"> | undefined;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!reader) {
+        const response = await open(signal);
+        const bytes = await slice(response);
+        const body = bytes ? new Response(bytes).body : response.body;
+        if (signal.aborted) {
+          await body?.cancel(signal.reason).catch(() => {});
+          return;
+        }
+        if (!body) return controller.close();
+        reader = body.getReader();
+      }
+      const { done, value } = await reader.read();
+      if (signal.aborted) return;
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    async cancel(reason) {
+      cancellation.abort(reason);
+      await reader?.cancel(reason).catch(() => {});
+    },
+  });
+}
+
 /** 文件存储后端里的一个对象；键是相对存储根、以 / 分隔的路径。 */
-export type StorageObject = { key: string; size: number; modifiedAt: number };
+export type StorageObject = { key: string; size: number; modifiedAt: number; etag?: string };
 /**
  * 文件存储后端。本机磁盘不实现它：没有挂载后端时，本包的读写原样走本机。
  * 后端只提供对象级操作，目录、改名等文件语义由本文件在其上实现。
@@ -53,10 +83,14 @@ export type StorageDriver = {
   describe?(config: Record<string, unknown>): string;
 };
 
-type Entry = { directory: boolean; size: number; modifiedAt: number };
+type Entry = { directory: boolean; size: number; modifiedAt: number; etag?: string };
 // 存储里没有真正的目录。空目录靠目录里的一个空标记对象存在；列目录时不显示它。
 const marker = ".toonflowDirectory";
+const statEtags = new WeakMap<native.Stats, string>();
 let mounted: { root: string; backend: StorageBackend } | undefined;
+
+/** 取出挂载存储 stat 结果里保留的原生 ETag；本机磁盘或未提供原生 ETag 时返回 undefined。 */
+export function storageEtag(info: native.Stats) { return statEtags.get(info); }
 
 /** 挂载文件存储：root 下面的路径从此交给 backend，其余路径仍是本机磁盘。进程内只挂载一次。 */
 export function mountStorage(root: string, backend: StorageBackend) {
@@ -90,12 +124,14 @@ export function assertLocal(syscall: string, ...paths: unknown[]) {
 
 function stats(item: Entry) {
   const time = new Date(item.modifiedAt);
-  return {
+  const result = {
     size: item.size, mode: item.directory ? 0o40700 : 0o100600, dev: 0, ino: 0, nlink: 1, uid: 0, gid: 0, rdev: 0, blksize: 4096, blocks: Math.ceil(item.size / 512),
     atimeMs: item.modifiedAt, mtimeMs: item.modifiedAt, ctimeMs: item.modifiedAt, birthtimeMs: item.modifiedAt, atime: time, mtime: time, ctime: time, birthtime: time,
     isFile: () => !item.directory, isDirectory: () => item.directory, isSymbolicLink: () => false,
     isBlockDevice: () => false, isCharacterDevice: () => false, isFIFO: () => false, isSocket: () => false,
   } as unknown as native.Stats;
+  if (item.etag) statEtags.set(result, item.etag);
+  return result;
 }
 
 function bytes(data: unknown, syscall: string, path: unknown) {
@@ -108,7 +144,7 @@ function bytes(data: unknown, syscall: string, path: unknown) {
 async function entry(backend: StorageBackend, key: string): Promise<Entry | undefined> {
   if (key === "") return { directory: true, size: 0, modifiedAt: 0 };
   const object = await backend.head(key);
-  if (object) return { directory: false, size: object.size, modifiedAt: object.modifiedAt };
+  if (object) return { directory: false, size: object.size, modifiedAt: object.modifiedAt, etag: object.etag };
   const below = await backend.list(`${key}/`, false, 1);
   return below.objects.length ? { directory: true, size: 0, modifiedAt: below.objects[0]!.modifiedAt } : undefined;
 }

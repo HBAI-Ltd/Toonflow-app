@@ -26,7 +26,7 @@ export function createS3Storage(options: S3StorageOptions): StorageBackend {
   const endpoint = new URL(options.endpoint);
   const host = options.virtualHostedStyle ? `${options.bucket}.${endpoint.host}` : endpoint.host;
   const label = "S3 ";
-  function send({ method, key, query = {}, headers = {}, body }: ObjectRequest) {
+  function send({ method, key, query = {}, headers = {}, body, signal }: ObjectRequest) {
     const datetime = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
     const date = datetime.slice(0, 8);
     const payloadHash = sha256(body ?? "");
@@ -43,7 +43,7 @@ export function createS3Storage(options: S3StorageOptions): StorageBackend {
     const signingKey = hmac(hmac(hmac(hmac(`AWS4${options.secretAccessKey}`, date), options.region), "s3"), "aws4_request");
     const authorization = `AWS4-HMAC-SHA256 Credential=${options.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${createHmac("sha256", signingKey).update(stringToSign).digest("hex")}`;
     const { host: _host, ...sent } = signed;
-    return fetch(`${endpoint.protocol}//${host}${path}${queryString ? `?${queryString}` : ""}`, { method, headers: { ...sent, authorization }, body: body as unknown as RequestInit["body"] });
+    return fetch(`${endpoint.protocol}//${host}${path}${queryString ? `?${queryString}` : ""}`, { method, headers: { ...sent, authorization }, body: body as unknown as RequestInit["body"], signal });
   }
   return createObjectStore({
     label, prefix: options.prefix, send,

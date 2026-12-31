@@ -16,7 +16,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useNode } from "@vue-flow/core";
 import { useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
@@ -79,16 +79,145 @@ const resolutionLabel = computed(() => {
   return resolutionTiers[`${Math.max(width, height)}x${Math.min(width, height)}`];
 });
 
+type HeadSnapshot = { ok: boolean; size: number | null; strongVersion: string; localVersion: string };
+const maxProbeAttempts = 3;
+const maxDigestBytes = 100 * 1024 * 1024;
+const maxContentVerifyBytes = 10 * 1024 * 1024;
+const localVersionPattern = /^local:[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+$/i;
+let probeNonce = 0;
+const committedHead = shallowRef<HeadSnapshot>();
+
 function withVersion(src: string, version: string) {
   if (src.startsWith("blob:")) return src;
   try {
     const url = new URL(src, document.baseURI);
-    // 给工作区读接口附带当前文件版本，绕开暂停播放器持有的旧媒体缓存，同时相同版本仍可复用协商缓存。
-    if (url.pathname === "/api/workspaces/files/read") url.searchParams.set("_", version || String(Date.now()));
+    // 拥有强版本标记时复用协商缓存；否则每次探测生成唯一参数，禁用旧缓存复用。
+    if (url.pathname === "/api/workspaces/files/read") url.searchParams.set("_", version || `${Date.now()}-${++probeNonce}-${Math.random().toString(36).slice(2, 6)}`);
     return url.href;
   } catch {
     return src;
   }
+}
+
+function parseContentLength(headers: Headers) {
+  const length = headers.get("content-length");
+  const bytes = Number(length);
+  return length?.trim() && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+
+async function readHead(src: string, signal: AbortSignal): Promise<HeadSnapshot> {
+  try {
+    const response = await nodeFetch(src, { method: "HEAD", cache: "no-store", signal });
+    const size = response.ok ? parseContentLength(response.headers) : null;
+    const strongVersion = response.ok ? mediaVersionFromHeaders(response.headers) : "";
+    const rawLocal = response.ok ? (response.headers.get("x-toonflow-file-version")?.trim() ?? "") : "";
+    const localVersion = localVersionPattern.test(rawLocal) ? rawLocal : "";
+    await response.body?.cancel();
+    return { ok: response.ok, size, strongVersion, localVersion };
+  } catch {
+    return { ok: false, size: null, strongVersion: "", localVersion: "" };
+  }
+}
+
+function trustedHeaderVersion(head: HeadSnapshot) {
+  return head.strongVersion || head.localVersion;
+}
+
+// 弱 ETag 与秒级修改时间在等长同秒覆盖下会碰撞，不作为版本一致的充分条件；只认可强 ETag 或本机精确变化标记。
+function isSameTrustedVersion(before: HeadSnapshot, after: HeadSnapshot) {
+  if (!before.ok || !after.ok) return false;
+  if (before.size === null || after.size === null || before.size !== after.size) return false;
+  const beforeVersion = trustedHeaderVersion(before);
+  const afterVersion = trustedHeaderVersion(after);
+  return !!beforeVersion && beforeVersion === afterVersion;
+}
+
+async function readFileDigest(src: string, signal: AbortSignal) {
+  try {
+    const url = new URL(src, document.baseURI);
+    if (url.pathname !== "/api/workspaces/files/read") return "";
+    url.searchParams.set("digest", "true");
+    const response = await nodeFetch(url.href, { cache: "no-store", signal });
+    if (!response.ok) return "";
+    const payload = await response.json().catch(() => null) as { data?: { digest?: string } } | null;
+    const digest = payload?.data?.digest?.trim() ?? "";
+    return /^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "";
+  } catch {
+    return "";
+  }
+}
+
+// 没有可靠版本号时只探测这次读取的字节，避免路径在两次检查之间被换走又恢复。
+async function readSnapshot(src: string, signal: AbortSignal) {
+  try {
+    const url = new URL(src, document.baseURI);
+    if (url.pathname !== "/api/workspaces/files/read") return;
+    url.searchParams.set("digest", "content");
+    const response = await nodeFetch(url.href, { cache: "no-store", signal });
+    const digest = response.headers.get("x-toonflow-source-digest") ?? "";
+    if (!response.ok || !/^[a-f0-9]{64}$/i.test(digest)) {
+      await response.body?.cancel();
+      return;
+    }
+    const bytes = await response.arrayBuffer();
+    return { blob: new Blob([bytes], { type: props.file.mimeType }), version: "sha256:" + digest };
+  } catch {
+    return;
+  }
+}
+
+function probeVideo(probeSrc: string, signal: AbortSignal) {
+  return new Promise<{ dimensions: { width: number; height: number } | null; duration: number | null }>(resolve => {
+    const slot = acquireMediaLoad();
+    const video = document.createElement("video");
+    const inner = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let metadataLoaded = false;
+    let settled = false;
+    let dimensions: { width: number; height: number } | null = null;
+    let durationValue: number | null = null;
+
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      inner.abort();
+      slot.release();
+      if (video.hasAttribute("src")) {
+        video.removeAttribute("src");
+        video.load();
+      }
+      resolve({ dimensions, duration: durationValue });
+    }
+
+    function readVideo(event: Event) {
+      if (event.type === "loadedmetadata") metadataLoaded = true;
+      if (video.videoWidth && video.videoHeight) dimensions = { width: video.videoWidth, height: video.videoHeight };
+      if (Number.isFinite(video.duration) && video.duration > 0) durationValue = video.duration;
+      if (durationValue && (dimensions || (metadataLoaded && (!video.videoWidth || !video.videoHeight)))) finish();
+    }
+
+    if (signal.aborted) { finish(); return; }
+    signal.addEventListener("abort", finish, { once: true });
+    void slot.granted.then(() => {
+      if (settled || signal.aborted) { finish(); return; }
+      timer = setTimeout(finish, 15000);
+      video.preload = "metadata";
+      video.addEventListener("loadedmetadata", readVideo, { signal: inner.signal });
+      video.addEventListener("durationchange", readVideo, { signal: inner.signal });
+      video.addEventListener("error", finish, { signal: inner.signal });
+      video.src = probeSrc;
+    });
+  });
+}
+
+function commitResult(nextSize: number | null, nextDimensions: { width: number; height: number } | null, nextDuration: number | null, nextVersion: string, head?: HeadSnapshot) {
+  committedHead.value = head;
+  snapshotVersion.value = nextVersion;
+  size.value = nextSize;
+  probedDimensions.value = nextDimensions;
+  probedDuration.value = nextDuration;
 }
 
 watch([() => props.file.url, () => props.src], async ([path, src], _previous, onCleanup) => {
@@ -96,11 +225,10 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
   const { signal } = controller;
   onCleanup(() => controller.abort());
 
+  committedHead.value = undefined;
   snapshotVersion.value = "";
   if (!src) {
-    size.value = null;
-    probedDimensions.value = null;
-    probedDuration.value = null;
+    commitResult(null, null, null, "");
     return;
   }
 
@@ -108,65 +236,87 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
   probedDimensions.value = undefined;
   probedDuration.value = props.mediaType === "video" ? undefined : null;
 
-  const isBlob = src.startsWith("blob:");
-  let version = isBlob ? src : "";
-  try {
-    // blob 地址只支持 GET，读取长度后立即取消本地流。工作区地址用 HEAD 核对当前文件大小与版本。
-    const response = await nodeFetch(src, isBlob ? { method: "GET", signal } : { method: "HEAD", cache: "no-cache", signal });
-    const length = response.headers.get("content-length");
-    if (!isBlob && response.ok) version = mediaVersionFromHeaders(response.headers);
-    await response.body?.cancel();
+  if (src.startsWith("blob:")) {
+    let blobSize: number | null = null;
+    try {
+      // blob 地址固定了文件快照且只支持 GET，读取长度后立即取消本地流。
+      const response = await nodeFetch(src, { method: "GET", signal });
+      blobSize = response.ok ? parseContentLength(response.headers) : null;
+      await response.body?.cancel();
+    } catch {
+      blobSize = null;
+    }
     if (signal.aborted) return;
-    const bytes = Number(length);
-    size.value = response.ok && length?.trim() && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
-  } catch {
-    if (signal.aborted) return;
-    size.value = null;
-  }
-  snapshotVersion.value = version;
-
-  if (props.mediaType === "image") {
-    await readImageSize(path, src, signal);
+    if (props.mediaType === "image") {
+      const dimensions = await readImageSize(path, src, signal);
+      if (!signal.aborted) commitResult(blobSize, dimensions, null, src);
+      return;
+    }
+    const videoResult = await probeVideo(src, signal);
+    if (!signal.aborted) commitResult(blobSize, videoResult.dimensions, videoResult.duration, src);
     return;
   }
 
-  const probeSrc = withVersion(src, version);
-  const slot = acquireMediaLoad();
-  const video = document.createElement("video");
-  let timer: ReturnType<typeof setTimeout>;
-  let metadataLoaded = false;
-  function release() {
-    clearTimeout(timer);
-    slot.release();
-    if (video.hasAttribute("src")) {
-      video.removeAttribute("src");
-      video.load();
-    }
-  }
-  signal.addEventListener("abort", release, { once: true });
-  function finish() {
-    probedDimensions.value ??= null;
-    probedDuration.value ??= null;
-    controller.abort();
-  }
-  function readVideo(event: Event) {
-    if (event.type === "loadedmetadata") metadataLoaded = true;
-    if (video.videoWidth && video.videoHeight) probedDimensions.value = { width: video.videoWidth, height: video.videoHeight };
-    if (Number.isFinite(video.duration) && video.duration > 0) probedDuration.value = video.duration;
-    if (probedDuration.value && (probedDimensions.value || (metadataLoaded && (!video.videoWidth || !video.videoHeight)))) finish();
-  }
-  void slot.granted.then(() => {
+  let cachedHead: HeadSnapshot | undefined;
+  for (let attempt = 0; attempt < maxProbeAttempts; attempt++) {
+    const before = cachedHead ?? await readHead(src, signal);
+    cachedHead = undefined;
     if (signal.aborted) return;
-    timer = setTimeout(finish, 15000);
-    video.preload = "metadata";
-    video.addEventListener("loadedmetadata", readVideo, { signal });
-    video.addEventListener("durationchange", readVideo, { signal });
-    video.addEventListener("error", finish, { signal });
-    video.src = probeSrc;
-  });
+    if (!before.ok) break;
+
+    let snapshot: Awaited<ReturnType<typeof readSnapshot>>;
+    if (!trustedHeaderVersion(before)) {
+      if (before.size !== null && before.size <= maxContentVerifyBytes) snapshot = await readSnapshot(src, signal);
+      if (signal.aborted) return;
+      if (!snapshot) {
+        commitResult(before.size, null, null, "");
+        return;
+      }
+    }
+    const probeSrc = snapshot ? URL.createObjectURL(snapshot.blob) : withVersion(src, before.strongVersion);
+    let measured: Awaited<ReturnType<typeof probeVideo>>;
+    try {
+      measured = props.mediaType === "image"
+        ? { dimensions: await readImageSize(path, probeSrc, signal), duration: null }
+        : await probeVideo(probeSrc, signal);
+    } finally {
+      if (snapshot) URL.revokeObjectURL(probeSrc);
+    }
+    if (signal.aborted) return;
+    const after = await readHead(src, signal);
+    if (signal.aborted) return;
+    if (snapshot && after.ok && snapshot.blob.size === after.size) {
+      const digest = await readFileDigest(src, signal);
+      if (signal.aborted) return;
+      if (digest === snapshot.version) {
+        commitResult(snapshot.blob.size, measured.dimensions, measured.duration, digest);
+        return;
+      }
+    } else if (isSameTrustedVersion(before, after)) {
+      commitResult(after.size, measured.dimensions, measured.duration, "", after);
+      return;
+    }
+    if (after.ok) cachedHead = after;
+  }
+  if (!signal.aborted) commitResult(cachedHead?.size ?? null, null, null, "");
 }, { immediate: true });
 
-async function readImageSize(path: string, src: string, signal: AbortSignal) {
+// 兼容预览和原片探测可按任意顺序完成，两者就绪后统一核对转码使用的实际内容。
+watch([() => props.previewSourceVersion, committedHead], async ([expected, head], _previous, onCleanup) => {
+  const src = props.src;
+  if (!expected?.startsWith("sha256:") || snapshotVersion.value || !head || !trustedHeaderVersion(head) || !src || src.startsWith("blob:")) return;
+  if (head.size === null || head.size > maxDigestBytes) return;
+  if (probedDimensions.value !== null && (props.mediaType !== "video" || probedDuration.value !== null)) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const digest = await readFileDigest(src, controller.signal);
+  if (controller.signal.aborted || !digest) return;
+  const after = await readHead(src, controller.signal);
+  if (controller.signal.aborted || committedHead.value !== head || !isSameTrustedVersion(head, after)) return;
+  snapshotVersion.value = digest;
+});
+
+async function readImageSize(path: string, src: string, signal: AbortSignal): Promise<{ width: number; height: number } | null> {
   // 单文件等 blob 地址本身固定了文件快照，直接从同一个 blob 解码尺寸，避免再按路径读到磁盘上的新文件。
   if (src.startsWith("blob:")) {
     const image = new Image();
@@ -175,23 +325,22 @@ async function readImageSize(path: string, src: string, signal: AbortSignal) {
     image.src = src;
     try {
       await image.decode();
-      if (!signal.aborted) probedDimensions.value = image.naturalWidth > 0 && image.naturalHeight > 0
+      return !signal.aborted && image.naturalWidth > 0 && image.naturalHeight > 0
         ? { width: image.naturalWidth, height: image.naturalHeight }
         : null;
     } catch {
-      if (!signal.aborted) probedDimensions.value = null;
+      return null;
     } finally {
       signal.removeEventListener("abort", clearImage);
       if (!signal.aborted) clearImage();
     }
-    return;
   }
   try {
     const result = await getWorkspaceFiles().imageSize?.(path);
-    if (signal.aborted) return;
-    probedDimensions.value = result && result.width > 0 && result.height > 0 ? result : null;
+    if (signal.aborted) return null;
+    return result && result.width > 0 && result.height > 0 ? result : null;
   } catch {
-    if (!signal.aborted) probedDimensions.value = null;
+    return null;
   }
 }
 
