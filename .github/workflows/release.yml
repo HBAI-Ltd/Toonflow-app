@@ -12,8 +12,12 @@ on:
         description: 留空使用当前选择的版本；签名构建要求与所选工作流版本为同一提交
         type: string
       artifactRunId:
-        description: 仅补发 GitHub Release 时填写原标签构建的运行 ID，并从 master 运行。留空则正常构建和发布
+        description: 补发时填写原标签构建的运行 ID，并从 master 运行。留空则正常构建和发布
         type: string
+      desktopUpdatesOnly:
+        description: 仅将原构建的六个桌面版本发布到更新托管网站，需填写运行 ID，不上传或登记在线预览
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
@@ -28,7 +32,7 @@ concurrency:
 jobs:
   build:
     name: 构建所有平台版本
-    if: ${{ !inputs.artifactRunId }}
+    if: ${{ !inputs.artifactRunId && !inputs.desktopUpdatesOnly }}
     uses: ./.github/workflows/debug.yml
     with:
       target: all
@@ -47,9 +51,9 @@ jobs:
       MACOS_NOTARIZATION_KEY_BASE64: ${{ secrets.MACOS_NOTARIZATION_KEY_BASE64 }}
 
   release:
-    name: 发布 GitHub Release
+    name: ${{ inputs.desktopUpdatesOnly && '发布桌面更新' || '发布 GitHub Release' }}
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || (inputs.artifactRunId && needs.build.result == 'skipped')) }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || ((inputs.artifactRunId || inputs.desktopUpdatesOnly) && needs.build.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -61,6 +65,7 @@ jobs:
           releaseVersion: ${{ needs.build.outputs.version || inputs.version }}
           buildCommit: ${{ needs.build.outputs.commit }}
           artifactRunId: ${{ inputs.artifactRunId }}
+          desktopUpdatesOnly: ${{ inputs.desktopUpdatesOnly }}
           buildRef: ${{ inputs.ref }}
         run: |
           node --input-type=module <<'JS'
@@ -71,6 +76,8 @@ jobs:
           const api = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}`;
           const headers = { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: "application/vnd.github+json" };
           const runId = process.env.artifactRunId;
+          const desktopUpdatesOnly = process.env.desktopUpdatesOnly === "true";
+          if (desktopUpdatesOnly && !runId) throw new Error("补发桌面更新需要原标签构建的运行 ID");
           let commit = process.env.buildCommit;
           if (runId) {
             if (process.env.GITHUB_REF !== "refs/heads/master" || process.env.buildRef || !/^[1-9]\d*$/.test(runId)) {
@@ -90,8 +97,10 @@ jobs:
             const builds = jobs.filter(job => job.name.startsWith("构建所有平台版本 / "));
             if (!builds.length || builds.some(job => job.conclusion !== "success")) throw new Error("原构建未完成全部平台打包");
             const release = await fetch(`${api}/releases/tags/v${version}`, { headers, signal: AbortSignal.timeout(30000) });
-            if (release.ok) throw new Error("该版本已有 GitHub Release，请勿重复补发");
-            if (release.status !== 404) throw new Error(`检查已有发布失败（HTTP ${release.status}）`);
+            if (!release.ok && release.status !== 404) throw new Error(`检查已有发布失败（HTTP ${release.status}）`);
+            if (desktopUpdatesOnly) {
+              if (!release.ok || (await release.json()).draft) throw new Error("补发桌面更新前请先发布对应的 GitHub Release");
+            } else if (release.ok) throw new Error("该版本已有 GitHub Release，请勿重复补发");
             commit = run.head_sha;
           }
           let response = await fetch(`${api}/git/ref/tags/v${version}`, {
@@ -120,6 +129,7 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: 生成下载说明
+        if: ${{ !inputs.desktopUpdatesOnly }}
         run: |
           node --input-type=module <<'JS'
           import { readdirSync, writeFileSync } from "node:fs";
@@ -177,7 +187,7 @@ jobs:
           ].join("\n"));
           JS
       - uses: oven-sh/setup-bun@v2
-        if: ${{ !inputs.artifactRunId }}
+        if: ${{ !inputs.artifactRunId || inputs.desktopUpdatesOnly }}
         with:
           bun-version: 1.4.5
       - name: 下载在线预览 HTML
@@ -226,6 +236,7 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `htmlPath=${htmlPath}\n`);
           '
       - name: 发布安装包及更新文件
+        if: ${{ !inputs.desktopUpdatesOnly }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.releaseVersion }}
@@ -238,10 +249,11 @@ jobs:
           fail_on_unmatched_files: true
           files: artifacts/*
       - name: 上传到更新托管网站
-        if: ${{ !inputs.artifactRunId }}
+        if: ${{ !inputs.artifactRunId || inputs.desktopUpdatesOnly }}
         timeout-minutes: 60
         env:
           htmlPath: ${{ steps.preview.outputs.htmlPath }}
+          desktopUpdatesOnly: ${{ inputs.desktopUpdatesOnly }}
           uploadKey: ${{ secrets.TFROUTER_UPLOAD_KEY }}
           uploadPutUrl: ${{ secrets.TFROUTER_UPLOAD_PUT_URL }}
           uploadGetPutUrl: ${{ secrets.TFROUTER_UPLOAD_GET_PUT_URL }}
@@ -251,8 +263,9 @@ jobs:
           import { extname, join } from "node:path";
 
           const version = process.env.releaseVersion ?? "";
+          const desktopUpdatesOnly = process.env.desktopUpdatesOnly === "true";
           const htmlPath = process.env.htmlPath;
-          if (!htmlPath) throw new Error("缺少在线预览地址，停止发布");
+          if (!desktopUpdatesOnly && !htmlPath) throw new Error("缺少在线预览地址，停止发布");
           const authorizeCode = process.env.uploadKey ?? "";
           const uploadPutUrl = process.env.uploadPutUrl ?? "";
           const uploadGetPutUrl = process.env.uploadGetPutUrl ?? "";
@@ -401,6 +414,6 @@ jobs:
             throw error;
           });
           // ACT: 所有文件上传成功后一次性登记；登记请求不自动重试，避免重复发布。
-          await postJson(uploadPutUrl, { platforms, htmlPath }, "登记更新版本");
+          await postJson(uploadPutUrl, desktopUpdatesOnly ? { platforms } : { platforms, htmlPath }, "登记更新版本");
           console.log(`更新托管网站已发布 ${version}，共 ${platforms.length} 个平台版本`);
           '
