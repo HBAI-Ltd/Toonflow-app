@@ -1989,20 +1989,32 @@ function updateCanvasSelection(event: MouseEvent | KeyboardEvent) {
 // 按下时固定选区和操作，拖动时只合并 Vue Flow 已算好的命中 ID，不再逐帧改写两次节点。
 let boxSelection: { ids: Set<string>; toggle: boolean; hadFrame: boolean } | undefined;
 let preservePaneClick = false;
-// 节点按下时记录初态：
+// 节点与选区覆盖层按下时记录初态：
 // 1. 按下未选节点后（无论修饰键先按还是后按），移动前临时关闭 multiSelectionActive，让 Vue Flow 的 startDrag 只拖动该节点。
-// 2. 鼠标多选态轻移但未达到拖动阈值时，d3-drag 会拦截原生 click，且 Vue Flow 的 eventEnd 在 multiSelectionActive 为真时会跳过 onClick；
-//    若抬起后既未触发真实拖动也未收到正常 click，则按按下初态补偿一次选中或反选；常规点击与触屏沿用原有路径。
-type NodePointerPress = {
-  pointerId: number;
-  nodeId: string;
-  wasSelected: boolean;
-  startX: number;
-  startY: number;
-  moved: boolean;
-  dragged: boolean;
-};
-type PendingNodeClick = { nodeId: string; select: boolean; timer: number };
+// 2. 鼠标多选态或选区覆盖层轻移（含移回起点）但未触发 Vue Flow 真实拖动时，d3-drag 会拦截原生 click；
+//    若抬起后既未触发真实拖动也未收到正常 click，则分别补选节点或走与覆盖层单击一致的单选路径；常规节点点击与触屏沿用原有路径。
+type NodePointerPress =
+  | {
+      kind: "node";
+      pointerId: number;
+      nodeId: string;
+      wasSelected: boolean;
+      startX: number;
+      startY: number;
+      moved: boolean;
+      dragged: boolean;
+    }
+  | {
+      kind: "selection";
+      pointerId: number;
+      startX: number;
+      startY: number;
+      moved: boolean;
+      dragged: boolean;
+    };
+type PendingNodeClick =
+  | { kind: "node"; nodeId: string; select: boolean; event: MouseEvent; timer: number }
+  | { kind: "selection"; event: MouseEvent; timer: number };
 let nodePress: NodePointerPress | undefined;
 let pendingNodeClick: PendingNodeClick | undefined;
 function clearPendingNodeClick() {
@@ -2010,22 +2022,51 @@ function clearPendingNodeClick() {
   window.clearTimeout(pendingNodeClick.timer);
   pendingNodeClick = undefined;
 }
+function bindNodePressListeners() {
+  window.addEventListener("pointermove", handleNodePointerMove, true);
+  window.addEventListener("pointerup", clearNodePress, true);
+  window.addEventListener("pointercancel", clearNodePress, true);
+  window.addEventListener("blur", clearNodePress);
+}
 // 显式反选组内节点时同步取消对应祖先分组的选中态，避免删除、复制等按选区树展开时重新带上该节点。
 function deselectNodeAncestors(node: GraphNode) {
   for (const ancestor of getNodeAncestors(node, flow.nodeLookup.value)) {
     if (ancestor.selected) ancestor.selected = false;
   }
 }
+// 选区最终只剩单个无外框节点时，补发 nodeClick 让 nodeSkeleton 恢复该节点的悬浮操作栏。
+function restoreSingleNodeToolbar(event: MouseEvent | TouchEvent, excludedNodeId?: string) {
+  if (flow.nodesSelectionActive.value) return;
+  const selected = flow.getSelectedNodes.value;
+  if (selected.length !== 1 || selected[0]!.id === excludedNodeId) return;
+  flow.emits.nodeClick({ event, node: selected[0]! });
+}
+// 选区覆盖层零位移 click 与轻移补偿共用同一单选路径。
+function selectFromSelectionOverlay(event: MouseEvent) {
+  const element = document.elementsFromPoint(event.clientX, event.clientY).find(item => item.classList.contains("vue-flow__node"));
+  const node = element instanceof HTMLElement && element.dataset.id ? flow.findNode(element.dataset.id) : undefined;
+  flow.nodesSelectionActive.value = false;
+  if (node && node.selectable !== false) {
+    flow.addSelectedNodes([node]);
+    flow.emits.nodeClick({ event, node });
+  } else flow.removeSelectedElements();
+}
 function applyPendingNodeClick() {
   const pending = pendingNodeClick;
   if (!pending) return;
   clearPendingNodeClick();
   if (!props.active || props.settingsVisible || handMode.value || flow.userSelectionActive.value) return;
+  if (pending.kind === "selection") {
+    if (!flow.nodesSelectionActive.value || flow.multiSelectionActive.value) return;
+    selectFromSelectionOverlay(pending.event);
+    return;
+  }
   const node = flow.findNode(pending.nodeId);
   if (!node || node.selectable === false) return;
   if (node.selected !== pending.select) node.selected = pending.select;
   if (!node.selected) deselectNodeAncestors(node);
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+  restoreSingleNodeToolbar(pending.event);
 }
 function canDragNodeTarget(target: Element, nodeElement: HTMLElement, node: GraphNode) {
   if (!(node.draggable ?? flow.nodesDraggable.value)) return false;
@@ -2044,7 +2085,7 @@ function handleNodePointerMove(event: PointerEvent) {
     return;
   }
   if (event.clientX !== nodePress.startX || event.clientY !== nodePress.startY) nodePress.moved = true;
-  if (!nodePress.wasSelected && !nodePress.dragged) flow.multiSelectionActive.value = false;
+  if (nodePress.kind === "node" && !nodePress.wasSelected && !nodePress.dragged) flow.multiSelectionActive.value = false;
 }
 function clearNodePress(event?: Event) {
   if (!nodePress) return;
@@ -2057,13 +2098,26 @@ function clearNodePress(event?: Event) {
   window.removeEventListener("blur", clearNodePress);
   if (event instanceof PointerEvent && event.type === "pointerup") {
     const mode = updateCanvasSelection(event);
-    if (event.pointerType === "mouse" && press.moved && !press.dragged && flow.multiSelectionActive.value) {
-      clearPendingNodeClick();
-      pendingNodeClick = {
-        nodeId: press.nodeId,
-        select: mode === "append" || !press.wasSelected,
-        timer: window.setTimeout(applyPendingNodeClick, 0),
-      };
+    if (event.pointerType === "mouse" && press.moved && !press.dragged) {
+      if (press.kind === "selection") {
+        if (!clickDragged && !flow.multiSelectionActive.value) {
+          clearPendingNodeClick();
+          pendingNodeClick = {
+            kind: "selection",
+            event,
+            timer: window.setTimeout(applyPendingNodeClick, 0),
+          };
+        }
+      } else if (flow.multiSelectionActive.value) {
+        clearPendingNodeClick();
+        pendingNodeClick = {
+          kind: "node",
+          nodeId: press.nodeId,
+          select: mode === "append" || !press.wasSelected,
+          event,
+          timer: window.setTimeout(applyPendingNodeClick, 0),
+        };
+      }
     }
   } else {
     clearPendingNodeClick();
@@ -2084,14 +2138,29 @@ function startCanvasSelection(event: PointerEvent) {
   clearNodePress();
   preservePaneClick = false;
   if (event.target.closest(nodeControlSelector)) return;
-  if (event.target.closest(".vue-flow__nodesselection-rect")) return;
   const mode = updateCanvasSelection(event);
+  if (event.target.closest(".vue-flow__nodesselection-rect")) {
+    if (props.active && !props.settingsVisible && !handMode.value && !flow.multiSelectionActive.value
+      && event.pointerType === "mouse") {
+      nodePress = {
+        kind: "selection",
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        dragged: false,
+      };
+      bindNodePressListeners();
+    }
+    return;
+  }
   const pressedNode = event.target.closest<HTMLElement>(".vue-flow__node");
   const node = pressedNode?.dataset.id ? flow.findNode(pressedNode.dataset.id) : undefined;
   if (props.active && !props.settingsVisible && !handMode.value && pressedNode && node
     && canDragNodeTarget(event.target, pressedNode, node)
     && (event.pointerType === "mouse" || flow.multiSelectionActive.value && !node.selected)) {
     nodePress = {
+      kind: "node",
       pointerId: event.pointerId,
       nodeId: node.id,
       wasSelected: !!node.selected,
@@ -2100,10 +2169,7 @@ function startCanvasSelection(event: PointerEvent) {
       moved: false,
       dragged: false,
     };
-    window.addEventListener("pointermove", handleNodePointerMove, true);
-    window.addEventListener("pointerup", clearNodePress, true);
-    window.addEventListener("pointercancel", clearNodePress, true);
-    window.addEventListener("blur", clearNodePress);
+    bindNodePressListeners();
   }
   boxSelection = mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)
     ? { ids: new Set(flow.getSelectedNodes.value.map(node => node.id)), toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
@@ -2134,10 +2200,8 @@ flow.onSelectionEnd(event => {
   const selected = flow.getSelectedNodes.value;
   const sameSingle = selected.length === 1 && boxSelection.ids.size === 1 && boxSelection.ids.has(selected[0]!.id);
   flow.nodesSelectionActive.value = selected.length > 1 || (sameSingle && boxSelection.hadFrame);
-  if (sameSingle && !boxSelection.hadFrame && event instanceof PointerEvent && event.type === "pointerup") {
-    flow.emits.nodeClick({ event, node: selected[0]! });
-  }
   boxSelection = undefined;
+  if (event instanceof MouseEvent) restoreSingleNodeToolbar(event);
 });
 
 flow.onNodeClick(({ event, node }) => {
@@ -2146,17 +2210,20 @@ flow.onNodeClick(({ event, node }) => {
   if (!(event instanceof MouseEvent)) {
     if (!node.selected) deselectNodeAncestors(node);
     flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+    if (!node.selected) restoreSingleNodeToolbar(event, node.id);
     return;
   }
   // 控件点击完成后立即恢复修饰键和框选工具，下一次点按可能没有 pointermove。
   const mode = updateCanvasSelection(event);
-  if (!(event.target instanceof Element && event.target.closest(nodeControlSelector))) {
+  const controlClick = event.target instanceof Element && !!event.target.closest(nodeControlSelector);
+  if (!controlClick) {
     if (mode === "append" && !node.selected) flow.addSelectedNodes([node]);
     if (!clickDragged && !flow.multiSelectionActive.value && flow.getSelectedNodes.value.length > 1) flow.addSelectedNodes([node]);
     if (!node.selected) deselectNodeAncestors(node);
   }
   // 编辑区点击也会经过 Vue Flow 的节点处理，需恢复多选外框和工具栏。
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+  if (!controlClick && !node.selected) restoreSingleNodeToolbar(event, node.id);
 });
 
 function handleCanvasClick(event: MouseEvent) {
@@ -2178,13 +2245,7 @@ function handleCanvasClick(event: MouseEvent) {
   }
   // 选区覆盖层负责整组拖动，仅在单击时命中下方的节点。
   if (clickDragged || flow.multiSelectionActive.value || !event.target.classList.contains("vue-flow__nodesselection-rect")) return;
-  const element = document.elementsFromPoint(event.clientX, event.clientY).find(item => item.classList.contains("vue-flow__node"));
-  const node = element instanceof HTMLElement && element.dataset.id ? flow.findNode(element.dataset.id) : undefined;
-  flow.nodesSelectionActive.value = false;
-  if (node && node.selectable !== false) {
-    flow.addSelectedNodes([node]);
-    flow.emits.nodeClick({ event, node });
-  } else flow.removeSelectedElements();
+  selectFromSelectionOverlay(event);
 }
 
 async function deleteSelectedNodes() {
