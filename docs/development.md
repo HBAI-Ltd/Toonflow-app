@@ -297,7 +297,10 @@ git push --no-follow-tags origin refs/tags/v2.0.0:refs/tags/v2.0.0
 
 上传失败或未返回有效的 `data.htmlPath` 时，工作流停止发布。上传成功后，工作流将原地址作为顶层 `htmlPath` 与六个桌面目标一起登记。官网入口在稳定版登记成功后才会更新。
 
-如果所有平台均已打包成功，但预览上传失败且尚未创建 GitHub Release，可在产物过期前从 `master` 手动运行 Release Toonflow。填写原版本号，留空 `ref`，将原标签构建链接中 `/actions/runs/` 后的数字填入 `artifactRunId`。工作流会校验原构建与标签指向同一提交，复用原产物只补发 GitHub Release。在线预览和更新托管文件需另行手动上传。
+如果所有平台均已打包成功，但预览上传失败，可在产物过期前从 `master` 手动运行 Release Toonflow。填写原版本号，留空 `ref`，将原标签构建链接中 `/actions/runs/` 后的数字填入 `artifactRunId`。工作流会校验原构建与标签指向同一提交。补发分两步，均复用同一次标签构建的运行 ID。
+
+1. 尚未创建 GitHub Release 时，保持 `desktopUpdatesOnly` 未勾选，只发布 GitHub Release。
+2. GitHub Release 已公开且更新托管网站尚未登记该版本时，勾选 `desktopUpdatesOnly`，只发布六个桌面更新。登记请求只包含版本、授权和平台数据，不传 `htmlPath`。在线预览需单独手动上传。
 
 **Windows 代码签名**
 
