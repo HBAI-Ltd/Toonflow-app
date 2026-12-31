@@ -1,24 +1,31 @@
 import { z } from "zod";
-import type { ModelAdapter, ModelAttempt, ModelType } from "../types";
+import type { AvailableModel, ModelAdapter, ModelAttempt, ModelType, UpstreamPrice } from "../types";
 import type { ModelRouteTarget } from "../config";
 import { mediaUpstreamSchema, textUpstreamSchema } from "@toonflow/multi-tenant-scaffold/host/utils/ai/platformModels";
 import type { MediaUpstream, TextUpstream } from "@toonflow/multi-tenant-scaffold/host/utils/ai/platformModels";
-import { getModelLimits, getModelReasoning, providerSchema } from "@toonflow/multi-tenant-scaffold/host/utils/ai/provider";
-import { getChannel } from "@toonflow/multi-tenant-scaffold/host/utils/channel";
+import { getDeclaredModelLimits, getModelLimits, getModelReasoning, providerSchema } from "@toonflow/multi-tenant-scaffold/host/utils/ai/provider";
+import { getChannel, type ModelPriceData } from "@toonflow/multi-tenant-scaffold/host/utils/channel";
 import { mediaModelsSchema, parseAccountProviderSources, validateMediaProviderSource } from "@toonflow/multi-tenant-scaffold/host/utils/media/provider";
 import { imageRatioSchema } from "@toonflow/multi-tenant-scaffold/host/utils/media/schemas";
 import { readMediaMetadata } from "./providerAdapters";
+import { supplementEstimates } from "./mediaEstimates";
 
 const mediaTypeSchema = z.enum(["image", "video", "audio"]);
 const cloudLanguageSchema = providerSchema.extend({ token: z.string().trim().min(1).max(16384).optional() })
   .transform(value => ({ ...value, apiKey: value.token ?? value.apiKey }))
   .pipe(providerSchema.refine(value => !!value.apiKey.trim()));
-export const cloudSchema = z.object({
+const cloudDataSchema = z.object({
   accountToken: z.string().trim().min(1).max(16384),
   language: cloudLanguageSchema,
   mediaSource: z.string().min(1).max(2 * 1024 * 1024),
   mediaModels: mediaModelsSchema,
   mediaToken: z.string().trim().min(1).max(16384).optional(),
+});
+// 官方报价只属于当前 Web 账号的本次询价，不读取或写入站点的模型配置。
+export const cloudSchema = cloudDataSchema.transform(cloud => {
+  for (const model of cloud.language.models) delete model.upstreamPrice;
+  for (const model of cloud.mediaModels) delete model.upstreamPrice;
+  return cloud;
 });
 export type Cloud = z.infer<typeof cloudSchema>;
 
@@ -30,6 +37,77 @@ const requestSchema = z.object({
 const secretField = /^keys?$|^host(?:name)?$|^port$|^protocol$|^proxy$|^model(?:Id)?$|^provider(?:Id)?$|api.?key|token|secret|password|auth|bearer|headers|cookie|credential|private.?key|access.?key|signature|url|endpoint|source|config/i;
 
 function fail(message: string, status = 400): never { throw Object.assign(new Error(message), { status }); }
+
+function quoteCurrency(item: ModelPriceData) {
+  const key = item.currency.trim().toUpperCase();
+  const currency = ["人民币", "人民币元", "RMB"].includes(key) ? "CNY" : key;
+  const unit = item.priceUnit.trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency) || !unit) return;
+  if (currency === "CNY" && !["CNY", "RMB", "人民币", "人民币元", "元", "¥", "￥"].includes(unit)) return;
+  return currency;
+}
+
+function cloudPrice(item: ModelPriceData, currency: string, syncedAt: number): UpstreamPrice | undefined {
+  const { type, tokenUnit, inputPrice, outputPrice, cacheRead, cacheWrite, fixedPrice } = item.billing;
+  const decimal = (value: number) => value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+  if ((type === 1 || type === 4) && fixedPrice !== undefined && item.type !== "text") {
+    return { currency, syncedAt, mode: "perRequest", amount: decimal(fixedPrice) };
+  }
+  if (type === 2 && fixedPrice !== undefined && item.type === "video") {
+    return { currency, syncedAt, mode: "perSecond", amount: decimal(fixedPrice) };
+  }
+  if (type === 0 && tokenUnit === 1000000 && item.type === "text" && inputPrice !== undefined && outputPrice !== undefined) {
+    return { currency, syncedAt, mode: "perMillionTokens", input: decimal(inputPrice), output: decimal(outputPrice),
+      ...(cacheRead !== undefined ? { cacheRead: decimal(cacheRead) } : {}),
+      ...(cacheWrite !== undefined ? { cacheWrite: decimal(cacheWrite) } : {}) };
+  }
+}
+
+function applyCloudPrices(cloud: Cloud, catalog: ModelPriceData[]) {
+  const syncedAt = Date.now();
+  const prices = new Map<string, ModelPriceData | undefined>();
+  const billingTypes = new Map<string, number>();
+  const officialQuotes = new Map<string, ModelPriceData["billing"]>();
+  const secrets = [cloud.accountToken, cloud.language.apiKey, cloud.mediaToken ?? "", ...Object.values(cloud.language.headers ?? {})];
+  // 只按模型分类与上游 ID 精确对应官方 codeName。重复记录、显示名称或路由别名都不作匹配依据。
+  for (const item of catalog) {
+    const key = `${item.type}:${item.name}`;
+    prices.set(key, prices.has(key) ? undefined : item);
+  }
+  function apply(model: TextUpstream["model"] | MediaUpstream["model"], type: ModelType) {
+    const key = `${type}:${model.id}`;
+    const item = prices.get(key);
+    if (!item?.available) return;
+    const { billing } = item;
+    billingTypes.set(key, billing.type);
+    if (item.icon && !containsSecret(item.icon, secrets)) model.icon = item.icon;
+    const currency = quoteCurrency(item);
+    if (!currency) return;
+    model.upstreamPrice = cloudPrice(item, currency, syncedAt);
+    // 仅当次管理员询价使用。模型未声明时长等情况也要保留官方单价，不能把它当作可直接开通的售价。
+    if (currency === "CNY" && !containsSecret(billing, secrets)) officialQuotes.set(key, billing);
+  }
+  for (const model of cloud.language.models) apply(model, "text");
+  for (const model of cloud.mediaModels) apply(model, model.type);
+  return { billingTypes, officialQuotes, syncedAt };
+}
+
+// 只用平台账号的 Web 登录凭据。上游 401 不能使管理后台退出登录。
+export async function refreshCloudPrices(cloud: Cloud, signal: AbortSignal) {
+  let catalog: ModelPriceData[];
+  try {
+    catalog = await getChannel().getModelPrice({ type: "all" }, { token: cloud.accountToken, signal });
+  } catch (cause) {
+    if (signal.aborted) fail("请求已取消", 499);
+    const status = (cause as { status?: number })?.status;
+    return { cloud, status: status === 401 ? "loginRequired" as const : "failed" as const };
+  }
+  if (signal.aborted) fail("请求已取消", 499);
+  const prices = applyCloudPrices(cloud, catalog);
+  if (cloud.mediaToken) await supplementEstimates(cloud.mediaModels, prices.officialQuotes, cloud.mediaToken, signal);
+  if (signal.aborted) fail("请求已取消", 499);
+  return { cloud: cloudDataSchema.parse(cloud), status: "success" as const, ...prices };
+}
 
 export async function loadModelCloud(token: string, signal?: AbortSignal): Promise<Cloud> {
   let parsed: ReturnType<typeof parseAccountProviderSources>;
@@ -48,7 +126,7 @@ export async function loadModelCloud(token: string, signal?: AbortSignal): Promi
   return JSON.parse(JSON.stringify(payload.data));
 }
 
-function textCapabilities({ target, upstream: { provider, model } }: ModelAttempt<TextUpstream>) {
+function textCapabilities({ target, upstream: { provider, model } }: Pick<ModelAttempt<TextUpstream>, "target" | "upstream">) {
   const limits = getModelLimits(target.providerId, model);
   return {
     protocol: provider.protocol, contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens,
@@ -57,10 +135,28 @@ function textCapabilities({ target, upstream: { provider, model } }: ModelAttemp
 }
 export type TextCapabilities = ReturnType<typeof textCapabilities>;
 
+function supportsText(protocol: TextCapabilities["protocol"], maxTokens: number) {
+  return protocol !== "openai-responses" || maxTokens >= 16;
+}
+
 function validateText({ target, upstream: { provider, model } }: Pick<ModelAttempt<TextUpstream>, "target" | "upstream">) {
-  if (provider.protocol === "openai-responses" && getModelLimits(target.providerId, model).maxTokens < 16) {
+  if (!supportsText(provider.protocol, getModelLimits(target.providerId, model).maxTokens)) {
     fail("Responses 模型的输出上限不能低于 16 Token");
   }
+}
+
+function textModels(provider: TextUpstream["provider"], providerId: string, providerLabel: string, target: ModelRouteTarget["target"], purpose?: "providerAssistant") {
+  return provider.models.flatMap<AvailableModel>(model => {
+    const entry = { target, providerId, providerLabel, modelId: model.id, label: model.label, type: "text" as const };
+    if (!purpose) {
+      const limits = target === "toonflowCloud" ? getDeclaredModelLimits(model) : undefined;
+      return [{ ...entry, ...(model.icon ? { icon: model.icon } : {}),
+        ...(limits ? { contextWindow: limits.contextWindow, maxOutputTokens: limits.maxTokens } : {}),
+        ...(model.upstreamPrice?.mode === "perMillionTokens" ? { upstreamPrice: model.upstreamPrice } : {}) }];
+    }
+    const capabilities = textCapabilities({ target: { target, providerId, upstreamModelId: model.id, weight: 0 }, upstream: { provider, model } });
+    return supportsText(provider.protocol, capabilities.maxOutputTokens) ? [{ ...entry, ...capabilities }] : [];
+  });
 }
 
 function textUpstream(value: unknown, target: ModelRouteTarget): TextUpstream {
@@ -76,14 +172,13 @@ function textUpstream(value: unknown, target: ModelRouteTarget): TextUpstream {
 const textAdapter: ModelAdapter<TextUpstream, TextCapabilities, Cloud> = {
   sources: {
     backend: {
-      async available(type, { providers }) {
+      async available(type, { providers, purpose }) {
         if (type !== "text") return [];
         return providers.flatMap(value => {
           if (value.kind !== "text" || value.id.toLowerCase() === "toonflow") return [];
           const parsed = providerSchema.safeParse(value.config);
           if (!parsed.success) return [];
-          return parsed.data.models.map(model => ({ target: "backend" as const, providerId: value.id,
-            providerLabel: value.label ?? value.id, modelId: model.id, label: model.label, type }));
+          return textModels(parsed.data, value.id, value.label, "backend", purpose);
         });
       },
       async resolve(_type, target, resources) {
@@ -93,10 +188,8 @@ const textAdapter: ModelAdapter<TextUpstream, TextCapabilities, Cloud> = {
       },
     },
     toonflowCloud: {
-      async available(type, { cloud }) {
-        if (type !== "text") return [];
-        return cloud?.language.models.map(model => ({ target: "toonflowCloud" as const,
-          providerId: "toonflow", providerLabel: "Toonflow", modelId: model.id, label: model.label, type })) ?? [];
+      async available(type, { cloud, purpose }) {
+        return type === "text" && cloud ? textModels(cloud.language, "toonflow", "Toonflow", "toonflowCloud", purpose) : [];
       },
       async resolve(_type, target, resources) {
         if (target.providerId.toLowerCase() !== "toonflow") fail("平台模型上游配置无效", 503);
@@ -255,6 +348,28 @@ function mediaCapabilities({ route, upstream: { model, secretValues } }: ModelAt
 }
 export type MediaCapabilities = ReturnType<typeof mediaCapabilities>;
 
+function mediaPricing(model: MediaUpstream["model"]) {
+  const price = model.upstreamPrice;
+  const videoSpecs = model.type === "video" ? model.durationResolutionMap?.map(({ duration, resolution }) => ({
+    duration: duration.filter(seconds => seconds > 0 && seconds <= 3600), resolution: resolution.filter(value => value.trim()),
+  })) : undefined;
+  const specs = model.type === "image" ? { imageSizes: model.imageSizes }
+    : model.type === "video" ? { videoSpecs, videoResolutions: [...new Set(videoSpecs?.flatMap(row => row.resolution))] } : {};
+  if (model.type === "image" && price?.mode === "bySize") {
+    const rates = price.rates.filter(rate => !model.imageSizes?.length || model.imageSizes.includes(rate.size));
+    if (rates.length) return { ...specs, upstreamPrice: { ...price, rates } };
+  }
+  if (price?.mode === "byResolution" && videoSpecs?.length) {
+    const rates = price.rates.filter(rate => videoSpecs.some(row => row.resolution.includes(rate.resolution)
+      && (price.unit === "perRequest" || row.duration.length)));
+    if (rates.length) return { ...specs, upstreamPrice: { ...price, rates } };
+  }
+  // 按秒计价需要网关可以核对时长，和 maximumUsage 采用相同的声明。
+  if (price?.mode === "perRequest" || (model.type === "video" && price?.mode === "perSecond"
+    && model.durationResolutionMap?.some(row => row.duration.some(seconds => seconds > 0)))) return { ...specs, upstreamPrice: price };
+  return specs;
+}
+
 const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
   sources: {
     backend: {
@@ -264,7 +379,7 @@ const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
           if (provider.kind !== "media" || provider.id.toLowerCase() === "toonflow" || !provider.source) return [];
           const metadata = readMediaMetadata(provider.source);
           return metadata.models.filter(model => model.type === type).map(model => ({ target: "backend" as const,
-            providerId: provider.id, providerLabel: provider.label, modelId: model.id, label: model.label, type }));
+            providerId: provider.id, providerLabel: provider.label, modelId: model.id, label: model.label, icon: model.icon, type, ...mediaPricing(model) }));
         });
       },
       async resolve(type, target, resources) {
@@ -284,7 +399,7 @@ const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
       async available(type, { cloud }) {
         if (type === "text") return [];
         return cloud?.mediaModels.filter(model => model.type === type).map(model => ({ target: "toonflowCloud" as const,
-          providerId: "toonflow", providerLabel: "Toonflow", modelId: model.id, label: model.label, type })) ?? [];
+          providerId: "toonflow", providerLabel: "Toonflow", modelId: model.id, label: model.label, icon: model.icon, type, ...mediaPricing(model) })) ?? [];
       },
       async resolve(type, target, resources) {
         if (target.providerId.toLowerCase() !== "toonflow") fail("平台模型上游配置无效", 503);

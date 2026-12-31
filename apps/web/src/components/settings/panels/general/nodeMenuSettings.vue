@@ -1,12 +1,11 @@
 <template>
   <section class="nodeMenuSettings" aria-labelledby="nodeMenuTitle" :aria-busy="loading">
     <div class="menuHeader">
-      <h3 id="nodeMenuTitle">节点菜单管理</h3>
+      <p class="description">拖动可调整顺序或移入子菜单，点击眼睛可隐藏节点。修改后自动保存。</p>
       <div class="menuActions">
         <el-button text size="small" :icon="IconRestore" :disabled="loading || !!loadError" @click="resetMenu">恢复默认</el-button>
       </div>
     </div>
-    <p class="description">像右键菜单一样整理节点。拖动调整顺序或移入子菜单，点击眼睛隐藏，修改后自动保存。</p>
     <div v-if="loadError" class="loadError" role="alert">
       <span>{{ loadError }}</span>
       <el-button size="small" :loading="loading" @click="loadNodes">重试</el-button>
@@ -369,14 +368,18 @@ async function loadNodes() {
   const request = ++loadRequest;
   loading.value = true;
   try {
-    const { data } = await axios.get<{ code: number; data: { name: string; displayName: string; enabled?: boolean }[] }>("/api/nodes/get", {
+    const { data } = await axios.get<{ code: number; data: { name: string; displayName: string; enabled?: boolean; slotOnly?: boolean }[] }>("/api/nodes/get", {
       headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" },
     });
     if (request !== loadRequest) return;
     if (data.code !== 200 || !Array.isArray(data.data) || data.data.some(node => !node || typeof node.name !== "string" || !/^[a-z][a-zA-Z0-9]*$/.test(node.name))) {
       throw new Error("节点列表格式错误");
     }
-    installedNodes.value = data.data.map(node => ({ type: `remote-${node.name}`, label: typeof node.displayName === "string" && node.displayName ? node.displayName : node.name, enabled: node.enabled !== false }));
+    installedNodes.value = data.data.filter(node => !node.slotOnly).map(node => ({
+      type: `remote-${node.name}`,
+      label: typeof node.displayName === "string" && node.displayName ? node.displayName : node.name,
+      enabled: node.enabled !== false,
+    }));
     loadError.value = "";
   } catch {
     if (request === loadRequest) loadError.value = "节点列表读取失败，请重试。已保存的菜单配置仍会保留。";
@@ -405,10 +408,11 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
     flex-wrap: wrap;
+    margin-bottom: 12px;
 
-    h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--el-text-color-primary); }
+    .description { margin: 0; flex: 1 1 280px; }
     .menuActions {
       display: flex;
       gap: 4px;
@@ -438,8 +442,12 @@ onBeforeUnmount(() => {
     background-image: radial-gradient(var(--el-border-color) 0.7px, transparent 0.7px);
     background-size: 12px 12px;
 
+    @container generalGroup (max-width: 300px) {
+      padding: 6px;
+    }
+
     .menuCard {
-      flex: 0 0 224px;
+      flex: 0 0 min(224px, 100%);
       min-width: 0;
       padding: 6px;
       border: 1px solid var(--el-border-color-light);
@@ -476,7 +484,6 @@ onBeforeUnmount(() => {
           outline: none;
 
           &:hover, &.selectedItem { background: var(--el-fill-color); }
-          &:focus-within { box-shadow: inset 0 0 0 2px var(--el-color-primary); }
           &.draggingItem { opacity: 0.35; }
           &.hiddenItem {
             .itemIcon, .itemLabel, .submenuArrow { opacity: 0.4; }
@@ -519,7 +526,8 @@ onBeforeUnmount(() => {
             cursor: inherit;
 
             .itemIcon { flex-shrink: 0; }
-            .itemLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+            .itemLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
+            &:focus-visible .itemLabel { opacity: 1; text-decoration: underline 2px; text-underline-offset: 2px; }
             .itemStatus { flex-shrink: 0; color: var(--el-text-color-placeholder); font-size: 10px; }
           }
           .rowActions {

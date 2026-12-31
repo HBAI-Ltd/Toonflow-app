@@ -55,7 +55,18 @@ export function architectureBlock(node: ArchitectureNode, index: number, roof: "
     cap.profile = cap.profile!.map(point => ({ x: point.x, y: point.y * rise }));
     parts.push(cap);
   }
-  else if (roof === "dome") parts.push(part("穹形屋盖", "lathe", "#a6ada3", [x, height, z], [1, 1, 1], [0, 0, 0], { profile: [{ x: 0, y: width * 0.35 }, { x: width * 0.2, y: width * 0.3 }, { x: width * 0.44, y: width * 0.12 }, { x: width * 0.52, y: 0 }] }));
+  else if (roof === "dome") {
+    const radius = Math.min(width, depth) * .49, rise = width * .3;
+    // 从承圈向顶心收拢。剖面由外缘向上走，外表面法线朝外，檐口以下的方形顶板封住四角。
+    const profile = [{ x: 0, y: 0 }, { x: radius + .1, y: 0 }, { x: radius + .1, y: .12 }, { x: radius, y: .17 }];
+    for (let i = 1; i < 16; i++) {
+      const angle = i * Math.PI / 32;
+      profile.push({ x: radius * Math.cos(angle), y: .17 + rise * Math.sin(angle) });
+    }
+    profile.push({ x: 0, y: .17 + rise });
+    parts.push(architectureBox("穹顶基座", color, x, height + .05, z, width + .24, .1, depth + .24));
+    parts.push(part("穹形屋盖", "lathe", "#a6ada3", [x, height + .1, z], [1, 1, 1], [0, 0, 0], { profile }));
+  }
   else {
     parts.push(architectureBox("平顶压檐", "#7c8889", x, height + 0.1, z, width + 0.25, 0.2, depth + 0.25));
     if (roof === "terrace") parts.push(architectureBox("退台上层房间", color, x - width * 0.12, height + floorHeight * 0.4, z - depth * 0.12, width * 0.62, floorHeight * 0.8, depth * 0.62));

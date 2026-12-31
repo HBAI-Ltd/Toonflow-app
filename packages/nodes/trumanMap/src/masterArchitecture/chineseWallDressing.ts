@@ -162,28 +162,39 @@ function dress(b: Builder, run: Run, seen: Set<string>, lanterns: { count: numbe
     put(hole.c, top + t / 2, hole.w + t * 3, t, t + .02, face + .05, chinese ? "trim" : "door");
     if (isWindow) {
       put(hole.c, bottom - .05, hole.w + t * 3.4, .1, .22, face + .08, chinese ? "trim" : "stone");
-      put(hole.c, mid, .05, hole.h, .05, 0, chinese ? "trim" : "door");
-      put(hole.c, mid, hole.w, .05, .05, 0, chinese ? "trim" : "door");
+      const frame = chinese ? "trim" : "door", depth = Math.min(face * 1.6, .11);
+      const columns = Math.max(2, Math.round(hole.w / (chinese ? .65 : .85)));
+      for (let k = 1; k < columns; k++) put(hole.c + hole.w * (k / columns - .5), mid, .045, hole.h, depth * .7, 0, frame);
+      put(hole.c, top - hole.h * .32, hole.w, .058, depth, 0, frame);
+      if (hole.h >= 1.6) put(hole.c, bottom + hole.h * .27, hole.w, .04, depth * .85, 0, frame);
+      if (hole.w >= .8 && hole.h >= .8) {
+        // 内框后退到洞口中线，形成窗膛与外侧贴脸之间的阴影。
+        for (const side of [-1, 1]) {
+          put(hole.c + side * (hole.w / 2 - .033), mid, .066, hole.h, depth, 0, frame);
+          put(hole.c, mid + side * (hole.h / 2 - .033), hole.w - .132, .066, depth, 0, frame);
+        }
+        put(hole.c, bottom - .117, hole.w + t * 2, .045, .12, face + .05, "stone");
+      }
     } else if (chinese && hole.h >= 2.2 && height >= 3 && lanterns.count < 6) {
       lanterns.count++;
       const pos = hole.c, off = face + .8;
+      put(pos, y1 - .25, .11, .1, .92, face + .4);
       if (axis === "x") lantern(b, pos, y1 - .75, fixed + outward * off, .2, .3); else lantern(b, fixed + outward * off, y1 - .75, pos, .2, .3);
     }
   }
 }
 
-/** 返回装修新增的部件；room 为还能添加的部件数，用尽即停止。 */
-export function dressWalls(parts: ModelPart[], room: number, roofs: RoofFrame[] = [], look: WallLook = { mode: "chinese" }): ModelPart[] {
+/** 返回装修新增的部件。 */
+export function dressWalls(parts: ModelPart[], roofs: RoofFrame[] = [], look: WallLook = { mode: "chinese" }): ModelPart[] {
   const runs = orient(collectRuns(parts), roofs).sort((p, q) => Number(q.outward < 0) - Number(p.outward < 0) || (q.to - q.from) - (p.to - p.from));
-  if (!runs.length || room < 2) return [];
+  if (!runs.length) return [];
   const b = look.mode === "chinese" ? standardGroups(new Builder()) : new Builder()
     .group("trim", "檐口线脚与壁柱", look.trim ?? palette.trim).group("stone", "墙根勒脚", look.stone ?? palette.stone, { roughness: .95 }).group("door", "门窗外框", look.frame ?? "#4f575d");
   const seen = new Set<string>(), lanterns = { count: 0 };
   for (const run of runs) {
-    if (b.partCount() >= room - 1) break;
     dress(b, run, seen, lanterns, look);
   }
-  return b.parts().slice(0, room);
+  return b.parts();
 }
 
 /** 属于某座屋面的外墙（含朝向和洞口），室内装饰用：朝向的反面就是室内。 */

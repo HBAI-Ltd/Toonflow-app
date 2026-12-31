@@ -1,8 +1,9 @@
 <template>
   <el-dialog
+    v-if="!askingFirst"
     v-model="visible"
     class="installDriverDialog"
-    title="安装驱动"
+    :title="editing ? t`修改驱动 ${editing.name}` : translate('安装驱动')"
     width="min(760px, calc(100vw - 32px))"
     alignCenter
     appendToBody
@@ -13,7 +14,7 @@
     <!-- 内容多（粘贴了代码、展开了提示词）时在这里面滚动，底部的按钮和报错一直看得到。 -->
     <el-scrollbar class="installDriverBody" maxHeight="min(540px, calc(100dvh - 230px))">
       <el-form class="importForm" labelPosition="top" :disabled="saving" @submit.prevent>
-        <el-form-item class="methodField" label="添加方式">
+        <el-form-item v-if="!editing" class="methodField" label="添加方式">
           <el-segmented v-model="activeTab" :options="addMethods" block ariaLabel="添加方式">
             <template #default="{ item }">
               <span class="methodOption">
@@ -38,10 +39,10 @@
         </el-form-item>
       </el-form>
       <section class="driverTips" aria-label="使用 AI 生成驱动">
-        <h4>还没有驱动文件？</h4>
+        <h4>{{ source.trim() ? translate("修改驱动代码") : translate("还没有驱动文件？") }}</h4>
         <p>{{ aiAvailable && assistant ? assistant.description : "把提示词发给 AI，按它的引导生成驱动代码，再粘贴到这里安装。" }}</p>
         <div class="assistantActions">
-          <el-button v-if="aiAvailable && assistant" type="primary" :icon="IconSparkles" :loading="openingAgent" :disabled="!assistant.ready || saving" @click="openAgent">{{ code.trim() ? "AI 修改驱动" : "AI 生成驱动" }}</el-button>
+          <el-button v-if="aiAvailable && assistant" type="primary" :icon="IconSparkles" :loading="openingAgent" :disabled="!assistant.ready || saving" @click="openAgent">{{ source.trim() ? "AI 修改驱动" : "AI 生成驱动" }}</el-button>
           <el-button :icon="IconCopy" @click="copyPrompt">复制提示词给其他 AI</el-button>
         </div>
         <el-text v-if="aiAvailable && assistant && !assistant.ready" class="fieldHint" type="info" size="small">请先在文本模型设置中配置模型。</el-text>
@@ -54,22 +55,24 @@
     <el-alert v-if="formError" class="formError" :title="formError" type="error" :closable="false" showIcon />
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
-      <el-button class="installSubmit" type="primary" :loading="saving" :disabled="!source.trim()" @click="install">安装</el-button>
+      <el-button class="installSubmit" type="primary" :loading="saving" :disabled="!source.trim() || source === editing?.source" @click="install">{{ editing ? translate("更新驱动") : translate("安装") }}</el-button>
     </template>
   </el-dialog>
-  <component v-if="assistant && agentOptions" :is="assistant.dialog" v-model="agentVisible" v-bind="agentOptions" :source="code" @generated="useGeneratedSource" />
+  <component v-if="assistant && agentOptions && agentVisible" :is="assistant.dialog" v-model="agentVisible" v-bind="agentOptions" :source="source" @generated="useGeneratedSource" />
 </template>
 
 <script setup lang="ts" generic="State">
-import { translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Component } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconCode, IconCopy, IconFileCode, IconFolderOpen, IconSparkles } from "@tabler/icons-vue";
 import { writeClipboardText } from "@/lib/clipboard";
 
 // 驱动提示词、安装接口和可选的生成助手由使用方提供，窗口只处理文件选择、预览和确认。
-const { aiAvailable, assistant, install: request, prompt } = defineProps<{
+const { aiAvailable, assistant, startWithAssistant, editing, install: request, prompt } = defineProps<{
   aiAvailable: boolean;
+  startWithAssistant?: boolean;
+  editing?: { name: string; source: string };
   assistant?: { ready: boolean; description: string; dialog: Component; prepare(signal: AbortSignal): Promise<Record<string, unknown>> };
   install(source: string, force: boolean): Promise<State>;
   prompt: string;
@@ -89,21 +92,29 @@ const saving = ref(false);
 const formError = ref("");
 const promptExpanded = ref(false);
 const openingAgent = ref(false);
+const askingFirst = ref(false);
 const agentVisible = ref(false);
 const agentOptions = shallowRef<Record<string, unknown>>();
 let agentOpening: AbortController | undefined;
 const source = computed(() => activeTab.value === "file" ? fileSource.value : code.value);
-const message = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : translate(fallback);
+const message = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
 watch(activeTab, () => { formError.value = ""; });
+watch(agentVisible, open => {
+  // 从引导直接进入对话时，取消就回到引导。只有采用草稿才进入安装确认。
+  if (!open && askingFirst.value) visible.value = false;
+});
 watch(visible, value => {
   agentOpening?.abort();
   agentOpening = undefined;
   openingAgent.value = false;
-  if (!value) { agentVisible.value = false; agentOptions.value = undefined; return; }
-  activeTab.value = "file";
+  if (!value) { askingFirst.value = false; agentVisible.value = false; agentOptions.value = undefined; return; }
+  activeTab.value = editing ? "code" : "file";
   promptExpanded.value = false;
-  code.value = fileSource.value = fileName.value = formError.value = "";
+  code.value = editing?.source ?? "";
+  fileSource.value = fileName.value = formError.value = "";
+  askingFirst.value = !!(startWithAssistant && !editing && aiAvailable && assistant?.ready);
+  if (askingFirst.value) void openAgent();
 }, { immediate: true });
 onBeforeUnmount(() => agentOpening?.abort());
 
@@ -119,7 +130,7 @@ async function readSourceFile(event: Event) {
     fileName.value = file.name;
   } catch (cause) {
     fileSource.value = fileName.value = "";
-    formError.value = message(cause, "读取文件失败");
+    formError.value = message(cause, t`读取文件失败`);
   }
 }
 
@@ -135,11 +146,17 @@ async function openAgent() {
     agentOptions.value = options;
     agentVisible.value = true;
   } catch (cause) {
-    if (!controller.signal.aborted) formError.value = message(cause, "打开生成助手失败");
+    if (controller.signal.aborted) return;
+    formError.value = message(cause, t`打开生成助手失败`);
+    if (askingFirst.value) {
+      ElMessage.error(formError.value);
+      visible.value = false;
+    }
   } finally { if (agentOpening === controller) { agentOpening = undefined; openingAgent.value = false; } }
 }
 
 function useGeneratedSource(generated: string) {
+  askingFirst.value = false;
   activeTab.value = "code";
   code.value = generated;
   formError.value = "";
@@ -164,7 +181,7 @@ async function install() {
     visible.value = false;
     ElMessage.success(translate("驱动已安装"));
   } catch (cause) {
-    if (cause !== "cancel" && cause !== "close") formError.value = message(cause, "安装失败，请重试");
+    if (cause !== "cancel" && cause !== "close") formError.value = message(cause, t`安装失败，请重试`);
   } finally { saving.value = false; }
 }
 

@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Göç tamamlandı: {0} tablo kopyalanmış, toplam {1} satır, doğrulanmış. lütfen hizmet yeniden başlatın ve yeniden başlatıldıktan sonra yürürlüğe girin; yeniden başlatılmadan önce tüm yazma işlemleri askıya alınır.",
   "确认只保存连接": "Sadece bağlantıyı kaydetme",
   "收起其他驱动": "Diğer sürücüler alın",
-  "系统": "Sistem",
-  "系统设置": "Sistem ayarları",
   "先测试连接，确认目标库是否为空。": "Önce bağlantıyı test edin ve hedef kitaplığı boş olup olmadığını doğrulayın.",
   "卸载数据库驱动": "İndirmek için veritabanı sürücüleri",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "Sürücü seçtikten sonra bağlantı test edilebilir ve sonra yalnızca bağlantıyı değiştirme veya mevcut verileri aktarma kararını verin.",

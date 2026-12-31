@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { mkdir, readFile, stat } from "@toonflow/file";
+import { isGlbUpload, readGlb } from "@toonflow/node-shared/glb";
 import { createHash } from "node:crypto";
 import { dirname, relative, sep } from "node:path";
 import { z } from "zod";
@@ -9,17 +10,30 @@ import { success } from "@/lib/responseFormat";
 
 const router = Router();
 
-export default router.put("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), exclusive: z.enum(["true", "false"]).optional(), operationId: z.uuid().optional(), expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(), encoding: z.enum(["utf-8", "utf-8-bom", "utf-16le", "utf-16be"]).optional() }, "query"), async (req, res) => {
+const identity = z.string().regex(/^(?:[a-f0-9]{64})?$/).optional();
+export default router.put("/", validateFields({
+  directory: z.string().min(1).max(4096), path: z.string().max(4096),
+  exclusive: z.enum(["true", "false"]).optional(), operationId: z.uuid().optional(),
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(), expectedIdentity: identity, parentIdentity: identity,
+  encoding: z.enum(["utf-8", "utf-8-bom", "utf-16le", "utf-16be"]).optional(),
+}, "query"), async (req, res) => {
   if (!req.is("application/octet-stream") || (req.body !== undefined && !Buffer.isBuffer(req.body))) {
     throw Object.assign(new Error("请发送文件原始内容"), { status: 400 });
   }
-  // 仅新建写入时，缺少的上级目录随写入一起创建（如节点上传的 assets/<节点ID>），调用方不用先建目录；
-  // 覆盖写入仍要求上级目录存在，不把已删除的文件夹悄悄建回来。
+  // 素材上传、另存到新路径允许创建中间目录。文件树在已选目录中新建时必须核对原目录。
   const exclusive = req.query.exclusive === "true";
+  const parentIdentity = req.query.parentIdentity as string | undefined;
+  const createParents = exclusive && parentIdentity === undefined;
   const root = await u.workspace.resolveWorkspace(req, req.query.directory as string);
   const { directory, path } = await u.workspaceFile.resolveWorkspacePath(root, req.query.path as string, exclusive);
   u.workspaceFile.protectWorkspaceRoot(directory, path);
-  const release = u.workspaceFile.lockWorkspaceFiles([path]);
+  if (isGlbUpload(req.query)) {
+    if ((req.get("content-encoding") ?? "identity") !== "identity") throw Object.assign(new Error("不支持压缩请求体"), { status: 415 });
+    req.body = Buffer.from(await readGlb(req));
+    const current = await u.workspaceFile.resolveWorkspacePath(root, req.query.path as string, exclusive);
+    if (current.path !== path) throw Object.assign(new Error("上传期间工作区路径发生变化，请重新上传"), { status: 409, code: "ESTALE" });
+  }
+  const release = u.workspaceFile.lockWorkspaceFiles([path], u.multiTenant.isEnabled() && (exclusive || !!req.query.expectedRevision));
   const operationId = req.query.operationId as string | undefined;
   let revision: string | undefined;
   try {
@@ -43,8 +57,10 @@ export default router.put("/", validateFields({ directory: z.string().min(1).max
     // 上级目录已存在（包括就是工作区根）时不再建：工作区选在盘符根（如 E:\）时，Windows 对已存在的盘符根递归 mkdir 也报 EPERM。
     // 上级路径中间是文件的，resolveWorkspacePath 已经返回 400。
     if (req.query.expectedRevision || operationId) revision = createHash("sha256").update(bytes).digest("hex");
-    await u.workspace.withWorkspaceWrite({ bytes: bytes.byteLength, replace: exclusive ? undefined : path }, async () => {
-      // 等待同一账号的前一笔写入结束，再核对版本。
+    const file = relative(directory, path).split(sep).join("/");
+    await u.workspace.withWorkspaceWrite({ directory, bytes: bytes.byteLength, replace: exclusive ? undefined : path }, async () => {
+      await u.workspaceFile.protectCanvasOverwrite(directory, path, exclusive);
+      // 提交事务已锁定项目，必须在这里再核对版本，不能只依赖登记操作号时读到的内容。
       if (req.query.expectedRevision) {
         const previous = await readFile(path).catch(error => {
           if (error.code === "ENOENT") throw Object.assign(new Error("文件已被删除或移动，未覆盖磁盘内容"), { status: 409, code: "ESTALE" });
@@ -54,10 +70,11 @@ export default router.put("/", validateFields({ directory: z.string().min(1).max
           throw Object.assign(new Error("文件已被其他编辑器修改，当前修改已保留，请重新载入磁盘版本或另存副本"), { status: 409, code: "ESTALE" });
         }
       }
-      if (exclusive && !(await stat(dirname(path)).catch(() => null))) await mkdir(dirname(path), { recursive: true });
+      if (createParents && !(await stat(dirname(path)).catch(() => null))) await mkdir(dirname(path), { recursive: true });
       await u.workspaceFile.writeWorkspaceFile(path, bytes, exclusive);
     }, undefined, {
-      project: req.query.directory as string, file: relative(directory, path).split(sep).join("/"), path,
+      project: req.query.directory as string, file, path,
+      identity: req.query.expectedIdentity as string | undefined, parentIdentity,
       expected: req.query.expectedRevision as string | undefined, revision: revision ?? "", exclusive, operationId,
     });
   }

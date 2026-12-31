@@ -8,8 +8,10 @@ import { getRuntimePlatform } from "@/lib/platform";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { cloudStorageRoot } from "@/utils/storage";
 import { projectRegistry, projectScope, rememberProject } from "./projects";
+import { isWithin } from "./files";
 
-export { assertStorageAvailable, beginWorkspaceWrite, withWorkspaceWrite, withProjectMutation, invalidateWorkspaceUsage, projectRegistry, projectScope } from "./projects";
+export { assertStorageAvailable, beginWorkspaceWrite, withWorkspaceWrite, withProjectMutation, invalidateWorkspaceUsage, projectRegistry, projectScope, workspaceIdentity } from "./projects";
+export { fileTreeRevisions } from "./writeStore";
 
 export function isLocalHostRequest(req: Request) {
   // 多租户模式下所有人都经网址访问，没有本机特权请求。
@@ -70,13 +72,24 @@ const cloudReadyRoutes = new Set([...["check", "clone", "processvideo", "process
   ...["generate", "media/generate", "media/price", "media/tasks/status", "media/tasks/cancel"].map(name => `/api/ai/${name}`),
   // 对话：会话记录经 agent/runtime/sessionStore.ts 写进存储；定时任务不在此列。
   // ffmpeg：@toonflow/ffmpeg 经本机临时目录执行再写回存储。
-  "/api/ffmpeg/execute",
+  "/api/ffmpeg/execute", "/api/collab/commit",
   ...(isEnabled() ? ["processaudio", "processimage", "processvideo", "previewsubtitles"].map(name => `/api/localmodels/${name}`) : []),
   "/api/agent", ...["answer", "branch", "canvasresult", "command", "create", "get", "list", "mentionsource", "message", "queue", "queue/steer", "rename", "skills", "stop"]
     .map(name => `/api/agent/${name}`)]);
 export function assertStorageReady(req: Request) {
   if (cloudStorageRoot() && !cloudReadyRoutes.has(req.baseUrl.toLowerCase())) {
     throw Object.assign(new Error("云端文件存储暂不支持此功能"), { status: 501 });
+  }
+}
+
+// 禁止把插件库或其上级目录当作项目，避免通过工作区读写、复制和导出绕过插件身份。
+let dataRoot: string | undefined;
+async function assertSeparateWorkspace(directory: string) {
+  dataRoot ??= cloudStorageRoot() ?? await realpath(dirname(conf.path));
+  for (const root of [resolve(dataRoot, "pluginDB"), resolve(dataRoot, "multiTenant", "pluginDB")]) {
+    if (isWithin(root, directory) || isWithin(directory, root)) {
+      throw Object.assign(new Error("工作目录不能与插件数据目录重叠，请选择其他文件夹"), { status: 403 });
+    }
   }
 }
 
@@ -93,7 +106,9 @@ async function resolveProject(req: Request, reference: string) {
   if (!info) throw Object.assign(new Error("项目不存在或已删除"), { status: 404 });
   if (!info.isDirectory() || info.isSymbolicLink()) throw Object.assign(new Error("工作区目录必须是普通目录"), { status: 403 });
   // 生成任务拿到的是 realpath 之后的路径，两种写法都记下。
-  for (const path of new Set([directory, await realpathAfterStat(directory)])) rememberProject(path, project.id, project.ownerUserId);
+  const actual = await realpathAfterStat(directory);
+  await assertSeparateWorkspace(actual);
+  for (const path of new Set([directory, actual])) rememberProject(path, project.id, project.ownerUserId);
   if (req.res) req.res.locals.multiTenantProject = project;
   return directory;
 }
@@ -113,6 +128,7 @@ export async function resolveWorkspace(req: Request, path: string) {
     throw err;
   });
   if (!(await stat(directory)).isDirectory()) throw Object.assign(new Error("工作目录不是文件夹，请重新选择"), { status: 404 });
+  await assertSeparateWorkspace(directory);
   if (getRuntimePlatform().desktop) {
     // 桌面程序目录会被更新替换且可能只读：macOS 为 .app（bun 位于 Contents/MacOS），其他系统为 bin 的上一级。
     const appRoot = await realpath(resolve(process.execPath, process.platform === "darwin" ? "../../.." : "../.."));
@@ -135,7 +151,7 @@ export async function resolveWorkspace(req: Request, path: string) {
   }
   if (getRuntimePlatform().local && (isLocalWorkspaceRequest(req) || isLocalPageRead(req))) return directory;
 
-  if (isMobileLinkRequest(req)) {
+  if (isMobileLinkRequest(req) && !getRuntimePlatform().mobile) {
     for (const root of getMobileLinkConfig().directories) {
       const offset = relative(root, directory);
       if (offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)) return directory;

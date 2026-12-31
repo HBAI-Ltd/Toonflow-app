@@ -3,30 +3,40 @@ import { ElNotification } from "element-plus";
 import nodeError from "./components/nodeError.vue";
 import nodeErrorStack from "./components/nodeErrorStack.vue";
 
-export interface NodeErrorItem { id: symbol; title: string; message: string; controller: AbortController }
+export interface NodeErrorItem {
+  id: symbol;
+  title: string;
+  message: string;
+  sourceModelLabel?: string;
+  controller: AbortController;
+  source?: { label: string; locate: () => Promise<void>; isCurrent?: () => boolean };
+}
 
 // ACT: 每个节点插件各自打包一份本模块，打开中的错误列表挂在 window 上，所有节点的常驻错误才能叠进同一条通知。
 const sharedWindow = window as Window & { toonflowNodeErrors?: NodeErrorItem[] };
 // 没人动过的错误通知在最后一条错误出现后多久自动关闭。
 const errorLifetime = 10000;
 
-export function showNodeError(error: unknown, title: string) {
+export function nodeErrorMessage(error: unknown, fallback: string) {
+  const detail = (error as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  const message = error instanceof Error ? error.message : error;
+  return typeof message === "string" && message.trim() ? message : fallback;
+}
+
+export function showNodeError(error: unknown, title: string, sourceModelLabel?: string, source?: NodeErrorItem["source"]) {
   if (error instanceof Error && error.name === "AbortError") return;
-  const failure = error as { code?: unknown; data?: { code?: unknown }; response?: { data?: { message?: unknown; data?: { code?: unknown } } } } | null;
-  const response = failure?.response?.data;
-  const missingFfmpeg = (response?.data?.code ?? failure?.data?.code ?? failure?.code) === "FFMPEG_REQUIRED";
+  const failure = error as { code?: unknown; data?: { code?: unknown }; response?: { data?: { data?: { code?: unknown } } } } | null;
+  const missingFfmpeg = (failure?.response?.data?.data?.code ?? failure?.data?.code ?? failure?.code) === "FFMPEG_REQUIRED";
   if (missingFfmpeg && !window.dispatchEvent(new Event("toonflow:ffmpeg-required", { cancelable: true }))) return;
-  const detail = response?.message;
-  const message = typeof detail === "string" && detail.trim() ? detail
-    : error instanceof Error ? error.message : typeof error === "string" ? error : title;
-  const item: NodeErrorItem = { id: Symbol(), title, message: message || title, controller: new AbortController() };
+  const item: NodeErrorItem = { id: Symbol(), title, message: nodeErrorMessage(error, title), sourceModelLabel, source, controller: new AbortController() };
   if (missingFfmpeg) {
     ElNotification({
       title,
       type: "error",
       duration: 5000,
       customClass: "nodeErrorNotification",
-      message: h(nodeError, { message: item.message, context: title, signal: item.controller.signal }),
+      message: h(nodeError, { message: item.message, context: title, sourceModelLabel, signal: item.controller.signal }),
       onClose: () => item.controller.abort(),
     });
     return;
@@ -58,9 +68,11 @@ export function showNodeError(error: unknown, title: string) {
     message: h(nodeErrorStack, {
       items,
       onRemove: (target: NodeErrorItem) => {
+        const index = items.indexOf(target);
+        if (index < 0) return;
         if (items.length === 1) return notice.close();
         target.controller.abort();
-        items.splice(items.indexOf(target), 1);
+        items.splice(index, 1);
       },
       onCloseAll: () => notice.close(),
       // 落到卡片根元素上：悬停时暂停自动关闭，点击或按键后不再自动关闭。

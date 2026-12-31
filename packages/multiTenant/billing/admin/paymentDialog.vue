@@ -6,15 +6,17 @@
       <div class="notifyUrl">
         <p class="notifyTitle">{{ translate("通知地址") }}</p>
         <code dir="ltr">{{ notifyUrl }}</code>
-        <p class="dialogHint">{{ translate("支付服务收款后通知这个地址，要能从公网访问；访问不到时（例如只在内网使用），成员付款后靠查单到账。测试连接会向支付服务查一笔不存在的订单，不会产生交易。") }}</p>
+        <p class="dialogHint">{{ translate("请确保支付平台能从公网访问通知地址。测试连接只查询一笔不存在的订单，不会产生交易，也无法验证收款和通知。") }}</p>
       </div>
       <el-alert v-if="formError" class="formError" :title="formError" type="error" :closable="false" showIcon />
     </div>
     <template #footer>
-      <el-button :disabled="busy" @click="visible = false">{{ translate("取消") }}</el-button>
-      <el-button v-if="driver?.enabled" class="disableButton" type="danger" plain :loading="disabling" :disabled="busy" @click="disable">{{ translate("停用") }}</el-button>
-      <el-button class="testButton" :loading="testing" :disabled="busy || !formApi" @click="test">{{ translate("测试连接") }}</el-button>
-      <el-button class="saveButton" type="primary" :loading="saving" :disabled="busy || !formApi" @click="save">{{ driver?.enabled ? translate("保存") : translate("保存并启用") }}</el-button>
+      <div class="paymentActions">
+        <el-button :disabled="busy" @click="visible = false">{{ translate("取消") }}</el-button>
+        <el-button v-if="driver?.enabled" class="disableButton" type="danger" plain :loading="disabling" :disabled="busy" @click="disable">{{ translate("停用") }}</el-button>
+        <el-button class="testButton" :loading="testing" :disabled="busy || !formApi" @click="test">{{ translate("测试连接") }}</el-button>
+        <el-button class="saveButton" type="primary" :loading="saving" :disabled="busy || !formApi" @click="save">{{ driver?.enabled ? translate("保存") : translate("保存并启用") }}</el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
@@ -42,7 +44,10 @@ const disabling = ref(false);
 const formError = ref("");
 const busy = computed(() => saving.value || testing.value || disabling.value);
 const { formApi, formRules, formValues, formOptions, resetForm, readForm } = useDriverForm(busy);
-const notifyUrl = computed(() => `${window.location.origin}/api/multiTenant/billing/payment/callback/${driver?.name ?? ""}`);
+const notifyUrl = computed(() => {
+  const origin = driver?.builtin && typeof formValues.value.notifyOrigin === "string" ? formValues.value.notifyOrigin.trim().replace(/\/$/, "") : "";
+  return `${origin || window.location.origin}/api/multiTenant/billing/payment/callback/${driver?.name ?? ""}`;
+});
 
 watch(() => [visible.value, driver], () => {
   if (!visible.value) return;
@@ -109,6 +114,10 @@ async function disable() {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-height: min(70dvh, calc(100dvh - 190px));
+  overflow-y: auto;
+  padding-inline: 2px 8px;
+  > * { flex-shrink: 0; }
 
   .driverForm :deep(.el-col:last-child .el-form-item) { margin-bottom: 0; }
   .notifyUrl {
@@ -130,5 +139,12 @@ async function disable() {
     font-size: 12px;
     line-height: 1.6;
   }
+}
+.paymentActions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  .el-button { margin: 0; }
 }
 </style>

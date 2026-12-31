@@ -86,10 +86,10 @@ function blackhouse(): ModelPart[] {
 
 function cleitStore(): ModelPart[] {
   const p: ModelPart[] = [box("窄贮室平整石底", 0, .09, 0, 2.7, .18, 4.8, stone)];
-  for (const side of [-1, 1]) for (let row = 0; row < 4; row++) for (let col = 0; col < 5; col++) p.push(box("错位留风缝的厚干砌边石", side * (1.12 - row * .075), .38 + row * .41, -1.83 + col * .9 + (row % 2 ? .12 : 0), .49, .35, .77, stone));
+  for (const side of [-1, 1]) for (let row = 0; row < 4; row++) for (let col = 0; col < 5; col++) p.push({ ...box("错位留风缝的厚干砌边石", side * (1.12 - row * .075), .38 + row * .41, -1.83 + col * .9 + (row % 2 ? .12 : 0), .49 + .026 * Math.cos(row + col), .35, .77 + .055 * Math.sin(row * 3 + col), stone), bevel: .031 });
   p.push(box("贮室后壁", 0, .92, 2.15, 2.05, 1.48, .4, stone), ...doorWall("无门扇窄入口", 0, -2.15, 2.45, 1.48, .4, .66, 1.23, stone, .18));
   for (let i = 0; i < 5; i++) p.push(box("两侧内收顶石上的跨室大石板", 0, 1.83, -1.8 + i * .9, 2.23, .28, .94, stone));
-  p.push(slopePanel("覆土草帽前缓坡", [[-1.38, 1.88, -2.42], [1.38, 1.88, -2.42], [1.1, 2.2, -1.75], [-1.1, 2.2, -1.75]], .16, turf), box("连续厚覆草顶帽", 0, 2.12, .15, 2.45, .28, 3.8, turf), slopePanel("覆土草帽后缓坡", [[-1.1, 2.2, 2.05], [1.1, 2.2, 2.05], [1.38, 1.88, 2.42], [-1.38, 1.88, 2.42]], .16, turf));
+  p.push(slopePanel("覆土草帽前缓坡", [[-1.38, 1.88, -2.42], [1.38, 1.88, -2.42], [1.1, 2.2, -1.75], [-1.1, 2.2, -1.75]], .16, turf), { ...box("连续厚覆草顶帽", 0, 2.12, .15, 2.45, .28, 3.8, turf), bevel: .117 }, slopePanel("覆土草帽后缓坡", [[-1.1, 2.2, 2.05], [1.1, 2.2, 2.05], [1.38, 1.88, 2.42], [-1.38, 1.88, 2.42]], .16, turf));
   return p;
 }
 
@@ -155,6 +155,10 @@ function hayBarrack(): ModelPart[] {
   for (const side of [-1, 1]) p.push(box("可升降草盖承框长边梁", side * 2.5, 4.14, 0, .2, .24, 5.45, wood), box("可升降草盖承框横边梁", 0, 4.14, side * 2.5, 5.45, .24, .2, wood));
   for (let i = 0; i < 4; i++) {
     const a = i * Math.PI / 2, points = [[-2.5, -3.1], [2.5, -3.1], [2.5, -2.5], [0, 0], [-2.5, -2.5]].map(([x, z]) => [x! * Math.cos(a) - z! * Math.sin(a), 4.35 + (1 - Math.abs(z!) / 3.1) * 2.35, x! * Math.sin(a) + z! * Math.cos(a)] as Triple);
+    for (const u of [-2.28, -1.55, -.8, .8, 1.55, 2.28]) {
+      const end: Triple = [u * Math.cos(a) + 3.1 * Math.sin(a), 4.35, u * Math.sin(a) - 3.1 * Math.cos(a)];
+      p.push(beam("草盖四坡放射压杆", wood, [0, 6.7, 0], end, .065));
+    }
     p.push(slopePanel("四角切出导柱避让口的可升降厚茅盖", points, .2, thatch), beam("草盖内侧承椽", wood, [0, 6.5, 0], [Math.sin(a) * 2.5, 4.55, -Math.cos(a) * 2.5], .15));
   }
   return p;

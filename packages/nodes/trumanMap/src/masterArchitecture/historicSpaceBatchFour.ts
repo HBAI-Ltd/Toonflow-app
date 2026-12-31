@@ -175,7 +175,7 @@ function ramaStation(): ModelPart[] {
     p.push(halfRoundWall("与地盘同向分隔的弧形测位壁段", 5.8, .28, 5.5, [0, .18, 0], -i * 30, brick, Math.PI / 12), polygon("壁段前方单独径向石测位地盘", stone, [[Math.cos(a) * .55, Math.sin(a) * .55], [Math.cos(a) * 5.55, Math.sin(a) * 5.55], [Math.cos(b) * 5.55, Math.sin(b) * 5.55], [Math.cos(b) * .55, Math.sin(b) * .55]], .2, [0, .18, 0]));
     for (const y of [1.28, 2.38, 3.48, 4.58]) marks.push(halfRoundWall("壁段上连续水平测位刻度带", 5.54, .025, .025, [0, y, 0], -i * 30, stone, Math.PI / 12));
   }
-  // 每条刻带24顶点；16条一批保留全部刻带并满足单mesh 512顶点预算。
+  // 刻带按 16 条一批合并，保留全部刻带。
   for (let i = 0; i < marks.length; i += 16) p.push(combineMeshes("测位壁内侧分段水平刻度", stone, marks.slice(i, i + 16)));
   return p;
 }

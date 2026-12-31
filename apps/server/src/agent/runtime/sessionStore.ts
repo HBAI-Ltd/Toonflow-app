@@ -3,7 +3,7 @@ import { isStoragePath, mkdir, readdir, readFile } from "@toonflow/file";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { writeProjectFile } from "@/utils/workspace/files";
 import { parseSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
-import type { NewSessionOptions, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { FileEntry, NewSessionOptions, SessionEntry } from "@earendil-works/pi-coding-agent";
 
 // 会话记录（.agent/sessions/*.jsonl）的统一入口。SDK 的 SessionManager 用同步的本机文件接口落盘，文件存储里用不了：
 // 单机磁盘照旧交给 SDK；多租户与云端经项目文件入口写回，避免 SDK 的本机同步写入绕过空间策略。
@@ -78,9 +78,14 @@ export async function openSession(path: string, cwd: string) {
   return attach(SessionManager.inMemory(cwd, undefined, entries), path);
 }
 
-/** 目录里的会话列表，字段与 SDK 的 listAll 相同（只取用到的几项）。 */
-export async function listSessions(directory: string): Promise<{ path: string; name?: string; parentSessionPath?: string; modified: Date; messageCount: number }[]> {
-  if (!isStoragePath(directory)) return SessionManager.listAll(directory);
+type SessionSummary = { name?: string; panelPresetId?: string };
+type PanelSummary = (path: string, entries: FileEntry[], name?: string) => Promise<SessionSummary>;
+
+/** SDK 的 listAll 不返回自定义记录。面板查询复用分批扫描，在当前批内提取摘要，不保留整份会话。 */
+export async function listSessions(directory: string, panelSummary?: PanelSummary): Promise<(SessionSummary & {
+  path: string; parentSessionPath?: string; modified: Date; messageCount: number;
+})[]> {
+  if (!panelSummary && !isStoragePath(directory)) return SessionManager.listAll(directory);
   const files = (await readdir(directory, { withFileTypes: true })).filter(item => item.isFile() && item.name.endsWith(".jsonl")).map(item => join(directory, item.name));
   const sessions = [];
   // 一次读 10 个文件，避免会话很多时同时发出大量存储请求。
@@ -88,7 +93,7 @@ export async function listSessions(directory: string): Promise<{ path: string; n
     sessions.push(...(await Promise.all(files.slice(index, index + 10).map(async path => {
       const entries = parseSessionEntries(await readFile(path, "utf8").catch(() => ""));
       const header = entries[0];
-      if (header?.type !== "session") return [];
+      if (header?.type !== "session" || (panelSummary && header.parentSession)) return [];
       let name: string | undefined;
       let messageCount = 0;
       let activity = 0;
@@ -100,7 +105,8 @@ export async function listSessions(directory: string): Promise<{ path: string; n
         const time = typeof entry.message.timestamp === "number" ? entry.message.timestamp : Date.parse(entry.timestamp);
         if (Number.isFinite(time)) activity = Math.max(activity, time);
       }
-      return [{ path, name, parentSessionPath: header.parentSession, modified: new Date(activity || Date.parse(header.timestamp)), messageCount }];
+      const summary = panelSummary ? await panelSummary(path, entries, name) : { name };
+      return [{ path, ...summary, parentSessionPath: header.parentSession, modified: new Date(activity || Date.parse(header.timestamp)), messageCount }];
     }))).flat());
   }
   return sessions.sort((left, right) => right.modified.getTime() - left.modified.getTime());

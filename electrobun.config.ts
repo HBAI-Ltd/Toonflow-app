@@ -1,6 +1,6 @@
-import { appVersion } from "./appVersion";
 import type { ElectrobunConfig } from "./.hutch/devkit/api/config/ElectrobunConfig.ts";
 import runtimeInfo from "./apps/desktop/runtimeInfo.json" with { type: "json" };
+import rootPackage from "./package.json" with { type: "json" };
 
 const startupTarget = process.platform === "darwin" ? (process.arch === "x64" ? "macX64" : "macArm64")
   : process.platform === "win32" && process.arch === "x64" ? "windowsX64" : undefined;
@@ -12,7 +12,7 @@ export default {
   app: {
     name: "toonflow",
     identifier: "local.toonflow.desktop",
-    version: appVersion,
+    version: process.env.appVersion?.trim() || rootPackage.version,
     urlSchemes: ["toonflow"],
   },
   build: {
@@ -25,6 +25,11 @@ export default {
       external: ["@silvia-odwyer/photon-node", "@firecrawl/anydoc", "@firecrawl/anydoc-wasm", "just-bash"],
     },
     copy: {
+      // 正式构建在归档、签名和生成更新哈希前，用同次构建的入口与字节码替换 SDK 默认入口。
+      ...(process.env.TOONFLOW_DESKTOP_BYTECODE === "1" ? {
+        "build/desktop/bytecode/index.js": "bun/index.js",
+        "build/desktop/bytecode/index.js.jsc": "bun/index.js.jsc",
+      } : {}),
       "build/desktop/ffmpeg/ffmpegWorker.js": "bun/ffmpegWorker.js",
       "build/desktop/ffmpeg/localModelProcess.js": "bun/localModelProcess.js",
       "build/desktop/sandbox/sandboxProcess.js": "bun/sandboxProcess.js",
@@ -44,13 +49,15 @@ export default {
         "build/desktop/linux/linuxLauncher.js": "linuxLauncher.js",
       } : {}),
       "build/web": "views/mainview",
+      ...(process.platform !== "win32" ? { "packages/assets/logo.iconset/icon_32x32.png": "views/tray.png" } : {}),
       ...(process.env.TOONFLOW_STAGED_MODULES ? { [process.env.TOONFLOW_STAGED_MODULES]: "views/multiTenant" } : {}),
-      "build/mcp": "mcp",
+      "build/desktop/mcp": "mcp",
       "build/tools": "tools",
       // ACT: 团队暂不打包，恢复时取消注释。
       // "build/agents": "agents",
       "build/nodes": "nodes",
       "build/ext": "ext",
+      "build/panel": "panel",
       "packages/skills": "skills",
       ...(startupTarget ? {
         "packages/startup/assets/startup.json": "startup/startup.json",

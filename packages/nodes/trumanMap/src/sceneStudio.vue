@@ -1,7 +1,8 @@
 <template>
-  <div ref="studioRoot" class="sceneStudio" :class="{ splitLayout: timelineVisible, filmPreview, inspectorBeside: !!editorPanel && editorPanel !== 'life' }" :style="{ '--performanceBottom': timelineVisible ? (timelineCollapsed ? '68px' : `${timelineHeight + 24}px`) : '0px', '--chatHeight': `${chatHeight}px` }" tabindex="-1" @keydown.stop="handleKeyDown">
-    <main class="worldCanvas" :class="{ dragOver, trackPicking }" @dragover.prevent.stop @drop.prevent.stop @pointerdown.capture="cancelTrackPick">
-      <canvas ref="canvas" tabindex="0" aria-label="3D 场景，左键拖动框选，中键平移，按住右键环视，WASD 移动，Shift 下降，空格上升，滚轮放大缩小；触屏单指框选，双指拖动环视、捏合推拉" />
+  <div ref="studioRoot" class="sceneStudio" :class="{ splitLayout: timelineVisible, filmPreview, lightingOpen: editorPanel === 'lights', inspectorBeside: !!editorPanel && !timelineVisible }" :style="{ '--performanceBottom': timelineVisible ? (timelineCollapsed ? '68px' : `${timelineHeight + 24}px`) : '0px', '--chatHeight': `${chatHeight}px` }" tabindex="-1" @keydown.stop="handleKeyDown" @pointerdown.capture="dismissShortcuts" @focusin="dismissShortcuts">
+    <main class="worldCanvas" :class="{ dragOver, trackPicking, walking }" @dragover.prevent.stop @drop.prevent.stop @pointerdown.capture="cancelTrackPick">
+      <canvas ref="canvas" tabindex="0" :aria-label="navigationLabel" :data-navigation="navigationMode" />
+      <icon-target v-if="walking" class="walkAim" :size="18" aria-hidden="true" />
       <div v-if="filmPreview && filmAspectValue < 1" class="filmSafeFrame" aria-hidden="true"><i /></div>
     </main>
 
@@ -15,6 +16,7 @@
       </div>
       <div class="worldActions">
         <span class="saveStatus" role="status">{{ busy || (aiController ? 'AI 正在创作' : statusMessage) }}</span>
+        <button ref="shortcutButton" type="button" class="shortcutButton" :class="{ active: shortcutsOpen }" :aria-expanded="shortcutsOpen" :disabled="exporting" aria-label="设置" title="设置" @click="shortcutsOpen = !shortcutsOpen"><icon-settings :size="19" /></button>
         <button type="button" :disabled="locked || (performanceDraft ? performanceDraft.points.length < 2 : !history.length)" aria-label="撤销" title="撤销 Ctrl+Z" @click="undo"><icon-arrow-back-up :size="18" /></button>
         <button type="button" class="redoAction" :disabled="locked || !!performanceDraft || !redoHistory.length" aria-label="重做" title="重做 Ctrl+Shift+Z" @click="redo"><icon-arrow-forward-up :size="18" /></button>
         <button v-if="exportCanvas" type="button" :disabled="locked" aria-label="拍照" title="拍照：按当前视角拍一张，存到画布上本节点旁边" @click="takeSnapshot"><icon-photo-scan :size="19" /></button>
@@ -40,6 +42,8 @@
         <button type="button" class="closeStudio" aria-label="关闭场景" title="保存并关闭场景" @click="requestClose"><icon-x :size="19" /></button>
       </div>
     </header>
+    <sceneShortcuts v-if="shortcutsOpen" v-model="navigationMode" :quality="renderQuality" :profile="qualityProfile"
+      :shadowsEnabled="modelValue.display?.shadowsEnabled !== false" @update:quality="changeQuality" @close="closeShortcuts" />
 
     <p v-if="filmPreview && programCaption" class="filmCaption" :class="{ portrait: filmAspectValue < 1 }">{{ programCaption }}</p>
     <transition v-bind="panelTransition">
@@ -47,8 +51,24 @@
     </transition>
 
     <transition v-bind="panelTransition">
-      <div v-if="error || notice" class="studioNotice" role="alert"><span>{{ error || notice }}</span><button type="button" aria-label="关闭提示" @click="notice = ''"><icon-x :size="14" /></button></div>
+      <div v-if="error || notice || snapshotUrl" class="studioNotice" role="alert">
+        <button v-if="snapshotUrl && !error && !notice" type="button" class="snapshotThumb" aria-label="查看刚拍的照片"
+          @pointerenter="pauseSnapshot" @pointerleave="hideSnapshotLater" @focus="pauseSnapshot" @blur="hideSnapshotLater" @click="openSnapshot">
+          <img :src="snapshotUrl" alt="" />
+        </button>
+        <span>{{ error || notice || translate("已拍照，图片节点建在画布上本节点旁边") }}</span>
+        <button type="button" aria-label="关闭提示" @click="notice = ''; clearSnapshot()"><icon-x :size="14" /></button>
+      </div>
+      <div v-else-if="qualityAdvice && !shortcutsOpen && !walking && !filmPreview && !locked && !exporting"
+        class="studioNotice qualityAdvice" role="group" aria-label="画质建议" @keydown.stop @keydown.esc.prevent="answerQualityAdvice(false)">
+        <span role="status">{{ t`预演平均只有 ${qualityAdvice.fps} 帧/秒，是否降低画质？` }}</span>
+        <div>
+          <button type="button" @click="answerQualityAdvice(false)">保持当前</button>
+          <button type="button" class="reduceQuality" @click="answerQualityAdvice(true)">{{ t`降至“${translate(presetNames[qualityAdvice.target])}”` }}</button>
+        </div>
+      </div>
     </transition>
+    <el-image-viewer v-if="snapshotOpen && snapshotUrl" :urlList="[snapshotUrl]" @close="clearSnapshot" />
     <transition v-bind="panelTransition">
       <div v-if="exportProgress" class="exportProgress">
         <div class="exportProgressCard floatingPanel" role="progressbar" aria-label="导出进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="exportPercent">
@@ -64,10 +84,11 @@
       <button type="button" :class="{ active: editorPanel === 'view' }" :aria-expanded="editorPanel === 'view'" :disabled="locked" aria-label="世界设置" title="世界" @click="toggleView"><icon-world :size="23" stroke="1.4" /><span>世界</span></button>
       <button type="button" :class="{ active: assetsOpen }" :aria-expanded="assetsOpen" title="素材库" @click="toggleAssets"><icon-package :size="23" stroke="1.4" /><span>素材</span></button>
       <button type="button" :class="{ active: brushPanelOpen }" :aria-expanded="brushPanelOpen" :disabled="locked" aria-label="画笔，地形与物件绘制" title="画笔" @click="toggleBrushPanel"><icon-brush :size="23" stroke="1.4" /><span>画笔</span></button>
+      <button type="button" :class="{ active: editorPanel === 'lights' }" :aria-expanded="editorPanel === 'lights'" :disabled="locked" title="打光" @click="editorPanel === 'lights' ? closeInspector() : openInspector('lights')"><icon-bulb :size="23" stroke="1.4" /><span>打光</span></button>
       <button type="button" :class="{ active: editorPanel === 'life', hinting: performanceHint && editorPanel !== 'life' }" :aria-expanded="editorPanel === 'life'" :disabled="locked" aria-label="场景演绎" :title="performanceHint ? '演绎：播放、一键分镜、导出镜头表' : '演绎'" @click="toggleLife"><icon-heartbeat :size="23" stroke="1.4" /><span>演绎</span></button>
     </nav>
     <transition v-bind="panelTransition">
-      <cameraViewfinder v-if="viewfinderVisible && monitorCamera" class="cameraViewfinder" :aspect="filmAspectValue" :name="monitorCamera.name" :color="cameraColor(monitorCamera.id)" :focalLength="viewfinderFocalLength" :rangeLabel="monitorRangeLabel" :recording="timelineRunning" :disabled="cameraLocked"
+      <cameraViewfinder v-if="viewfinderVisible && monitorCamera" class="cameraViewfinder" :aspect="filmAspectValue" :name="monitorCamera.name" :color="cameraColor(monitorCamera.id)" :focalLength="viewfinderFocalLength" :rangeLabel="monitorRangeLabel" :recording="timelineRunning" :disabled="!active || cameraLocked"
         @cameraMove="applyCameraMove" @shotSize="applyShotSize" @cameraAngle="applyCameraAngle" :hasPath="!!editTake?.path" :roll="monitorFraming?.roll ?? 0" :tracking="activeTrack?.mode ?? ''" :trackName="trackName" :trackPicking="trackPicking" :drawingPath="cameraPathDrawing" :trackSmooth="activeTrack?.smooth ?? trackingDefaults.smooth" :trackDeadzone="activeTrack?.deadzone ?? trackingDefaults.deadzone" :trackLimit="activeTrack?.limit ?? trackingDefaults.limit" :trackStabilize="activeTrack?.stabilize ?? trackingDefaults.stabilize" @trackSettings="setTrackingSettings" :shake="editTake?.shake ?? 0" :shakeRate="editTake?.shakeRate ?? 1" :hasShot="!!editTake" :keyActive="!!selectedShotKey && selectedShotKey.cameraId === monitorCamera.id" :easeInOut="editTake?.easing !== 'linear'" @shotFeel="setShotFeel"
         @canvas="setViewfinderCanvas" @gestureStart="beginCameraGesture" @gesture="moveCameraGesture" @gestureEnd="finishCameraGesture" @gestureCancel="cancelCameraGesture" @expand="setFilmPreview(true)"
         @track="toggleCameraTracking" @trackMode="setTrackingMode" @drawPath="toggleCameraPathDrawing" @addKey="addShotKeyAtPlayhead" @clearPath="clearCameraPath" />
@@ -86,7 +107,8 @@
     <transition v-bind="panelTransition">
       <performancePointEditor v-if="selectedPointEditor" :key="selectedPointEditor.key" class="performancePointCard" :style="pointEditorStyle" :name="selectedPointEditor.name" :color="selectedPointEditor.color" :index="selectedPointEditor.index" :total="selectedPointEditor.total" :arrival="selectedPointEditor.arrival" :dwell="selectedPointEditor.dwell" :speed="selectedPointEditor.speed" :height="selectedPointEditor.height" :eventText="selectedPointEditor.eventText" :inertia="selectedPointEditor.inertia" :teleportNext="selectedPointEditor.teleportNext" :clipRoute="selectedPointEditor.clipRoute" :followLine="selectedPointEditor.followLine" @updateFollowLine="changeFollowLine" :parkour="selectedPointEditor.parkour" @updateParkour="changeParkour" :incomingTeleport="selectedPointEditor.incomingTeleport" :disabled="locked" @updateArrival="changePointArrival" @updateDwell="changePointDwell" @updateSpeed="changePointSpeed" @updateHeight="changePointHeight" @updateEventText="changePointEventText" @updateInertia="changePointInertia" @updateTeleport="changePointTeleport" @remove="removeSelectedPoint" @close="closePointEditor" />
     </transition>
-    <div v-if="objectCarrying" class="drawRouteHint floatingPanel carryHint" role="status"><kbd>滚轮</kbd>/<kbd>R</kbd> 转向 · 按住 <kbd>Shift</kbd> 抬高 · <kbd>Esc</kbd> 放回</div>
+    <div v-if="walking" class="drawRouteHint floatingPanel walkHint" role="status">漫游中 · WASD 移动 · 左键确认 · Esc 返回</div>
+    <div v-else-if="objectCarrying" class="drawRouteHint floatingPanel carryHint" role="status"><kbd>滚轮</kbd>/<kbd>R</kbd> 转向 · 按住 <kbd>Shift</kbd> 抬高 · <kbd>Esc</kbd> 放回</div>
     <div v-else-if="trackPicking" class="drawRouteHint floatingPanel trackPickHint" role="status"><icon-target :size="14" />点要跟踪的那一点（物体上或地面上）· Esc 取消</div>
     <div v-else-if="cameraPathDrawing" class="drawRouteHint floatingPanel trackPickHint" role="status"><icon-route :size="14" />拖出机位轨迹 · 按住 Shift 升降 · Esc 取消</div>
     <div v-else-if="performanceDraft" class="drawRouteHud floatingPanel" role="status">
@@ -99,7 +121,7 @@
     <div v-else-if="editorPanel === 'life' && !selectedPointEditor && !selectedCameraId && !filmPreview && selectedTrackId && timelineTracks.some(track => track.id === selectedTrackId && track.controller !== 'object')" class="drawRouteHint floatingPanel" role="note">拖点改位置 · 拖线加点 · 双击删点 · 拖终点外的小点接着画</div>
 
     <transition v-bind="panelTransition">
-      <div v-if="selectedObject && selectedObjectIds.length < 2 && objectAnchor && editorPanel !== 'life' && editorPanel !== 'terrain' && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中物体操作">
+      <div v-if="editorPanel !== 'lights' && selectedObject && selectedObjectIds.length < 2 && objectAnchor && editorPanel !== 'life' && editorPanel !== 'terrain' && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中物体操作">
         <button v-if="!nameEditing" type="button" class="objectNameButton" :disabled="locked" title="点击改名" @click="startObjectNameEdit"><span class="objectNameText">{{ selectedObject.name }}</span></button>
         <input v-else ref="nameInput" v-model="nameDraft" class="objectNameInput" maxlength="160" :disabled="locked" aria-label="修改物体名称" title="回车确认，Esc 取消" @blur="commitObjectNameEdit" @keydown.enter.prevent="commitObjectNameEdit" @keydown.esc.prevent.stop="cancelObjectNameEdit" />
         <label v-if="selectedObject.asset.kind === 'primitive'" class="toolbarColor" :title="`物体颜色 ${selectedObject.color}`">
@@ -110,7 +132,7 @@
         <span class="toolbarDivider" />
         <button type="button" :disabled="locked" aria-label="交给助手" title="交给助手，围绕这个物体继续修改" @click="handToAssistant"><icon-sparkles :size="17" /></button>
         <button type="button" :disabled="locked" :aria-label="selectedObject.visible ? '隐藏物体' : '显示物体'" :aria-pressed="selectedObject.visible" :title="selectedObject.visible ? '隐藏物体（眼睛）' : '显示物体（眼睛）'" @click="toggleObjectVisibility"><component :is="selectedObject.visible ? IconEye : IconEyeOff" :size="17" /></button>
-        <button type="button" :disabled="locked" aria-label="聚焦选中物体" title="聚焦 F" @click="viewport?.focus(subjectId)"><icon-focus-centered :size="17" /></button>
+        <button type="button" :disabled="locked" aria-label="聚焦选中物体" :title="focusTitle" @click="viewport?.focus(subjectId)"><icon-focus-centered :size="17" /></button>
         <button v-if="selectedObject.asset.shape === 'person'" type="button" :disabled="locked" aria-label="换成骨骼人物" title="设为主角：换成骨骼人物，能做肢体动作；位置、朝向、动线和机位跟拍都保留" @click="promoteToRigged"><icon-user-star :size="17" /></button>
         <button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" aria-label="替换素材" title="替换素材：再去素材库点一件，换掉这件；位置、朝向、缩放、动线都保留" @click="beginReplace([subjectId])"><icon-replace :size="17" /></button>
         <button type="button" :disabled="locked" aria-label="复制物体" title="复制 Ctrl+D" @click="duplicateObject"><icon-copy :size="17" /></button>
@@ -118,10 +140,10 @@
       </div>
     </transition>
     <transition v-bind="panelTransition">
-      <div v-if="selectedObjectIds.length > 1 && objectAnchor" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="多选物体操作"><span>已选 {{ selectedObjectIds.length }} 件</span><button v-if="selectedObjectGroup" type="button" :disabled="locked" title="编辑整组演绎动线" @click="editObjectPerformance">动线</button><button type="button" :disabled="locked" title="聚焦 F" @click="viewport?.focusObjects(selectedObjectIds)"><icon-focus-centered :size="16" />聚焦</button><button type="button" :disabled="locked" title="打组 Ctrl+G" @click="groupSelectedObjects"><icon-package :size="16" />打组</button><button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" title="替换素材：再去素材库点一件，所选全部换成它" @click="beginReplace(selectedObjectIds)"><icon-replace :size="16" />替换</button><button type="button" :disabled="locked" title="复制 Ctrl+D" @click="duplicateObjects"><icon-copy :size="16" />复制</button><button type="button" :disabled="locked" title="删除 Delete" @click="removeObjects(selectedObjectIds)"><icon-trash :size="16" />删除</button></div>
-      <div v-else-if="selectedTerrainTree !== null && objectAnchor && !(editorPanel === 'terrain' && terrainPainting) && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中森林树木操作">
+      <div v-if="editorPanel !== 'lights' && selectedObjectIds.length > 1 && objectAnchor" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="多选物体操作"><span>已选 {{ selectedObjectIds.length }} 件</span><button v-if="selectedObjectGroup" type="button" :disabled="locked" title="编辑整组演绎动线" @click="editObjectPerformance">动线</button><button type="button" :disabled="locked" :title="focusTitle" @click="viewport?.focusObjects(selectedObjectIds)"><icon-focus-centered :size="16" />聚焦</button><button type="button" :disabled="locked" title="打组 Ctrl+G" @click="groupSelectedObjects"><icon-package :size="16" />打组</button><button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" title="替换素材：再去素材库点一件，所选全部换成它" @click="beginReplace(selectedObjectIds)"><icon-replace :size="16" />替换</button><button type="button" :disabled="locked" title="复制 Ctrl+D" @click="duplicateObjects"><icon-copy :size="16" />复制</button><button type="button" :disabled="locked" title="删除 Delete" @click="removeObjects(selectedObjectIds)"><icon-trash :size="16" />删除</button></div>
+      <div v-else-if="editorPanel !== 'lights' && selectedTerrainTree !== null && objectAnchor && !(editorPanel === 'terrain' && terrainPainting) && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中森林树木操作">
         <strong>森林树木</strong><span class="toolbarDivider" />
-        <button type="button" :disabled="locked" aria-label="聚焦选中树木" title="聚焦 F" @click="focusTerrainTree"><icon-focus-centered :size="17" /></button>
+        <button type="button" :disabled="locked" aria-label="聚焦选中树木" :title="focusTitle" @click="focusTerrainTree"><icon-focus-centered :size="17" /></button>
         <button type="button" :disabled="locked" aria-label="删除选中树木" title="删除 Delete" @click="removeTerrainTree"><icon-trash :size="17" /></button>
       </div>
     </transition>
@@ -151,7 +173,7 @@
     </transition>
 
     <transition v-bind="panelTransition">
-      <aside v-if="editorPanel && editorPanel !== 'life'" class="editPanel floatingPanel" :class="{ terrainPanel: editorPanel === 'terrain', viewPanel: editorPanel === 'view' }" aria-label="场景内编辑">
+      <aside v-if="editorPanel && !timelineVisible" class="editPanel floatingPanel" :class="{ terrainPanel: editorPanel === 'terrain', viewPanel: editorPanel === 'view' }" aria-label="场景内编辑">
         <div class="panelHeading"><button v-if="editorPanel === 'object'" type="button" aria-label="返回场景物体列表" @click="openInspector('scene')"><icon-chevron-left :size="15" /></button><input v-if="editorPanel === 'object' && selectedObject" class="objectTitleInput" :value="selectedObject.name" :disabled="locked" maxlength="160" aria-label="修改物体名称" title="修改名称，回车确认" @blur="renameObject" @keydown.enter="commitObjectName" @keydown.esc="cancelObjectName" /><h2 v-else><icon-brush v-if="brushPanelOpen" :size="17" /><icon-world v-else-if="editorPanel === 'view'" :size="17" />{{ brushPanelOpen ? '画笔' : editorPanel === 'view' ? '世界' : '编辑场景' }}</h2><button v-if="editorPanel === 'terrain' || editorPanel === 'brush'" type="button" :class="{ active: !(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) }" :disabled="locked" :aria-pressed="!(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting)" :aria-label="`${(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) ? '暂停' : '继续'}${editorPanel === 'terrain' ? '地形' : '场景'}绘制`" :title="(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) ? '暂停绘制，自由浏览' : '继续绘制'" @click="togglePainting"><component :is="(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) ? IconPlayerPause : IconBrush" :size="16" /></button><button type="button" aria-label="收起编辑面板" title="收起 Esc" @click="closeInspector"><icon-x :size="17" /></button></div>
         <div v-if="brushPanelOpen" class="brushPanelModes" role="group" aria-label="画笔类别">
           <button type="button" :class="{ active: editorPanel === 'terrain' }" :aria-pressed="editorPanel === 'terrain'" :disabled="locked" @click="chooseBrushPanel('terrain')"><icon-mountain :size="15" />地形</button>
@@ -184,7 +206,7 @@
                 <label class="terrainRange"><span>硬度 <output>{{ Math.round(terrainHardness * 100) }}<small>%</small></output></span><el-slider v-model="terrainHardness" :min="0" :max="1" :step="0.05" :disabled="locked" :showTooltip="false" aria-label="地形笔刷硬度" /></label>
                 <label v-if="terrainBrush === 'flatten' || terrainBrush === 'ramp'" class="terrainTargetField"><span>{{ terrainBrush === 'ramp' ? '坡道终点高度' : '目标高度' }}</span><span class="numberWithUnit"><input type="number" :value="terrainTargetHeight" min="-12" max="40" step="any" :disabled="locked" :aria-label="terrainBrush === 'ramp' ? '坡道终点高度' : '定高目标高度'" @change="changeTerrainTargetHeight" /><span>m</span></span></label>
               </div>
-              <p class="terrainHint">{{ terrainPainting ? '左键绘制 · [ ] 调半径 · Esc 取消本笔' : '按住右键环视，选择笔刷继续绘制' }}</p>
+              <p class="terrainHint">{{ terrainPainting ? '左键绘制 · [ ] 调半径 · Esc 取消本笔' : '选择笔刷继续绘制' }}</p>
               <p class="terrainHint">{{ isTerrainWaterBrush ? "流量越低，河道开挖与水域形成越慢。" : "流量越低叠加越慢；停留或反复涂刷逐渐加深。" }}</p>
               <p v-if="terrainBrush === 'auto'" class="terrainHint">向上拖动抬高，向下拖动降低。</p>
               <p v-else-if="terrainBrush === 'ramp'" class="terrainHint">起笔处作为起点，拖出通往目标高度的直线坡道。</p>
@@ -214,10 +236,15 @@
             <div v-show="worldTab === 'weather'" class="worldTabContent" role="region" aria-label="天气设置">
               <section class="editSection weatherSection">
                 <div class="sectionHeading"><h3>天气叠加</h3><button type="button" :disabled="locked || !activeWeatherLayers.length" @click="clearWeatherLayers">清空</button></div>
-                <p class="worldHint">{{ effectiveRain > 0 ? `${rainLevel} · ` : '' }}选择效果后可独立调整强度。</p>
+                <p class="worldHint">{{ effectiveRain > 0 ? `${rainLevel} · ` : '' }}云型可叠加，各层强度可单独调节。在“时间”中选“傍晚”，就能看当前云层染上晚霞。</p>
                 <div v-for="group in weatherGroups" :key="group.id" class="weatherGroup">
-                  <h4>{{ translate(group.name) }}</h4>
-                  <div class="weatherOptions" role="group" :aria-label="`${translate(group.name)}，可叠加`"><button v-for="layer in weatherLayerOptions.filter(layer => layer.group === group.id)" :key="layer.key" type="button" :class="{ active: weatherLayers[layer.key] > 0 }" :aria-pressed="weatherLayers[layer.key] > 0" :disabled="locked" @click="toggleWeatherLayer(layer.key)"><component :is="layer.icon" :size="21" stroke="1.5" /><span>{{ translate(layer.name) }}</span></button></div>
+                  <h4><icon-cloud v-if="group.id === 'clouds'" :size="15" stroke="1.5" aria-hidden="true" />{{ translate(group.name) }}</h4>
+                  <div class="weatherOptions" :class="{ cloudOptions: group.id === 'clouds' }" role="group" :aria-label="`${translate(group.name)}，可叠加`">
+                    <button v-for="layer in weatherLayerOptions.filter(layer => layer.group === group.id)" :key="layer.key" type="button" :class="{ active: weatherLayers[layer.key] > 0 }" :aria-pressed="weatherLayers[layer.key] > 0" :disabled="locked" @click="toggleWeatherLayer(layer.key)">
+                      <component v-if="layer.group !== 'clouds'" :is="weatherLayerIcons[layer.key]" :size="21" stroke="1.5" aria-hidden="true" />
+                      <span>{{ translate(layer.name) }}</span>
+                    </button>
+                  </div>
                   <div class="weatherLayers" @pointerdown.capture="beginWeatherEdit" @keydown.capture="beginWeatherEdit"><label v-for="layer in activeWeatherLayers.filter(layer => layer.group === group.id)" :key="layer.key" class="layerIntensity"><span>{{ translate(layer.strengthLabel) }}</span><el-slider :modelValue="weatherLayers[layer.key]" :min="0" :max="1" :step="0.05" :disabled="locked" :showTooltip="false" :aria-label="`${translate(layer.name)}强度`" @update:modelValue="value => previewWeatherLayers({ ...weatherLayers, [layer.key]: Number(value) })" @change="commitWeatherDraft" /><output>{{ Math.round(weatherLayers[layer.key] * 100) }}<small>%</small></output></label></div>
                 </div>
                 <div v-if="weatherLayers.aurora > 0" class="auroraSettings" @pointerdown.capture="beginWeatherEdit" @keydown.capture="beginWeatherEdit">
@@ -268,7 +295,7 @@
       <aside v-show="assetsOpen" class="assetPanel floatingPanel">
         <button type="button" class="closeAssets" aria-label="收起素材库" @click="assetsOpen = false"><icon-x :size="16" /></button>
         <div v-if="replaceTargets.length" class="replaceBanner" role="status"><icon-replace :size="14" /><span>点一件素材，替换所选 {{ replaceTargets.length }} 件</span><button type="button" aria-label="取消替换" title="取消替换" @click="replaceTargets = []"><icon-x :size="13" /></button></div>
-        <assetShelf :localAssets="sceneAssets" :loadModel="loadModel" :disabled="locked" @assetsLoaded="availableAssets = $event" @addSet="id => { const template = setTemplates.find(item => item.id === id); if (template) applySetTemplate(template); }" @add="asset => replaceTargets.length ? replaceWithAsset(asset) : addAsset(asset)" @import="importFile" @assetDragStart="startAssetPlacement" @assetDragMove="moveAssetPlacement" @assetDrop="dropAsset" @assetDragCancel="cancelAssetPlacement" />
+        <assetShelf :localAssets="sceneAssets" :loadModel="loadModel" :disabled="!active || locked" @assetsLoaded="availableAssets = $event" @addSet="id => { const template = setTemplates.find(item => item.id === id); if (template) applySetTemplate(template); }" @add="asset => replaceTargets.length ? replaceWithAsset(asset) : addAsset(asset)" @import="importFile" @assetDragStart="startAssetPlacement" @assetDragMove="moveAssetPlacement" @assetDrop="dropAsset" @assetDragCancel="cancelAssetPlacement" />
       </aside>
     </transition>
 
@@ -308,7 +335,7 @@
         </div>
         <div class="promptToolbar">
           <div class="promptSettings">
-            <agentModelPicker ref="modelPicker" v-model="modelKey" v-model:thinking="thinkingLevel" :models="aiModels ?? []" :loading="modelsLoading" :disabled="locked || voiceActive || !!aiController" @open="!aiModels?.length && !modelsLoading && emit('loadModels')" />
+            <agentModelPicker ref="modelPicker" v-model="modelKey" v-model:thinking="thinkingLevel" :models="aiModels ?? []" :loading="modelsLoading" :disabled="!active || locked || voiceActive || !!aiController" @open="!aiModels?.length && !modelsLoading && emit('loadModels')" />
           </div>
           <div class="promptActions">
           <button type="button" :disabled="locked || imagesReading || !!aiController || promptImages.length >= 4 && promptDocuments.length >= 10" aria-label="添加附件" :title="aiController ? '生成期间仅支持发送文字' : '添加图片或文本文档，也可直接粘贴、拖进来；图片最多 4 张（单张 10 MB），文档最多 10 个（单个 400 KB）'" @click="imagePicker?.click()"><icon-paperclip :size="17" /></button>
@@ -324,8 +351,14 @@
       </form>
     </transition>
 
+    <stageLightPanel v-if="editorPanel === 'lights' && viewport && studioRoot" ref="lightPanel" :viewport="viewport" :overlay="studioRoot"
+      :lights="modelValue.lights" :activeId="selectedLightId" :objects="modelValue.objects" :disabled="locked"
+      :shadowsEnabled="modelValue.display?.shadowsEnabled !== false && getRenderOptions(renderQuality, qualityProfile).shadows > 0" :subject="selectedObject" :anchor="sceneAnchor"
+      @select="selectLight" @pause="pausePlayback" @addKey="addLightKey" @close="closeInspector" @change="changeLights" @error="fail" @environment="openInspector('view'); selectWorldTab('lighting')" />
     <transition v-bind="panelTransition">
-      <performanceTimeline v-if="timelineVisible" :folders="modelValue.timeline?.folders ?? []" :snapping="timelineSnapping" @update:folders="updateTimelineFolders" @update:snapping="setTimelineSnapping" :cameras="studioCameras" :selectedCameraId="selectedCameraId" :selectedShotId="selectedShotId" :clock="timelineClock" @addCamera="addCamera" @autoCoverage="(script, pace) => coverScript(script, pace)" @fixLineTiming="fixLineTiming" :canExportFrames="!!exportCanvas" :exportHint="exportHint" :upstreamScript="upstreamText ?? ''" @selectCamera="selectCamera" @createShot="createCameraShot" @changeShot="changeCameraShot" @removeShot="removeCameraShot" @removeCamera="removeCamera" @pickProgram="pickProgramCamera" @splitShot="splitCameraShotAt" @splitClip="splitPerformanceClipAt" @moveItems="moveTimelineItems" :selectedShotKey="selectedShotKey?.keyId ?? ''" @addShotKey="addShotKey" @selectShotKey="selectShotKey" @moveShotKey="moveShotKey" @removeShotKey="removeShotKey" @removeItems="removeTimelineItems" @renameCamera="renameCamera" @toggleCamera="toggleCameraEnabled" @duplicateItems="duplicateTimelineItems" :height="timelineHeight" @update:height="setTimelineHeight" v-model:collapsed="timelineCollapsed" class="timelinePanel floatingPanel" :tracks="timelineTracks" :objects="aiPreviewDocument?.objects ?? modelValue.objects" :groups="aiPreviewDocument?.objectGroups ?? modelValue.objectGroups" :worldSeconds="timelineWorldSeconds" :starts="timelineStarts" :range="lifeStatus.playbackRange" :selectedTrackId="selectedTrackId" :selectedPoint="selectedPerformancePoint" :selectedClipId="selectedPerformanceClipId" :disabled="locked || !!performanceDraft" :running="timelineRunning" :completed="timelineCompleted" @change="changeTimelineTrack" @selectClip="selectPerformanceClip" @removeClip="removePerformanceClip" @remove="removePerformanceTrack" @select="selectPerformance" @togglePlayback="toggleTimelinePlayback" @seek="seekTimeline" />
+      <performanceTimeline v-if="timelineVisible" :active="active" :lights="modelValue.lights" :lighting="editorPanel === 'lights'" :selectedLightId="selectedLightId" :selectedLightKeyId="selectedLightKeyId"
+        @selectLight="selectLight" @selectLightKey="selectLightKey" @addLightKey="addLightKey" @moveLightKey="moveLightKey" @removeLightKey="removeLightKey"
+        :folders="modelValue.timeline?.folders ?? []" :snapping="timelineSnapping" @update:folders="updateTimelineFolders" @update:snapping="setTimelineSnapping" :cameras="studioCameras" :selectedCameraId="selectedCameraId" :selectedShotId="selectedShotId" :clock="timelineClock" @addCamera="addCamera" @autoCoverage="(script, pace) => coverScript(script, pace)" @fixLineTiming="fixLineTiming" :canExportFrames="!!exportCanvas" :exportHint="exportHint" :upstreamScript="upstreamText ?? ''" @selectCamera="selectCamera" @createShot="createCameraShot" @changeShot="changeCameraShot" @removeShot="removeCameraShot" @removeCamera="removeCamera" @pickProgram="pickProgramCamera" @splitShot="splitCameraShotAt" @splitClip="splitPerformanceClipAt" @moveItems="moveTimelineItems" :selectedShotKey="selectedShotKey?.keyId ?? ''" @addShotKey="addShotKey" @selectShotKey="selectShotKey" @moveShotKey="moveShotKey" @removeShotKey="removeShotKey" @removeItems="removeTimelineItems" @renameCamera="renameCamera" @toggleCamera="toggleCameraEnabled" @duplicateItems="duplicateTimelineItems" :height="timelineHeight" @update:height="setTimelineHeight" v-model:collapsed="timelineCollapsed" class="timelinePanel floatingPanel" :tracks="timelineTracks" :objects="aiPreviewDocument?.objects ?? modelValue.objects" :groups="aiPreviewDocument?.objectGroups ?? modelValue.objectGroups" :worldSeconds="timelineWorldSeconds" :starts="timelineStarts" :range="lifeStatus.playbackRange" :selectedTrackId="selectedTrackId" :selectedPoint="selectedPerformancePoint" :selectedClipId="selectedPerformanceClipId" :disabled="locked || !!performanceDraft" :running="timelineRunning" :completed="timelineCompleted" @change="changeTimelineTrack" @selectClip="selectPerformanceClip" @removeClip="removePerformanceClip" @remove="removePerformanceTrack" @select="selectPerformance" @togglePlayback="toggleTimelinePlayback" @seek="seekTimeline" />
     </transition>
     <transition v-bind="panelTransition">
       <div v-if="stageError" class="stageProblem floatingPanel" role="alert">{{ stageError }}</div>
@@ -338,10 +371,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCheckbox, ElIcon, ElInputNumber, ElPopover, ElProgress, ElSlider, ElSwitch } from "element-plus";
+import { ElButton, ElCheckbox, ElIcon, ElImageViewer, ElInputNumber, ElPopover, ElProgress, ElSlider, ElSwitch } from "element-plus";
 import { markMessages, t, translate } from "@toonflow/i18n/vue";
-import { IconDownload, IconX, IconSparkles, IconPackage, IconArrowUp, IconArrowBackUp, IconArrowForwardUp, IconPlayerPause, IconCopy, IconTrash, IconLoader2, IconFocusCentered, IconChevronUp, IconChevronDown, IconChevronLeft, IconChevronRight, IconRotate, IconTiltShift, IconArrowsDiagonal, IconArrowBarDown, IconFeather, IconEye, IconEyeOff } from "@tabler/icons-vue";
-import { IconMountain, IconRipple, IconSun, IconDiamond, IconSnowflake, IconBrush, IconCloud, IconCloudRain, IconMist, IconWind, IconWorld, IconClock, IconBolt, IconRainbow, IconMeteor } from "@tabler/icons-vue";
+import { IconSettings, IconDownload, IconX, IconSparkles, IconPackage, IconArrowUp, IconArrowBackUp, IconArrowForwardUp, IconPlayerPause, IconCopy, IconTrash, IconLoader2, IconFocusCentered, IconChevronUp, IconChevronDown, IconChevronLeft, IconChevronRight, IconRotate, IconTiltShift, IconArrowsDiagonal, IconArrowBarDown, IconFeather, IconEye, IconEyeOff } from "@tabler/icons-vue";
+import { IconBulb, IconMountain, IconRipple, IconSun, IconDiamond, IconSnowflake, IconBrush, IconCloud, IconCloudRain, IconMist, IconWind, IconWorld, IconClock, IconBolt, IconRainbow, IconMeteor } from "@tabler/icons-vue";
 import { IconPaperclip, IconPencil, IconCornerDownRight, IconListDetails, IconPlayerStopFilled } from "@tabler/icons-vue";
 import { IconMicrophone, IconCheck, IconHeartbeat, IconRoute, IconMinimize, IconTarget, IconBuildingPavilion, IconBuildingSkyscraper, IconBuildingArch, IconWand, IconUserStar, IconReplace, IconMovie } from "@tabler/icons-vue";
 import { applySceneCoverage, castOffsets, extractSpeakers, findAxisCrossings, getRouteAxes, maxScriptLength, moveCoverageCamera, routeAxis, scriptCast, splitScenes, withStageMoves, withTalkClips } from "./shotCoverage";
@@ -371,12 +404,14 @@ import agentContextUsage from "./agentConversation/agentContextUsage.vue";
 import { agentSessionName, applyCompaction, autoCompactableMessages, compactableMessages, compactionPrompt, compactionSystemPrompt, contextBudgetTokens, createAgentSession, maxSessions, restoreAgentSessions, sessionContextTokens, sessionHistory, storeAgentSessions, trimSession, type AgentSession, type StoredAgentSessions } from "./agentSessions";
 import assetShelf from "./assetShelf.vue";
 import sceneBrushPanel from "./sceneBrushPanel.vue";
+import stageLightPanel from "./stageLightPanel.vue";
+import { lightFrameTime, recordLightKey, sampleLight } from "./lightAnimation";
 import sceneAssetsPanel from "./sceneAssetsPanel.vue";
 import performancePointEditor from "./performancePointEditor.vue";
 import cameraViewfinder, { type ViewfinderDelta } from "./cameraViewfinder.vue";
 import cameraAnchorEditor from "./cameraAnchorEditor.vue";
 import cameraKeyEditor from "./cameraKeyEditor.vue";
-import { cameraTrackSchema, splitCameraShot, type CameraShot, getShotKeyValues, toFraming, type ShotKeyValues, type CameraTake, type CameraTracking, getTopShotFront, toPathAnchors, trackingDefaults, type PathPoint, createSceneCamera, flyCamera, getCameraBasis, getCameraFocalLength, getCameraFov, getCameraGap, getCameraShot, getCameraShotAt, getPathLength, getProgramCamera, getProgramSegments, numberProgramSegments, filmAspect, getFilmFrameHeight, getFilmSize, setFilmFormat, filmFormats, filmFormatNames, type FilmFormat, insertCameraShot, applyTakeMove, applyTakeSize, applyTakeAngle, cameraAngleKinds, describeCameraAngle, cameraMoveKinds, shotSizeKinds, lookCamera, minFilmSeconds, minShotSeconds, moveCamera, reframeCameraTake, removeCameraShot as withoutCameraShot, rollCamera, sampleSceneCamera, setCameraTakePath, updateCameraTake, zoomCamera, type CameraFraming, type SceneCamera } from "./cameraDocument";
+import { cameraTrackSchema, splitCameraShot, type CameraShot, getShotKeyValues, toFraming, type ShotKeyValues, type CameraTake, type CameraTracking, getTopShotFront, toPathAnchors, trackingDefaults, type PathPoint, createSceneCamera, flyCamera, getCameraBasis, getCameraFocalLength, getCameraFov, getCameraGap, getCameraShot, getCameraShotAt, getPathLength, getProgramCamera, getProgramSegments, numberProgramSegments, getFilmFrameHeight, setFilmFormat, filmFormats, filmFormatNames, type FilmFormat, insertCameraShot, applyTakeMove, applyTakeSize, applyTakeAngle, cameraAngleKinds, describeCameraAngle, cameraMoveKinds, shotSizeKinds, lookCamera, minFilmSeconds, minShotSeconds, moveCamera, reframeCameraTake, removeCameraShot as withoutCameraShot, rollCamera, sampleSceneCamera, setCameraTakePath, updateCameraTake, zoomCamera, type CameraFraming, type SceneCamera } from "./cameraDocument";
 import type { TimelineFolder } from "./sceneDocument";
 import { agentTouchedObjectIds, mergeSceneEdits } from "./sceneMerge";
 import performanceTimeline, { type TimelineItem } from "./performanceTimeline.vue";
@@ -387,11 +422,14 @@ import worldTimePanel from "./worldTimePanel.vue";
 import { getSceneLife, type LifeStatus, type SceneLife } from "./lifeDocument";
 import { treeBrushAssets, type SceneBrushSettings, type SceneBrushStatus } from "./sceneBrushAssets";
 import { createSceneViewport, type AssetPlacement, type ObjectAnchor, type ObjectTransform } from "./sceneViewport";
-import { createSceneDocument, createSceneObject, defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent, type SceneAsset, type SceneAtmosphere, type SceneDocument, type SceneObject, type EditorTool, type SceneAnchor, type SceneTerrain, type SceneWeather, type SceneLighting, type SceneTime, type Vector3Value } from "./sceneDocument";
+import sceneShortcuts from "./sceneShortcuts.vue";
+import { getRenderOptions, lowerPreset, presetNames, readRenderPreference, type QualityProfile, type RenderPreference } from "./renderQuality";
+import { focusAction, focusKeys, navigationModes, navigationShortcuts, readNavigationMode } from "./sceneNavigation";
+import { createSceneDocument, createSceneObject, defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent, type SceneAsset, type SceneAtmosphere, type SceneDocument, type SceneObject, type EditorTool, type SceneAnchor, type SceneTerrain, type SceneWeather, type SceneLight, type SceneLighting, type SceneTime, type Vector3Value } from "./sceneDocument";
 import { getWeatherLighting } from "./worldWeather";
 import { getSceneTime } from "./worldTime";
-import { getWeatherLayers, weatherLayerKeys, type WeatherLayerKey } from "./weatherModel";
-import { parseSceneDocument, sceneAtmosphereSchema, sceneTimeSchema, sceneViewSchema } from "./sceneValidation";
+import { getWeatherCondition, getWeatherLayers, weatherLayerOptions, type WeatherLayerKey } from "./weatherModel";
+import { parseSceneDocument, sceneAtmosphereSchema, sceneLightsSchema, sceneTimeSchema, sceneViewSchema } from "./sceneValidation";
 import { sameJson, sameSceneContent } from "./sameJson";
 import { getTerrainHeight, resizeTerrain, terrainWaterColor, worldSizeLimits, type TerrainBrush } from "./terrainModel";
 import { terrainSurfaceOptions } from "./terrainSurfaces";
@@ -403,7 +441,8 @@ type AiModel = NodeAiModel & { reasoningLevels?: ThinkingLevel[] };
 type ObjectNumericField = "x" | "y" | "z" | "height";
 type TerrainBrushOption = { id: TerrainBrush; name: string; profile?: string; icon?: typeof IconMountain };
 type AiCreationInput = { prompt: string; /** 用户自己这句话（不含界面追加的说明），Agent按它分流。 */ userPrompt?: string; images?: CreationImage[]; modelKey: string; thinkingLevel?: ThinkingLevel; document: SceneDocument; assets: SceneAsset[]; terrainObstacles?: { min: Vector3Value; max: Vector3Value }[]; selectedId?: string; lifeGroupId?: string; performanceClipId?: string; performanceOnly?: boolean; anchor?: SceneAnchor; history?: { role: "user" | "assistant"; content: string; images?: CreationImage[] }[]; historySummary?: string; /** 本轮附的文本文档（剧本、说明、表格）。 */ documents?: { name: string; text: string }[]; /** 用户用 /skill:名字 点名的技能。 */ skill?: string; /** 生成途中的引导：Agent 每做完一步世界工具取一次。 */ takeSteering?: () => AgentSteering[]; signal: AbortSignal; onStatus: (message: string) => void; onProgress: (event: CreationProgress) => void; onPreviewDocument: (document: SceneDocument | null) => void };
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  active?: boolean;
   modelValue: SceneDocument;
   loadModel: (asset: SceneAsset) => Promise<ArrayBuffer>;
   prepareAsset: (asset: SceneAsset, signal: AbortSignal) => Promise<SceneAsset>;
@@ -430,11 +469,18 @@ const props = defineProps<{
   listSkills?: (signal: AbortSignal) => Promise<HostSkill[]>;
   /** 对话存取（画布里存在节点素材目录）；load 在还没有存过时返回 null。 */
   conversationStore?: { load: (signal: AbortSignal) => Promise<unknown>; save: (value: StoredAgentSessions) => Promise<void> };
-}>();
+}>(), { active: true });
 const emit = defineEmits<{ "update:modelValue": [value: SceneDocument]; save: []; close: []; loadModels: []; }>();
 const canvas = ref<HTMLCanvasElement>();
 const panelTransition = { enterActiveClass: "panelEnterActive", enterFromClass: "panelEnterFrom", enterToClass: "panelEnterTo", leaveActiveClass: "panelLeaveActive", leaveFromClass: "panelLeaveFrom", leaveToClass: "panelLeaveTo" };
 const studioRoot = ref<HTMLElement>();
+const lightPanel = ref<InstanceType<typeof stageLightPanel>>();
+const activeLightId = ref("");
+const selectedLightId = computed(() => {
+  const lights = props.modelValue.lights;
+  return lights?.find(light => light.id === activeLightId.value)?.id ?? lights?.[0]?.id ?? "";
+});
+const selectedLightKeyId = ref("");
 const atmosphereDraft = shallowRef<SceneAtmosphere>();
 const atmosphere = computed(() => atmosphereDraft.value ?? props.modelValue.atmosphere ?? defaultAtmosphere);
 let atmosphereEditCanceled = false;
@@ -448,7 +494,7 @@ const worldTimeLabel = computed(() => {
   const seconds = Math.floor(displayTime.value.hour * 3600) % 86400;
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, "0")).join(":");
 });
-const editorPanel = ref<"" | "scene" | "object" | "terrain" | "brush" | "view" | "life">("");
+const editorPanel = ref<"" | "scene" | "object" | "terrain" | "brush" | "view" | "lights" | "life">("");
 const worldTab = ref<"assets" | "space" | "time" | "weather" | "lighting">("assets");
 const worldTabs = markMessages([{ id: "assets", name: "资产", icon: IconPackage }, { id: "space", name: "空间", icon: IconWorld }, { id: "time", name: "时间", icon: IconClock }, { id: "weather", name: "天气", icon: IconCloud }, { id: "lighting", name: "光照", icon: IconSun }] as const);
 const worldSize = computed(() => props.modelValue.terrain?.size ?? worldSizeLimits.default);
@@ -531,7 +577,7 @@ const filmFormatItems = (Object.keys(filmFormats) as FilmFormat[]).map(key => ({
 function setFilmFormatChoice(key: string) {
   if (locked.value || !(key in filmFormats) || key === filmFormat.value) return;
   const format = key as FilmFormat;
-  setFilmFormat(format);
+  if (props.active) setFilmFormat(format);
   commit({ ...props.modelValue, film: { ...props.modelValue.film, format } });
   notice.value = t`成片画幅改为${translate(filmFormatNames[format])}`;
 }
@@ -572,6 +618,59 @@ const programCaption = computed(() => {
 // ACT: 朗读台词（监看窗标题栏的喇叭，默认关）：播放到带台词的镜头时用浏览器语音合成念出来（去掉“角色：”），听对白节奏；括号动作说明不念。停下或关掉就停。
 // 右上角导出面板（替换原来的保存按钮；保存用 Ctrl+S，关闭时自动保存）。
 const exportMenuOpen = ref(false);
+const shortcutsOpen = ref(false);
+const shortcutButton = ref<HTMLButtonElement>();
+const navigationMode = ref(readNavigationMode());
+const qualityProfile = shallowRef<QualityProfile>({ advanced: false, recommended: "standard" });
+const renderQuality = shallowRef(readRenderPreference(false));
+const qualityAdvice = shallowRef<{ fps: number; target: QualityProfile["recommended"] }>();
+const walking = ref(false);
+const focusTitle = computed(() => t`聚焦 ${focusKeys[navigationMode.value]}`);
+const navigationLabel = computed(() => {
+  if (walking.value) return translate("漫游中，移动鼠标环视，WASD 移动，左键或回车确认，右键或 Esc 返回原视角");
+  const selection = navigationMode.value === "ue" ? translate("Ctrl+Alt+左键拖动框选") : translate("左键拖动框选");
+  const keys = navigationShortcuts(navigationMode.value).map(([action, keys]) => translate(action) + " " + keys).join("，");
+  return t`3D 场景，${translate(navigationModes[navigationMode.value])}模式，${selection}，${keys}，触屏单指框选，双指拖动环视、捏合推拉`;
+});
+function dismissShortcuts(event: Event) {
+  if (shortcutsOpen.value && !(event.target as Element).closest(".shortcutButton, .sceneShortcuts")) shortcutsOpen.value = false;
+}
+function closeShortcuts() {
+  shortcutsOpen.value = false;
+  shortcutButton.value?.focus({ preventScroll: true });
+}
+watch(navigationMode, mode => {
+  viewport?.setNavigationMode(mode);
+  try { localStorage.setItem("trumanMap.navigationMode", mode); } catch { /* 存不下时只在本次生效。 */ }
+});
+function changeQuality(quality: RenderPreference) {
+  qualityAdvice.value = undefined;
+  renderQuality.value = quality;
+  viewport?.setRenderQuality(getRenderOptions(quality, qualityProfile.value));
+  if (renderQuality.value !== quality) return;
+  try { localStorage.setItem("trumanMap.renderQuality", JSON.stringify(renderQuality.value)); } catch { /* 存不下时只在本次生效。 */ }
+}
+function onLowFrameRate(fps: number) {
+  if (disposed || qualityAdvice.value) return true;
+  if (locked.value || exporting.value || shortcutsOpen.value || timelineSeeking.value) return false;
+  const target = lowerPreset(renderQuality.value, qualityProfile.value, props.modelValue.display?.shadowsEnabled !== false);
+  if (target) qualityAdvice.value = { fps: Math.max(0.1, Math.round(fps * 10) / 10), target };
+  return true;
+}
+function answerQualityAdvice(accept: boolean) {
+  const advice = qualityAdvice.value;
+  qualityAdvice.value = undefined;
+  if (advice && accept) changeQuality({ ...renderQuality.value, preset: advice.target });
+  canvas.value?.focus({ preventScroll: true });
+}
+function onQualityFallback(message: string) {
+  if (disposed) return;
+  qualityAdvice.value = undefined;
+  qualityProfile.value = { advanced: false, recommended: "standard" };
+  renderQuality.value = { ...renderQuality.value, preset: "standard" };
+  if (shortcutsOpen.value) closeShortcuts();
+  notice.value = message;
+}
 const videoEdge = ref((() => { try { return localStorage.getItem("trumanMap.videoEdge") === "1920" ? 1920 : 1280; } catch { return 1280; } })());
 function setVideoEdge(value: number) { videoEdge.value = value; try { localStorage.setItem("trumanMap.videoEdge", String(value)); } catch { /* 存不下就只在本次生效 */ } }
 // ACT: 导出面板：勾选要导出的内容（每镜、整场各七样，同一样东西同一个图标），勾选、清晰度和精灵图格数记在本机，下次打开还是这样。
@@ -603,6 +702,26 @@ const exportShotCount = computed(() => Math.min(120, new Set(programCuts.value.m
 // 导出面板的主按钮：画布里建节点，白模预演里存素材库，独立预览只能下载。
 const exportTarget = computed(() => props.exportCanvas ? "canvas" : props.exportAssets ? "assets" : "files");
 function startExport(destination: ExportDestination) { exportMenuOpen.value = false; void runExport(exportItemKeys.filter(key => exportPicks.value[key]), destination, videoEdge.value, spriteGrid.value); }
+const snapshotUrl = ref("");
+const snapshotOpen = ref(false);
+let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+function pauseSnapshot() { clearTimeout(snapshotTimer); }
+function clearSnapshot() {
+  pauseSnapshot();
+  snapshotOpen.value = false;
+  if (snapshotUrl.value) URL.revokeObjectURL(snapshotUrl.value);
+  snapshotUrl.value = "";
+}
+function hideSnapshotLater() {
+  pauseSnapshot();
+  if (!snapshotOpen.value && snapshotUrl.value) snapshotTimer = setTimeout(clearSnapshot, 5000);
+}
+function openSnapshot() {
+  pauseSnapshot();
+  snapshotOpen.value = true;
+}
+watch(notice, value => { if (value && !snapshotOpen.value) clearSnapshot(); });
+onBeforeUnmount(clearSnapshot);
 // ACT: 拍照（导出按钮旁，只在画布里有）：按当前视角、屏幕上的实际像素拍一张（机位、选中框这些编辑用的东西不入画），在画布上本节点旁边建一个图片节点。
 // 全屏预演时拍的是此刻的成片画面（按成片画幅），平时是编辑视角。
 async function takeSnapshot() {
@@ -616,7 +735,11 @@ async function takeSnapshot() {
     const blob = await view.capture(framing, Math.round(Math.max(rect.width, rect.height) * devicePixelRatio), "image/jpeg");
     const date = new Date(), label = `拍照${fileSceneName()}-${exportStamp(date)}${String(date.getSeconds()).padStart(2, "0")}`;
     await target.deliver({ scene: [{ file: new File([blob], `${label}.jpg`, { type: "image/jpeg" }), label }], shots: [] }, operationController.signal);
-    notice.value = translate("已拍照，图片节点建在画布上本节点旁边");
+    if (disposed) return;
+    notice.value = "";
+    clearSnapshot();
+    snapshotUrl.value = URL.createObjectURL(blob);
+    hideSnapshotLater();
   } catch (error) { if (!disposed) fail(error); }
   finally { if (!disposed) busy.value = ""; }
 }
@@ -657,16 +780,17 @@ function setTimelineHeight(value: number) {
 }
 const timelineSeeking = ref(false);
 const timelineTracks = computed(() => getPerformanceTracks(aiPreviewDocument.value?.life ?? props.modelValue.life, aiPreviewDocument.value?.objects ?? props.modelValue.objects, aiPreviewDocument.value?.objectGroups ?? props.modelValue.objectGroups));
-const timelineVisible = computed(() => editorPanel.value === "life");
+const timelineVisible = computed(() => editorPanel.value === "life" || editorPanel.value === "lights");
 const timelineWorldSeconds = computed(() => Date.parse(displayTime.value.date + "T00:00:00Z") / 1000 + displayTime.value.hour * 3600);
 const timelineStarts = computed(() => Object.fromEntries((lifeStatus.value.groups ?? []).flatMap(group => group.startTime === undefined ? [] : [[group.id, group.startTime]])));
 const timelineCompleted = computed(() => {
   const active = lifeStatus.value.groups?.filter(group => group.requested > 0) ?? [];
-  const filming = studioCameras.value.some(camera => camera.enabled !== false);
+  const filming = studioCameras.value.some(camera => camera.enabled !== false) || !!props.modelValue.lights?.length;
   const range = filmRange.value;
   return active.length + Number(filming) > 0 && active.every(group => group.completed) && (!filming || !!range && timelineWorldSeconds.value >= range.end - 0.05);
 });
-const timelineRunning = computed(() => !timelineCompleted.value && !worldTime.value.paused && getSceneLife(props.modelValue.life).enabled && getSceneLife(props.modelValue.life).running);
+const timelineRunning = computed(() => !timelineCompleted.value && !worldTime.value.paused &&
+  (!!props.modelValue.lights?.length || getSceneLife(props.modelValue.life).enabled && getSceneLife(props.modelValue.life).running));
 const performanceLabels = shallowRef<PerformanceLabel[]>([]);
 const performancePointAnchor = ref<{ x: number; y: number } | null>(null);
 const selectedPointEditor = computed(() => {
@@ -1044,22 +1168,12 @@ const lightingResponseFields = markMessages([
   { key: "exposure", name: "曝光", min: 0.1, max: 3, step: 0.05, unit: "×" },
   { key: "weatherInfluence", name: "天气联动", min: 0, max: 1, step: 0.05, unit: "%" },
 ] as const);
-const weatherLayerOptions = markMessages([
-  { key: "clouds", condition: "cloudy", group: "precipitation", name: "多云", strengthLabel: "云量", icon: IconCloud },
-  { key: "rain", condition: "rain", group: "precipitation", name: "降雨", strengthLabel: "雨量", icon: IconCloudRain },
-  { key: "snow", condition: "snow", group: "precipitation", name: "降雪", strengthLabel: "雪量", icon: IconSnowflake },
-  { key: "fog", condition: "fog", group: "precipitation", name: "浓雾", strengthLabel: "雾量", icon: IconMist },
-  { key: "hail", condition: "rain", group: "precipitation", name: "冰雹", strengthLabel: "冰雹", icon: IconDiamond },
-  { key: "thunder", condition: "cloudy", group: "precipitation", name: "雷电", strengthLabel: "雷电", icon: IconBolt },
-  { key: "dust", condition: "fog", group: "extreme", name: "扬尘", strengthLabel: "扬尘", icon: IconWind },
-  { key: "sandstorm", condition: "fog", group: "extreme", name: "沙尘暴", strengthLabel: "沙尘暴", icon: IconWind },
-  { key: "haze", condition: "fog", group: "extreme", name: "霾", strengthLabel: "霾", icon: IconMist },
-  { key: "blizzard", condition: "snow", group: "extreme", name: "暴风雪", strengthLabel: "暴风雪", icon: IconSnowflake },
-  { key: "aurora", condition: "clear", group: "sky", name: "极光", strengthLabel: "极光", icon: IconSparkles },
-  { key: "rainbow", condition: "clear", group: "sky", name: "彩虹", strengthLabel: "彩虹", icon: IconRainbow },
-  { key: "meteors", condition: "clear", group: "sky", name: "流星", strengthLabel: "流星", icon: IconMeteor },
-] as const);
-const weatherGroups = markMessages([{ id: "precipitation", name: "云雾与降水" }, { id: "extreme", name: "风沙与极端天气" }, { id: "sky", name: "天空现象" }] as const);
+const weatherLayerIcons = {
+  rain: IconCloudRain, snow: IconSnowflake, fog: IconMist, hail: IconDiamond, thunder: IconBolt,
+  dust: IconWind, sandstorm: IconWind, haze: IconMist, blizzard: IconSnowflake,
+  aurora: IconSparkles, rainbow: IconRainbow, meteors: IconMeteor,
+};
+const weatherGroups = markMessages([{ id: "clouds", name: "云型" }, { id: "precipitation", name: "雾与降水" }, { id: "extreme", name: "风沙与极端天气" }, { id: "sky", name: "天空现象" }] as const);
 const weatherLayers = computed(() => getWeatherLayers(weather.value));
 const acceptedWeatherLayers = computed(() => getWeatherLayers(props.modelValue.weather));
 const activeWeatherLayers = computed(() => weatherLayerOptions.filter(layer => weatherLayers.value[layer.key] > 0 || !!weatherDraft.value && acceptedWeatherLayers.value[layer.key] > 0));
@@ -1104,10 +1218,10 @@ function toolbarPlacement(anchor: ObjectAnchor) {
 }
 // ACT: 点选素材后只在视口右侧悬浮升降/旋转手柄；蓝色包围盒和右侧工具条不再覆盖素材本身。
 // 正在拖手柄时即使物体暂时没有屏幕锚点也保留手柄（停在按下的位置）：卸载它会丢掉指针捕获，拖动半路中断。
-const showObjectHandles = computed(() => !locked.value && !!selectedObject.value && selectedObject.value.visible !== false && selectedObjectIds.value.length < 2 && (!!objectAnchor.value || !!handleDrag.value)
+const showObjectHandles = computed(() => !locked.value && editorPanel.value !== "lights" && !!selectedObject.value && selectedObject.value.visible !== false && selectedObjectIds.value.length < 2 && (!!objectAnchor.value || !!handleDrag.value)
   && editorPanel.value !== "life" && editorPanel.value !== "terrain" && !(editorPanel.value === "brush" && sceneBrushPainting.value));
 // ACT: 按住物体就能直接拖：不用先点一下选中，多选时按住其中一件整批一起走；不依赖右侧编辑面板。
-const objectDragActive = computed(() => !locked.value && editorPanel.value !== "life" && editorPanel.value !== "terrain" && !(editorPanel.value === "brush" && sceneBrushPainting.value));
+const objectDragActive = computed(() => !locked.value && editorPanel.value !== "lights" && editorPanel.value !== "life" && editorPanel.value !== "terrain" && !(editorPanel.value === "brush" && sceneBrushPainting.value));
 // ACT: 选中物体的工具条跟着物体，但不出画面：按实际宽度夹在视口左右边缘以内，也不顶到最上面的状态栏。
 const toolbarWidth = ref(320);
 let toolbarObserver: ResizeObserver | undefined;
@@ -1149,7 +1263,7 @@ const sceneAnchorCoordinates = computed(() => sceneAnchor.value ? [sceneAnchor.v
 const sceneAnchorTitle = computed(() => `${sceneAnchorName.value} · XYZ（m）：${sceneAnchorCoordinates.value}`);
 const terrainMinRadius = computed(() => Math.max(1, Math.ceil((props.modelValue.terrain?.size ?? 80) / (props.modelValue.terrain?.segments ?? 64) * 2) / 2));
 const locked = computed(() => !!busy.value || !!props.saving);
-const navigationEnabled = computed(() => !props.saving);
+const navigationEnabled = computed(() => props.active && !props.saving);
 function round(value: number) { return Math.round(value * 1000) / 1000; }
 function viewportDocument(value = props.modelValue) {
   value = aiPreviewDocument.value && aiController.value ? { ...mergedAiPreview(value).merged, view: value.view, time: value.time } : value;
@@ -1272,6 +1386,60 @@ function toggleView() {
   if (editorPanel.value === "view") { closeInspector(); return; }
   openInspector("view");
 }
+function changeLights(lights: SceneLight[]) {
+  if (locked.value || editorPanel.value !== "lights") return;
+  const id = selectedLightId.value;
+  const keys = lights.find(light => light.id === id)?.keys;
+  if (viewport && !sameJson(keys, latestScene().lights?.find(light => light.id === id)?.keys)) {
+    const time = lightFrameTime(viewport.getLightSeconds());
+    selectedLightKeyId.value = keys?.find(key => key.time === time)?.id ?? "";
+  }
+  // 面板已用场景校验器校验完整灯组，避免调灯时重建物体、地形和演绎。
+  publishScene({ ...latestScene(), lights: lights.length ? lights : undefined }, true);
+}
+function selectLight(id: string) {
+  if (locked.value || performanceDraft.value) return;
+  if (editorPanel.value !== "lights") openInspector("lights");
+  activeLightId.value = id;
+  selectedLightKeyId.value = "";
+}
+function selectLightKey(id: string, keyId: string) {
+  if (cameraLocked.value || timelineSeeking.value) return;
+  const key = latestScene().lights?.find(light => light.id === id)?.keys?.find(key => key.id === keyId);
+  if (!key) return;
+  selectLight(id);
+  seekFilm(key.time);
+  selectedLightKeyId.value = keyId;
+}
+function updateLightKeys(id: string, update: (light: SceneLight) => SceneLight, cursor?: number) {
+  if (cameraLocked.value || timelineSeeking.value) return;
+  const lights = latestScene().lights;
+  const source = lights?.find(light => light.id === id);
+  if (!lights || !source) return;
+  const next = update(source);
+  const result = sceneLightsSchema.safeParse(lights.map(light => light.id === id ? next : light));
+  if (!result.success) { fail(new Error(result.error.issues[0]?.message ?? "灯光关键帧无效")); return; }
+  selectLight(id);
+  if (!sameJson(source, next)) changeLights(result.data);
+  const key = next.keys?.find(item => item.time === cursor);
+  if (key) void nextTick(() => selectLightKey(id, key.id));
+}
+function addLightKey(id: string, seconds: number) {
+  const time = lightFrameTime(seconds);
+  updateLightKeys(id, source => recordLightKey(source, sampleLight(source, time), time), time);
+}
+function moveLightKey(id: string, keyId: string, seconds: number) {
+  const time = lightFrameTime(seconds);
+  updateLightKeys(id, source => ({
+    ...source, keys: source.keys?.map(key => key.id === keyId ? { ...key, time } : key).sort((a, b) => a.time - b.time),
+  }), time);
+}
+function removeLightKey(id: string, keyId: string) {
+  updateLightKeys(id, source => {
+    const keys = source.keys?.filter(key => key.id !== keyId);
+    return keys?.length ? { ...source, keys } : { ...sampleLight(source, 0), keys: undefined };
+  });
+}
 function selectWorldTab(value: typeof worldTab.value) {
   cancelAtmosphereDraft();
   cancelTimeDraft();
@@ -1359,7 +1527,7 @@ function displayedFraming(camera: SceneCamera): CameraFraming {
   return viewport?.getCameraPose(camera.id) ?? sampleSceneCamera(camera, currentFilmTime(), id => viewport?.getSubjectPosition(id));
 }
 function cancelTrackPick(event: PointerEvent) {
-  if (!trackPicking.value) return;
+  if (!trackPicking.value || walking.value) return;
   // ACT: 挑跟踪对象时直接在场景里拾取，正在演绎、位置已经移动的演员也能点中；右键取消。
   event.preventDefault(); event.stopPropagation();
   if (event.button === 2) { trackPicking.value = false; return; }
@@ -1378,7 +1546,7 @@ function setMonitorCanvas(element: HTMLCanvasElement | null) {
 function updateTimelineFolders(folders: TimelineFolder[]) {
   if (locked.value) return;
   const { timeline, ...rest } = props.modelValue;
-  commit(folders.length ? { ...rest, timeline: { ...timeline, folders } } : rest);
+  commit(folders.length || timeline?.lightTime !== undefined ? { ...rest, timeline: { ...timeline, folders } } : rest);
 }
 function clearCameraSelection() {
   trackPicking.value = false;
@@ -1468,7 +1636,7 @@ function clearCoverageCamera(camera: SceneCamera, ignore: string[], partners: re
   const originalPairSide = pairSide(frame.position.x, frame.position.z);
   const people = props.modelValue.objects.filter(object => object.visible && /person/i.test(object.asset.shape ?? "") && !ignore.includes(object.id) && object.id !== camera.track?.objectId)
     .map(object => viewport!.getSubjectPosition({ objectId: object.id, mode: "aim" })).filter((point): point is Vector3Value => !!point);
-  const halfWidth = Math.atan(getFilmFrameHeight() * filmAspect / 2 / frame.focalLength);
+  const halfWidth = Math.atan(getFilmFrameHeight(filmAspectValue.value) * filmAspectValue.value / 2 / frame.focalLength);
   const insideSet = setFootprintTest(props.modelValue.objects);
   const penalty = (position: Vector3Value) => {
     const fx = target.x - position.x, fz = target.z - position.z, distance = Math.hypot(fx, fz);
@@ -1549,7 +1717,7 @@ function fitCoverageWide(camera: SceneCamera, subjectId: string, keepSide?: Vect
   const toSubject = { x: focus.x - frame.position.x, y: focus.y - frame.position.y, z: focus.z - frame.position.z };
   const cos = (view.x * toSubject.x + view.y * toSubject.y + view.z * toSubject.z) / Math.max(1e-6, Math.hypot(view.x, view.y, view.z) * Math.hypot(toSubject.x, toSubject.y, toSubject.z));
   // 横向半视场按当前画幅和焦段算，留两成边；走动的主体全景会摇着跟（aim），不要求起点就在画面里。
-  const halfWidth = Math.atan(getFilmFrameHeight() * filmAspect / 2 / frame.focalLength) * 0.8;
+  const halfWidth = Math.atan(getFilmFrameHeight(filmAspectValue.value) * filmAspectValue.value / 2 / frame.focalLength) * 0.8;
   const tracked = !!camera.track;
   if ((tracked || cos > Math.cos(halfWidth)) && seen(frame.position) === samples.length) return camera;
   const half = getWorldHalf(props.modelValue) - 1;
@@ -2046,7 +2214,7 @@ function showExportPreview(source: HTMLCanvasElement | Blob) {
 }
 function exportStamp(date = new Date()) { return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}`; }
 /** 首帧（或尾帧）总览：所有镜头的首帧（或尾帧）拼成一张三列小图，每格下方写镜号，审片一眼看完，也能整张喂给多图参考的模型。 */
-async function contactSheet(frames: { label: string; file: Blob }[]) {
+async function contactSheet(frames: { label: string; file: Blob }[], filmAspect: number) {
   const columns = 3, cell = filmAspect >= 1 ? { width: 480, height: Math.round(480 / filmAspect) } : { width: Math.round(360 * filmAspect), height: 360 }, caption = 44, gap = 8;
   const rowsCount = Math.ceil(frames.length / columns);
   const sheet = Object.assign(window.document.createElement("canvas"), { width: columns * cell.width + (columns + 1) * gap, height: rowsCount * (cell.height + caption) + (rowsCount + 1) * gap });
@@ -2108,23 +2276,25 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
   const outputCount = items.reduce((sum, key) => sum + (exportItemInfo[key].perShot ? segments.length : 1), 0);
   exportState = { phase: "准备", done: 0, total: programFrames(timeline, request).length * frameUnits + outputCount * 0.5, startedAt: performance.now() };
   exportProgress.value = { ...exportState };
+  // 切到其他场景后，仍按开始导出时的画幅生成视频和镜头总览。
+  const filmAspect = filmAspectValue.value;
   const fit = Math.min(288 / filmAspect, 162);
   exportPreviewSize.value = { width: Math.round(fit * filmAspect), height: Math.round(fit) };
   exportPreviewAt = 0;
   const slice = createYielder(30);
+  shortcutsOpen.value = false;
   exporting.value = true;
   busy.value = translate("导出 0%");
   try {
     // 画布缺图片/视频节点插件时先报，别等整段渲染完才发现建不了节点。
     target?.check({ image: request.stills.length + request.sprites.length > 0, video: videos });
     // 按成片画幅出片：长边1280或1920（横屏1280×720、宽银幕1280×536、竖屏720×1280）。
-    setFilmFormat(filmFormat.value);
     const date = new Date(), stamp = exportStamp(date), sceneName = fileSceneName();
     // 先让进度卡画出来再开始渲染。
     await nextTick(); await yieldToBrowser();
     view.beginCaptureBatch();
     const rendered = await renderProgram(view, plan, timeline, request, {
-      longEdge: width, signal,
+      longEdge: width, aspect: filmAspect, signal,
       step: async (frame, shotIndex) => {
         showExportPreview(frame);
         advanceExport(shotIndex >= 0 ? t`第${shotIndex + 1}/${segments.length}镜` : "黑场", frameUnits);
@@ -2153,7 +2323,7 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
       const frames = timeline.bounds.flatMap((bound, index) => { const file = rendered.stills.get(bound[key]); return file ? [{ label: `第${index + 1}镜`, file }] : []; });
       if (!frames.length) return undefined;
       advanceExport(t`拼${name}总览`, 0);
-      return image("整场", name, await contactSheet(frames), `整场 · ${name} · ${segments.length} 个镜头`);
+      return image("整场", name, await contactSheet(frames, filmAspect), `整场 · ${name} · ${segments.length} 个镜头`);
     };
     const scene: Output[] = [
       pick.has("sceneFirst") ? await overview("first", "首帧") : undefined,
@@ -2741,6 +2911,7 @@ function updateLife(value: SceneLife, extra: Partial<SceneDocument> = {}) {
 }
 function selectPerformance(id: string, pointIndex?: number) {
   if (locked.value) return;
+  if (id && editorPanel.value === "lights") openInspector("life");
   selectedPerformanceClipId.value = "";
   cancelCameraGesture(); clearCameraSelection();
   if (performanceDraft.value) {
@@ -2947,17 +3118,19 @@ function removePerformanceClip(id: string, clipId: string) {
 // 播放、暂停是看效果，不记进撤销：画完路线播一下再按 Ctrl+Z，撤的应是路线，不是“暂停”。
 function toggleTimelinePlayback() {
   if (locked.value || performanceDraft.value) return;
+  selectedLightKeyId.value = "";
   if (timelineCompleted.value) { resetLife(); return; }
   commitPlayback({ ...(viewport?.getWorldTime() ?? worldTime.value), paused: timelineRunning.value }, false);
 }
 function commitPlayback(time: SceneTime, remember: boolean) {
   const scene = latestScene();
   const life = scene.life;
-  if (life?.enabled && life.running !== false) commitPresentation({ time }, remember);
+  if (life?.enabled && life.running !== false || scene.lights?.length && !life?.tracks?.length) commitPresentation({ time }, remember);
   else commit({ ...scene, time, life: { ...getSceneLife(life), enabled: true, running: true } }, remember);
 }
 function seekTimeline(seconds: number, phase: "start" | "move" | "end" | "cancel", play = false) {
   if (!viewport) return;
+  selectedLightKeyId.value = "";
   if (phase === "cancel") { viewport.seekPerformance(seconds, phase); timelineSeeking.value = false; return; }
   if (locked.value || performanceDraft.value) return;
   try {
@@ -3218,7 +3391,7 @@ function previewWeather(patch: Partial<SceneWeather>) {
   } catch (error) { cancelWeatherDraft(); fail(error); }
 }
 function previewWeatherLayers(layers: NonNullable<SceneWeather["layers"]>) {
-  previewWeather({ layers, condition: weatherLayerOptions.find(layer => (layers[layer.key] ?? 0) > 0)?.condition ?? "clear" });
+  previewWeather({ layers, condition: getWeatherCondition(layers) });
 }
 function previewLighting(patch: Partial<SceneLighting>) {
   previewWeather({ lighting: { ...weather.value.lighting, ...patch } });
@@ -3245,7 +3418,7 @@ function toggleWeatherLayer(key: WeatherLayerKey) {
 }
 function clearWeatherLayers() { updateWeatherLayers(getWeatherLayers()); }
 function updateWeatherLayers(layers: NonNullable<SceneWeather["layers"]>) {
-  updateWeather({ layers, condition: weatherLayerOptions.find(layer => (layers[layer.key] ?? 0) > 0)?.condition ?? "clear" });
+  updateWeather({ layers, condition: getWeatherCondition(layers) });
 }
 function beginTerrainColor() { terrainColorEditingId = selectedTerrainPaint.value?.id; }
 function commitTerrainColor(event: Event) {
@@ -3411,7 +3584,7 @@ function appendValidatedObjects(scene: SceneDocument, added: SceneObject[]) {
 }
 
 function sceneChangedSince(scene: SceneDocument, base: SceneDocument) {
-  return (!sharesSceneContent(scene, base) || scene.time !== base.time) && !sameSceneContent(scene, base);
+  return (!sharesSceneContent(scene, base) || scene.time !== base.time || scene.lights !== base.lights) && !sameSceneContent(scene, base);
 }
 
 function commit(value: SceneDocument, remember = true) {
@@ -3450,7 +3623,7 @@ function historySnapshot(timeChanged: boolean, lifeTimeChanged: boolean): SceneH
 }
 function undo() {
   if (performanceDraft.value) { undoPerformanceRoutePoint(); return; }
-  if (locked.value || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !history.value.length) return;
+  if (locked.value || lightPanel.value?.cancel() || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !history.value.length) return;
 
   const previous = history.value.at(-1)!;
   if (previous.timeChanged) viewport?.markWorldTimeJump();
@@ -3462,7 +3635,7 @@ function undo() {
 }
 function redo() {
   if (performanceDraft.value) return;
-  if (locked.value || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !redoHistory.value.length) return;
+  if (locked.value || lightPanel.value?.cancel() || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !redoHistory.value.length) return;
 
   const next = redoHistory.value.at(-1)!;
   if (next.timeChanged) viewport?.markWorldTimeJump();
@@ -4322,7 +4495,7 @@ function syncEditing() {
   if (editorPanel.value !== "life" || cameraLocked.value || !monitorCamera.value) cameraPathDrawing.value = false;
   viewport.setCameraPathDrawing(cameraPathDrawing.value ? monitorCamera.value?.id ?? null : null);
 }
-function openInspector(panel: "scene" | "object" | "terrain" | "brush" | "view" | "life") {
+function openInspector(panel: "scene" | "object" | "terrain" | "brush" | "view" | "lights" | "life") {
   if (locked.value || !viewport) return;
   cancelCameraGesture();
   if (panel !== "life" && filmPreview.value) setFilmPreview(false);
@@ -4338,6 +4511,13 @@ function openInspector(panel: "scene" | "object" | "terrain" | "brush" | "view" 
   assetsOpen.value = false;
 
   editorPanel.value = panel === "object" && !selectedObject.value ? "scene" : panel;
+  selectedLightKeyId.value = "";
+  if (panel === "lights") {
+    clearCameraSelection();
+    selectedTrackId.value = "";
+    selectedPerformanceClipId.value = "";
+    selectedPerformancePoint.value = undefined;
+  }
   if (editorPanel.value === "life") rememberPerformanceContext();
   editTool.value = editorPanel.value === "object" ? "translate" : "select";
   if (editorPanel.value === "object") objectDragMode.value = "plane";
@@ -4890,9 +5070,16 @@ function flushView() {
   const placements = new Map((!snapshotRuntime || locked.value ? [] : viewport.getObjectPlacements()).map(placement => [placement.id, placement]));
   const objects = props.modelValue.objects.map(object => ({ ...object, ...placements.get(object.id) }));
   const time = snapshotRuntime ? viewport.getWorldTime() : props.modelValue.time;
-  commit({ ...props.modelValue, objects, time, atmosphere: atmosphereValue, view: viewport.getView(), ...(life && snapshotRuntime ? { life: { ...life, time: Math.min(86400, viewport.getLifeTime()) } } : {}) }, atmosphereChanged);
+  let timeline = props.modelValue.timeline;
+  if (snapshotRuntime) {
+    if (props.modelValue.lights?.some(light => light.keys?.length)) {
+      timeline = { ...timeline, lightTime: Math.min(86400, roundTime(viewport.getLightSeconds())) };
+    } else if (timeline?.lightTime !== undefined) timeline = timeline.folders?.length ? { folders: timeline.folders } : undefined;
+  }
+  commit({ ...props.modelValue, objects, time, timeline, atmosphere: atmosphereValue, view: viewport.getView(), ...(life && snapshotRuntime ? { life: { ...life, time: Math.min(86400, viewport.getLifeTime()) } } : {}) }, atmosphereChanged);
 }
 async function requestSave() {
+  lightPanel.value?.finish();
   finishCameraGesture();
   if (performanceDraft.value) { notice.value = translate("请先完成或取消正在绘制的路线，再保存场景。"); return; }
   if (terrainColorDraft.value && !applyTerrainColor(terrainColorDraft.value)) return;
@@ -4920,9 +5107,11 @@ function requestClose() {
   emit("close");
 }
 async function handleKeyDown(event: KeyboardEvent) {
-  if (event.isComposing) return;
+  if (event.isComposing || snapshotOpen.value) return;
+  if (shortcutsOpen.value && event.key === "Escape") { event.preventDefault(); closeShortcuts(); return; }
   if ((event.key === "Escape" || (event.ctrlKey || event.metaKey) && ["z", "y"].includes(event.key.toLowerCase())) && viewport?.cancelBoxSelection()) { event.preventDefault(); return; }
   if (timelineSeeking.value) { if (event.key === "Escape") seekTimeline(0, "cancel"); return; }
+  if (viewport?.handleNavigationKey(event)) return;
   if (performanceDraft.value && !locked.value && !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable='true']")) {
     if (event.key === "Escape") { event.preventDefault(); exitPerformanceRoute(); return; }
     if (event.key === "Enter" && !(event.target as HTMLElement).closest("button,a,summary,[role='button']")) { event.preventDefault(); finishPerformanceRoute(); return; }
@@ -4937,23 +5126,30 @@ async function handleKeyDown(event: KeyboardEvent) {
   if (event.key === "Escape" && voiceActive.value) { event.preventDefault(); finishVoiceInput(); return; }
   if (event.key === "Escape" && draggedAsset.value) { event.preventDefault(); cancelAssetPlacement(); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); (event.target as HTMLElement).blur(); await nextTick(); await requestSave(); return; }
-  if (event.key === "Escape" && !locked.value) { event.preventDefault(); if (abortObjectHandleDrag() || viewport?.cancelFirstPersonLook() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft()) return; (event.target as HTMLElement).blur(); if (!assetsOpen.value && !editorPanel.value) chatOpen.value = false; assetsOpen.value = false; closeInspector(); return; }
-  // ACT: 有单个物体选中时 E 进入演绎动线，优先于相机按键；输入框内和画线过程中不抢键。
-  {
-    const target = event.target as HTMLElement;
-    const typing = target.isContentEditable || !!target.closest("input,textarea,select,[role='textbox']");
-    if (!typing && !locked.value && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat
-      && !performanceDraft.value && selectedObject.value && selectedObjectIds.value.length < 2
-      && editorPanel.value !== "life" && event.key.toLowerCase() === "e") {
+  if (event.key === "Escape" && !locked.value) { event.preventDefault(); if (lightPanel.value?.cancel() || abortObjectHandleDrag() || viewport?.cancelFirstPersonLook() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft()) return; (event.target as HTMLElement).blur(); if (!assetsOpen.value && !editorPanel.value) chatOpen.value = false; assetsOpen.value = false; closeInspector(); return; }
+  const target = event.target as HTMLElement;
+  if (locked.value || target.isContentEditable || target.closest("input,textarea,select,[role='textbox']")) return;
+  const command = event.ctrlKey || event.metaKey;
+  if (command && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
+  if (command && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); return; }
+  if (editorPanel.value === "lights") {
+    if (target.closest(".timelinePanel")) return;
+    if (command && event.key.toLowerCase() === "d") { event.preventDefault(); if (!event.repeat) lightPanel.value?.duplicate(); }
+    if (event.key === "Delete" && !event.repeat && !command && !event.altKey && !event.shiftKey) {
       event.preventDefault();
-      editObjectPerformance();
-      return;
+      if (selectedLightKeyId.value) removeLightKey(selectedLightId.value, selectedLightKeyId.value);
+      else lightPanel.value?.remove();
     }
+    return;
   }
-  if (viewport?.handleNavigationKey(event)) return;
-  if ((event.target as HTMLElement).isContentEditable || (event.target as HTMLElement).closest("input,textarea,select,[role='textbox']") || locked.value) return;
+  // 右键飞行时 E 已用于上升，其余时候单选物体按 E 进入演绎动线。
+  if (!command && !event.altKey && !event.shiftKey && !event.repeat && !performanceDraft.value && selectedObject.value
+    && selectedObjectIds.value.length < 2 && editorPanel.value !== "life" && event.key.toLowerCase() === "e") {
+    event.preventDefault();
+    editObjectPerformance();
+    return;
+  }
   if (event.key === "Delete" && editorPanel.value === "life" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-    const target = event.target as HTMLElement;
     if (target !== studioRoot.value && target !== canvas.value && !target.closest(".performanceLabels,.performancePointCard,.cameraViewfinder,.timelinePanel,.drawRouteHud")) return;
     event.preventDefault();
     if (event.repeat || performanceDraft.value) return;
@@ -4968,12 +5164,17 @@ async function handleKeyDown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "g" && selectedObjectIds.value.length) { event.preventDefault(); groupSelectedObjects(); return; }
   if (event.key === "Delete" && editorPanel.value !== "life" && selectedObjectIds.value.length && !event.repeat) { event.preventDefault(); removeObjects(selectedObjectIds.value); return; }
   if (editorPanel.value === "terrain" && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "[" || event.key === "]")) { event.preventDefault(); terrainRadius.value = Math.min(16, Math.max(terrainMinRadius.value, terrainRadius.value + (event.key === "[" ? -0.5 : 0.5))); return; }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); }
   // R / Shift+R：选中的物体转45°，和搬动时一样。
   if (event.code === "KeyR" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && selectedObject.value && selectedObjectIds.value.length < 2 && editorPanel.value !== "life") { event.preventDefault(); stepObjectRotation(event.shiftKey ? -45 : 45); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d" && subjectId.value) { event.preventDefault(); if (selectedObjectIds.value.length < 2) duplicateObject(); else duplicateObjects(); return; }
-  if (event.key.toLowerCase() === "f") { if (selectedTerrainTree.value !== null) focusTerrainTree(); else if (selectedObjectIds.value.length > 1) viewport?.focusObjects(selectedObjectIds.value); else viewport?.focus(subjectId.value || undefined); }
+  const focus = focusAction(navigationMode.value, event.code);
+  if (focus && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    if (focus === "all") viewport?.focus();
+    else if (selectedTerrainTree.value !== null) focusTerrainTree();
+    else if (selectedObjectIds.value.length > 1) viewport?.focusObjects(selectedObjectIds.value);
+    else viewport?.focus(subjectId.value || undefined);
+  }
   if (editorPanel.value === "object") {
     if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); removeObject(); }
   }
@@ -4981,7 +5182,9 @@ async function handleKeyDown(event: KeyboardEvent) {
 function mountViewport() {
   if (!canvas.value || disposed) return;
   try {
-    viewport = createSceneViewport(canvas.value, { document: viewportDocument(), loadModel: props.loadModel, showHelpers: false, canSelect: () => !locked.value,
+    viewport = createSceneViewport(canvas.value, { active: props.active, document: viewportDocument(), loadModel: props.loadModel, showHelpers: false, canSelect: () => !locked.value,
+      onQualityFallback, onLowFrameRate,
+      onWalkChange: active => { walking.value = active; },
       onWorldTimeChange: time => { if (!disposed) worldTime.value = time; },
       onLifeStatus: status => { if (!disposed) lifeStatus.value = status; },
       onCameraSelect: pickCamera, onCameraTransform: transformCamera, onCameraPathDraw: drawCameraPath, onCameraPathEdit: editCameraPath, onCameraAnchorSelect: anchor => { cameraAnchor.value = anchor ?? undefined; }, onCameraAnchorScreen: screen => { cameraAnchorScreen.value = screen; },
@@ -5010,14 +5213,21 @@ function mountViewport() {
       onSceneBrushError: text => { fail(new Error(text)); },
       onSceneBrushStatus: status => { if (!disposed) sceneBrushStatus.value = status; },
     });
+    viewport.setNavigationMode(navigationMode.value);
+    qualityProfile.value = viewport.getQualityProfile();
+    renderQuality.value = readRenderPreference(qualityProfile.value.advanced);
+    viewport.setRenderQuality(getRenderOptions(renderQuality.value, qualityProfile.value));
     viewport.setNavigationEnabled(navigationEnabled.value);
     if (viewfinderCanvas) viewport.setViewfinder(viewfinderCanvas);
     if (monitorCanvas) viewport.setMonitor(monitorCanvas);
     syncEditing();
-    studioRoot.value?.focus({ preventScroll: true });
+    if (props.active) studioRoot.value?.focus({ preventScroll: true });
   } catch (error) { fail(error); }
 }
 watch(() => props.modelValue, (value, previous) => {
+  if (selectedLightKeyId.value && !value.lights?.some(light => light.id === selectedLightId.value && light.keys?.some(key => key.id === selectedLightKeyId.value))) {
+    selectedLightKeyId.value = "";
+  }
   if (value.cameras !== previous.cameras) {
     if (cameraGesture.value?.committed) cameraGesture.value = undefined;
     const camera = value.cameras?.find(camera => camera.id === selectedCameraId.value);
@@ -5080,6 +5290,16 @@ watch([terrainBrush, terrainPainting, terrainRadius, terrainStrength, terrainFlo
 watch([sceneBrushSettings, sceneBrushPainting, sceneBrushSelecting], syncEditing);
 watch(terrainMinRadius, min => { terrainRadius.value = Math.max(min, terrainRadius.value); });
 watch(navigationEnabled, enabled => viewport?.setNavigationEnabled(enabled));
+watch(() => props.active, active => {
+  viewport?.setActive(active);
+  if (active) {
+    studioRoot.value?.focus({ preventScroll: true });
+    return;
+  }
+  exportMenuOpen.value = false;
+  finishVoiceInput();
+  abortObjectHandleDrag();
+}, { flush: "post" });
 watch(modelKey, () => { thinkingLevel.value = ""; });
 watch(worldSize, value => { worldSizeInput.value = String(value); });
 watch(reasoningLevels, levels => { if (thinkingLevel.value && !levels.includes(thinkingLevel.value)) thinkingLevel.value = ""; });
@@ -5455,8 +5675,8 @@ function hostWorld(args: StudioEventInput<"editorWorld">) {
   if (args.layers || args.clearLayers || args.weather || args.lighting !== undefined) {
     let weather: SceneWeather = { ...defaultWeather, ...next.weather };
     if (args.clearLayers || args.layers) {
-      const layers = { ...(args.clearLayers ? Object.fromEntries(weatherLayerKeys.map(key => [key, 0])) : getWeatherLayers(weather)), ...hostDefined(args.layers ?? {}) } as NonNullable<SceneWeather["layers"]>;
-      weather = { ...weather, layers, condition: weatherLayerOptions.find(layer => (layers[layer.key] ?? 0) > 0)?.condition ?? "clear" };
+      const layers = { ...getWeatherLayers(args.clearLayers ? undefined : weather), ...hostDefined(args.layers ?? {}) };
+      weather = { ...weather, layers, condition: getWeatherCondition(layers) };
     }
     if (args.weather) weather = { ...weather, ...hostDefined(args.weather) };
     if (args.lighting === null) { const { lighting: _lighting, ...rest } = weather; weather = rest; }
@@ -5855,7 +6075,23 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
     .worldActions { gap: 3px; > button { width: 32px; height: 32px; padding: 6px; border-radius: 8px; } .saveStatus { max-width: 180px; padding-inline: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--el-text-color-regular); font-size: 11px; }   .closeStudio { margin-left: 3px; } }
   }
 
-  .studioNotice { position: absolute; z-index: 10; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(540px, calc(100% - 140px)); padding: 9px 12px; border-radius: var(--el-border-radius-base); background: color-mix(in srgb, var(--el-color-warning) 10%, var(--studioGlassBackground)); color: var(--el-text-color-regular); box-shadow: var(--studioShadow); }
+  .studioNotice {
+    position: absolute; z-index: 10; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(540px, calc(100% - 40px)); padding: 9px 12px; border-radius: var(--el-border-radius-base); background: color-mix(in srgb, var(--el-color-warning) 10%, var(--studioGlassBackground)); color: var(--el-text-color-regular); box-shadow: var(--studioShadow);
+    .snapshotThumb {
+      flex: none; padding: 0; cursor: zoom-in;
+      img { width: min(104px, 22vw); height: 62px; object-fit: contain; border-radius: var(--el-border-radius-small); }
+    }
+    &.qualityAdvice {
+      width: max-content; flex-wrap: wrap; gap: 6px 12px; padding: 8px 10px 8px 14px;
+      > div { display: flex; gap: 4px; margin-left: auto; }
+      button { min-height: 34px; padding-inline: 10px; }
+      .reduceQuality {
+        background: var(--el-color-primary); color: var(--el-color-white);
+        &:hover:not(:disabled) { background: var(--el-color-primary-dark-2); }
+      }
+      @media (pointer: coarse) { button { min-height: 40px; } }
+    }
+  }
   // 导出进度卡：盖住整个编辑器（导出期间本来就锁着），中间一张卡：正在导出的画面、百分比、这一步、剩余时间、进度条、停止。
   .exportProgress { position: absolute; z-index: 30; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, #000 40%, transparent); backdrop-filter: blur(6px);
     .exportProgressCard { display: flex; flex-direction: column; gap: 10px; width: min(320px, calc(100% - 32px)); padding: 16px; }
@@ -5869,6 +6105,9 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
   }
   .worldDock { position: absolute; z-index: 5; top: 50%; left: 16px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 60px; max-height: calc(100% - 152px); overflow: auto; padding: 6px; border-radius: 16px; background: var(--studioGlassBackground); box-shadow: var(--studioShadow);
     > button { flex-shrink: 0; flex-direction: column; width: 48px; min-height: 51px; padding: 7px 4px; gap: 3px; border-radius: 11px; color: var(--el-text-color-regular); > span { font-size: 10px; line-height: 1.2; } &.active { color: var(--el-bg-color); background: var(--studioActionBackground); } }
+    @media (prefers-reduced-motion: no-preference) {
+      > button.active :deep(> svg) { animation: iconPop 180ms ease-out; }
+    }
   }
   .selectionToolbar { position: absolute; z-index: 5; transform: translate(-50%, -100%); transform-origin: center bottom; display: flex; align-items: center; gap: 3px; width: max-content; max-width: calc(100% - 24px); padding: 5px 7px; white-space: nowrap;
     &.panelEnterActive { transition-duration: 160ms; }
@@ -5932,7 +6171,14 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
         .spaceAtmosphere .lightingColor { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; align-items: center; gap: 8px; min-height: 34px; margin-top: 10px; color: var(--el-text-color-regular); font-size: 12px; output { color: var(--el-text-color-primary); font-size: 11px; font-variant-numeric: tabular-nums; } input { width: 38px; height: 28px; padding: 2px; cursor: pointer; } }
         .spaceDisplay { h3 { margin-bottom: 10px; } .worldGridToggle { min-height: 36px; } }
         .weatherOptions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; > button { min-height: 54px; padding: 8px 2px; gap: 5px; font-size: 12px; > svg { width: 20px; height: 20px; } &.active { color: var(--studioActiveText); } } }
-        .weatherGroup { margin-top: 18px; h4 { margin-bottom: 8px; color: var(--el-text-color-regular); font-size: 11px; font-weight: 500; } }
+        .weatherGroup {
+          margin-top: 18px;
+          h4 { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; color: var(--el-text-color-regular); font-size: 11px; font-weight: 500; }
+          .cloudOptions {
+            grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+            > button { min-height: 34px; padding: 5px 3px; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+          }
+        }
         .weatherLayers { gap: 6px; &:empty { display: none; } .layerIntensity { grid-template-columns: 54px minmax(0, 1fr) 38px; gap: 10px; min-height: 30px; font-size: 12px; } }
         .auroraSettings { margin-top: 14px; }
         .terrainRange { display: grid; grid-template-columns: 84px minmax(0, 1fr) 42px; align-items: center; gap: 12px; min-height: 34px; margin-top: 4px;
@@ -6006,6 +6252,12 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
     kbd { color: var(--el-text-color-regular); font-size: 10px; }
   }
   .worldCanvas.trackPicking > canvas { cursor: cell !important; }
+  .worldCanvas.walking {
+    z-index: 12;
+    > canvas { cursor: none !important; }
+    .walkAim { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); color: white; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
+  }
+  .drawRouteHint.walkHint { z-index: 13; }
   .recHint { display: flex; align-items: center; gap: 8px; color: var(--el-text-color-primary) !important; outline: 1.5px solid var(--el-color-danger) !important;
     .recDot { width: 8px; height: 8px; border-radius: 50%; background: var(--el-color-danger); animation: filmRecording 1s ease-in-out infinite; }
   }
@@ -6078,6 +6330,7 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
 } }
 @keyframes worldContentEnter { from { opacity: 0; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
 @media (max-width: 1100px) { .sceneStudio .worldHeader .worldActions .saveStatus { display: none; } }
+@media (max-width: 900px) { .sceneStudio.lightingOpen .quickCreation { display: none; } }
 @media (max-width: 700px) { .sceneStudio {
   .worldHeader { inset: 12px 10px auto; gap: 8px; .worldInfo { font-size: 12px; } .worldActions { gap: 0; padding-inline: 4px; > button { width: 29px; padding: 5px; }   } }
 

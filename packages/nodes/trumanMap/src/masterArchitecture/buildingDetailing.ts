@@ -7,37 +7,23 @@ import { balustradePanels, postInfill } from "./chineseRailing";
 import { chooseStyle, roofKitParts, shade, type RoofKitInput, type RoofStyle } from "./chineseRoofKit";
 import { dressStall } from "./chineseStallDressing";
 import { dressWalls, type RoofFrame } from "./chineseWallDressing";
-import { DEG, triangles, yawOf } from "./partMath";
+import { DEG, yawOf } from "./partMath";
 import { boxesMesh, type SolidBox } from "./publicSpaceBatchEight";
 import { pitchedRoofs, profileBodies, roofSpecs, slopeRoofs } from "./roofRegistry";
 
 // 建筑生成后的统一细化入口：屋面换成曲面/平直瓦屋顶套件，外墙补线脚与门窗框，玻璃窗补窗框，栏杆补栏柱。
 // 中式主题用中式形制（翘角、额枋、壁柱、宫灯）；其他建筑按主题取色，形制平直克制。
-const HARD_MAX_PARTS = 120, MAX_TRIANGLES = 48000, BOXES_PER_MESH = 16;
-// 部件数上限：新生成的素材用满 120；旧库素材要给款式和状态变化留余量，由入口按调用传入
-let MAX_PARTS = HARD_MAX_PARTS;
-// 旧库里的门楼、牌坊、鸟居屋面又薄又长（进深 < 2.2m），套件的歇山/庑殿形制不适用，旧库入口把门槛提到 2.2m
-let MIN_ROOF_DEPTH = 1.2;
-
-function localMesh(name: string, color: string, boxes: SolidBox[], source: ModelPart): ModelPart[] {
-  const meshes: ModelPart[] = [];
-  for (let i = 0; i < boxes.length; i += BOXES_PER_MESH) {
-    const value = boxesMesh(name, color, boxes.slice(i, i + BOXES_PER_MESH));
-    value.position = { ...source.position };
-    value.rotation = { ...source.rotation };
-    meshes.push(value);
-  }
-  return meshes;
-}
-
 // 栏杆：长而扁的扶手条补上望柱、栏柱与下横栏，沿用扶手自身的位置和朝向。
-function railDetail(rail: ModelPart, meshBudget: number): ModelPart[] {
+function railDetail(rail: ModelPart): ModelPart {
   const alongX = rail.scale.x >= rail.scale.z, length = alongX ? rail.scale.x : rail.scale.z;
   const make = (u: number, y: number, w: number, h: number, d: number): SolidBox => ({ center: alongX ? [u, y, 0] : [0, y, u], size: alongX ? [w, h, d] : [d, h, w] });
   const posts = Math.max(2, Math.ceil(length / .42)), boxes: SolidBox[] = [make(0, -.58, length, .07, .08)];
   for (let i = 0; i <= posts; i++) boxes.push(make(-length / 2 + length * i / posts, -.4, .06, .8, .06));
   for (const s of [-1, 1]) boxes.push(make(s * (length / 2 - .06), -.33, .13, .95, .13), make(s * (length / 2 - .06), .2, .19, .08, .19));
-  return localMesh("栏杆望柱栏柱", rail.color, boxes.slice(0, meshBudget * BOXES_PER_MESH), rail);
+  const mesh = boxesMesh("栏杆望柱栏柱", rail.color, boxes);
+  mesh.position = { ...rail.position };
+  mesh.rotation = { ...rail.rotation };
+  return mesh;
 }
 
 // 一处待替换的屋面：来源部件、套件局部坐标原点（屋面基线中心）、偏航与套件输入。
@@ -67,7 +53,7 @@ function slabOf(profile: [number, number][]): { kind: "gable" | "shed"; width: n
   return { kind: "gable", width, rise: apex[1] - a, baseY: a, centerX, flip: false };
 }
 
-function candidates(parts: ModelPart[], mode: "chinese" | "other" | "none"): Candidate[] {
+function candidates(parts: ModelPart[], mode: "chinese" | "other" | "none", minRoofDepth: number): Candidate[] {
   const result: Candidate[] = [], done = new Set<unknown>();
   for (const value of parts) {
     const yaw = yawOf(value);
@@ -81,7 +67,7 @@ function candidates(parts: ModelPart[], mode: "chinese" | "other" | "none"): Can
     if (pitchedRoofs.has(value) && value.shape === "extrude" && value.profile && /瓦|屋顶|屋面|屋盖/.test(value.name) && !NOT_ROOF.test(value.name)) {
       // 双坡挤出屋面：宽度取轮廓，坡高取调用方改过后的轮廓最高点；轮廓首点为檐口。
       const xs = value.profile.map(p => p.x), width = Math.max(...xs) - Math.min(...xs), baseY = value.profile[0]!.y, rise = Math.max(...value.profile.map(p => p.y)) - baseY, depth = value.depth ?? .2;
-      if (width < 1.2 || depth < MIN_ROOF_DEPTH || rise < .25) continue;
+      if (width < 1.2 || depth < minRoofDepth || rise < .25) continue;
       result.push({ sources: [value], origin: new Vector3(value.position.x, value.position.y + baseY, value.position.z), yaw, width, depth, overhang: [0, 0], rise, kind: "pitched", color: value.color, label: `${value.name}·`, thatch: THATCH_NAME.test(value.name) });
       continue;
     }
@@ -89,7 +75,7 @@ function candidates(parts: ModelPart[], mode: "chinese" | "other" | "none"): Can
     const body = profileBodies.get(value) ?? (value.shape === "extrude" && value.profile && !pitchedRoofs.has(value) ? { profile: value.profile.map((p): [number, number] => [p.x, p.y]), depth: value.depth ?? .2 } : undefined);
     if (body && ROOF_NAME.test(value.name) && !NOT_ROOF.test(value.name)) {
       const slab = slabOf(body.profile);
-      if (!slab || body.depth < MIN_ROOF_DEPTH) continue;
+      if (!slab || body.depth < minRoofDepth) continue;
       const offset = new Vector3(slab.centerX, slab.baseY, 0).applyAxisAngle(new Vector3(0, 1, 0), yaw * DEG), thatch = THATCH_NAME.test(value.name);
       result.push({ sources: [value], origin: new Vector3(value.position.x + offset.x, value.position.y + offset.y, value.position.z + offset.z), yaw: yaw + (slab.flip ? 180 : 0), width: slab.width, depth: body.depth, overhang: [0, 0], rise: slab.rise, kind: "profile", color: value.color, label: `${value.name}·`, style: slab.kind, thatch });
       continue;
@@ -135,18 +121,12 @@ function toLocal(candidate: Candidate, point: ModelPart["position"]) {
 }
 
 /** 建筑生成后的统一细化。theme/group/itemType 来自目录条目；非中式只处理建筑，设施（多为设备）、构件、家具不处理。 */
-export function addBuildingDetails(parts: ModelPart[], theme?: string, group?: string, itemType?: string, name?: string, maxParts = HARD_MAX_PARTS, minRoofDepth = 1.2): void {
-  MAX_PARTS = Math.min(HARD_MAX_PARTS, maxParts); MIN_ROOF_DEPTH = minRoofDepth;
-  try { detail(parts, theme, group, itemType, name); } finally { MAX_PARTS = HARD_MAX_PARTS; MIN_ROOF_DEPTH = 1.2; }
-}
-
-function detail(parts: ModelPart[], theme: string | undefined, group: string | undefined, itemType: string | undefined, name: string | undefined): void {
+export function addBuildingDetails(parts: ModelPart[], theme?: string, group?: string, itemType?: string, name?: string, minRoofDepth = 1.2): void {
   const chinese = theme === "中式", mode = chinese ? "chinese" : itemType === "建筑" ? "other" : "none";
   const plainLook = mode === "other";
-  let budget = MAX_TRIANGLES - parts.reduce((sum, value) => sum + triangles(value), 0);
   // 细节只是锦上添花：任何一步出错都退回原模型，不能让整个素材生成失败。
   let found: Candidate[] = [];
-  try { found = candidates(parts, mode); } catch { found = []; }
+  try { found = candidates(parts, mode, minRoofDepth); } catch { found = []; }
   const wallColor = plainLook && found.some(candidate => candidate.kind !== "tiled") ? dominantWallColor(parts) : "#d6cdb6";
   // 同一模型内相互重叠且高度相近的屋面（前后接屋、披屋）保持双坡，主屋面才做庑殿/歇山，避免翼角互相穿插。
   const plans = found.map(planOf).sort((p, q) => q.area - p.area), primary: Plan[] = [], forcedGable = new Set<Candidate>();
@@ -154,10 +134,8 @@ function detail(parts: ModelPart[], theme: string | undefined, group: string | u
     if (plan.candidate.kind !== "tiled" || plan.candidate.style !== undefined || primary.some(other => Math.abs(other.candidate.origin.y - plan.candidate.origin.y) < 1.8 && overlaps(plan, other))) forcedGable.add(plan.candidate);
     if (plan.candidate.kind === "tiled" ? !forcedGable.has(plan.candidate) : true) primary.push(plan);
   }
-  // 1) 屋面：把占位屋面替换为屋顶套件；预算不足时保留原屋面。
+  // 1) 屋面：把占位屋面替换为屋顶套件。
   for (const candidate of found) {
-    const capacity = MAX_PARTS - parts.length + candidate.sources.length;
-    if (capacity < 2) continue;
     const style: RoofStyle = candidate.style ?? (forcedGable.has(candidate) ? "gable" : chooseStyle(candidate.width, candidate.depth));
     const thatch = candidate.thatch === true, plain = plainLook && !thatch;
     const input: RoofKitInput = {
@@ -165,16 +143,12 @@ function detail(parts: ModelPart[], theme: string | undefined, group: string | u
       ...(thatch ? { thatch: true, trimColor: shade(candidate.color, 1.18) } : plain ? { plain: true, gableWall: wallColor, trimColor: shade(candidate.color, 1.16) } : { gableWall: "#d6cdb6", ...(candidate.kind === "tiled" ? {} : { curve: style === "shed" ? 1.15 : 1.1 }) }),
       ...(candidate.rise ? { rise: candidate.rise } : {}), ...(candidate.label ? { label: candidate.label } : {}),
     };
-    const kit: ModelPart[] = [];
-    let used = -candidate.sources.reduce((sum, value) => sum + triangles(value), 0), made: ModelPart[] = [];
-    try { made = roofKitParts(input); } catch { made = []; }
-    for (const value of made) {
-      if (kit.length >= capacity || used + triangles(value) > budget - 2500) break;
-      value.position = { x: candidate.origin.x, y: candidate.origin.y, z: candidate.origin.z }; value.rotation = { x: 0, y: candidate.yaw, z: 0 };
-      kit.push(value); used += triangles(value);
-    }
+    let kit: ModelPart[];
+    try { kit = roofKitParts(input); } catch { continue; }
     if (kit.length < 2) continue;
-    budget -= used;
+    for (const value of kit) {
+      value.position = { x: candidate.origin.x, y: candidate.origin.y, z: candidate.origin.z }; value.rotation = { x: 0, y: candidate.yaw, z: 0 };
+    }
     const first = Math.min(...candidate.sources.map(value => parts.indexOf(value)));
     for (const value of candidate.sources) parts.splice(parts.indexOf(value), 1);
     parts.splice(Math.min(first, parts.length), 0, ...kit);
@@ -190,47 +164,38 @@ function detail(parts: ModelPart[], theme: string | undefined, group: string | u
   }
   if (mode === "none") return;
   const frames: RoofFrame[] = found.map(candidate => ({ x: candidate.origin.x, y: candidate.origin.y, z: candidate.origin.z, yaw: candidate.yaw, hx: candidate.width / 2 + candidate.overhang[0], hz: candidate.depth / 2 + candidate.overhang[1] }));
-  if (!chinese) { addGeneralDetails(parts, theme, group, frames, budget); addInteriorStep(parts, theme, group, itemType, name, frames); return; }
+  if (!chinese) { addGeneralDetails(parts, theme, group, frames); addInteriorStep(parts, theme, group, itemType, name, frames); return; }
   // 2) 外墙装修：额枋、壁柱、门窗框、窗棂、门前宫灯。
-  let dressing: ModelPart[] = [];
-  try { dressing = budget > 6000 ? dressWalls(parts, MAX_PARTS - parts.length - 4, frames) : []; } catch { dressing = []; }
-  for (const value of dressing) budget -= triangles(value);
-  parts.push(...dressing);
+  try { parts.push(...dressWalls(parts, frames)); } catch { /* 退回原模型 */ }
   // 夯土敌台、城台的平顶：补女墙和垛口。
-  try { if (budget > 4000) parts.push(...dressBattlement(parts, MAX_PARTS - parts.length - 2)); } catch { /* 退回原模型 */ }
+  try { parts.push(...dressBattlement(parts)); } catch { /* 退回原模型 */ }
   // 集市摊位、村口社戏场：角上立旗杆，挂幌旗和宫灯。
-  if (group?.includes("集市摊位") || group?.includes("水陆市井") && parts.some(value => /社戏/.test(value.name))) { try { parts.push(...dressStall(parts, MAX_PARTS - parts.length - 1)); } catch { /* 退回原模型 */ } }
+  if (group?.includes("集市摊位") || group?.includes("水陆市井") && parts.some(value => /社戏/.test(value.name))) { try { parts.push(...dressStall(parts)); } catch { /* 退回原模型 */ } }
   // 3) 石栏板换成石栏杆；只有立柱和横栏的桥栏、廊栏补栏柱、柱帽和灯。
   try {
-    if (budget > 4000) { const panels = balustradePanels(parts, MAX_PARTS - parts.length - 4); parts.push(...panels); for (const value of panels) budget -= triangles(value); }
-    if (budget > 4000) { const infill = postInfill(parts, MAX_PARTS - parts.length - 4); parts.push(...infill); for (const value of infill) budget -= triangles(value); }
+    parts.push(...balustradePanels(parts));
+    parts.push(...postInfill(parts));
   } catch { /* 退回原模型 */ }
-  addRails(parts, budget);
+  addRails(parts);
   addInteriorStep(parts, theme, group, itemType, name, frames);
 }
 
-// 室内：家具、吊灯、地面纹理；只处理建筑，预算不足时整体跳过，出错退回原模型。
+// 室内：家具、吊灯、地面纹理，只处理建筑，出错退回原模型。
 function addInteriorStep(parts: ModelPart[], theme: string | undefined, group: string | undefined, itemType: string | undefined, name: string | undefined, frames: RoofFrame[]) {
   if (itemType !== "建筑") return;
-  const room = MAX_PARTS - parts.length - 1, budget = MAX_TRIANGLES - parts.reduce((sum, value) => sum + triangles(value), 0);
-  if (room < 5 || budget < 9000) return;
   try {
-    const added = addInterior(parts, { theme, name: name ?? "", group, frames, room });
-    let used = 0;
-    for (const value of added) { used += triangles(value); if (used > budget - 1200) break; parts.push(value); }
+    parts.push(...addInterior(parts, { theme, name: name ?? "", group, frames }));
   } catch { /* 退回原模型 */ }
 }
 
 // 栏杆：补望柱、栏柱和下横栏。
-function addRails(parts: ModelPart[], budget: number) {
+function addRails(parts: ModelPart[]) {
   const extra: ModelPart[] = [];
   try {
     for (const value of parts) {
-      const room = MAX_PARTS - parts.length - extra.length;
-      if (room < 1 || budget < 3000) break;
       if (value.shape === "box" && /扶手|栏杆|护栏|扶栏/.test(value.name)) {
         const long = Math.max(value.scale.x, value.scale.z), thin = Math.min(value.scale.x, value.scale.z);
-        if (long >= 1.2 && thin <= .2 && value.scale.y <= .2) extra.push(...railDetail(value, Math.min(2, room)));
+        if (long >= 1.2 && thin <= .2 && value.scale.y <= .2) extra.push(railDetail(value));
       }
     }
   } catch { extra.length = 0; }
@@ -238,29 +203,24 @@ function addRails(parts: ModelPart[], budget: number) {
 }
 
 // 其他主题的建筑与设施：玻璃窗框、外墙线脚、平屋顶檐口与女儿墙、栏杆。
-function addGeneralDetails(parts: ModelPart[], theme: string | undefined, group: string | undefined, frames: RoofFrame[], budgetIn: number) {
-  let budget = budgetIn;
+function addGeneralDetails(parts: ModelPart[], theme: string | undefined, group: string | undefined, frames: RoofFrame[]) {
   const style = styleOf(theme, seedOf(`${group ?? ""}${parts.length}`)), wallColor = dominantWallColor(parts);
   let windows = 0;
   try {
-    if (budget > 5000) {
-      const result = windowFrames(parts, style, MAX_PARTS - parts.length - 6);
-      parts.push(...result.parts); windows = result.count; for (const value of result.parts) budget -= triangles(value);
-    }
+    const result = windowFrames(parts, style);
+    parts.push(...result.parts); windows = result.count;
   } catch { /* 退回原模型 */ }
   try {
-    if (budget > 5000) {
-      const wall = dressWalls(parts, MAX_PARTS - parts.length - 4, frames, { mode: style.wall, trim: shade(wallColor, theme === "欧式" ? 1.1 : .86), stone: shade(wallColor, .74), frame: style.frame, frames: windows === 0 });
-      parts.push(...wall); for (const value of wall) budget -= triangles(value);
-    }
+    const wall = dressWalls(parts, frames, { mode: style.wall, trim: shade(wallColor, theme === "欧式" ? 1.1 : .86), stone: shade(wallColor, .74), frame: style.frame, frames: windows === 0 });
+    parts.push(...wall);
   } catch { /* 退回原模型 */ }
   try {
-    if (budget > 4000) { const roofs = flatRoofEdges(parts, style, MAX_PARTS - parts.length - 2); parts.push(...roofs); for (const value of roofs) budget -= triangles(value); }
+    parts.push(...flatRoofEdges(parts, style));
   } catch { /* 退回原模型 */ }
   // 立柱的柱础和柱头、锥顶屋面的放射瓦楞：古典、异域、奇幻和无主题的建筑常见。
   try {
-    if (budget > 4000 && theme !== "科幻" && theme !== "赛博朋克" && theme !== "现代") { const columns = columnDressing(parts, theme, MAX_PARTS - parts.length - 3); parts.push(...columns); for (const value of columns) budget -= triangles(value); }
-    if (budget > 4000) { const cones = coneRoofs(parts, MAX_PARTS - parts.length - 1); parts.push(...cones); for (const value of cones) budget -= triangles(value); }
+    if (theme !== "科幻" && theme !== "赛博朋克" && theme !== "现代") parts.push(...columnDressing(parts, theme));
+    parts.push(...coneRoofs(parts));
   } catch { /* 退回原模型 */ }
-  addRails(parts, budget);
+  addRails(parts);
 }

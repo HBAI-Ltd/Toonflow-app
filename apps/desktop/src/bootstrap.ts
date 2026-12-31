@@ -1,6 +1,8 @@
 import { writeFileSync } from "@toonflow/file";
+import { release } from "node:os";
 import { resolve } from "node:path";
 import { formatWithOptions } from "node:util";
+import { getStartupLogPath, startupLog } from "./startupLog";
 
 if (process.platform === "win32") {
   const logPath = resolve("app.log");
@@ -16,12 +18,12 @@ if (process.platform === "win32") {
       print(...args);
     };
   }
-  console.info("桌面进程启动：", process.platform, process.arch, process.versions.bun);
 }
 
-// ACT: 日志先于桌面依赖初始化，依赖加载异常也能留下完整错误。
-try { await import("./index"); }
-catch (error) {
-  console.error("桌面入口加载失败：", error);
+// 在加载桌面依赖前记录启动环境，入口模块本身出错时也有日志可查。
+startupLog(`桌面进程启动 ${process.platform} ${release()} ${process.arch} Bun ${process.versions.bun}`);
+if (getStartupLogPath()) console.info("启动日志", getStartupLogPath());
+void import("./index").catch(error => {
+  startupLog("桌面入口加载失败", error);
   process.exit(1);
-}
+});

@@ -151,6 +151,13 @@ function caddoGrassHouse(): ModelPart[] {
     const a = (15 + i * 30) * Math.PI / 180;
     p.push(part("从地脚接到高冠束结的连续长木杆", "tube", wood, [0, 0, 0], [1, 1, 1], [0, 0, 0], { radius: .075, path: profile.map(([r, y]) => ({ x: Math.cos(a) * (r! - .08), y: y! - (y! > .2 ? .06 : 0), z: Math.sin(a) * (r! - .08) })) }));
   }
+  // 门头以上各道覆草的外唇按屋壳折线收分，留出冠顶烟口。
+  for (const [r, y] of [[5.7, 4.2], [4.4, 6.4], [1.7, 8.2]] as const) {
+    for (let j = 1; j < angles.length; j++) {
+      const lip = (a: number): Triple => [(r + .045) * Math.cos(a * Math.PI / 180), y, (r + .045) * Math.sin(a * Math.PI / 180)];
+      p.push(beam("覆草搭接处外挑滴水线", grass, lip(angles[j - 1]!), lip(angles[j]!), .16));
+    }
+  }
   for (const [r, y] of [[6.11, 2.35], [5.33, 4.7], [4.17, 6.5]]) p.push(part("在入口之上绑住承重杆圈的独立水平木箍", "lathe", wood, [0, y!, 0], [1, 1, 1], [0, 0, 0], { profile: [{ x: r! - .055, y: -.055 }, { x: r! + .055, y: -.055 }, { x: r! + .055, y: .055 }, { x: r! - .055, y: .055 }, { x: r! - .055, y: -.055 }] }));
   p.push(cylinder("高穹居室中央不燃火床", 0, .27, 0, 1.4, .14, stone));
   return p;

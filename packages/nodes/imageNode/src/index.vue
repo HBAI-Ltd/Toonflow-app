@@ -4,6 +4,8 @@
     :titleDetail="resolution"
     :processing="task"
     :topVisible="node.selected && !task"
+    :slotHidden="!!editor?.mode"
+    :slotDisabled="toolsDisabled || toolDialog?.busy"
     :bottomVisible="node.selected && (lightingVisible || multiAngleVisible || editor?.mode === 'inpaint')"
     :bottomWidth="660"
     topWidth="max-content"
@@ -14,6 +16,7 @@
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
     <template #topActions>
       <el-button v-if="comparison" :icon="IconColumns2" text @click.stop="compareVisible = true">对比原图</el-button>
+      <imageEditMenu :disabled="toolsDisabled || toolDialog?.busy || !outputFile || !previewUrl || editor?.preparingPreview || !!editor?.previewError" @select="startEditor" />
       <el-button class="panoramaButton" :icon="IconPanoramaHorizontal" :disabled="toolDialog?.busy || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || inpaintPrompt?.creating || panorama?.busy || !previewUrl" text title="全景图" aria-label="全景图" @click.stop="panorama?.open($event)">全景图<icon-chevron-down class="menuChevron" :size="14" /></el-button>
       <el-button :icon="IconBrush" :disabled="toolDialog?.busy || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="涂抹重画" aria-label="涂抹重画" @click.stop="startEditor('inpaint')">涂抹重画</el-button>
       <el-button :icon="IconSun" :disabled="toolDialog?.busy || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="调整光线" aria-label="调整光线" @click.stop="openLighting">调整光线</el-button>
@@ -103,6 +106,7 @@ import { fallbackImageFormat } from "./imageCanvas";
 import imageGridSplit from "./components/imageGridSplit.vue";
 import imageResultComparison from "./components/imageResultComparison.vue";
 import imageEditor from "./components/imageEditor.vue";
+import imageEditMenu, { type ImageEditMode } from "./components/imageEditMenu.vue";
 import imageInpaintPrompt from "./components/imageInpaintPrompt.vue";
 import imageLighting from "./components/imageLighting.vue";
 import imagePanorama from "./components/imagePanorama.vue";
@@ -229,8 +233,8 @@ function openMultiAngle() {
   multiAngleVisible.value = true;
 }
 
-function startEditor(mode: "inpaint" | "mark") {
-  if (uploading.value || editor.value?.busy || inpaintPrompt.value?.creating || lighting.value?.generating || multiAngle.value?.generating || panorama.value?.busy || gridSplit.value?.splitting) return;
+function startEditor(mode: "inpaint" | "mark" | ImageEditMode) {
+  if (toolsDisabled.value || toolDialog.value?.busy || !outputFile.value) return;
   lightingVisible.value = false;
   multiAngleVisible.value = false;
   editor.value?.start(mode);

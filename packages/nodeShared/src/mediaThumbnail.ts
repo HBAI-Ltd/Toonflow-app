@@ -1,10 +1,62 @@
 import { computed, inject, onScopeDispose, readonly, ref, shallowRef, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
 import { useNode } from "@vue-flow/core";
 import { useNodeFiles, useNodePreviewReady, useZoomLevel, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { useNodeCollab } from "@toonflow/nodes-scaffold/nodeDocument";
 import { thumbnailKind, thumbnailSizes } from "./mediaTypes";
 
 // 视口附近的缩略图合计最多这么多像素（每张按 16:9 估算），约合 256MB 的解码位图。
 const thumbnailPixelBudget = 64_000_000;
+// 放大时及时升档，缩小时留 15% 余量再降档，避免在分界附近来回换图。
+const downshiftRatio = 0.85;
+
+// 各节点插件独立打包，图片和视频封面共用一条队列。每帧只补空出的名额，命中缓存时也不会整屏一起换图。
+const thumbnailQueueKey = Symbol.for("toonflow.thumbnailQueue");
+function createThumbnailQueue() {
+  const onscreen = new Set<() => void>();
+  const nearby = new Set<() => void>();
+  const limit = 6;
+  let running = 0;
+  let scheduled = false;
+
+  function schedule() {
+    if (scheduled || running >= limit || (!onscreen.size && !nearby.size)) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      for (const waiting of [onscreen, nearby]) {
+        for (const start of waiting) {
+          waiting.delete(start);
+          running++;
+          start();
+          if (running >= limit) return;
+        }
+      }
+    });
+  }
+
+  return (inView: boolean, load: () => Promise<void>) => {
+    const waiting = inView ? onscreen : nearby;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function release() {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      running--;
+      schedule();
+    }
+    function start() {
+      // 与后台视频加载一样，慢请求超过 20 秒先让出名额。
+      timer = setTimeout(release, 20000);
+      void load().finally(release);
+    }
+    waiting.add(start);
+    schedule();
+    return () => {
+      waiting.delete(start);
+      release();
+    };
+  };
+}
 
 /** 节点是否在视口附近（由节点骨架提供）。视口外的节点不换缩略图档位，也不为放大读取原文件，缩放时的开销只和看得见的节点有关。 */
 export function useNodeVisible() {
@@ -25,65 +77,92 @@ export function useNodeInViewport() {
  */
 export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
   const { node } = useNode();
-  const { level, nearby } = useZoomLevel();
+  const { level, nearby, zooming, moving } = useZoomLevel();
   const visible = useNodeVisible();
+  const inView = useNodeInViewport();
+  const host = globalThis as typeof globalThis & { [thumbnailQueueKey]?: ReturnType<typeof createThumbnailQueue> };
+  const enqueue = host[thumbnailQueueKey] ??= createThumbnailQueue();
   const { getWorkspaceFiles } = useNodeFiles();
-  const reloads = ref(0);
+  const filePath = computed(() => toValue(file)?.url);
   const source = computed(() => {
-    const path = toValue(file)?.url;
+    const path = filePath.value;
     if (!path || !thumbnailKind(path)) return;
     try {
       const files = getWorkspaceFiles();
       return files.thumbnailUrl ? { path, files } : undefined;
     } catch { return; }
   });
+  // 单 HTML 宿主把 img.src 换成 Blob 地址。按工作区文件和档位识别已显示的图，排到时才生成地址。
+  const displayed = shallowRef<{ size: number; image: HTMLImageElement }>();
+  const failed = ref(0);
+  const reloads = ref(0);
+  watch(source, () => {
+    displayed.value = undefined;
+    failed.value = 0;
+  }, { flush: "sync" });
+  // 首图失败才回退到原文件。已有画面时只标记失败的档位，选中或指向模糊的图仍可看原图。
+  const missing = computed(() => !!failed.value && !displayed.value);
   // 节点在屏幕上最长边的像素数；尚未测量时为 0，先不读取，免得先读一档再换一档。
   const pixels = computed(() => {
     const { width, height } = node.dimensions;
     return width && height ? Math.max(width, height) * level.value : 0;
   });
-  // 用哪一档：刚好够用的一档，最大一档也不够时用最大一档。
   // ACT: 视口附近的节点很多时整体少用高档位，让它们的缩略图合计不超过 thumbnailPixelBudget：几百张高档位的图同时显示会超出浏览器的图片解码缓存，
   // 每次重绘都要重新解码，画面会停住。节点数只在视口停下时统计，也不区分节点有没有被别的节点挡住。
   const tier = computed(() => {
-    if (!pixels.value) return 0;
-    const wanted = thumbnailSizes.find(item => item >= pixels.value) ?? thumbnailSizes.at(-1)!;
-    return thumbnailSizes.filter(item => item <= wanted && nearby.value * item * item * 9 / 16 <= thumbnailPixelBudget).at(-1) ?? thumbnailSizes[0]!;
+    if (!visible.value || !source.value || !pixels.value) return 0;
+    const current = displayed.value?.size ?? 0;
+    let size = thumbnailSizes[0]!;
+    for (const item of thumbnailSizes) {
+      if (nearby.value * item * item * 9 / 16 > thumbnailPixelBudget) break;
+      size = item;
+      if (pixels.value <= item * (current > item ? downshiftRatio : 1)) break;
+    }
+    return size;
   });
-  const url = computed(() => source.value && tier.value ? source.value.files.thumbnailUrl!(source.value.path, tier.value) : "");
-  const image = shallowRef<HTMLImageElement>();
-  // 读不到缩略图的文件：各档都一样，换档时不再试，重新读取（reload）后再试。
-  const failed = ref("");
-  const missing = computed(() => !!source.value && failed.value === source.value.path);
-  watch(() => toValue(file)?.url, () => { image.value = undefined; }, { flush: "sync" });
-  watch([url, reloads, visible], ([address, , shown], _previous, onCleanup) => {
-    // 视口外保持现状，回到视口附近时再按当时的档位读取。
-    if (!shown || !address || image.value?.src === address || missing.value) return;
-    const { path } = source.value!;
+  const pending = computed(() => {
+    if (!tier.value || displayed.value?.size === tier.value || missing.value || failed.value === tier.value) return 0;
+    // 平移时仍给刚露出的空节点加载首图。已有画面的节点等视口停稳，缩放途中不按旧比例排队。
+    return (displayed.value ? moving.value : zooming.value) ? 0 : tier.value;
+  });
+  watch([source, pending, reloads], ([target, size], _previous, onCleanup) => {
+    if (!target || !size) return;
     let current = true;
-    // 不挂到页面上的图片按低优先级读取，不排在普通接口前面；解码完成后再显示，换档时不会闪出空白。
-    const loading = new Image();
-    loading.fetchPriority = "low";
-    loading.src = address;
+    let loading: HTMLImageElement | undefined;
+    const cancel = enqueue(inView.value, async () => {
+      try {
+        loading = new Image();
+        loading.fetchPriority = "low";
+        loading.src = target.files.thumbnailUrl!(target.path, size);
+        await loading.decode();
+        if (!current) return;
+        displayed.value = { size, image: loading };
+        failed.value = 0;
+      } catch {
+        if (current) failed.value = size;
+      }
+    });
     onCleanup(() => {
       current = false;
-      if (image.value !== loading) loading.src = "";
-    });
-    loading.decode().then(() => { if (current) image.value = loading; }, () => {
-      if (!current) return;
-      image.value = undefined;
-      failed.value = path;
+      cancel();
+      if (loading && displayed.value?.image !== loading) loading.src = "";
     });
   }, { immediate: true });
+  // 原图与缩略图的交界同样留余量。可用档位变化时按新档位判断，不沿用上一档的模糊状态。
+  const coarseTier = computed<number>(previous => {
+    if (!tier.value) return 0;
+    const size = failed.value === tier.value && displayed.value ? displayed.value.size : tier.value;
+    return pixels.value > size * (previous === size ? downshiftRatio : 1) ? size : 0;
+  });
   return {
-    image,
+    image: computed(() => displayed.value?.image),
     missing,
     // 这个文件做不做缩略图（文件类型支持、宿主也提供）。
     supported: computed(() => !!source.value),
     active: computed(() => !!source.value && !missing.value),
-    coarse: computed(() => pixels.value > tier.value),
+    coarse: computed(() => !!coarseTier.value),
     reload: () => {
-      failed.value = "";
+      failed.value = 0;
       reloads.value++;
     },
   };
@@ -98,15 +177,24 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
 export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
   const { node } = useNode();
   const { getWorkspaceFiles } = useNodeFiles();
+  const collab = useNodeCollab();
   const ready = useNodePreviewReady();
   const querying = ref(false);
-  const size = computed(() => savedMediaSize(node.data, toValue(file)?.url));
+  const measured = shallowRef<{ url: string; width: number; height: number }>();
+  const size = computed(() => {
+    const path = toValue(file)?.url;
+    return savedMediaSize(node.data, path) ?? (measured.value?.url === path ? measured.value : undefined);
+  });
   function remember(width: number, height: number) {
     const path = toValue(file)?.url;
     if (!path || !(width > 0) || !(height > 0) || (size.value?.width === width && size.value.height === height)) return;
-    (node.data as { mediaSize?: unknown }).mediaSize = { url: path, width, height };
+    // 换素材的一方保存尺寸。接收方可能先解码完成，不能因为补齐尺寸回发整份节点。
+    const next = { url: path, width, height };
+    if (collab?.isRemoteChange?.(node.id)) measured.value = next;
+    else (node.data as { mediaSize?: unknown }).mediaSize = next;
   }
   watch([() => toValue(file)?.url, ready, () => !!size.value], ([path, visible, known], _previous, onCleanup) => {
+    if (measured.value && measured.value.url !== path) measured.value = undefined;
     querying.value = false;
     if (!path || !visible || known || thumbnailKind(path) !== "image") return;
     let query: Promise<{ width: number; height: number }> | undefined;
@@ -115,7 +203,7 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
     let current = true;
     onCleanup(() => { current = false; });
     querying.value = true;
-    query.then(result => { if (current) remember(result.width, result.height); }, () => {}).finally(() => { if (current) querying.value = false; });
+    query.then(result => { if (current && toValue(file)?.url === path) remember(result.width, result.height); }, () => {}).finally(() => { if (current) querying.value = false; });
   }, { immediate: true });
   // 换文件后尺寸还不知道时沿用上一个比例，节点不会先缩回默认大小。
   const aspect = ref(0);

@@ -1,7 +1,6 @@
 {
   "· 原音轨": "· Orihinal na audio track",
   "{0} 个镜头": "{0} shot",
-  "{0} 秒": "{0} segundo",
   "按镜头边界切割视频片段": "Gupitin ang video sa mga clip sa mga hangganan ng shot",
   "保留完整原声，包含人声、音乐和环境声": "Panatilihin ang kumpletong orihinal na tunog, kabilang ang mga boses, musika at kapaligiran",
   "本地分析": "Lokal na pagsusuri",
@@ -12,9 +11,7 @@
   "查看镜头 S{0}": "Tingnan ang shot S{0}",
   "当前格式无法预览，仍可尝试本地处理": "Ang format na ito ay hindi maaaring i-preview; maaari mo pa ring subukan ang lokal na pagproseso",
   "等待上游视频": "Naghihintay para sa upstream na video",
-  "第 {0} 个关键帧生成失败": "Nabigong bumuo ng keyframe {0}",
   "第 {0} 个镜头的 AI 参考画面生成失败": "Nabigong bumuo ng AI reference frame para sa shot {0}",
-  "第 {0} 个视频片段生成失败": "Nabigong bumuo ng video clip {0}",
   "分镜采样信息无效，请重新执行本地分析": "Di-wastong impormasyon sa pag-sample ng shot. Mangyaring patakbuhin muli ang lokal na pagsusuri",
   "分镜检测需要完整的 RGB24 帧": "Nangangailangan ng kumpletong RGB24 frame ang pag-detect ng shot",
   "分镜检测已经结束": "Natapos na ang shot detection",
@@ -55,7 +52,6 @@
   "每个镜头提取一张关键帧": "Mag-extract ng isang keyframe bawat shot",
   "请勾选关键帧或视频片段后重新分析": "Pumili ng mga keyframe o video clip at suriin muli.",
   "请填写有效的画面变化幅度和最短镜头时长": "Mangyaring maglagay ng wastong cut threshold at minimum na tagal ng pagbaril",
-  "请先启用{0}节点插件": "Paki-enable muna ang {0} node plugin",
   "请先选择有效工作区并完成本地分析": "Mangyaring pumili ng wastong workspace at tapusin muna ang lokal na pagsusuri",
   "请先选择支持图片输入的 AI 模型": "Mangyaring pumili ng modelong AI na unang sumusuporta sa input ng imahe",
   "请先在设置中添加模型": "Magdagdag muna ng modelo sa mga setting",
@@ -105,5 +101,14 @@
   "AI 分析报告已生成": "Handa na ang ulat ng pagsusuri gamit ang AI",
   "AI 辅助": "AI tumulong",
   "AI 每次最多分析 200 个镜头，请先将长视频分段；本地分析结果已保留": "Sinusuri ng AI-assisted pagsusuri ang hindi hihigit sa 200 shot sa isang pagkakataon. Hatiin muna ang mahahabang video; ang mga resulta ng lokal na pagsusuri ay iningatan",
-  "AI 未返回有效 JSON，请重新进行 AI 分析": "Ang AI ay hindi nagbalik ng wastong JSON. Mangyaring patakbuhin muli ang AI-assisted pagsusuri"
+  "AI 未返回有效 JSON，请重新进行 AI 分析": "Ang AI ay hindi nagbalik ng wastong JSON. Mangyaring patakbuhin muli ang AI-assisted pagsusuri",
+  "逐帧拉片": "Frame-by-frame breakdown",
+  "参考视频时间范围无效": "Maling saklaw ng oras ng sangguniang video",
+  "分镜缺少采样时间": "Walang oras ng sampling sa kuha",
+  "分镜缺少可用画面": "Walang magamit na frame sa kuha",
+  "关键帧生成失败": "Hindi nabuo ang keyframe",
+  "截取后的参考视频超过 100 MB": "Lumampas sa 100 MB ang pinutol na sangguniang video",
+  "没有读取到视频画面": "Walang nabasang frame ng video",
+  "视频片段生成失败": "Hindi nabuo ang video clip",
+  "未能截取有效的镜头参考视频": "Walang nakuhang wastong sangguniang video para sa kuha"
 }

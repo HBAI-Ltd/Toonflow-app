@@ -8,10 +8,7 @@
         <el-button :icon="IconFolderOpen" :disabled="disabled" @click="openExisting">打开已有项目</el-button>
       </div>
     </div>
-    <div class="projectItems">
-      <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
-      <projectCard v-for="project in workspaceStore.recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
-    </div>
+    <projectGrid v-if="visited" :projects="workspaceStore.recentProjects" :disabled="disabled" :loading="loading" @create="emit('create')" @open="emit('open', $event)" />
     <template v-if="publicWeb && showScenes && workspaceStore.recentScenes.length">
       <h2 class="sceneTitle">最近的白模场景</h2>
       <div class="projectItems">
@@ -33,7 +30,7 @@ import tenantOutlet from "@/pages/multiTenant/tenantOutlet.vue";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import projectPicker from "@/pages/home/projectPicker.vue";
 import projectCard from "./projectCard.vue";
-import projectLaunchCard from "./projectLaunchCard.vue";
+import projectGrid from "./projectGrid.vue";
 
 const props = defineProps<{ disabled: boolean; loading: boolean; showScenes: boolean }>();
 const emit = defineEmits<{ create: []; open: [project: Project]; openScene: [directory: string] }>();
@@ -45,14 +42,21 @@ let pending: AbortController | undefined;
 const storage = ref<MemberIndicator>();
 // 项目页和首页常驻，切回项目页、项目列表变化或创建结束后才刷新当前模块的信息。
 const visible = ref(false);
-const visibility = new IntersectionObserver(([entry]) => { visible.value = !!entry?.isIntersecting; });
+// 首页常驻时先不挂载整份项目列表，首次进入项目页后保留卡片的操作状态。
+const visited = ref(false);
+const visibility = new IntersectionObserver(([entry]) => {
+  visible.value = !!entry?.isIntersecting;
+  if (visible.value) visited.value = true;
+  if (visited.value && !publicWeb.value) visibility.disconnect();
+});
 let loadedAt = 0;
 // 获得焦点引起的重读 10 秒内只做一次，来回切窗口时不反复让服务端统计。
 function refreshOnFocus() { if (visible.value && !document.hidden && Date.now() - loadedAt >= 10000) void loadStorage(); }
 function refreshOnChange() { if (visible.value) void loadStorage(); }
 onMounted(() => {
-  if (!publicWeb.value || !listRoot.value) return;
+  if (!listRoot.value) return;
   visibility.observe(listRoot.value);
+  if (!publicWeb.value) return;
   window.addEventListener("focus", refreshOnFocus);
   window.addEventListener("toonflow:projects-changed", refreshOnChange);
   document.addEventListener("visibilitychange", refreshOnFocus);

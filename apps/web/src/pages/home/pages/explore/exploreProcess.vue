@@ -91,7 +91,7 @@
           <template #node-processGroup="nodeProps">
             <groupNode v-bind="nodeProps" readOnly />
           </template>
-          <background :gap="16" patternColor="var(--el-border-color)" />
+          <canvasBackground />
           <panel v-if="process.canvases.length > 1" class="canvasSelectPanel" position="top-left">
             <el-select v-model="canvasId" class="canvasSelect" aria-label="选择制作画布">
               <template #prefix><icon-vector :size="15" aria-hidden="true" /></template>
@@ -114,7 +114,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import { VueFlow, Panel, type Node, type Edge, type VueFlowStore } from "@vue-flow/core";
-import { Background } from "@vue-flow/background";
+import canvasBackground from "@/components/canvasBackground.vue";
 import { IconArrowLeft, IconFileText, IconFocusCentered, IconVector, IconLock, IconMinus, IconMusic, IconPhoto, IconPlus, IconVideo, IconX } from "@tabler/icons-vue";
 import nodeSkeleton from "@toonflow/nodes-scaffold/nodeSkeleton";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";

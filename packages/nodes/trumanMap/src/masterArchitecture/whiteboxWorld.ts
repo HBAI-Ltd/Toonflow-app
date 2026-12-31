@@ -3,7 +3,7 @@ import { CLEAR, DEG, FH, SLAB, WT, door, win, type Op, type Rect } from "./white
 import { parapet } from "./whiteboxBuildings";
 import { facade } from "./whiteboxCity";
 import { whiteAnc, type AB } from "./whiteboxAncientKit";
-import { cone } from "./whiteboxRegional";
+import { cone, pol, ringSlab, ringWall, spiralSteps } from "./whiteboxRegional";
 import type { ArchitecturePrototype } from "./structures";
 
 // 建筑白模·欧式、日式与西部：乔治亚联排、哥特教堂、城堡、庄园主宅、日式町屋、天守阁、神社、武家长屋门、西部小镇主街。
@@ -19,6 +19,37 @@ export function prismoid(b: AB, key: string, o: Rect, yO: number, i: Rect, yI: n
   b.quad4(key, [ix0, yI, iz0], [ix1, yI, iz0], [ix1, yI, iz1], [ix0, yI, iz1], [0, 1, 0]); b.quad4(key, [ox0, yO, oz0], [ox1, yO, oz0], [ox1, yO, oz1], [ox0, yO, oz1], [0, -1, 0]);
   b.quad4(key, [ox0, yO, oz1], [ox1, yO, oz1], [ix1, yI, iz1], [ix0, yI, iz1], [0, .5, 1]); b.quad4(key, [ox0, yO, oz0], [ox1, yO, oz0], [ix1, yI, iz0], [ix0, yI, iz0], [0, .5, -1]);
   b.quad4(key, [ox0, yO, oz0], [ox0, yO, oz1], [ix0, yI, iz1], [ix0, yI, iz0], [-1, .5, 0]); b.quad4(key, [ox1, yO, oz0], [ox1, yO, oz1], [ix1, yI, iz1], [ix1, yI, iz0], [1, .5, 0]);
+}
+
+/** 塔心梯井落在庭院入口对侧，十米层在两条墙道中心各留一道通门。 */
+function castleTower(b: AB, x: number, z: number) {
+  const center: [number, number] = [x, z], n = 48, levels = [.2, 3.47, 6.73, 10, 13, 16];
+  const alongX = x > 0 ? 36 : 12, alongZ = z > 0 ? 24 : 0;
+  const entry = (x > 0 ? 42 : 6) + (z > 0 ? (x > 0 ? -12 : 12) : 0);
+  b.cyl("base", x, z, 0, .2, 5.24, 18);
+  for (let k = 0; k < levels.length - 1; k++) {
+    const y = levels[k]!, top = levels[k + 1]!;
+    const pass = (i: number) => k === 0 ? Math.abs(i - entry) <= 1 :
+      k === 3 && (Math.abs(i - alongX) <= 1 || Math.min(Math.abs(i - alongZ), n - i + alongZ) <= 1);
+    ringWall(b, "wall", 4.55, .9, y, y + .93, n, i => pass(i) ? null : undefined, center);
+    ringWall(b, "wall", 4.55, .9, y + .93, y + 2.34, n, i => pass(i) || i % 6 === 3 ? null : undefined, center);
+    ringWall(b, "wall", 4.55, .9, y + 2.34, top, n, undefined, center);
+    ringSlab(b, "floor", 1.72, k === 2 ? 4.86 : 4.12, top, .18, n, center);
+    ringSlab(b, "trim", 4.94, 5.14, top, .16, n, center);
+    spiralSteps(b, center, 1.73, y, top, 18);
+  }
+  ringSlab(b, "floor", .14, 1.72, 16, .18, 20, center, { arc: [0, 80] });
+  ringSlab(b, "struct", 4.78, 5.48, 16.22, .3, 48, center);
+  for (let i = 0; i < 24; i++) {
+    const a = i * 15, p = pol(5.12, a, 15.61);
+    b.boxYaw("struct", x + p[0], p[1], z + p[2], .4, .83, .52, a);
+    if (i % 2 === 0) {
+      const p0 = pol(5.8, a, 16.23);
+      b.segment("trim", [x + p0[0], p0[1], z + p0[2]], [x, 23, z], .09, .1);
+    }
+  }
+  cone(b, "roof", 5.8, 16.22, 0, 23, 48, .15, center);
+  b.col(x, z, 23, 25.5, .2);
 }
 
 export const whiteWorldDesigns: ArchitecturePrototype[] = [
@@ -54,13 +85,21 @@ export const whiteWorldDesigns: ArchitecturePrototype[] = [
     b.roofGable(-5, -18, 5, 6, yN, 52, .4, .3, "z"); b.roofGable(-3, 6, 3, 12, yN, 52, .3, .3, "z");
   }, ["教堂", "哥特", "双塔", "中世纪"]),
 
-  eu("城堡·方形·四角圆塔·城门楼·主堡", "中世纪城堡：48m×48m 方形幕墙（厚 3.0 高 10，外侧垛口 1.0 加垛到 2.2、内侧 1.0m 女墙），四角各一座径 10m 高 16m 的实心圆塔（24 面，锥形尖顶到 23m），正面中间 12m×8m 高 14m 的城门楼（贯通 4.0m 宽、拱顶 5.25m 的拱门洞，顶有垛口），院中后部 14m×14m 七层主堡（层高 3.0、每层四面各两条箭窗、一座贴墙双跑楼梯、首层南面 1.8m 门，屋面垛口加四个角塔），攻城、守城、宫廷和奇幻王国的核心场景（圆塔塔身实心）", b => {
-    const Wc = 22.5, H = 10, crn = (a: Rect) => a;
-    b.box("wall", 0, H / 2, -Wc, 48, H, 3); for (const s of [-1, 1]) { b.box("wall", s * Wc, H / 2, 0, 3, H, 48); b.box("wall", s * 15, H / 2, Wc, 18, H, 3); }
-    b.crenel("x", -23.6, -24, 24, H, .8, 1, 2.2, 2, 1.1); b.wall("x", -21.4, -21, 21, H, 1, .5);
-    for (const s of [-1, 1]) { b.crenel("z", s * 23.6, -24, 24, H, .8, 1, 2.2, 2, 1.1); b.wall("z", s * 21.4, -21, 21, H, 1, .5); b.crenel("x", 23.6, s > 0 ? 6 : -24, s > 0 ? 24 : -6, H, .8, 1, 2.2, 2, 1.1); b.wall("x", 21.4, s > 0 ? 6 : -21, s > 0 ? 21 : -6, H, 1, .5); }
+  eu("城堡·方形·四角圆塔·城门楼·主堡", "中世纪城堡：48m×48m 方形幕墙（厚 3.0 高 10，外侧垛口 1.0 加垛到 2.2、内侧 1.0m 女墙），四角各一座径 10m 高 16m 的可进入的圆塔（五层螺旋梯、十米层双门接城墙、锥形尖顶到 23m），正面中间 12m×8m 高 14m 的城门楼（贯通 4.0m 宽、拱顶 5.25m 的拱门洞，顶有垛口），院中后部 14m×14m 七层主堡（层高 3.0、每层四面各两条箭窗、一座贴墙双跑楼梯、首层南面 1.8m 门，屋面垛口加四个角塔），攻城、守城、宫廷和奇幻王国的核心场景", b => {
+    const Wc = 22.5, H = 10, end = Wc - 4.7;
+    b.box("wall", 0, H / 2, -Wc, 2 * end, H, 3);
+    b.crenel("x", -23.6, -end, end, H, .8, 1, 2.2, 2, 1.1);
+    b.wall("x", -21.4, -end, end, H, 1, .5);
+    for (const s of [-1, 1]) {
+      b.box("wall", s * Wc, H / 2, 0, 3, H, 2 * end);
+      b.box("wall", s * (end + 6) / 2, H / 2, Wc, end - 6, H, 3);
+      b.crenel("z", s * 23.6, -end, end, H, .8, 1, 2.2, 2, 1.1);
+      b.wall("z", s * 21.4, -end, end, H, 1, .5);
+      b.crenel("x", 23.6, s > 0 ? 6 : -end, s > 0 ? end : -6, H, .8, 1, 2.2, 2, 1.1);
+      b.wall("x", 21.4, s > 0 ? 6 : -end, s > 0 ? end : -6, H, 1, .5);
+    }
     b.archBlock(-6, 6, 0, 14, 19.5, 27.5, 0, 2, 3, 5.25, 12); b.crenel("x", 27.1, -6, 6, 14, .8, 1, 2.2, 2, 1.1); b.crenel("x", 19.9, -6, 6, 14, .8, 1, 2.2, 2, 1.1); for (const x of [-5.6, 5.6]) b.crenel("z", x, 19.5, 27.5, 14, .8, 1, 2.2, 2, 1.1);
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const x = sx * Wc, z = sz * Wc; b.cyl("wall", x, z, 0, 16, 5, 24); cone(b, "roof", 5.8, 16, 0, 23, 24, .15, [x, z]); b.col(x, z, 23, 25.5, .2); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) castleTower(b, sx * Wc, sz * Wc);
     const kx = [-7, 7] as const;
     for (let k = 0; k <= 7; k++) {
       const y = k * FH + SLAB;
@@ -70,7 +109,6 @@ export const whiteWorldDesigns: ArchitecturePrototype[] = [
       for (const x of kx) facade(b, "z", x, -18, -4, y, CLEAR, .8, [win(-14.5, .4, 1.2, 1), win(-8, .4, 1.2, 1)]);
       b.doglegCore(-4, -13, y, { window: false });
     }
-    void crn;
   }, ["城堡", "中世纪", "攻城", "宫廷", "奇幻"]),
 
   eu("庄园主宅·三层·两翼·柱廊门厅", "欧式庄园主宅：主楼 24m×12m 三层（层高 3.0、每层七扇 1.5m×2.1m 的窗、首层中间 2.4m 大门、中央 3m×6m 双跑楼梯间）、22° 四坡屋面带四根烟囱，正面 12m 宽的门厅台基 0.9m（五级台阶）上四根径 0.8 高 6.5 的圆柱加 18° 山花，两侧各一个 12m×10m 两层的侧翼（首层 1.5m 门与主楼相通、各有四扇窗、22° 四坡屋面），贵族、庄园、悬疑和十九世纪戏", b => {

@@ -50,12 +50,24 @@
             v-model:fetching="builtinFetching" />
         </template>
         <section v-else class="providerContent">
-          <el-form ref="providerForm" :model="form" :rules="rules" labelPosition="top" :disabled="saving" class="customProviderForm">
+          <el-form ref="providerForm" :model="form" :rules="rules" labelPosition="top" :disabled="saving" class="customProviderForm" scrollToError
+            @validate="(field, valid) => { if (!valid && advanced && (field === 'id' || field === 'headers')) advanced.open = true; }">
             <h4 class="sectionTitle">连接配置</h4>
             <div class="formGrid">
-              <el-form-item label="Provider ID" prop="id"><el-input v-model="form.id" placeholder="例如 myProvider" /></el-form-item>
               <el-form-item label="显示名称" prop="label"><el-input v-model="form.label" placeholder="供应商的显示名称" /></el-form-item>
               <el-form-item v-if="form.protocol !== 'cli'" label="API 地址" prop="apiUrl" required><el-input v-model="form.apiUrl" dir="ltr" placeholder="https://api.example.com/v1" /></el-form-item>
+            </div>
+            <template v-if="form.protocol !== 'cli'">
+              <p class="providerHelp">API 地址请从供应商的开发文档复制。请在供应商控制台创建 API 密钥，使用免鉴权的本地服务时可留空。</p>
+              <el-form-item label="API 密钥" prop="apiKey">
+                <el-input v-model="form.apiKey" type="password" dir="ltr" showPassword autocomplete="off" placeholder="粘贴 API Key" />
+              </el-form-item>
+            </template>
+            <details ref="advanced" class="providerAdvanced" :open="!!provider || form.protocol === 'cli'">
+              <summary>高级设置 · 供应商标识、API 协议和请求头</summary>
+              <p class="providerHelp">Provider ID 用于区分供应商，已自动填写，可自行修改。协议按开发文档选择，使用本机命令行工具时选 cli。</p>
+              <div class="formGrid">
+              <el-form-item label="Provider ID" prop="id"><el-input v-model="form.id" placeholder="例如 myProvider" /></el-form-item>
               <el-form-item label="API 协议" prop="protocol" required>
                 <el-select v-model="form.protocol" aria-label="API 协议">
                   <el-option v-for="protocol in protocols" :key="protocol" :label="protocol" :value="protocol" />
@@ -67,9 +79,6 @@
                 </el-select>
               </el-form-item>
             </div>
-            <el-form-item v-if="form.protocol !== 'cli'" label="API 密钥" prop="apiKey">
-              <el-input v-model="form.apiKey" type="password" dir="ltr" showPassword autocomplete="off" placeholder="本地无鉴权服务可留空" />
-            </el-form-item>
             <el-form-item v-if="form.protocol !== 'cli'" label="自定义请求头" prop="headers" class="requestHeaders">
               <div class="headersEditor">
                 <div v-for="item in form.headers" :key="item.key" class="headerRow">
@@ -80,6 +89,7 @@
                 <el-button text :icon="IconPlus" @click="addRequestHeader">添加请求头</el-button>
               </div>
             </el-form-item>
+            </details>
             <div class="modelHeader">
               <el-text tag="strong">模型列表</el-text>
               <el-button :icon="IconDownload" :loading="fetching" @click="fetchModels()">获取模型列表</el-button>
@@ -232,6 +242,7 @@ const builtinSaving = ref(false);
 const builtinFetching = ref(false);
 const busy = computed(() => saving.value || fetching.value || builtinSaving.value || builtinFetching.value);
 const providerForm = ref<FormInstance>();
+const advanced = ref<HTMLDetailsElement>();
 const form = reactive({ id: "", label: "", apiUrl: "", protocol: "openai-completions", cli: "", apiKey: "", headers: [] as { key: string; name: string; value: string }[] });
 const models = ref<(CustomProviderModel & { key: string })[]>([]);
 const expandedModels = ref(new Set<string>());
@@ -307,6 +318,7 @@ watch(visible, (value) => {
   if (value) {
     addMode.value = props.provider ? "custom" : "builtin";
     resetForm();
+    if (!props.provider) form.id = `provider${crypto.randomUUID().slice(0, 8)}`;
     if (props.provider) {
       const { models: providerModels, id, label, apiUrl, protocol, cli, apiKey, headers } = props.provider;
       Object.assign(form, { id, label, apiUrl, protocol, cli: cli ?? "", apiKey });

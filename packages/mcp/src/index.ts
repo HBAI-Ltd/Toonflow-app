@@ -7,6 +7,8 @@ import { Router } from "express";
 import type { Request } from "express";
 import type { MessageDescriptor } from "@toonflow/i18n";
 import { detectLocale, msg, translate } from "@toonflow/i18n";
+import { useMcpCatalogs } from "./i18n";
+import { listInputSchema } from "./toolSchema";
 
 export type { ReadResourceResult, Resource } from "@modelcontextprotocol/server";
 
@@ -19,6 +21,7 @@ export type McpTool = {
 
 export type McpOptions = {
   getTools(): Promise<McpTool[]>;
+  instructions?: string;
   authorize(request: Request): boolean | Promise<boolean>;
   runInRequest?<T>(request: Request, operation: () => T): T;
   translate?(message: string | MessageDescriptor): string;
@@ -46,15 +49,17 @@ function toToolResult(value: unknown): CallToolResult {
 }
 
 export function createMcpRouter(options: McpOptions) {
+  if (!options.translate) useMcpCatalogs();
   const translateMessage = options.translate ?? ((message: string | MessageDescriptor) => translate(message, undefined,
     detectLocale([Intl.DateTimeFormat().resolvedOptions().locale])));
   const translateError = options.translateError ?? ((error: unknown) => translateMessage(error instanceof Error ? error.message : String(error)));
   const createServer = () => {
     const resources = options.resources;
+    const baseInstructions = "先调用 getAppState 获取连接和工作区；从 tools/list 读取当前工具参数。业务工具使用 {target: {connectionId, directory}, args: {...}}。画布与节点必须使用实时工具，禁止直接修改画布 JSON。"
+      + (resources ? "通过 resources/list 发现全局技能和附属资料，再以返回的 URI 调用 resources/read 读取最新内容。" : "");
     const server = new McpServer({ name: "toonflow", version: "0.0.0" }, {
       capabilities: { tools: { listChanged: false }, ...(resources ? { resources: { subscribe: false, listChanged: false } } : {}) },
-      instructions: "先调用 getAppState 获取连接和工作区；从 tools/list 读取当前工具参数。业务工具使用 {target: {connectionId, directory}, args: {...}}。画布与节点必须使用实时工具，禁止直接修改画布 JSON。"
-        + (resources ? "通过 resources/list 发现全局技能和附属资料，再以返回的 URI 调用 resources/read 读取最新内容。" : ""),
+      instructions: [baseInstructions, options.instructions?.trim()].filter(Boolean).join("\n\n"),
     });
     if (resources) {
       server.server.setRequestHandler("resources/list", async (_request, context) => ({ resources: await resources.list(context.mcpReq.signal) }));
@@ -71,7 +76,7 @@ export function createMcpRouter(options: McpOptions) {
       server.server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: [] }));
     }
     server.server.setRequestHandler("tools/list", async () => ({
-      tools: (await options.getTools()).map(tool => ({ name: tool.name, description: tool.description, inputSchema: { ...tool.inputSchema, type: "object" as const } })),
+      tools: (await options.getTools()).map(tool => ({ name: tool.name, description: tool.description, inputSchema: { ...listInputSchema(tool.inputSchema), type: "object" as const } })),
     }));
     server.server.setRequestHandler("tools/call", async (request, context) => {
       const tool = (await options.getTools()).find(item => item.name === request.params.name);

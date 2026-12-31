@@ -10,6 +10,8 @@
       virtualTriggering
       :virtualRef="menuAnchor"
       placement="bottom-start"
+      :popperOptions="{ strategy: 'fixed', modifiers: [{ name: 'preventOverflow', options: { altAxis: true, padding: 8 } }] }"
+      maxHeight="calc(100vh - 18px)"
       :showArrow="false"
       :showTimeout="0"
       :hideTimeout="0"
@@ -35,7 +37,7 @@
     <div
       v-if="interactive && (documentTarget || (topVisible && slotsVisible))"
       class="floatingSlot topSlot nodrag nopan nowheel"
-      :style="{ width: typeof topWidth === 'number' ? `${topWidth}px` : topWidth, transform: slotTransform }"
+      :style="slotStyle(true, topWidth)"
       @pointerdown.stop
       @mousedown.stop
       @dblclick.stop
@@ -50,13 +52,13 @@
             title="添加到素材库"
             aria-label="添加到素材库"
             @click.stop="handleCommand('saveAsset')">添加到素材库</el-button>
-          <slot name="topActions" />
+          <nodeSlotButtons><slot name="topActions" /></nodeSlotButtons>
           <el-divider direction="vertical" />
           <slot name="topRightActions" />
           <el-button
             :tag="downloadUrl ? 'a' : 'button'"
             :href="downloadUrl || undefined"
-            :download="downloadName"
+            :download="downloadFileName"
             :icon="IconDownload"
             :disabled="!downloadUrl"
             :loading="downloading"
@@ -78,17 +80,20 @@
       </slot>
     </div>
     <div
-      v-if="interactive && $slots.bottom && (documentTarget || (bottomVisible && slotsVisible))"
+      v-if="interactive && (($slots.bottom && showPanel) || showBottomButtons)"
       class="floatingSlot bottomSlot nodrag nopan nowheel"
-      :style="{ width: typeof bottomWidth === 'number' ? `${bottomWidth}px` : bottomWidth, transform: slotTransform }"
+      :style="slotStyle(false, $slots.bottom && showPanel ? bottomWidth : 'max-content')"
       @pointerdown.stop
       @mousedown.stop
       @dblclick.stop
       @keydown.stop
       @contextmenu.stop>
-      <slot name="bottom" />
+      <slot v-if="showPanel" name="bottom" />
+      <el-card v-if="showBottomButtons" class="mediaToolbar" shadow="never" :bodyStyle="{ padding: '6px' }">
+        <nodeSlotButtons position="bottom" />
+      </el-card>
     </div>
-    <div v-show="!documentTarget" class="titleBar" :class="{ touchDetail: interactive && titleDetail && !node.selected }">
+    <div v-show="!documentTarget" class="titleBar" :class="{ touchDetail: interactive && (titleDetail || updateLabel) && !node.selected }">
       <component :is="icon ?? IconBox" class="titleIcon" :size="16" aria-hidden="true" />
       <input
         v-if="editingLabel && interactive"
@@ -112,7 +117,10 @@
         @keydown.enter.stop.prevent="editLabel">
         {{ label }}
       </span>
-      <span v-if="titleDetail && !processingTask?.cancel" class="titleDetail" dir="ltr">{{ titleDetail }}</span>
+      <span v-if="(titleDetail || updateLabel) && !processingTask?.cancel" class="titleDetail" dir="ltr">
+        <span class="detailValue">{{ titleDetail }}</span>
+        <span v-if="updateLabel" class="updateDot" role="img" :aria-label="updateLabel" />
+      </span>
       <div v-if="processingTask?.cancel" class="nodeActions processingActions nodrag nopan" @pointerdown.stop @mousedown.stop @dblclick.stop>
         <el-button text :icon="IconPlayerStopFilled" :loading="processingTask.cancelling" :disabled="processingTask.cancelling"
           :title="processingTask.cancelling ? '正在取消…' : '取消处理'" :aria-label="processingTask.cancelling ? '正在取消…' : '取消处理'" @click.stop="processingTask.cancel()" />
@@ -135,10 +143,13 @@
       class="cardContainer"
       :class="{ targetZones: !readOnly && !loading && !documentTarget && !localStartHandle }"
       :style="mediaWidth ? { flex: 'none', height: `${(mediaWidth - 18) / mediaAspect! + 18}px` } : undefined">
-      <span v-if="documentTarget && titleDetail" class="documentDetail" dir="ltr">{{ titleDetail }}</span>
+      <span v-if="documentTarget && (titleDetail || updateLabel)" class="documentDetail" dir="ltr">
+        <span class="detailValue">{{ titleDetail }}</span>
+        <span v-if="updateLabel" class="updateDot" role="img" :aria-label="updateLabel" />
+      </span>
       <!-- ACT: 卡片直接写成与 el-card 相同的结构和类名，不为每个节点多建一个组件实例；样式仍来自 Element Plus。 -->
       <div
-        v-loading="loadingOptions"
+        v-loading="processingText && $slots.processingMask ? false : loadingOptions"
         class="el-card is-never-shadow contentCard"
         :class="{ selected: node.selected || connectionTarget, processingCard: !!processingTask }"
         :aria-busy="processing ? true : undefined"
@@ -154,6 +165,10 @@
             <slot v-else />
           </template>
         </div>
+        <transition v-if="$slots.processingMask || $slots.statusMask" appear v-bind="maskTransition">
+          <slot v-if="processingText" name="processingMask" :text="processingText" />
+          <slot v-else-if="!processing && !loading && (previewReady || documentTarget)" name="statusMask" />
+        </transition>
       </div>
       <div
         v-for="group in handleGroups"
@@ -198,14 +213,16 @@
         @keydown.stop="resizeWithKeyboard"
         @mousedown.stop
         @click.stop
-        @dblclick.stop />
+        @dblclick.stop>
+        <span class="gripMark" aria-hidden="true" />
+      </button>
     </div>
   </div>
   </teleport>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onScopeDispose, provide, ref, shallowRef, watch, watchEffect, type Component, type ShallowRef } from "vue";
+import { computed, inject, nextTick, onScopeDispose, provide, ref, shallowRef, useSlots, watch, watchEffect, type Component, type ShallowRef } from "vue";
 import { Handle, Position, getTransformForBounds, pointToRendererPoint, useNode, useVueFlow, wheelDelta } from "@vue-flow/core";
 import {
   IconRefresh,
@@ -226,8 +243,12 @@ import {
 import { ElCard, ElButton, ElDivider, ElDropdown, ElDropdownMenu, ElDropdownItem, ElLoading, ElMessage } from "element-plus";
 import type { DropdownInstance } from "element-plus";
 import { getAssetOutputs, validateConnection } from "./connection";
+import { moveResizeGrip, resetResizeGrip } from "./resizeGrip";
 import { useNodeEvent } from "./nodeEvent";
 import { useOffscreen } from "./useOffscreen";
+import { useMaskTransition } from "./maskTransition";
+import { useNodeSlots } from "./nodeSlots";
+import nodeSlotButtons from "./nodeSlotButtons";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
 import type { NodeOutput } from "./values";
 import type { NodeDocumentContext } from "./nodeDocument";
@@ -236,7 +257,7 @@ defineOptions({ inheritAttrs: false });
 
 const topVisible = defineModel<boolean>("topVisible", { default: false });
 const bottomVisible = defineModel<boolean>("bottomVisible", { default: false });
-const emit = defineEmits<{ fullscreen: [] }>();
+const emit = defineEmits<{ fullscreen: []; slotBusyChange: [busy: boolean] }>();
 const vLoading = ElLoading.directive;
 const downloading = ref(false);
 const props = withDefaults(
@@ -244,6 +265,7 @@ const props = withDefaults(
     NodeData & {
       icon?: Component;
       titleDetail?: string;
+      updateLabel?: string;
       loading?: boolean;
       /** true 只显示加载遮罩；文字在遮罩上显示进度，节点仍可操作；对象会锁住节点，取消按钮移到标题栏。 */
       processing?: boolean | string | { text: string; cancelling?: boolean; cancel?: () => void };
@@ -251,6 +273,8 @@ const props = withDefaults(
       previewReady?: boolean;
       topWidth?: string | number;
       bottomWidth?: string | number;
+      slotDisabled?: boolean;
+      slotHidden?: boolean;
       downloadUrl?: string;
       downloadName?: string;
       fullscreenVisible?: boolean;
@@ -269,6 +293,15 @@ const props = withDefaults(
     bottomWidth: "20vw",
   }
 );
+const downloadFileName = computed(() => {
+  const extension = props.downloadName?.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0] ?? "";
+  let name = props.label.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f]/g, "_").replace(/[. ]+$/, "");
+  if (extension && name.toLowerCase().endsWith(extension.toLowerCase())) name = name.slice(0, -extension.length);
+  if (/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(name)) name = `_${name}`;
+  // 桌面保存接口限 240 个字符，按 UTF-8 字节截取以兼顾文件系统限制，并为扩展名留出空间。
+  const { read } = new TextEncoder().encodeInto(name, new Uint8Array(240 - extension.length));
+  return (name.slice(0, read).replace(/[. ]+$/, "") || "未命名节点") + extension;
+});
 const processingTask = computed(() => typeof props.processing === "object" ? props.processing : undefined);
 const interactive = computed(() => !props.readOnly && !processingTask.value);
 const processingText = computed(() => processingTask.value?.text ?? (typeof props.processing === "string" ? props.processing : undefined));
@@ -394,6 +427,7 @@ function startResize(event: PointerEvent) {
   const element = event.currentTarget as HTMLElement;
   const skeleton = skeletonElement.value;
   if (!skeleton) return;
+  resetResizeGrip(element);
   const action = () => new Promise<void>(resolve => {
     resize.value = {
       element, pointerId: event.pointerId,
@@ -414,12 +448,16 @@ function setNodeSize(base: { width: number; height: number }, dx: number, dy: nu
   const style = typeof node.style === "function" ? node.style(node) : node.style;
   const aspect = mediaWidth.value && props.mediaAspect;
   if (!aspect) {
-    node.style = { ...style, width: `${Math.max(160, base.width + dx)}px`, height: `${Math.max(cardHeight.value + titleHeight, base.height + dy)}px` };
-    return;
+    const width = Math.max(160, base.width + dx);
+    const height = Math.max(cardHeight.value + titleHeight, base.height + dy);
+    node.style = { ...style, width: `${width}px`, height: `${height}px` };
+    return { x: base.width + dx - width, y: base.height + dy - height };
   }
   // 媒体节点锁定比例：按位移更大的方向换算宽度；保存高度供媒体清空后保持外框。
-  const width = Math.max(mediaMinWidth.value, base.width + (Math.abs(dx) >= Math.abs(dy * aspect) ? dx : dy * aspect));
+  const requested = base.width + (Math.abs(dx) >= Math.abs(dy * aspect) ? dx : dy * aspect);
+  const width = Math.max(mediaMinWidth.value, requested);
   node.style = { ...style, width: `${width}px`, height: `${(width - 18) / aspect + 18 + titleHeight}px` };
+  return { x: requested - width, y: (requested - width) / aspect };
 }
 
 function moveResize(event: PointerEvent) {
@@ -427,7 +465,8 @@ function moveResize(event: PointerEvent) {
   if (!state || event.pointerId !== state.pointerId) return;
   if (!interactive.value || props.loading || documentTarget.value || findNode(nodeId) !== node) return finishResize();
   const point = screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
-  setNodeSize(state, point.x - state.point.x, point.y - state.point.y);
+  const excess = setNodeSize(state, point.x - state.point.x, point.y - state.point.y);
+  moveResizeGrip(state.element, excess.x, excess.y, viewport.value.zoom);
 }
 
 function finishResize(event?: PointerEvent) {
@@ -435,6 +474,7 @@ function finishResize(event?: PointerEvent) {
   if (!state || (event && event.pointerId !== state.pointerId)) return;
   resize.value = undefined;
   node.resizing = false;
+  resetResizeGrip(state.element, event?.type === "pointerup");
   if (state.element.hasPointerCapture(state.pointerId)) state.element.releasePointerCapture(state.pointerId);
   state.resolve();
 }
@@ -444,6 +484,7 @@ function resizeWithKeyboard(event: KeyboardEvent) {
   const skeleton = skeletonElement.value;
   if (!skeleton || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
   event.preventDefault();
+  resetResizeGrip(event.currentTarget as HTMLElement);
   const dx = event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0;
   const dy = event.key === "ArrowUp" ? -10 : event.key === "ArrowDown" ? 10 : 0;
   setNodeSize({ width: skeleton.offsetWidth, height: skeleton.offsetHeight }, dx, dy);
@@ -483,12 +524,19 @@ const activeHandles = computed<Set<string>>((previous) => keepSet(previous, new 
   });
 }).map((item) => `${item.type}-${item.id}`))));
 
+const rememberCanvasView = inject<(() => void) | undefined>("rememberCanvasView", undefined);
+const fitCanvasView = inject<ReturnType<typeof useVueFlow>["fitView"]>("fitCanvasView");
 async function focusNode(event: MouseEvent) {
   if (documentTarget.value || processingTask.value) return;
   const element = event.currentTarget as HTMLElement;
   await nextTick();
   const flowElement = vueFlowRef.value;
   if (!flowElement || !element.isConnected) return;
+  if (fitCanvasView) {
+    rememberCanvasView?.();
+    await fitCanvasView({ nodes: [node.id], padding: 0.2, duration: 300 });
+    return;
+  }
   const flowRect = flowElement.getBoundingClientRect();
   if (flowRect.width <= 0 || flowRect.height <= 0) return;
   const rects = [element, ...element.querySelectorAll<HTMLElement>(":scope > .floatingSlot")]
@@ -505,7 +553,8 @@ async function focusNode(event: MouseEvent) {
     },
     flowRect.width, flowRect.height, minZoom.value, maxZoom.value, 0.2
   );
-  await setViewport(targetViewport, { duration: 300 });
+  rememberCanvasView?.();
+  await setViewport(targetViewport, { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 300 });
 }
 
 function zoomCanvas(event: WheelEvent) {
@@ -525,20 +574,51 @@ function zoomCanvas(event: WheelEvent) {
 const offscreen = useOffscreen(node, skeletonElement, () => !!(node.selected || node.dragging || topVisible.value || bottomVisible.value || documentTarget.value));
 provide("nodeVisible", offscreen.visible);
 provide("nodeInViewport", offscreen.inView);
+const canvasActive = inject<ShallowRef<boolean> | undefined>("canvasActive", undefined);
+const maskTransition = useMaskTransition(() => !!documentTarget.value || (canvasActive?.value !== false && offscreen.inView.value));
 const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
 const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
-// 浮层以节点为中心展开，靠近画布左右边缘时横向挪回可见区域（留 16px），但始终盖住节点中线，不与节点脱开。
-// 盖住中线（左缘在中线左侧至少 16px、右缘在中线右侧至少 16px）放在最外层，留在视口内放在里层，冲突时左右两侧都跟着节点走。
-// 只在浮层显示时由模板读取，平移画布时只重算选中的这个节点。
-const slotTransform = computed(() => {
+const slotControls = useNodeSlots(node, props, interactive, busy => emit("slotBusyChange", busy));
+const showPanel = computed(() => !!documentTarget.value || (bottomVisible.value && slotsVisible.value));
+const showBottomButtons = computed(() =>
+  (documentTarget.value || (node.selected && slotsVisible.value)) && slotControls.bottom.value.length > 0);
+const slots = useSlots();
+const slotArea = inject<ShallowRef<Pick<DOMRect, "left" | "top" | "right" | "bottom"> | undefined> | undefined>("canvasSlotArea", undefined);
+// 保留节点内的键盘和拖动边界。只抵消 Vue Flow 缩放，按工具栏以外的屏幕像素定位。
+function slotStyle(above: boolean, size: string | number) {
   if (documentTarget.value) return;
-  const { x, zoom } = viewport.value;
-  const center = node.computedPosition.x + node.dimensions.width / 2;
-  const left = (16 - x) / zoom - center;
-  const right = (dimensions.value.width - 16 - x) / zoom - center;
-  return `translateX(clamp(calc(16px - 100%), clamp(${left}px, -50%, calc(${right}px - 100%)), -16px))`;
-});
+  const { x, y, zoom } = viewport.value;
+  const { left, right, top, bottom } = slotArea?.value ?? {
+    left: 16, right: dimensions.value.width - 16, top: 16, bottom: dimensions.value.height - 16,
+  };
+  const width = Math.max(1, right - left);
+  const height = Math.max(1, bottom - top);
+  const center = x + (node.computedPosition.x + node.dimensions.width / 2) * zoom;
+  const origin = y + node.computedPosition.y * zoom;
+  const end = origin + node.dimensions.height * zoom;
+  // 小窗为单行提示词、模型和生成操作保留空间。极矮时仍允许在卡片内滚动。
+  const maxHeight = above ? Math.floor(height * 0.26) : Math.max(Math.floor(height * 0.56), Math.min(114, height - 50), 76);
+  // 一行按钮 32px，内边距与边框共 14px。空间有限时优先保留整行，剩下的内容在工具条内滚动。
+  const toolbarHeight = 14 + Math.max(1, Math.floor((maxHeight - 14) / 32)) * 32;
+  const dx = `clamp(${left - center}px, -50%, calc(${right - center}px - 100%))`;
+  // 只左右避让，垂直空间不足时让槽位随节点移出视口，避免遮挡节点。
+  const dy = above ? "calc(-100% - 12px)" : "12px";
+  // 节点平移出视口后允许浮层一起移走，不把屏幕外的编辑器留在其他节点上方。
+  const outside = end < 0 || origin > dimensions.value.height || center < -node.dimensions.width * zoom / 2 ||
+    center > dimensions.value.width + node.dimensions.width * zoom / 2;
+  return {
+    width: typeof size === "number" ? `${size}px` : size,
+    maxWidth: `${width}px`,
+    maxHeight: `${above && !slots.top ? toolbarHeight : Math.max(46, maxHeight)}px`,
+    "--nodePanelHeight": `${maxHeight}px`,
+    top: above ? "0" : "100%",
+    bottom: "auto",
+    transformOrigin: "0 0",
+    transform: `scale(${1 / zoom}) translate(${outside ? "-50%" : dx}, ${dy})`,
+    overflow: "auto",
+  };
+}
 onSelectionStart(() => {
   slotsHiddenByInteraction.value = true;
 });
@@ -857,7 +937,7 @@ watch(
 
   &:hover,
   &.resizing {
-    .cardContainer .resizeCorner { opacity: 0.55; }
+    .cardContainer .resizeCorner .gripMark { opacity: 0.55; }
   }
 
   .floatingSlot {
@@ -871,9 +951,22 @@ watch(
     }
     &.bottomSlot {
       top: calc(100% + 12px);
+
+      .mediaToolbar {
+        width: max-content;
+        max-width: min(100%, calc(100vw - 32px));
+        margin-inline: auto;
+        &:not(:first-child) { margin-top: 8px; }
+      }
     }
 
     .mediaToolbar {
+      max-width: 100%;
+      &:deep(> .el-card__body) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+      }
       &:deep(.el-button) {
         width: auto;
         min-width: 32px;
@@ -888,6 +981,8 @@ watch(
   .titleBar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
+    /* 预留操作按钮的高度，避免首次悬停或聚焦时把卡片往下挤。 */
+    grid-template-rows: minmax(24px, auto);
     align-items: center;
     gap: 6px;
     padding: 0 4px 8px;
@@ -950,8 +1045,6 @@ watch(
   .cardContainer {
     position: relative;
 
-    .documentDetail { display: block; text-align: end; }
-
     .handleLayer {
       position: absolute;
       inset: 0;
@@ -972,12 +1065,21 @@ watch(
       width: 4px;
       height: 4px;
       padding: 0;
-      border: 1px solid var(--el-border-color);
+      border: 1px solid transparent;
       border-radius: 1px;
-      background: var(--el-bg-color);
-      opacity: 0;
+      background: transparent;
       cursor: nwse-resize;
       touch-action: none;
+
+      .gripMark {
+        position: absolute;
+        inset: -1px;
+        border: 1px solid var(--el-border-color);
+        border-radius: inherit;
+        background: var(--el-bg-color);
+        pointer-events: none;
+        opacity: 0;
+      }
 
       &::before {
         content: "";
@@ -985,7 +1087,7 @@ watch(
         inset: -4px;
       }
 
-      &:focus-visible { opacity: 1; }
+      &:focus-visible .gripMark { opacity: 1; }
     }
 
     /* 加载遮罩按卡片定位才会被圆角裁剪；v-loading 加的定位类在卡片 class 重新渲染（如取消选中）时会丢。 */
@@ -1074,6 +1176,12 @@ watch(
         cursor: not-allowed;
       }
 
+      @media (prefers-reduced-motion: no-preference) {
+        &[data-connection-status="valid"] .handleIcon {
+          animation: handleSnap 180ms ease-out;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .handleIcon {
           transform: none;
@@ -1105,12 +1213,31 @@ watch(
 
   .titleDetail,
   .documentDetail {
+    /* 保留红点这一列，已读后分辨率仍与其他节点对齐。 */
+    display: grid;
+    grid-template-columns: auto 8px;
+    justify-content: end;
+    align-items: center;
+    column-gap: 6px;
+    min-height: 14px;
     color: var(--el-text-color-secondary);
     font-size: 10px;
     line-height: 14px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: none;
+
+    .detailValue {
+      text-box: trim-both cap alphabetic;
+    }
+
+    .updateDot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--el-color-danger);
+      box-shadow: 0 0 0 1px #fff, 0 0 3px 1px #0004;
+    }
   }
 
   /* 纯触屏用点选节点切换尺寸和操作按钮。 */
@@ -1120,7 +1247,7 @@ watch(
     .cardContainer .resizeCorner {
       width: 10px;
       height: 10px;
-      opacity: 0.55;
+      .gripMark { opacity: 0.55; }
 
       &::before { inset: -15px; }
     }
@@ -1141,6 +1268,11 @@ watch(
       }
     }
   }
+}
+/* 缩放和跟随指针的 translate 分开，命中区不动。 */
+@keyframes handleSnap {
+  0%, 100% { scale: 1; }
+  44% { scale: 1.12; }
 }
 @keyframes nodeLoading {
   to {

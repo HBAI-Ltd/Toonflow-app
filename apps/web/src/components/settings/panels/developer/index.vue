@@ -1,141 +1,144 @@
 <template>
   <div class="developerPanel">
-    <div class="developer" :class="{ blurred: developerLocked }" :inert="developerLocked">
-      <div class="developerRow">
-        <div class="toolDescription">
-          <h3>开发者工具</h3>
-          <p>查看页面结构、控制台与网络请求。</p>
-        </div>
-        <el-button type="primary" :icon="IconTerminal2" :loading="opening" :disabled="!actualPlatform.isDesktop" @click="openDevTools">打开 DevTools</el-button>
-      </div>
-      <el-text v-if="!actualPlatform.isDesktop" type="info">浏览器模式请从浏览器菜单打开开发者工具。</el-text>
-      <el-text v-if="requestError" type="danger" role="alert">{{ requestError }}</el-text>
-      <div class="developerRow">
-        <div class="toolDescription">
-          <h3>模拟平台</h3>
-          <p>切换会重新加载当前页面。仅模拟前端分支，原生能力与服务端权限仍以实际环境为准。</p>
-        </div>
-        <el-select class="platformSelect" :modelValue="platformSimulation" aria-label="模拟平台" @change="setPlatformSimulation">
-          <el-option label="实际平台" value="actual" />
-          <el-option label="浏览器" value="browser" />
-          <el-option label="Windows 桌面" value="windowsDesktop" />
-          <el-option label="macOS 桌面" value="macDesktop" />
-          <el-option label="移动端" value="mobile" />
-        </el-select>
-      </div>
-      <div class="developerRow">
-        <div class="toolDescription">
-          <h3>首次使用引导</h3>
-          <p>当前{{ hello.completed ? '已完成' : '未完成' }}。重置后打开引导页，保留已配置的模型。</p>
-        </div>
-        <el-button :icon="IconRestore" :loading="resettingHello" :disabled="importingStorage || writingStorage" @click="resetHello">重置并打开引导页</el-button>
-      </div>
-      <div class="developerRow">
-        <div class="toolDescription">
-          <h3>更新说明</h3>
-          <p>打开当前版本的更新说明弹窗。</p>
-        </div>
-        <el-button :icon="IconFileText" :loading="openingUpdateBox" @click="openUpdateBox">查看更新说明</el-button>
-      </div>
-      <div class="developerRow">
-        <div class="toolDescription">
-          <h3>供应商开发工具</h3>
-          <p>授权读取本地供应商文件，调试生成接口与媒体结果。</p>
-        </div>
-        <el-button :icon="IconCode" @click="providerDebugVisible = true">开发供应商</el-button>
-      </div>
-      <div class="developerRow">
-        <div class="toolDescription">
-          <h3>Agent 系统提示词</h3>
-          <p>编辑 Agent 的基础指令，保存后下一条消息生效。</p>
-        </div>
-        <el-button :icon="IconPencil" @click="systemPromptVisible = true">编辑提示词</el-button>
-      </div>
-      <div v-if="!isRemoteConnection" class="developerRow">
-        <div class="toolDescription">
-          <h3>自定义更新源</h3>
-          <p>填写更新清单和安装包所在的目录地址，保存后可在关于页选择。</p>
-        </div>
-        <div class="updateSourceEditor">
-          <el-input v-model="customUpdateUrl" placeholder="https://example.com/desktopUpdates" aria-label="自定义更新源目录地址" clearable :disabled="savingUpdateUrl" @keyup.enter="saveCustomUpdateUrl" />
-          <el-button type="primary" :loading="savingUpdateUrl" @click="saveCustomUpdateUrl">保存</el-button>
-        </div>
-      </div>
-      <el-text v-if="!isRemoteConnection && updateUrlError" type="danger" role="alert">{{ updateUrlError }}</el-text>
-      <div v-if="!isRemoteConnection" class="pluginInstaller">
-        <div class="installerHeader">
-          <h3>手动安装插件</h3>
-          <el-select v-model="installType" class="typeSelect" :disabled="!!installing" aria-label="安装插件类型">
-            <el-option v-for="(item, type) in installTypes" :key="type" :label="item.label" :value="type" />
-            <el-option label="Agent（暂未开放）" value="agent" disabled />
-          </el-select>
-        </div>
-        <div class="toolDescription">
-          <p>{{ selectedInstaller.description }}支持本地文件或文件直链，安装后可在插件市场查看。</p>
-        </div>
-        <el-checkbox v-model="forceInstall" :disabled="!!installing">强制安装（允许覆盖同版本或降级）</el-checkbox>
-        <input ref="fileInput" class="fileInput" type="file" :accept="selectedInstaller.accept" @change="installFile" />
-        <el-button :icon="IconFolderOpen" :loading="installing === 'file'" :disabled="!!installing" @click="fileInput?.click()">选择本地{{ selectedInstaller.label }}文件</el-button>
-        <div class="urlInstaller">
-          <el-input v-model="pluginUrl" :disabled="!!installing" :placeholder="`https://example.com/${selectedInstaller.example}`" :aria-label="`${selectedInstaller.label}文件地址`" clearable @keyup.enter="installUrl" />
-          <el-button type="primary" :icon="IconDownload" :loading="installing === 'url'" :disabled="!!installing || !pluginUrl.trim()" @click="installUrl">从 URL 安装</el-button>
-        </div>
-        <el-text v-if="installError" type="danger" role="alert">{{ installError }}</el-text>
-        <el-text v-else-if="installedName" type="success" role="status">{{ installedName }} 已安装</el-text>
-      </div>
-      <div class="storageManager">
-        <div class="developerRow">
-          <div class="toolDescription">
-            <h3>浏览器持久缓存</h3>
-            <p>管理当前站点的 localStorage。修改重新加载后生效；首次使用引导请通过上方按钮重置。导入会覆盖同名项，保留其他项。</p>
-          </div>
-          <div class="storageToolbar">
-            <input ref="storageFileInput" type="file" accept=".json,application/json" hidden @change="importStorage" />
-            <el-button :icon="IconUpload" :loading="importingStorage" :disabled="storageBusy" @click="storageFileInput?.click()">导入</el-button>
-            <el-button :icon="IconDownload" :disabled="storageBusy" @click="exportStorage">导出</el-button>
-            <el-button :icon="IconRefresh" :disabled="storageBusy" @click="loadStorage">刷新列表</el-button>
-          </div>
-        </div>
-        <el-text v-if="storageError" type="danger" role="alert">{{ storageError }}</el-text>
-        <el-text v-else-if="storageMessage" type="success" role="status">{{ translate(storageMessage) }}</el-text>
-        <div v-for="entry in storageEntries" :key="entry.key" class="storageItem">
-          <div class="storageHeader">
-            <span class="storageKey">{{ entry.key || '（空键名）' }}</span>
-            <div class="storageActions">
-              <el-button :icon="IconPencil" text :disabled="storageBusy" :aria-label="`修改 ${entry.key}`" @click="editStorage(entry)">修改</el-button>
-              <el-popconfirm title="确定删除这条缓存？" confirmButtonText="删除" cancelButtonText="取消" @confirm="writeStorage(entry, null)">
-                <template #reference>
-                  <el-button :icon="IconTrash" type="danger" text :disabled="storageBusy" :aria-label="`删除 ${entry.key}`">删除</el-button>
-                </template>
-              </el-popconfirm>
-            </div>
-          </div>
-          <template v-if="editingKey === entry.key">
-            <el-input v-model="storageValue" type="textarea" :rows="5" :disabled="storageBusy" :aria-label="`${entry.key} 的值`" />
-            <div class="storageActions">
-              <el-button :disabled="storageBusy" @click="editingKey = null">取消</el-button>
-              <el-button type="primary" :loading="writingStorage" :disabled="storageBusy" @click="writeStorage(entry, storageValue)">保存</el-button>
-            </div>
+    <section v-if="developerLocked" class="developerConfirm" aria-labelledby="developerConfirmTitle">
+      <el-card shadow="never" class="confirmCard">
+        <h3 id="developerConfirmTitle"><icon-alert-triangle :size="20" aria-hidden="true" />确认进入开发者选项</h3>
+        <p>此功能仅供开发调试，普通用户请勿开启。安装未知节点或修改、清除缓存可能导致程序异常或数据丢失。</p>
+        <p>请确认你了解相关风险后继续，系统将记住你的选择。</p>
+        <el-button type="primary" @click="confirmDeveloper">确认并继续</el-button>
+      </el-card>
+    </section>
+
+    <div v-else class="developer">
+      <settingGroup title="环境与调试">
+        <settingRow title="开发者工具" titleId="devToolsTitle" :icon="IconTerminal2" wide>
+          <template #description>
+            查看页面结构、控制台与网络请求。
+            <template v-if="!actualPlatform.isDesktop">浏览器模式请从浏览器菜单打开开发者工具。</template>
           </template>
-          <div v-else class="storageValue">{{ entry.value }}</div>
+          <el-button class="rowAction" type="primary" :loading="opening" :disabled="!actualPlatform.isDesktop" @click="openDevTools">打开 DevTools</el-button>
+          <template v-if="requestError" #extra>
+            <el-text type="danger" role="alert">{{ requestError }}</el-text>
+          </template>
+        </settingRow>
+        <settingRow title="模拟平台" titleId="platformSimulationTitle" :icon="IconDevices" wide
+          description="切换会重新加载当前页面。仅模拟前端分支，原生能力与服务端权限仍以实际环境为准。">
+          <el-select class="rowAction" :modelValue="platformSimulation" aria-label="模拟平台" @change="setPlatformSimulation">
+            <el-option label="实际平台" value="actual" />
+            <el-option label="浏览器" value="browser" />
+            <el-option label="Windows 桌面" value="windowsDesktop" />
+            <el-option label="macOS 桌面" value="macDesktop" />
+            <el-option label="移动端" value="mobile" />
+          </el-select>
+        </settingRow>
+        <settingRow tag="button" title="供应商开发工具" titleId="providerDebugTitle" :icon="IconCode" aria-haspopup="dialog"
+          description="授权读取本地供应商文件，调试生成接口与媒体结果。" @click="providerDebugVisible = true" />
+        <settingRow tag="button" title="Agent 系统提示词" titleId="developerPromptTitle" :icon="IconMessageCode" aria-haspopup="dialog"
+          description="编辑 Agent 的基础指令，保存后下一条消息生效。" @click="systemPromptVisible = true" />
+      </settingGroup>
+
+      <settingGroup title="引导与更新">
+        <settingRow title="首次使用引导" titleId="helloResetTitle" :icon="IconRestore" wide>
+          <template #description>当前{{ hello.completed ? '已完成' : '未完成' }}。重置后打开引导页，保留已配置的模型。</template>
+          <el-button class="rowAction" :loading="resettingHello" :disabled="importingStorage || writingStorage" @click="resetHello">重置并打开引导页</el-button>
+        </settingRow>
+        <settingRow title="更新说明" titleId="developerUpdateTitle" :icon="IconFileText" wide>
+          <el-button class="rowAction" :loading="openingUpdateBox" @click="openUpdateBox">查看更新说明</el-button>
+        </settingRow>
+        <settingRow v-if="!isRemoteConnection" title="自定义更新源" titleId="customUpdateTitle" :icon="IconCloudDownload"
+          description="填写更新清单和安装包所在的目录地址，保存后可在关于页选择。">
+          <template #extra>
+            <div class="urlEditor">
+              <el-input v-model="customUpdateUrl" placeholder="https://example.com/desktopUpdates" aria-label="自定义更新源目录地址"
+                clearable :disabled="savingUpdateUrl" @keyup.enter="saveCustomUpdateUrl" />
+              <el-button type="primary" :loading="savingUpdateUrl" @click="saveCustomUpdateUrl">保存</el-button>
+            </div>
+            <el-text v-if="updateUrlError" class="feedback" type="danger" role="alert">{{ updateUrlError }}</el-text>
+          </template>
+        </settingRow>
+      </settingGroup>
+
+      <settingGroup :title="isRemoteConnection ? '本地缓存' : '插件与缓存'">
+        <div v-if="!isRemoteConnection">
+          <details>
+            <settingRow tag="summary" title="手动安装插件" titleId="manualInstallTitle" :icon="IconPuzzle"
+              description="支持本地文件或文件直链，安装后可在插件市场查看。" />
+            <div class="pluginInstaller">
+              <div class="installOptions">
+                <el-select v-model="installType" class="rowAction" :disabled="!!installing" aria-label="安装插件类型">
+                  <el-option v-for="(item, type) in installTypes" :key="type" :label="item.label" :value="type" />
+                  <el-option label="Agent（暂未开放）" value="agent" disabled />
+                </el-select>
+                <el-checkbox v-if="canForceInstall" v-model="forceInstall" :disabled="!!installing">强制安装（允许覆盖同版本或降级）</el-checkbox>
+              </div>
+              <p>{{ selectedInstaller.description }}</p>
+              <input ref="fileInput" type="file" hidden :accept="selectedInstaller.accept" @change="installFile" />
+              <el-button :icon="IconFolderOpen" :loading="installing === 'file'" :disabled="!!installing" @click="fileInput?.click()">选择本地{{ selectedInstaller.label }}文件</el-button>
+              <div class="urlEditor">
+                <el-input v-model="pluginUrl" :disabled="!!installing" :placeholder="`https://example.com/${selectedInstaller.example}`"
+                  :aria-label="`${selectedInstaller.label}文件地址`" clearable @keyup.enter="installUrl" />
+                <el-button type="primary" :icon="IconDownload" :loading="installing === 'url'" :disabled="!!installing || !pluginUrl.trim()" @click="installUrl">从 URL 安装</el-button>
+              </div>
+            </div>
+          </details>
+          <el-text v-if="installError" class="feedback" type="danger" role="alert">{{ installError }}</el-text>
+          <el-text v-else-if="installedName" class="feedback" type="success" role="status">{{ installedName }} 已安装</el-text>
         </div>
-      </div>
+        <div>
+          <details>
+            <settingRow tag="summary" title="浏览器持久缓存" titleId="developerStorageTitle" :icon="IconDatabase">
+              <template #description>
+                管理当前站点的 localStorage。修改后需重新加载页面。
+                <el-text v-if="storageError" class="feedback" type="danger" role="alert">{{ storageError }}</el-text>
+                <el-text v-else-if="storageMessage" class="feedback" type="success" role="status">{{ translate(storageMessage) }}</el-text>
+              </template>
+              {{ storageEntries.length }} 项
+            </settingRow>
+            <div class="storageManager">
+              <p>导入会覆盖同名项，保留其他项。请通过上方的「首次使用引导」重置引导页。</p>
+              <div class="storageToolbar">
+                <input ref="storageFileInput" type="file" accept=".json,application/json" hidden @change="importStorage" />
+                <el-button :icon="IconUpload" :loading="importingStorage" :disabled="storageBusy" @click="storageFileInput?.click()">导入</el-button>
+                <el-button :icon="IconDownload" :disabled="storageBusy" @click="exportStorage">导出</el-button>
+                <el-button :icon="IconRefresh" :disabled="storageBusy" @click="loadStorage">刷新列表</el-button>
+              </div>
+              <div v-for="entry in storageEntries" :key="entry.key" class="storageItem">
+                <div class="storageHeader">
+                  <span class="storageKey">{{ entry.key || '（空键名）' }}</span>
+                  <div class="storageActions">
+                    <el-button :icon="IconPencil" text :disabled="storageBusy" :aria-label="`修改 ${entry.key}`" @click="editStorage(entry)">修改</el-button>
+                    <el-popconfirm title="确定删除这条缓存？" confirmButtonText="删除" cancelButtonText="取消" @confirm="writeStorage(entry, null)">
+                      <template #reference>
+                        <el-button :icon="IconTrash" type="danger" text :disabled="storageBusy" :aria-label="`删除 ${entry.key}`">删除</el-button>
+                      </template>
+                    </el-popconfirm>
+                  </div>
+                </div>
+                <template v-if="editingKey === entry.key">
+                  <el-input v-model="storageValue" type="textarea" :rows="5" :disabled="storageBusy" :aria-label="`${entry.key} 的值`" />
+                  <div class="storageActions">
+                    <el-button :disabled="storageBusy" @click="editingKey = null">取消</el-button>
+                    <el-button type="primary" :loading="writingStorage" :disabled="storageBusy" @click="writeStorage(entry, storageValue)">保存</el-button>
+                  </div>
+                </template>
+                <div v-else class="storageValue">{{ entry.value }}</div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </settingGroup>
     </div>
     <providerDebugDialog v-if="providerDebugVisible" v-model="providerDebugVisible" />
     <systemPromptDialog v-if="systemPromptVisible" v-model="systemPromptVisible" />
     <updateBox v-if="updateBoxVisible" v-model="updateBoxVisible" :version="updateBoxBuild.version" :buildCode="updateBoxBuild.hash || translate('未提供')" />
-    <div v-if="developerLocked" class="developerConfirm">
-      <icon-code :size="28" aria-hidden="true" />
-      <h3>确认进入开发者选项</h3>
-      <p>此功能仅供开发调试，普通用户请勿开启。安装未知节点或修改、清除缓存可能导致程序异常或数据丢失。请确认你了解相关风险后继续，系统将记住你的选择。</p>
-      <el-button type="primary" @click="confirmDeveloper">确认并继续</el-button>
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { notifyPluginChange } from "@/lib/pluginChanges";
+import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";
 import { locale, msg, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
+import { browserOnly } from "@toonflow2/webHook/features";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useDeveloperStore } from "@/stores/developer";
@@ -148,7 +151,12 @@ import { actualPlatform, isRemoteConnection, platformSimulation, setPlatformSimu
 import { installPluginFile } from "../../installPluginFile";
 import { ElMessage } from "element-plus";
 import axios from "axios";
-import { IconCode, IconTerminal2, IconFolderOpen, IconFileText, IconDownload, IconRefresh, IconRestore, IconPencil, IconTrash, IconUpload } from "@tabler/icons-vue";
+import {
+  IconAlertTriangle, IconCloudDownload, IconCode, IconDatabase, IconDevices, IconDownload, IconFileText, IconFolderOpen,
+  IconMessageCode, IconPencil, IconPuzzle, IconRefresh, IconRestore, IconTerminal2, IconTrash, IconUpload,
+} from "@tabler/icons-vue";
+import settingGroup from "../../settingGroup.vue";
+import settingRow from "../../settingRow.vue";
 
 const developerStore = useDeveloperStore();
 const hello = useHelloStore();
@@ -231,12 +239,14 @@ function confirmDeveloper() {
 
 const installTypes = {
   node: { get label() { return translate("节点"); }, accept: ".umd.js", example: "imageNode.umd.js", get description() { return translate("选择脚手架打包的 .umd.js 文件。"); } },
+  panel: { get label() { return translate("面板"); }, accept: ".panel.js", example: "myPanel.panel.js", get description() { return translate("选择面板脚手架打包的 .panel.js 文件。新装面板需在「插件市场 → 已安装 → 面板」中启用。"); } },
   ext: { get label() { return translate("文件扩展"); }, accept: ".ext.js,.umd.js", example: "image.ext.js", get description() { return translate("选择扩展脚手架打包的 .ext.js 文件。"); } },
   skill: { get label() { return translate("技能"); }, accept: ".zip,.md,.tar,.tar.gz,.tgz", example: "skill.zip", get description() { return translate("支持包含技能与资源的 .zip 包、SKILL.md，以及 .tar、.tar.gz、.tgz 包。"); } },
   tool: { get label() { return translate("工具"); }, accept: ".tool.js", example: "canvas.tool.js", get description() { return translate("选择脚手架打包的 .tool.js 文件。"); } },
 };
 const installType = ref<keyof typeof installTypes>("node");
 const selectedInstaller = computed(() => installTypes[installType.value]);
+const canForceInstall = computed(() => installType.value !== "panel" || !browserOnly);
 const fileInput = ref<HTMLInputElement>();
 const pluginUrl = ref("");
 const forceInstall = ref(false);
@@ -365,14 +375,24 @@ async function installUrl() {
 
 async function installPlugin(sourceType: "file" | "url", file?: File) {
   const type = installType.value;
+  const url = pluginUrl.value.trim();
+  const force = canForceInstall.value && forceInstall.value;
   installing.value = sourceType;
   installError.value = "";
   installedName.value = "";
   try {
+    // 单网页版在校验脚本后展示摘要并确认来源。
+    if (type === "panel" && !browserOnly) {
+      const address = !file && URL.canParse(url) ? new URL(url) : undefined;
+      const name = file?.name ?? address?.pathname.split("/").pop();
+      if (!name) throw new Error("请选择 .panel.js 文件或填写包含文件名的直链");
+      const source = address ? address.origin + address.pathname : translate("本地文件");
+      if (!await confirmPluginInstall({ type, name, source, overwrite: force })) return;
+    }
     if (file) {
-      installedName.value = await installPluginFile(type, file, forceInstall.value);
+      installedName.value = await installPluginFile(type, file, force);
     } else {
-      const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url: pluginUrl.value.trim(), force: forceInstall.value }, { headers: { "x-toonflow-workspace": "1" } });
+      const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url, force }, { headers: { "x-toonflow-workspace": "1" } });
       if (data.code !== 200) throw new Error(data.message || "安装失败");
       installedName.value = data.data.name;
       notifyPluginChange(type, data.data.name, "installed", data.data.revision);
@@ -404,128 +424,126 @@ async function openDevTools() {
 
 <style lang="scss" scoped>
 .developerPanel {
-  position: relative;
-  height: 100%;
-  overflow: hidden;
+  .developerConfirm {
+    display: grid;
+    justify-items: center;
+    padding-block: 24px;
+
+    .confirmCard {
+      width: min(100%, 460px);
+      border-radius: var(--ui-radius);
+
+      h3 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        color: var(--el-text-color-primary);
+        font-size: 16px;
+
+        svg { flex-shrink: 0; color: var(--el-color-warning); }
+      }
+
+      p {
+        margin: 12px 0;
+        font-size: 14px;
+        line-height: 1.7;
+        color: var(--el-text-color-regular);
+      }
+
+      .el-button { margin-top: 4px; }
+    }
+  }
 
   .developer {
-    height: 100%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    &.blurred { filter: blur(6px); user-select: none; pointer-events: none; }
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+    padding-bottom: 8px;
 
-    .toolDescription {
-      h3 { margin: 0 0 8px; font-size: 14px; color: var(--el-text-color-primary); }
-      p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--el-text-color-secondary); }
+    .rowAction { width: 160px; }
+    .feedback {
+      display: block;
+      margin-block: 6px 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .urlEditor, .installOptions, .storageToolbar, .storageActions, .storageHeader {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+
+      .el-button { margin-inline-start: 0; }
+    }
+
+    .urlEditor {
+      width: 100%;
+      .el-input { flex: 1 1 180px; min-width: 0; }
+    }
+
+    .pluginInstaller, .storageManager {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-inline-start: var(--iconSpace);
+      padding-bottom: 14px;
+
+      p {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--el-text-color-regular);
+      }
     }
 
     .pluginInstaller {
-      display: flex;
-      flex-direction: column;
       align-items: flex-start;
-      gap: 16px;
-      margin-top: 16px;
 
-      .installerHeader {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 12px;
+      .installOptions {
         width: 100%;
-
-        h3 { margin: 0; font-size: 14px; color: var(--el-text-color-primary); }
-        .typeSelect { width: 160px; }
-      }
-
-      .fileInput { display: none; }
-      .urlInstaller {
-        display: flex;
-        flex-wrap: wrap;
-        width: 100%;
-        gap: 12px;
-
-        .el-input { flex: 1; min-width: 200px; }
-      }
-    }
-
-    .developerRow {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-
-      .platformSelect { width: 180px; }
-
-      .updateSourceEditor {
-        display: flex;
-        flex: 1;
-        flex-wrap: wrap;
-        gap: 8px;
-        min-width: min(100%, 280px);
-
-        .el-input { flex: 1; min-width: 200px; }
+        column-gap: 16px;
+        .el-checkbox { height: auto; min-height: 32px; white-space: normal; }
       }
     }
 
     .storageManager {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      margin-top: 16px;
-      min-width: 0;
-
-      .storageToolbar {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-
-        .el-button { margin-left: 0; }
-      }
-
       .storageItem {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        padding: 12px;
-        border-radius: var(--el-border-radius-base);
-        background: var(--el-fill-color-light);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        padding-top: 10px;
+        border-block-start: 1px solid var(--el-border-color-lighter);
+        overflow-wrap: anywhere;
 
         .storageHeader {
-          display: flex;
-          align-items: center;
           justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 8px;
-
-          .storageKey { overflow-wrap: anywhere; font-size: 13px; font-weight: 500; }
+          .storageKey { color: var(--el-text-color-primary); font-size: 13px; font-weight: 500; }
+          .storageActions .el-button { padding-inline: 6px; }
         }
 
-        .storageActions { display: flex; justify-content: flex-end; flex-shrink: 0; }
-        .storageValue { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; font-size: 13px; color: var(--el-text-color-secondary); }
+        .storageActions { justify-content: flex-end; }
+        .storageValue {
+          overflow: auto;
+          max-height: 120px;
+          white-space: pre-wrap;
+          font-size: 13px;
+          line-height: 1.5;
+          color: var(--el-text-color-secondary);
+        }
       }
     }
-  }
 
-  .developerConfirm {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 16px;
-    padding: 24px;
-    overflow-y: auto;
-    text-align: center;
-    background: color-mix(in srgb, var(--el-bg-color) 75%, transparent);
+    @container generalGroup (max-width: 540px) {
+      .rowAction, .pluginInstaller > .el-button { width: 100%; }
+      .pluginInstaller, .storageManager { padding-inline-start: 0; }
+      .storageToolbar .el-button { flex: 1 1 auto; }
+    }
 
-    h3 { margin: 0; font-size: 16px; }
-    p { margin: 0; max-width: 320px; line-height: 1.6; color: var(--el-text-color-secondary); }
+    @container generalGroup (max-width: 360px) {
+      .urlEditor .el-button { width: 100%; }
+      .el-button { height: auto; min-height: 32px; white-space: normal; }
+    }
   }
 }
 </style>

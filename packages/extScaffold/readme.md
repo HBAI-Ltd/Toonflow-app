@@ -81,6 +81,7 @@ const props = defineProps<{ context: ExtContext }>();
 | 字段 | 用途 |
 | --- | --- |
 | `resource` | 资源身份，包括工作区目录、相对路径、标签名；画布节点另含 `nodeId`。 |
+| `db` | 当前扩展的持久化数据。同一扩展打开的文档和分屏共用一份数据，分别跟踪读取版本。 |
 | `files` | 固定到资源工作区的文件能力，包含 `read`、`readText`、`readJson`、`write`、`writeJson`、`list`、`rename`、`copy`、`reveal`、`remove`、`mkdir`、`acquireUrl`。 |
 | `text`、`loading`、`error`、`dirty` | 宿主管理的文本与加载、保存状态。通过 `updateText()` 提交编辑；不要直接修改宿主状态，`loading` 同时表示文件操作期间暂停编辑。 |
 | `active` | 文档页是否激活；画布节点据此挂载或释放展示，媒体组件可据此暂停。 |
@@ -100,6 +101,12 @@ const props = defineProps<{ context: ExtContext }>();
 二进制预览通过 `context.files.acquireUrl(path)` 取得 `{ url: Promise<string>, release() }`。无论加载完成与否，资源切换或组件卸载时都要调用 `release()`。不要自行撤销共享 URL。文件操作失败须交给界面呈现，路径必须为当前工作区内的相对路径。
 
 `files.copy(path, target)` 只在此工作区内复制，目标已存在时拒绝覆盖；目录复制禁止符号链接，失败可能保留部分目标内容，错误数据中的 `partial` 与 `target` 会说明。`files.reveal(path)` 只支持桌面客户端或本机 Windows/macOS 开发页面，远程访问会被拒绝。
+
+## 扩展数据
+
+宿主按已启用的扩展 ID 绑定 `context.db`，读写接口不接受 ID 或路径。单机版保存在数据目录下的 `pluginDB/ext/{扩展ID}.json`。关闭视图、停用扩展或更新版本后，旧视图无法继续读写。
+
+`await context.db.read()` 读取完整 JSON 对象。尚未保存时返回 `{}`，首次执行 `await context.db.write(value)` 才创建文件。写入会整体覆盖，字段、默认值和数据校验由扩展自行管理。修改已有数据前先读取，若其他视图在此期间保存了新版本，写入会失败。请重新读取并合并修改后再保存。
 
 ## 共享 Markdown 编辑依赖
 

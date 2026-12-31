@@ -1,10 +1,11 @@
 import type { Rule } from "@form-create/element-ui";
 import type { Plugin as MarketPlugin } from "@toonflow/contracts/channel";
+import type { NodeSlotMetadata } from "@toonflow/plugin-server/nodeSlots";
 import type { Raw } from "vue";
 
-export type PluginType = "node" | "skill" | "tool" | "agent" | "ext";
+export type PluginType = MarketPlugin["type"];
 
-export interface Plugin {
+export interface Plugin extends NodeSlotMetadata {
   key: string;
   marketIdentifiers?: string[];
   id?: number;
@@ -36,4 +37,5 @@ export interface Plugin {
   kind?: "local" | "remote";
   cardUrl?: string;
   loadError?: string;
+  retainedLocalTool?: boolean;
 }

@@ -1,6 +1,7 @@
 import axios from "axios";
 import { ElMessage } from "element-plus";
 import { actualPlatform } from "./platform";
+import { publicWeb } from "@/stores/multiTenant";
 
 declare global {
   interface WindowEventMap {
@@ -9,7 +10,7 @@ declare global {
 }
 
 export default async function saveFile(content: Blob | (() => Promise<Blob>), fileName: string): Promise<boolean> {
-  if (actualPlatform.isMobile) {
+  if (!publicWeb.value && actualPlatform.isMobile) {
     const blob = typeof content === "function" ? await content() : content;
     const { data } = await axios.post<{ url: string }>("/api/mobile/exports", blob, {
       params: { fileName }, headers: { "Content-Type": "application/octet-stream" },
@@ -33,7 +34,7 @@ export default async function saveFile(content: Blob | (() => Promise<Blob>), fi
       window.location.href = target.href;
     });
   }
-  if (actualPlatform.isDesktop) {
+  if (!publicWeb.value && actualPlatform.isDesktop) {
     const { data: selectData } = await axios.post<{ code: number; data: { token: string | null }; message?: string }>(
       "/api/desktop/selectSaveFile",
       { fileName },
@@ -88,6 +89,6 @@ export function registerDownloads() {
       link.dispatchEvent(new CustomEvent("downloadstate", { detail: false }));
     });
   }
-  if (actualPlatform.isDesktop || actualPlatform.isMobile) document.addEventListener("click", handleDownload, true);
+  if (!publicWeb.value && (actualPlatform.isDesktop || actualPlatform.isMobile)) document.addEventListener("click", handleDownload, true);
   return () => document.removeEventListener("click", handleDownload, true);
 }

@@ -61,6 +61,7 @@
         "@toonflow/node-image": "workspace:*",
         "@toonflow/node-shared": "workspace:*",
         "@toonflow/node-video": "workspace:*",
+        "@toonflow/panel-scaffold": "workspace:*",
         "@toonflow/plugin-server": "workspace:*",
         "@toonflow/providers": "workspace:*",
         "@toonflow/teams-scaffold": "workspace:*",
@@ -69,6 +70,7 @@
         "@toonflow/tool-canvas": "workspace:*",
         "@toonflow/tool-sandbox": "workspace:*",
         "@toonflow/tools-scaffold": "workspace:*",
+        "@toonflow2/webHook": "workspace:*",
         "aws-ssl-profiles": "^1.1.2",
         "conf": "^15.1.0",
         "cors": "^2.8.6",
@@ -127,17 +129,20 @@
         "@toonflow/contracts": "workspace:*",
         "@toonflow/ext-md": "workspace:*",
         "@toonflow/ext-scaffold": "workspace:*",
+        "@toonflow/ffmpeg": "workspace:*",
         "@toonflow/file": "workspace:*",
         "@toonflow/forms": "workspace:*",
         "@toonflow/i18n": "workspace:*",
         "@toonflow/model-icons": "workspace:*",
         "@toonflow/multi-tenant-scaffold": "workspace:*",
+        "@toonflow/node-frame-analysis": "workspace:*",
         "@toonflow/node-image": "workspace:*",
         "@toonflow/node-shared": "workspace:*",
         "@toonflow/node-text": "workspace:*",
         "@toonflow/node-truman-map": "workspace:*",
         "@toonflow/node-video": "workspace:*",
         "@toonflow/nodes-scaffold": "workspace:*",
+        "@toonflow/panel-scaffold": "workspace:*",
         "@toonflow/plugin-server": "workspace:*",
         "@toonflow/provider-web": "workspace:*",
         "@toonflow/providers": "workspace:*",
@@ -173,6 +178,7 @@
         "x-sender": "^1.4.6",
       },
       "devDependencies": {
+        "@toonflow2/webHook": "workspace:*",
         "@types/lodash-es": "^4.17.12",
         "@types/semver": "^7.8.0",
         "@types/three": "0.184.0",
@@ -205,6 +211,7 @@
       "version": "1.0.0",
       "dependencies": {
         "@toonflow/ext-scaffold": "workspace:*",
+        "@toonflow/i18n": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -304,6 +311,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@toonflow/file": "workspace:*",
+        "@toonflow/i18n": "workspace:*",
         "@toonflow/plugin-server": "workspace:*",
         "@vitejs/plugin-vue": "^6.0.8",
         "vite": "^8.2.2",
@@ -400,6 +408,7 @@
         "@toonflow/i18n": "workspace:*",
       },
       "devDependencies": {
+        "@toonflow/file": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -437,6 +446,7 @@
         "@toonflow/file": "workspace:*",
         "@toonflow/forms": "workspace:*",
         "@toonflow/i18n": "workspace:*",
+        "@toonflow/model-icons": "workspace:*",
         "@toonflow/multi-tenant-scaffold": "workspace:*",
         "express": "^5.2.1",
         "uqr": "^0.1.3",
@@ -566,7 +576,7 @@
     },
     "packages/multiTenant/plugins": {
       "name": "@toonflow/multi-tenant-plugins",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "@toonflow/i18n": "workspace:*",
@@ -649,6 +659,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
+        "@toonflow/contracts": "workspace:*",
         "@toonflow/file": "workspace:*",
         "@toonflow/i18n": "workspace:*",
         "@toonflow/providers": "workspace:*",
@@ -914,6 +925,7 @@
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
+        "@toonflow/i18n": "workspace:*",
         "@toonflow/node-frame-analysis": "workspace:*",
         "@toonflow/node-shared": "workspace:*",
         "@toonflow/node-video": "workspace:*",
@@ -949,6 +961,66 @@
       "peerDependencies": {
         "@vue-flow/core": "^1.48.2",
         "element-plus": "^2.14.5",
+        "vue": "^3.5.42",
+      },
+    },
+    "packages/panel/ecommerceStudio": {
+      "name": "@toonflow/panel-ecommercestudio",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@toonflow/panel-scaffold": "workspace:*",
+        "typescript": "~6.0.3",
+        "vite": "^8.2.2",
+        "vue-tsc": "^3.3.11",
+      },
+      "peerDependencies": {
+        "element-plus": "^2.14.5",
+        "vue": "^3.5.42",
+      },
+    },
+    "packages/panel/shortDramaStudio": {
+      "name": "@toonflow/panel-shortdramastudio",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@toonflow/panel-scaffold": "workspace:*",
+        "typescript": "~6.0.3",
+        "vite": "^8.2.2",
+        "vue-tsc": "^3.3.11",
+      },
+      "peerDependencies": {
+        "element-plus": "^2.14.5",
+        "vue": "^3.5.42",
+      },
+    },
+    "packages/panel/videoRemake": {
+      "name": "@toonflow/panel-videoremake",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@toonflow/panel-scaffold": "workspace:*",
+        "typescript": "~6.0.3",
+        "vite": "^8.2.2",
+        "vue-tsc": "^3.3.11",
+      },
+      "peerDependencies": {
+        "element-plus": "^2.14.5",
+        "vue": "^3.5.42",
+      },
+    },
+    "packages/panelScaffold": {
+      "name": "@toonflow/panel-scaffold",
+      "version": "0.0.0",
+      "dependencies": {
+        "@babel/parser": "^7.29.8",
+        "@toonflow/file": "workspace:*",
+        "@toonflow/plugin-server": "workspace:*",
+        "@vitejs/plugin-vue": "^6.0.8",
+        "vite": "^8.2.2",
+        "zod": "^4.6.2",
+      },
+      "devDependencies": {
+        "@toonflow/nodes-scaffold": "workspace:*",
+      },
+      "peerDependencies": {
         "vue": "^3.5.42",
       },
     },
@@ -1092,6 +1164,7 @@
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "@toonflow/file": "workspace:*",
+        "@toonflow/i18n": "workspace:*",
         "puppeteer-core": "25.12.0",
         "zod": "^4.6.2",
       },
@@ -1220,6 +1293,42 @@
       },
       "devDependencies": {
         "@toonflow/tools-scaffold": "workspace:*",
+      },
+    },
+    "packages/webHook": {
+      "name": "@toonflow2/webHook",
+      "version": "0.0.0",
+      "dependencies": {
+        "@babel/parser": "^7.29.8",
+        "@earendil-works/pi-ai": "0.85.1",
+        "@toonflow/contracts": "workspace:*",
+        "@toonflow/ffmpeg": "workspace:*",
+        "@toonflow/file": "workspace:*",
+        "@toonflow/node-audio": "workspace:*",
+        "@toonflow/node-image": "workspace:*",
+        "@toonflow/node-shared": "workspace:*",
+        "@toonflow/node-video": "workspace:*",
+        "@toonflow/panel-scaffold": "workspace:*",
+        "@toonflow/plugin-server": "workspace:*",
+        "axios": "^1.20.0",
+        "buffer": "5.7.1",
+        "fflate": "^0.8.3",
+        "path-to-regexp": "8.4.2",
+        "qs": "6.16.0",
+        "semver": "7.8.0",
+        "typescript": "~6.0.3",
+        "vue": "^3.5.42",
+        "zod": "^4.6.2",
+      },
+      "devDependencies": {
+        "@toonflow/server": "workspace:*",
+        "@types/express": "^5.0.6",
+        "@types/qs": "6.15.1",
+        "@types/semver": "^7.8.0",
+        "mediabunny": "1.66.8",
+        "onnxruntime-web": "1.31.1",
+        "sharp": "0.35.5",
+        "vite": "^8.2.2",
       },
     },
   },
@@ -1950,6 +2059,14 @@
 
     "@toonflow/nodes-scaffold": ["@toonflow/nodes-scaffold@workspace:packages/nodeScaffold"],
 
+    "@toonflow/panel-ecommercestudio": ["@toonflow/panel-ecommercestudio@workspace:packages/panel/ecommerceStudio"],
+
+    "@toonflow/panel-scaffold": ["@toonflow/panel-scaffold@workspace:packages/panelScaffold"],
+
+    "@toonflow/panel-shortdramastudio": ["@toonflow/panel-shortdramastudio@workspace:packages/panel/shortDramaStudio"],
+
+    "@toonflow/panel-videoremake": ["@toonflow/panel-videoremake@workspace:packages/panel/videoRemake"],
+
     "@toonflow/plugin-server": ["@toonflow/plugin-server@workspace:packages/pluginServer"],
 
     "@toonflow/provider-web": ["@toonflow/provider-web@workspace:packages/providers/ui"],
@@ -1995,6 +2112,8 @@
     "@toonflow/updateServer": ["@toonflow/updateServer@workspace:apps/updateServer"],
 
     "@toonflow/web": ["@toonflow/web@workspace:apps/web"],
+
+    "@toonflow2/webHook": ["@toonflow2/webHook@workspace:packages/webHook"],
 
     "@tootallnate/once": ["@tootallnate/once@2.0.1", "https://registry.npmmirror.com/@tootallnate/once/-/once-2.0.1.tgz", {}, "sha512-HqmEUIGRJ5fSXchkVgR5F7qn48bDBzv0kWj/Kfu5e6uci4UlEeng4331LnBkWffb++Ei3FOVLxo8JJWMFBDMeQ=="],
 
@@ -2071,6 +2190,10 @@
     "@types/d3-zoom": ["@types/d3-zoom@3.0.8", "https://registry.npmmirror.com/@types/d3-zoom/-/d3-zoom-3.0.8.tgz", { "dependencies": { "@types/d3-interpolate": "*", "@types/d3-selection": "*" } }, "sha512-iqMC4/YlFCSlO8+2Ii1GGGliCAY4XdeG748w5vQUbevlbDu0zSjH/+jojorQVBK/se0j6DUFNPBGSqD3YWYnDw=="],
 
     "@types/debug": ["@types/debug@4.1.13", "https://registry.npmmirror.com/@types/debug/-/debug-4.1.13.tgz", { "dependencies": { "@types/ms": "*" } }, "sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw=="],
+
+    "@types/dom-mediacapture-transform": ["@types/dom-mediacapture-transform@0.1.12", "", { "dependencies": { "@types/dom-webcodecs": "*" } }, "sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw=="],
+
+    "@types/dom-webcodecs": ["@types/dom-webcodecs@0.1.13", "", {}, "sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ=="],
 
     "@types/express": ["@types/express@5.0.6", "https://registry.npmmirror.com/@types/express/-/express-5.0.6.tgz", { "dependencies": { "@types/body-parser": "*", "@types/express-serve-static-core": "^5.0.0", "@types/serve-static": "^2" } }, "sha512-sKYVuV7Sv9fbPIt/442koC7+IIwK5olP1KWeD88e/idgoJqDm3JV/YUiPwkoKK92ylff2MGxSz1CSjsXelx0YA=="],
 
@@ -2848,6 +2971,8 @@
 
     "media-typer": ["media-typer@1.1.1", "https://registry.npmmirror.com/media-typer/-/media-typer-1.1.1.tgz", {}, "sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ=="],
 
+    "mediabunny": ["mediabunny@1.66.8", "", { "dependencies": { "@types/dom-mediacapture-transform": "^0.1.11", "@types/dom-webcodecs": "0.1.13" } }, "sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og=="],
+
     "memoize-one": ["memoize-one@6.0.0", "https://registry.npmmirror.com/memoize-one/-/memoize-one-6.0.0.tgz", {}, "sha512-rkpe71W0N0c0Xz6QD0eJETuWAJGnJ9afsl1srmwPrI+yBCkge5EycXXbYRyvL29zZVUWQCY7InPRCv3GDXuZNw=="],
 
     "merge-descriptors": ["merge-descriptors@2.0.0", "https://registry.npmmirror.com/merge-descriptors/-/merge-descriptors-2.0.0.tgz", {}, "sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g=="],
@@ -3534,6 +3659,12 @@
 
     "@toonflow/nodes-scaffold/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
+    "@toonflow/panel-ecommercestudio/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@toonflow/panel-shortdramastudio/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@toonflow/panel-videoremake/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
     "@toonflow/provider-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@toonflow/title-bar/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
@@ -3549,6 +3680,8 @@
     "@toonflow/tool-truman-map/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@toonflow/web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@toonflow2/webHook/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@vue-flow/core/@vueuse/core": ["@vueuse/core@10.11.1", "https://registry.npmmirror.com/@vueuse/core/-/core-10.11.1.tgz", { "dependencies": { "@types/web-bluetooth": "^0.0.20", "@vueuse/metadata": "10.11.1", "@vueuse/shared": "10.11.1", "vue-demi": ">=0.14.8" } }, "sha512-guoy26JQktXPcz+0n3GukWIy/JDNKti9v6VEMu6kV2sYBsWuGiTU8OWdg+ADfUbHg3/3DlqySDe7JmdHrktiww=="],
 

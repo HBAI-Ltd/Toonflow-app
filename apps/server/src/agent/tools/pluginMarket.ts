@@ -21,7 +21,7 @@ export function createPluginMarketTools(question?: QuestionContext): ToolDefinit
     async execute(toolCallId, params, signal) {
       if (!question) throw new Error("请先打开 Toonflow 桌面或网页");
       const plugin = resolveMarketPlugin(params, signal);
-      const types = { node: "节点", tool: "工具", skill: "技能", ext: "文件扩展", agent: "Agent" };
+      const types = { node: "节点", tool: "工具", skill: "技能", ext: "文件扩展", agent: "Agent", panel: "面板" };
       const request: QuestionRequest & { requiresLocalApproval: true } = {
         requiresLocalApproval: true,
         title: translateMessage("安装插件"),

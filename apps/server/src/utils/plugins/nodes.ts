@@ -6,6 +6,7 @@ import { lstat, mkdir, readFile, readdir, writeAtomic } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import { mergeLocalModelDeclarations } from "@toonflow/plugin-server/localModels";
+import { nodeSlotMetadataSchema } from "@toonflow/plugin-server/nodeSlots";
 import conf from "@/utils/conf";
 import { parseNodeMetadata } from "./nodeMetadata";
 import { loadToolModule, parseTool, validateToolConfig } from "./tools";
@@ -33,6 +34,16 @@ export async function listNodeNames() {
   return [...names].sort((left, right) => left.localeCompare(right));
 }
 
+export function parseNodeDeclaration(source: string) {
+  const metadata = parseNodeMetadata(source);
+  if (source.startsWith("/*! toonflowNode:") && !Object.keys(metadata).length) {
+    throw Object.assign(new Error("节点声明无效，请重新构建节点"), { status: 400 });
+  }
+  const slots = nodeSlotMetadataSchema.safeParse(metadata);
+  if (!slots.success) throw Object.assign(new Error("节点槽位声明无效，请重新构建节点", { cause: slots.error }), { status: 400 });
+  return { metadata, slotMetadata: slots.data };
+}
+
 export async function readNodePackage(name: string, includeDisabled = false) {
   nodeNameSchema.parse(name);
   const binding = nodeBinding(name);
@@ -57,11 +68,7 @@ export async function readNodePackage(name: string, includeDisabled = false) {
   if (bytes.length > 20 * 1024 * 1024) throw Object.assign(new Error("节点文件不能超过 20 MB"), { status: 400 });
   const source = bytes.toString("utf8");
   const revision = asset?.digest ?? createHash("sha256").update(bytes).digest("hex");
-  const metadata = parseNodeMetadata(source);
-  if (source.startsWith("/*! toonflowNode:") && !Object.keys(metadata).length) {
-    throw Object.assign(new Error("节点声明无效，请重新构建节点"), { status: 400 });
-  }
-  return { source, bytes, metadata, installedAt, revision, enabled: !marker, origin: asset ? "module" : "disk" };
+  return { source, bytes, ...parseNodeDeclaration(source), installedAt, revision, enabled: !marker, origin: asset ? "module" : "disk" };
 }
 
 function nodeDetails(name: string, metadata: Record<string, unknown>, installedAt: number) {
@@ -86,8 +93,8 @@ function nodeDetails(name: string, metadata: Record<string, unknown>, installedA
 }
 
 export async function readNode(name: string) {
-  const { metadata, installedAt, revision, enabled, origin } = await readNodePackage(name, true);
-  return { ...nodeDetails(name, metadata, installedAt), revision, enabled, origin };
+  const { metadata, slotMetadata, installedAt, revision, enabled, origin } = await readNodePackage(name, true);
+  return { ...nodeDetails(name, metadata, installedAt), ...slotMetadata, revision, enabled, origin };
 }
 
 export function parseNodeModels(source: string) {

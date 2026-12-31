@@ -123,7 +123,7 @@ async function unpack(directory: string, signal: AbortSignal) {
     if (!entry) throw new Error("站点包包含不支持的条目");
     const path = entry[3].replace(/\/$/, "");
     const parts = path.split("/");
-    if (![binary, "server", "web", "nodes", "tools", "ext", "skills", "mcp", "multiTenant", "whisper"].includes(parts[0]) ||
+    if (![binary, "server", "web", "nodes", "tools", "ext", "panel", "skills", "mcp", "multiTenant", "whisper"].includes(parts[0]) ||
         parts.some(part => !part || /[\\:\x00-\x1f]|[. ]$/.test(part) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part)) || entries.has(path)) {
       throw new Error("站点包文件路径无效或重复");
     }

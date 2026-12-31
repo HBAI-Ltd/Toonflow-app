@@ -1,12 +1,27 @@
 import { z } from "zod";
-import { loadMediaProviderSource, replaceMediaProviderModels } from "@/utils/media/provider";
-import { t, translateError } from "@/lib/i18n";
+import { loadMediaProviderSource, replaceMediaProviderModels, validateMediaProviderSource } from "@/utils/media/provider";
+import { t } from "@/lib/i18n";
+import { errorFromCause } from "@/lib/responseFormat";
 import { requireDirectModelAccess } from "@/utils/ai/platformModels";
+import { currentIdentity } from "@/utils/multiTenant/context";
+import { isEnabled } from "@/utils/multiTenant/mode";
 
 export const providerDebugSchema = {
   source: z.string().min(1).max(2 * 1024 * 1024),
   config: z.record(z.string(), z.json()).default({}),
 };
+
+export function validateProviderDraft(source: string) {
+  if (isEnabled() && currentIdentity()?.role !== "admin") {
+    throw Object.assign(new Error("只有管理员可以调试供应商"), { status: 403 });
+  }
+  const provider = validateMediaProviderSource(source, true);
+  // 保留 ID 会让运行时查找单机已安装的账号供应商。后台只允许调试自定义源码。
+  if (isEnabled() && provider.id.toLowerCase() === "toonflow") {
+    throw Object.assign(new Error("不能使用 Toonflow 账号供应商的保留 ID"), { status: 400 });
+  }
+  return provider;
+}
 
 export async function inspectProviderSource(source: string) {
   requireDirectModelAccess();
@@ -27,7 +42,6 @@ export async function runProviderSource(
   send: (event: Record<string, unknown>) => void,
   models?: Parameters<typeof replaceMediaProviderModels>[1],
 ) {
-  requireDirectModelAccess();
   const startedAt = performance.now();
   const secretFields = /api.?key|secret|token|password|authorization|cookie|credential|private.?key|access.?key|signature/i;
   const secrets = new Set<string>();
@@ -41,6 +55,7 @@ export async function runProviderSource(
     for (const [key, item] of Object.entries(value)) collectSecrets(item, sensitive || secretFields.test(key), seen);
   }
   collectSecrets(config);
+  collectSecrets(request);
   function redactText(text: string) {
     const values = [...new Set([...secrets].flatMap(secret => {
       const token = secret.trim().replace(/^(?:Bearer|Basic)\s+/i, "");
@@ -109,7 +124,9 @@ export async function runProviderSource(
   }, { preconnect: fetch.preconnect }) as typeof fetch;
 
   try {
-    const provider = await loadMediaProviderSource(models === undefined ? source : replaceMediaProviderModels(source, models), config, signal, fetchRequest);
+    const draft = models === undefined ? source : replaceMediaProviderModels(source, models);
+    if (isEnabled()) validateProviderDraft(draft);
+    const provider = await loadMediaProviderSource(draft, config, signal, fetchRequest);
     collectSecrets(provider.config);
     const model = provider.models.find(model => model.id === request.model);
     if (!model) throw new Error("模型已变更，请重新选择模型");
@@ -138,7 +155,6 @@ export async function runProviderSource(
     });
     send({ type: "result", assets: result, response: redact(result), duration: Math.round(performance.now() - startedAt) });
   } catch (error) {
-    // 调试只在单机运行（多租户在开流前就被 requireDirectModelAccess 拒绝），面板给供应商开发者定位问题，照常显示原文（缺的命令名、本机路径）。
-    send({ type: "error", message: redact(translateError(error)), duration: Math.round(performance.now() - startedAt) });
+    send({ type: "error", message: redact(errorFromCause(error).message), duration: Math.round(performance.now() - startedAt) });
   }
 }

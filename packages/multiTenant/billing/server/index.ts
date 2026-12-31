@@ -1,6 +1,8 @@
 import type { Request } from "express";
+import type { BatchPrice } from "../priceConfig";
 import { dirname } from "node:path";
-import { billingUnit } from "../config";
+import { withFileAccess } from "@toonflow/file";
+import type { BillingUnitSettings } from "../config";
 import type { Sponsor } from "../tables";
 import type { BillingChargeList, BillingCredit, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RedeemCodeCreate, RedeemCodeList } from "../config";
 import { createBilling, createModelBilling, type PaymentNotice, type Product, type SavePrice } from "../index";
@@ -8,17 +10,19 @@ import conf from "@toonflow/multi-tenant-scaffold/host/utils/conf";
 import { t, translateMessage } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
 import { describeDriver, installDriverFile, removeDriverFile } from "@toonflow/multi-tenant-scaffold/host/utils/drivers";
 import { assertAppRequest } from "@toonflow/multi-tenant-scaffold/host/utils/mcp/control";
-import { accessControl, requestIdentity, requireAdmin } from "@toonflow/multi-tenant-scaffold/host/control";
+import { canProbeDuration } from "@toonflow/multi-tenant-scaffold/host/utils/media/tasks";
+import { accessControl, requestIdentity, requireAdmin, trackBackground } from "@toonflow/multi-tenant-scaffold/host/control";
 import type { HostModule } from "@toonflow/multi-tenant-scaffold/host/control";
 import { isEnabled } from "@toonflow/multi-tenant-scaffold/host/mode";
 import { getCapability, notifyEvent } from "@toonflow/multi-tenant-scaffold/host/registry";
-import { listPaymentDrivers, loadPaymentDriverFile, paymentDriversDirectory } from "./paymentDrivers";
+import { isBuiltinPayment, listPaymentDrivers, loadPaymentDriverFile, paymentDriversDirectory, readPaymentSource } from "./paymentDrivers";
+export { validatePaymentAssistantText } from "../paymentAssistant";
 
 // 账务模块的 HTTP 适配：后台的账号余额、任务记录、充值、支付方式与兑换码，成员本人的余额、充值下单、查单与兑换，以及支付通知。业务规则在 billing 子包。
 const dataDirectory = dirname(conf.path);
 type TeamAccess = { resolveSponsor(userId: string, transaction: unknown): Promise<Sponsor | undefined> };
 export const billing = createBilling(dataDirectory, {
-  notifyEvent,
+  notifyEvent: (name, data) => trackBackground(notifyEvent(name, data)),
   paymentDrivers: () => listPaymentDrivers(dataDirectory),
   async resolveSponsor(userId, transaction) {
     const team = getCapability<TeamAccess>("team.access");
@@ -32,6 +36,7 @@ type ProductDirectory = {
   legacyPrices(): Promise<(Pick<Product, "id" | "type"> & { price: unknown })[]>;
 };
 export const modelBilling = createModelBilling(dataDirectory, billing, {
+  canProbeDuration,
   translate: translateMessage,
   products: async () => getCapability<ProductDirectory>("models.catalog")?.listProducts() ?? [],
   legacyPrices: async () => getCapability<ProductDirectory>("models.catalog")?.legacyPrices() ?? [],
@@ -43,6 +48,10 @@ export function listPrices(req: Request) {
 export function savePrice(req: Request, input: SavePrice) {
   requireAdmin(req);
   return accessControl(() => modelBilling.save(input));
+}
+export function saveBatch(req: Request, input: BatchPrice) {
+  requireAdmin(req);
+  return accessControl(() => modelBilling.saveBatch(input));
 }
 
 export async function getUserBilling(req: Request, userId: string) {
@@ -83,6 +92,16 @@ export async function getRecharge(req: Request) {
   return accessControl(() => billing.readRecharge());
 }
 
+export function getBillingUnit(req: Request) {
+  requireAdmin(req);
+  return accessControl(() => billing.readUnit());
+}
+
+export function saveBillingUnit(req: Request, settings: BillingUnitSettings, expectedRevision: number) {
+  requireAdmin(req);
+  return accessControl(() => billing.saveUnit(settings, expectedRevision));
+}
+
 export async function saveRecharge(req: Request, settings: RechargeSettings, expectedRevision: number) {
   requireAdmin(req);
   return accessControl(() => billing.saveRecharge(settings, expectedRevision));
@@ -91,6 +110,11 @@ export async function saveRecharge(req: Request, settings: RechargeSettings, exp
 export async function listRechargeOrders(req: Request, options: RechargeOrderList) {
   requireAdmin(req);
   return accessControl(() => billing.listRechargeOrders(options));
+}
+
+export function checkAdminRechargeOrder(req: Request, orderId: string) {
+  requireAdmin(req);
+  return accessControl(() => billing.checkAdminRechargeOrder(orderId));
 }
 
 export async function closeRechargeOrder(req: Request, orderId: string) {
@@ -103,10 +127,7 @@ export async function readPayments(req: Request): Promise<PaymentSnapshot> {
   requireAdmin(req);
   const entries = await accessControl(() => billing.readPayments());
   return {
-    drivers: entries.map(({ driver, ...state }) => {
-      const { builtin: _builtin, ...described } = describeDriver(driver, false);
-      return { ...described, ...state };
-    }),
+    drivers: entries.map(({ driver, ...state }) => ({ ...describeDriver(driver, isBuiltinPayment(driver.name)), ...state })),
   };
 }
 
@@ -121,19 +142,37 @@ export async function testPayment(req: Request, input: PaymentTest) {
   return accessControl(() => billing.testPayment(input));
 }
 
-// 安装支付驱动：内容是一个 TypeScript 文件，放进数据目录的 paymentDrivers，文件名取驱动自己的名称；装好立刻出现在支付方式里。
-export async function installPaymentDriver(req: Request, input: { source: string; force?: boolean }) {
+export function getPaymentDriverSource(req: Request, name: string) {
   requireAdmin(req);
-  await installDriverFile(paymentDriversDirectory(dataDirectory), "payment", input, path => loadPaymentDriverFile(path));
+  return readPaymentSource(dataDirectory, name);
+}
+
+// 编辑已安装驱动时绑定原文件的标识和版本。手动导入同名文件仍需确认覆盖。
+export async function installPaymentDriver(req: Request, input: { source: string; force?: boolean; editing?: { name: string; digest: string } }) {
+  requireAdmin(req);
+  const directory = paymentDriversDirectory(dataDirectory);
+  await withFileAccess([directory + ".lock"], "write", async () => {
+    const { editing } = input;
+    if (editing) {
+      const current = await readPaymentSource(dataDirectory, editing.name);
+      if (current.digest !== editing.digest) throw Object.assign(new Error("支付驱动已更新，请重新读取后再修改"), { status: 412 });
+      if (!input.force) throw Object.assign(new Error("请确认覆盖已安装的支付驱动"), { status: 409 });
+    }
+    await installDriverFile(directory, "payment", input, path => loadPaymentDriverFile(path, editing?.name));
+  });
   return readPayments(req);
 }
 
 // 卸载只删驱动文件；启用中的、还有待支付订单的不能卸载。保存过的配置留在数据库里，重新安装后接着用。
 export async function uninstallPaymentDriver(req: Request, name: string) {
   requireAdmin(req);
-  if (!(await listPaymentDrivers(dataDirectory)).some(driver => driver.name === name)) throw Object.assign(new Error(t`找不到支付驱动 ${name}`), { status: 404 });
-  await accessControl(() => billing.assertPaymentRemovable(name));
-  await removeDriverFile(paymentDriversDirectory(dataDirectory), "payment", name);
+  if (isBuiltinPayment(name)) throw Object.assign(new Error("内置支付驱动不能卸载"), { status: 403 });
+  const directory = paymentDriversDirectory(dataDirectory);
+  await withFileAccess([directory + ".lock"], "write", async () => {
+    if (!(await listPaymentDrivers(dataDirectory)).some(driver => driver.name === name)) throw Object.assign(new Error(t`找不到支付驱动 ${name}`), { status: 404 });
+    await accessControl(() => billing.assertPaymentRemovable(name));
+    await removeDriverFile(directory, "payment", name);
+  });
   return readPayments(req);
 }
 
@@ -201,7 +240,7 @@ export async function redeemOwnCode(req: Request, code: string) {
 
 export async function readOwnBalance(req: Request) {
   const user = requireMember(req);
-  if (user.role !== "user") return { wallet: { balance: "0", reserved: "0", available: "0" }, transactions: [] };
+  if (user.role !== "user") return { unit: (await accessControl(() => billing.readUnit())).unit, wallet: { balance: "0", reserved: "0", available: "0" }, transactions: [] };
   return accessControl(() => billing.read(user.id));
 }
 
@@ -210,14 +249,18 @@ export default {
   emits: ["payment.callback", "payment.credited"],
   memberFeatures: ["home.balance"],
   name: billing.name, access: billing.access, rawTextPath: "/payment/callback", prepare: () => billing.prepare(),
+  background: billing.reconcilePayments,
   beforeUnload: () => accessControl(() => billing.beforeUnload()),
   // 仅管理员需要知道有没有可定价的模型目录。卸载模型不影响钱包与历史记录。
-  session: async user => ({
-    billing: {
-      unit: billingUnit,
-      ...(user?.role === "admin" ? { pricingAvailable: !!getCapability<ProductDirectory>("models.catalog")?.listProducts } : {}),
-    },
-  }),
+  session: async user => {
+    const { unit, unitsPerYuan, configured } = await billing.readUnit();
+    return {
+      billing: {
+        unit,
+        ...(user?.role === "admin" ? { unitsPerYuan, configured, pricingAvailable: !!getCapability<ProductDirectory>("models.catalog")?.listProducts } : {}),
+      },
+    };
+  },
   // 后台总览：待支付订单、可用的兑换码、今日任务数与消耗。
   overview: since => accessControl(() => billing.overview(since)),
 } satisfies HostModule;

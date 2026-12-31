@@ -1,5 +1,6 @@
 <template>
   <section ref="panelElement" class="documentPanel" :class="{ withWorkspaceMenu: !titleBarPlatform }" aria-label="文档工作区">
+    <div ref="treeOverlay" class="treeOverlay" :style="{ left: treeRailWidth + 'px' }" />
     <dockview-vue class="documentLayout" :theme="theme" :disableAutoResizing="true" :disableFloatingGroups="true" @ready="onLayoutReady" />
     <openWithDialog ref="openWithRef" />
     <quickOpen v-if="directory" ref="quickOpenRef" :directory="directory" @open="selection => openSelection(selection).catch(reportError)" />
@@ -13,7 +14,9 @@ import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview
 import { ElMessage } from "element-plus";
 import type { ExtContext, ExtDefinition, ExtResource } from "@toonflow/ext-scaffold/runtime";
 import { useWorkspaceProject } from "@/stores/workspace";
+import { publicWeb } from "@/stores/multiTenant";
 import { settings, settingsStorage } from "@/stores/settings";
+import { onFileTreeChange } from "@/lib/collab";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { waitForControlValue } from "@/lib/mcpControl";
 import { titleBarPlatform } from "@/lib/platform";
@@ -60,6 +63,9 @@ const openWithRef = ref<InstanceType<typeof openWithDialog>>();
 const quickOpenRef = ref<InstanceType<typeof quickOpen>>();
 const searchRef = ref<InstanceType<typeof workspaceSearch>>();
 const panelElement = ref<HTMLElement>();
+const treeOverlay = ref<HTMLElement>();
+const compactTree = ref(false);
+const treeRailWidth = 48;
 let changingFiles = false;
 let openRevision = 0;
 let opening = Promise.resolve();
@@ -68,6 +74,11 @@ const active = ref(true);
 const ready = ref(false);
 // 文件树刷新时一并重读节点卡片。
 const nodesRevision = ref(0);
+// 每个项目的预览标签共用成功写入的摘要，下一次完整读取节点后以文件为准。
+const savedExcerpts = shallowReactive(new Map<string, string>());
+function excerptKey(canvasPath: string, nodeId: string) {
+  return JSON.stringify([directory, pathIdentity(canvasPath), nodeId]);
+}
 let refreshFileTree = () => {};
 let restoring = false;
 let rebuilding = false;
@@ -86,6 +97,7 @@ const canvasExtension: ExtDefinition = {
   id: "canvasCards", displayName: "画布", resourceKind: "file", extensions: ["json"],
   load: async () => ({ default: (view: { context: ExtContext }) => h(canvasCards, {
     directory: view.context.resource.directory, canvasPath: view.context.resource.path || undefined, revision: nodesRevision.value, readNodes: props.readNodes, open: openCard,
+    savedExcerpt: (canvasPath, nodeId) => savedExcerpts.get(excerptKey(canvasPath, nodeId)),
   }) }),
 };
 const overviewSelection: TreeSelection = { filePath: "", label: "" };
@@ -99,7 +111,11 @@ function ensureOverview() {
 }
 
 function editorParams(id: string, session: DocumentSession): EditorParams {
-  return { session, view: views.get(id)!, close: () => closeEditor(id).catch(reportError), action: action => { void tabAction(id, action).catch(reportError); } };
+  return {
+    session, view: views.get(id)!, refreshFileTree,
+    close: () => closeEditor(id).catch(reportError),
+    action: action => { void tabAction(id, action).catch(reportError); },
+  };
 }
 
 function updateTabDescriptions() {
@@ -186,26 +202,53 @@ function selectionOf(resource: ExtResource): TreeSelection {
 
 function onLayoutReady({ api }: DockviewReadyEvent) {
   if (!directory) return;
-  const tree = api.addPanel({ id: "files", component: "fileTree", initialWidth: treeWidth, minimumWidth: 180,
-    params: { directory, selection: activeSelection, executeFileAction, readNodes: props.readNodes, focusNode: props.focusNode,
+  const tree = api.addPanel({ id: "files", component: "fileTree", initialWidth: treeWidth, minimumWidth: 180, maximumWidth: 600,
+    params: { directory, selection: activeSelection, compactTree, treeOverlay: treeOverlay.value, executeFileAction, readNodes: props.readNodes, focusNode: props.focusNode,
       open: (selection: TreeSelection, preview = false) => { void openSelection(selection, lifetime.signal, false, undefined, preview).catch(reportError); },
       quickOpen: () => quickOpenRef.value?.open(), search: () => searchRef.value?.open() },
   });
   tree.group.header.hidden = true;
   let treeRevision = 0;
-  refreshFileTree = () => { nodesRevision.value++; tree.api.updateParameters({ revision: ++treeRevision }); };
+  refreshFileTree = () => {
+    if (lifetime.signal.aborted) return;
+    savedExcerpts.clear();
+    nodesRevision.value++;
+    tree.api.updateParameters({ revision: ++treeRevision });
+  };
+  if (publicWeb.value) {
+    disposables.push({ dispose: onFileTreeChange(directory, revision => {
+      // 后台项目激活时会补读。远端目录变更不重载编辑器、草稿或节点卡片。
+      if (active.value && !lifetime.signal.aborted) tree.api.updateParameters({ remoteRevision: revision ?? ++treeRevision });
+    }) });
+  }
   tree.group.locked = "no-drop-target";
   const center = api.addGroup({ direction: "right", referenceGroup: tree.group });
   center.header.hidden = true;
   center.locked = "no-drop-target";
   api.addPanel({ id: "editors", component: "editorHost", position: { referenceGroup: center }, params: { ready: onEditorReady } });
   tree.group.api.setSize({ width: treeWidth });
-  disposables.push(tree.group.api.onDidDimensionsChange(() => { treeWidth = tree.group.api.width; scheduleLayoutSave(); }));
+  // 仅记住用户拖动的宽度，停靠对话或缩小窗口时的临时尺寸不覆盖偏好。
+  let resizing = false;
+  disposables.push(tree.group.api.onDidDimensionsChange(({ width }) => {
+    if (resizing || compactTree.value || width === treeWidth) return;
+    treeWidth = width;
+    scheduleLayoutSave();
+  }));
   const observer = new ResizeObserver(([entry]) => {
     if (!entry || entry.contentRect.width <= 0) return;
-    const width = tree.group.api.width || 260;
-    api.layout(entry.contentRect.width, entry.contentRect.height);
-    tree.group.api.setSize({ width });
+    const { width, height } = entry.contentRect;
+    resizing = true;
+    try {
+      const compact = width < 900;
+      if (compact !== compactTree.value) {
+        compactTree.value = compact;
+        tree.group.api.setConstraints(compact
+          ? { minimumWidth: treeRailWidth, maximumWidth: treeRailWidth }
+          : { minimumWidth: 180, maximumWidth: 600 });
+      }
+      api.layout(width, height);
+      tree.group.api.setSize({ width: compact ? treeRailWidth : treeWidth });
+    } finally { resizing = false; }
   });
   observer.observe(panelElement.value!.querySelector(".documentLayout")!);
   disposables.push({ dispose: () => observer.disconnect() });
@@ -510,12 +553,14 @@ async function replaceSearchFile(path: string, expectedText: string, nextText: s
       if (!output) throw new Error("节点内容已变化，请重新搜索");
       await props.saveNode(directory, node.canvasPath, node.nodeId, output.id, nextText, expectedText);
       await props.flushNodes();
+      savedExcerpts.set(excerptKey(node.canvasPath, node.nodeId), nextText.slice(0, 600));
       return;
     }
     const session = uniqueSessions().find(session => session.context.resource.kind === "file" && pathIdentity(session.context.resource.path) === pathIdentity(path));
     if (session) {
       await session.ready;
-      if (!session.extension.text || session.context.loading || session.context.text !== expectedText) throw new Error("打开的文档内容已变化或不可编辑，请重新搜索");
+      const retry = session.context.dirty && session.context.error && session.context.text === nextText;
+      if (!session.extension.text || session.context.loading || (!retry && session.context.text !== expectedText)) throw new Error("打开的文档内容已变化或不可编辑，请重新搜索");
       session.context.updateText(nextText);
       const release = session.lock();
       try { await session.context.flushSave(); } finally { release(); }
@@ -552,8 +597,11 @@ async function executeFileAction(action: FileAction, item: FileTreeItem, target?
   }
   const files = useWorkspaceFiles(directory);
   if (action === "reveal") return files.reveal(item.path);
-  if (action === "create") return files.write(item.path, "", true);
-  if (action === "mkdir") return files.mkdir(item.path);
+  if (action === "create" || action === "mkdir") {
+    if (item.parentIdentity === undefined) throw new Error("请重新选择新建位置");
+    if (action === "mkdir") return files.mkdir(item.path, item.parentIdentity);
+    return files.createText(item.path, "", "utf-8", item.parentIdentity);
+  }
   if (changingFiles) throw new Error("文件操作尚未完成，请稍后再试");
   if (!item.path || (item.type === "node" && (action !== "delete" || !item.nodeId))) throw new Error("不能修改这个文件树条目");
   const sourcePath = relativePath(item.path);
@@ -694,15 +742,23 @@ defineExpose({ ready, flushSave, cancelSave, getDocument, openDocument, writeDoc
 
 <style lang="scss">
 .documentPanel {
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   padding-right: var(--agentWidth, 0px);
+  padding-bottom: var(--agentHeight, 0px);
   // 没有标题栏时，左上角浮着工作区的退出和设置按钮，留出它的高度。
-  &.withWorkspaceMenu { padding-top: 60px; }
+  &.withWorkspaceMenu { --menuInset: 60px; padding-top: var(--menuInset); }
   overflow: hidden;
   background: var(--el-bg-color);
-  .documentLayout { width: 100%; height: 100%; border-top: 1px solid var(--el-border-color); }
+  .treeOverlay {
+    position: absolute;
+    inset: var(--menuInset, 0px) var(--agentWidth, 0px) var(--agentHeight, 0px);
+    z-index: 4;
+    pointer-events: none;
+  }
+  .documentLayout { width: 100%; height: 100%; isolation: isolate; border-top: 1px solid var(--el-border-color); }
   .dockviewToonflow {
     --dv-background-color: var(--el-bg-color);
     --dv-group-view-background-color: var(--el-bg-color);

@@ -19,15 +19,14 @@ function lighter(hex: string, factor: number) {
   return `#${[16, 8, 0].map(s => c(s).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** 石栏板 → 石栏杆。返回新增部件，并从 parts 里移除被替换的栏板；room 不够时保持原样。 */
-export function balustradePanels(parts: ModelPart[], room: number): ModelPart[] {
+/** 石栏板 → 石栏杆。返回新增部件，并从 parts 里移除被替换的栏板。 */
+export function balustradePanels(parts: ModelPart[]): ModelPart[] {
   const panels = parts.map(value => ({ value, rect: /栏板/.test(value.name) ? rectOf(value) : undefined })).filter((item): item is { value: ModelPart; rect: Rect } => item.rect !== undefined && item.rect.thick <= .4 && item.rect.to - item.rect.from >= .9 && item.rect.y1 - item.rect.y0 >= .45 && item.rect.y1 - item.rect.y0 <= 1.8);
-  if (!panels.length || room < 3) return [];
+  if (!panels.length) return [];
   const b = new Builder(), seen = new Set<string>();
   for (const { value } of panels) { const key = value.color; if (!seen.has(key)) { seen.add(key); b.group(`s${key}`, "石栏杆", key, { roughness: .9 }).group(`p${key}`, "石栏柱", lighter(key, 1.06), { roughness: .9 }); } }
   const replaced: ModelPart[] = [];
   for (const { value, rect } of panels) {
-    if (b.partCount() >= room - 1) break;
     const { axis, fixed, from, to, y0, y1, thick } = rect, key = `s${value.color}`, pk = `p${value.color}`, length = to - from, h = y1 - y0, t = Math.max(.12, thick);
     const put = (k: string, c: number, y: number, along: number, tall: number, depth: number) => { if (axis === "x") b.box(k, c, y, fixed, along, tall, depth); else b.box(k, fixed, y, c, depth, tall, along); };
     const mid = (from + to) / 2;
@@ -51,7 +50,7 @@ export function balustradePanels(parts: ModelPart[], room: number): ModelPart[] 
 }
 
 /** 桥栏、廊栏的立柱之间补栏柱，柱顶加帽，端头望柱上挂灯；立柱成线（同一高度、间距 0.8–4.5m）才处理。 */
-export function postInfill(parts: ModelPart[], room: number): ModelPart[] {
+export function postInfill(parts: ModelPart[]): ModelPart[] {
   // 立柱：细而方的竖直 box，取世界包围盒中心作为柱位
   const posts: { value: ModelPart; rect: Rect; cx: number; cz: number }[] = [];
   for (const value of parts) {
@@ -62,8 +61,8 @@ export function postInfill(parts: ModelPart[], room: number): ModelPart[] {
     if (Math.max(size.x, size.z) > .25 || Math.abs(size.x - size.z) > .08 || size.y < .6 || size.y > 1.8) continue;
     posts.push({ value, rect, cx: (box.min.x + box.max.x) / 2, cz: (box.min.z + box.max.z) / 2 });
   }
-  if (posts.length < 3 || room < 2) return [];
-  const b = new Builder().group("baluster", "桥栏栏柱", posts[0]!.value.color).group("rail", "桥栏柱帽", posts[0]!.value.color).group("door", "灯座", palette.door).group("lantern", "宫灯", palette.lantern, { emissive: "#f0c878", emissiveIntensity: .55, roughness: .6 });
+  if (posts.length < 3) return [];
+  const b = new Builder().group("baluster", "桥栏栏柱", posts[0]!.value.color).group("rail", "桥栏柱帽", posts[0]!.value.color).group("door", "灯座", palette.door).lanternGroup();
   const lines = new Map<string, { c: number; f: number; y0: number; y1: number }[]>();
   for (const { rect, cx, cz } of posts) {
     for (const axis of ["x", "z"] as const) {
@@ -76,7 +75,7 @@ export function postInfill(parts: ModelPart[], room: number): ModelPart[] {
   }
   const done = new Set<string>();
   for (const [key, list] of lines) {
-    if (list.length < 3 || b.partCount() >= room - 1) continue;
+    if (list.length < 3) continue;
     const axis = key[0] as "x" | "z", sorted = [...list].sort((p, q) => p.c - q.c), tag = `${axis}|${Math.round(sorted[0]!.f * 10)}`;
     if (done.has(tag)) continue;
     // 间距过于离散说明这不是栏杆线（例如房屋的柱网）
@@ -85,7 +84,10 @@ export function postInfill(parts: ModelPart[], room: number): ModelPart[] {
     done.add(tag);
     sorted.forEach((p, i) => {
       const x = axis === "x" ? p.c : p.f, z = axis === "x" ? p.f : p.c;
-      if (i === 0 || i === sorted.length - 1) lantern(b, x, p.y1 + .3, z, .16, 0); else b.box("rail", x, p.y1 + .05, z, .16, .1, .16);
+      if (i === 0 || i === sorted.length - 1) {
+        b.box("door", x, p.y1 + .075, z, .19, .15, .19);
+        lantern(b, x, p.y1 + .3, z, .16, 0);
+      } else b.box("rail", x, p.y1 + .05, z, .16, .1, .16);
       const next = sorted[i + 1];
       if (!next) return;
       const count = Math.max(2, Math.round((next.c - p.c) / .26));
@@ -96,5 +98,5 @@ export function postInfill(parts: ModelPart[], room: number): ModelPart[] {
       }
     });
   }
-  return b.parts().slice(0, room);
+  return b.parts();
 }

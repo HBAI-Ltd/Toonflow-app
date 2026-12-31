@@ -62,7 +62,7 @@ export function createRiggedPerson(color: string, look?: SceneObject["scriptLook
     return positions.length / 3 - 1;
   }
   type Section = [y: number, width: number, depth: number, x?: number, z?: number];
-  function part(bone: string, rings: Section[], surface = shell, count = 20) {
+  function part(bone: string, rings: Section[], surface = shell, count = 52) {
     const first = positions.length / 3;
     for (const [level, [y, w, d, x = 0, z = 0]] of rings.entries()) {
       for (let i = 0; i < count; i++) {
@@ -85,26 +85,33 @@ export function createRiggedPerson(color: string, look?: SceneObject["scriptLook
     }
   }
   function joint(bone: string, x: number, y: number, z: number, radius: number) {
-    part(bone, Array.from({ length: 11 }, (_, i): Section => {
-      const angle = (i - 5) * Math.PI / 10.5;
+    const segments = 18;
+    part(bone, Array.from({ length: segments + 1 }, (_, i): Section => {
+      const angle = (2 * i / segments - 1) * Math.PI * 10 / 21;
       const width = radius * Math.cos(angle);
       return [y + radius * Math.sin(angle), width, width, x, z];
-    }), joints, 16);
+    }), joints, 32);
   }
   part("hips", [[806, 76, 73, 0, -3], [822, 124, 99, 0, -5], [875, 161, 109, 0, -6], [939, 163, 113], [972, 145, 102], [982, 132, 94]]);
   part("spine", [[938, 108, 77], [1014, 123, 90], [1110, 126, 93], [1180, 138, 96], [1240, 121, 86]], joints);
   part("spine", [[990, 126, 93], [1000, 139, 100], [1045, 141, 102], [1112, 149, 107], [1126, 142, 102]]);
-  part("chest", [[1135, 135, 95], [1148, 152, 105], [1208, 181, 120], [1240, 192, 130], [1352, 199, 130], [1397, 189, 112], [1438, 147, 88], [1454, 85, 69]], shell, 32);
+  part("chest", [[1135, 135, 95], [1148, 152, 105], [1208, 181, 120], [1240, 192, 130], [1352, 199, 130],
+    [1375, 196, 124], [1397, 189, 112], [1420, 172, 99], [1438, 147, 88], [1448, 116, 78], [1454, 85, 69]], shell, 76);
   part("neck", [[1416, 61, 60], [1486, 54, 55], [1552, 51, 53]], joints);
-  part("head", [[1503, 35, 46, 0, 21], [1512, 60, 74, 0, 18], [1540, 82, 95, 0, 12],
-    [1579, 99, 109, 0, 6], [1610, 104, 114, 0, 3], [1641, 104, 114, 0, 3],
-    [1678, 98, 108, 0, 1], [1705, 83, 94], [1729, 61, 71], [1744, 35, 41], [1750, 11, 13]], shell, 36);
+  part("head", [[1503, 35, 46, 0, 21], [1507, 49, 62, 0, 20], [1512, 60, 74, 0, 18], [1524, 71, 85, 0, 15],
+    [1540, 82, 95, 0, 12], [1560, 92, 104, 0, 8], [1579, 99, 109, 0, 6], [1594, 102.5, 112.5, 0, 4],
+    [1610, 104, 114, 0, 3], [1641, 104, 114, 0, 3], [1660, 102.5, 112.5, 0, 2], [1678, 98, 108, 0, 1],
+    [1692, 92, 102], [1705, 83, 94], [1718, 73, 83], [1729, 61, 71], [1738, 48, 56], [1744, 35, 41],
+    [1748, 23, 27], [1750, 11, 13]], shell, 96);
 
   // 标记沿头、胸的弧面铺设，低头和转身时不漂移。眼线只在正面可见。
   function mark(bone: string, y: number, halfWidth: number, halfHeight: number, w: number, d: number, offset: number) {
-    for (let i = 0; i <= 28; i++) {
-      const x = (i / 14 - 1) * halfWidth;
-      const z = offset + d * Math.sqrt(1 - (x / w) ** 2);
+    const halfAngle = Math.asin(halfWidth / w);
+    const segments = 72;
+    for (let i = 0; i <= segments; i++) {
+      const angle = (2 * i / segments - 1) * halfAngle;
+      const x = w * Math.sin(angle);
+      const z = offset + d * Math.cos(angle);
       const a = vertex(bone, x, y - halfHeight, z);
       vertex(bone, x, y + halfHeight, z);
       if (i) ink.push(a - 2, a, a - 1, a - 1, a, a + 1);
@@ -115,18 +122,18 @@ export function createRiggedPerson(color: string, look?: SceneObject["scriptLook
 
   for (const [side, sign] of [["left", 1], ["right", -1]] as const) {
     joint(side + "UpperArm", sign * 255, 1380, 0, 68);
-    part(side + "Clavicle", [[1332, 35, 30, sign * 199], [1377, 53, 54, sign * 199], [1412, 34, 27, sign * 196]], joints, 16);
+    part(side + "Clavicle", [[1332, 35, 30, sign * 199], [1377, 53, 54, sign * 199], [1412, 34, 27, sign * 196]], joints, 32);
     part(side + "UpperArm", [[1158, 39, 41, 286 * sign, 5], [1170, 48, 48, 285 * sign, 5],
       [1240, 56, 60, 275 * sign, 4], [1324, 66, 68, 263 * sign], [1342, 60, 61, 260 * sign]]);
     joint(side + "ForeArm", sign * 290, 1125, 5, 46);
     part(side + "ForeArm", [[927, 28, 32, 301 * sign, 10], [939, 34, 36, 300 * sign, 10],
       [1048, 47, 51, 294 * sign, 7], [1089, 48, 49, 292 * sign, 5], [1096, 42, 43, 291 * sign, 5]]);
     joint(side + "Hand", 302 * sign, 905, 10, 31);
-    part(side + "Hand", [[810, 23, 43, 300 * sign, 27], [833, 28, 51, 301 * sign, 24], [868, 29, 47, 302 * sign, 17], [887, 22, 31, 302 * sign, 11]], shell, 16);
-    part(side + "Hand", [[801, 6, 7, 269 * sign, 72], [809, 13, 13, 270 * sign, 70], [845, 15, 18, 281 * sign, 57], [866, 13, 15, 292 * sign, 44]], shell, 12);
+    part(side + "Hand", [[810, 23, 43, 300 * sign, 27], [833, 28, 51, 301 * sign, 24], [868, 29, 47, 302 * sign, 17], [887, 22, 31, 302 * sign, 11]], shell, 36);
+    part(side + "Hand", [[801, 6, 7, 269 * sign, 72], [809, 13, 13, 270 * sign, 70], [845, 15, 18, 281 * sign, 57], [866, 13, 15, 292 * sign, 44]], shell, 28);
     for (const [z, tip] of [[-7, 766], [15, 754], [37, 749], [59, 759]] as const) {
       part(side + "Fingers", [[tip, 6, 6, 285 * sign, z], [tip + 6, 10, 9, 286 * sign, z],
-        [790, 12, 10, 296 * sign, z], [822, 12, 11, 300 * sign, z]], shell, 10);
+        [790, 12, 10, 296 * sign, z], [822, 12, 11, 300 * sign, z]], shell, 28);
     }
 
     const x = sign * 105;

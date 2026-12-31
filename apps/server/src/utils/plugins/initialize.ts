@@ -2,7 +2,12 @@ import { copyFile, cp, mkdir, readFile, readdir, rename, unlink, writeAtomic, wr
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 
-export default async function initializePlugins(targetDirectory: string, sourceDirectory: string, fileFilter?: RegExp | readonly string[], revision?: string, compareContent = false) {
+type PluginFiles = {
+  test: (fileName: string) => boolean;
+  install: (fileName: string, sourcePath: string) => Promise<void>;
+};
+
+export default async function initializePlugins(targetDirectory: string, sourceDirectory: string, fileFilter?: RegExp | readonly string[] | PluginFiles, revision?: string, compareContent = false) {
   const marker = resolve(targetDirectory, "initialized");
   const initialized = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -17,7 +22,7 @@ export default async function initializePlugins(targetDirectory: string, sourceD
   if (!entries) return;
   await mkdir(targetDirectory, { recursive: true });
   const files = entries.filter(file => fileFilter
-    ? file.isFile() && (fileFilter instanceof RegExp ? fileFilter.test(file.name) : fileFilter.includes(file.name))
+    ? file.isFile() && ("test" in fileFilter ? fileFilter.test(file.name) : fileFilter.includes(file.name))
     : file.isDirectory());
   if (!files.length) return;
   if (compareContent && revision !== undefined) {
@@ -31,6 +36,10 @@ export default async function initializePlugins(targetDirectory: string, sourceD
   }
   for (const file of files) {
     const source = resolve(sourceDirectory, file.name);
+    if (fileFilter && "install" in fileFilter) {
+      await fileFilter.install(file.name, source);
+      continue;
+    }
     const target = resolve(targetDirectory, file.name);
     if (revision === undefined) {
       await cp(source, target, { recursive: true, force: false });

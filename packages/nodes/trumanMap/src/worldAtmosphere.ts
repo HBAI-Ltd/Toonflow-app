@@ -1,10 +1,21 @@
 import { AmbientLight, BackSide, Color, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
 import type { SceneWeather, Vector3Value } from "./sceneDocument";
+import { cloudShader, type CloudUniforms } from "./worldClouds";
 import { getWeatherStrengths } from "./weatherModel";
+
+// 天空、日月和高空气象都在无限远。每次绘制只取当前机位的旋转，镜像相机和取景器也不会产生平移视差。
+export const skyVertexShader = /* glsl */ `
+  varying vec3 skyDirection;
+  void main() {
+    skyDirection = position;
+    vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+    gl_Position = clip.xyww;
+  }
+`;
 
 function random(index: number) { const value = Math.sin(index * 127.1 + 43.7) * 43758.5453; return value - Math.floor(value); }
 
-type AtmosphereContext = { sunDirection: Vector3Value; night: number; cloudCoverage: number; visibility: number };
+type AtmosphereContext = { sunDirection: Vector3Value; night: number; visibility: number };
 type AtmosphereWind = { windX: number; windZ: number; travelX: number; travelZ: number };
 
 function createParticles(count: number, hail: boolean) {
@@ -78,7 +89,7 @@ function createParticles(count: number, hail: boolean) {
   return { mesh, geometry, material, uniforms };
 }
 
-export function createWorldAtmosphere() {
+export function createWorldAtmosphere(clouds: CloudUniforms) {
   const group = new Group();
   group.name = "worldAtmosphere";
   // ACT: 粒子为有界气象体积，不逐颗求地形刚体；冰雹 3200、尘粒 12000 上限，运动只更新 uniforms。
@@ -87,24 +98,16 @@ export function createWorldAtmosphere() {
   const lightningLight = new AmbientLight("#b9cdff", 0);
   lightningLight.name = "weatherLightning";
   const skyUniforms = {
-    weatherSeconds: { value: 0 }, windTravel: { value: new Vector2() }, coverage: { value: 0 }, visibility: { value: 1 }, night: { value: 0 },
+    ...clouds, weatherSeconds: { value: 0 }, visibility: { value: 1 }, night: { value: 0 },
     sunDirection: { value: new Vector3(0, 1, 0) }, auroraAmount: { value: 0 }, auroraColor: { value: new Color("#7ce8b7") }, auroraDirection: { value: 0 },
     rainbowAmount: { value: 0 }, meteorAmount: { value: 0 }, lightningFlash: { value: 0 }, boltSeed: { value: 0 },
   };
   const skyMaterial = new ShaderMaterial({
     uniforms: skyUniforms, transparent: true, side: BackSide, depthTest: true, depthWrite: false, fog: false,
-    vertexShader: /* glsl */ `
-      varying vec3 skyDirection;
-      void main() {
-        skyDirection = position;
-        vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position = clip.xyww;
-      }
-    `,
+    vertexShader: skyVertexShader,
     fragmentShader: /* glsl */ `
       uniform float weatherSeconds;
-      uniform vec2 windTravel;
-      uniform float coverage;
+      ${cloudShader}
       uniform float visibility;
       uniform float night;
       uniform vec3 sunDirection;
@@ -116,23 +119,6 @@ export function createWorldAtmosphere() {
       uniform float lightningFlash;
       uniform float boltSeed;
       varying vec3 skyDirection;
-      float hash(vec2 point) { return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 point) {
-        vec2 cell = floor(point);
-        vec2 part = fract(point);
-        part = part * part * (3.0 - 2.0 * part);
-        return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), part.x), mix(hash(cell + vec2(0.0, 1.0)), hash(cell + 1.0), part.x), part.y);
-      }
-      float cloudNoise(vec2 point) {
-        float value = 0.0;
-        float weight = 0.54;
-        for (int octave = 0; octave < 4; octave++) {
-          value += noise(point) * weight;
-          point = mat2(1.6, 1.2, -1.2, 1.6) * point + 7.3;
-          weight *= 0.5;
-        }
-        return value;
-      }
       float angularDelta(float a, float b) { return atan(sin(a - b), cos(a - b)); }
       float segmentDistance(vec2 point, vec2 end) {
         return length(point - end * clamp(dot(point, end) / dot(end, end), 0.0, 1.0));
@@ -142,9 +128,7 @@ export function createWorldAtmosphere() {
         float azimuth = atan(direction.z, direction.x);
         float altitude = asin(clamp(direction.y, -1.0, 1.0));
         float upper = smoothstep(0.015, 0.15, direction.y);
-        vec2 cloudPosition = direction.xz / max(direction.y + 0.18, 0.2) * 1.35 - windTravel * 0.0012;
-        float cloudMask = smoothstep(0.69 - coverage * 0.4, 0.87 - coverage * 0.35, cloudNoise(cloudPosition)) * smoothstep(0.015, 0.16, direction.y);
-        float transmission = (1.0 - cloudMask * 0.98) * visibility * upper;
+        float transmission = visibility * upper;
         vec3 color = vec3(0.0);
         float alpha = 0.0;
         if (auroraAmount > 0.001 && night > 0.01) {
@@ -185,6 +169,11 @@ export function createWorldAtmosphere() {
             color += vec3(0.65, 0.83, 1.0) * intensity;
             alpha = max(alpha, min(0.95, intensity));
           }
+        }
+        if (alpha > 0.0005) {
+          float throughClouds = 1.0 - sampleClouds(direction, vec3(0.0), false).opacity * 0.98;
+          color *= throughClouds;
+          alpha *= throughClouds;
         }
         if (lightningFlash > 0.001) {
           float angle = angularDelta(azimuth, boltSeed * 6.2831853 - 3.14159265);
@@ -227,7 +216,6 @@ export function createWorldAtmosphere() {
     dust.uniforms.particleColor.value.set(strengths.sandstorm > 0 ? "#bda073" : "#b9ae94").multiplyScalar(1 - context.night * 0.75);
     skyUniforms.sunDirection.value.set(context.sunDirection.x, context.sunDirection.y, context.sunDirection.z).normalize();
     skyUniforms.night.value = context.night;
-    skyUniforms.coverage.value = context.cloudCoverage;
     skyUniforms.visibility.value = context.visibility;
     skyUniforms.auroraAmount.value = strengths.aurora;
     skyUniforms.auroraColor.value.set(weather?.auroraColor ?? "#7ce8b7");
@@ -250,7 +238,6 @@ export function createWorldAtmosphere() {
     if (disposed) return false;
     sky.position.set(cameraPosition.x, cameraPosition.y, cameraPosition.z);
     skyUniforms.weatherSeconds.value = seconds;
-    skyUniforms.windTravel.value.set(wind.travelX, wind.travelZ);
     skyUniforms.lightningFlash.value = flash;
     skyUniforms.boltSeed.value = random(Math.floor(seconds / 15) + 4001);
     lightningLight.intensity = flash * 4 * weatherInfluence;

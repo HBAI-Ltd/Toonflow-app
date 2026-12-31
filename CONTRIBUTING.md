@@ -6,11 +6,12 @@
 
 ## 从哪里开始
 
-- **报告问题**：在 [GitHub Issues](https://github.com/HBAI-Ltd/Toonflow-app/issues) 搜索已有记录，再补充信息或提交新问题。
+- **报告安全漏洞**时，请按[安全政策](./SECURITY.md)私下反馈。如有修复补丁，请通过临时私有 Fork 提交 PR。
+- **反馈普通问题**时，请先在 [GitHub Issues](https://github.com/HBAI-Ltd/Toonflow-app/issues) 搜索已有记录，再补充信息或提交新问题。
 - **提出建议**：说明创作场景、遇到的限制和期望结果；较大的功能或架构调整建议先讨论范围与影响。
 - **改进文档**：修正错误、补全步骤，或提供能够复现的操作说明。
 - **开发扩展**：参考 [节点脚手架](./packages/nodeScaffold/readme.md)、[工具脚手架](./packages/toolScaffold/readme.md) 和现有实现。
-- **贡献代码**：选择一个明确的问题，提交范围集中的 Pull Request（PR）。
+- **贡献代码**时，请向 `develop` 分支提交 Pull Request（PR），每个 PR 聚焦一个问题。
 
 不必等到能修改代码才参与。清晰的复现步骤、经过脱敏的截图和实际使用反馈同样有价值。
 
@@ -27,7 +28,7 @@
 
 请先删去 API Key、访问令牌、账号信息和个人路径。不要上传完整 `data/`、真实用户配置、私有工作区或未经授权的素材；需要示例时，使用最小的脱敏内容。
 
-涉及安全漏洞或不宜公开的敏感信息时，请通过 [联系邮箱](mailto:ltlctools@outlook.com) 说明情况，避免在公开 Issue 中披露可被利用的细节。
+如怀疑存在安全漏洞，请改用 [GitHub 私密漏洞报告](https://github.com/HBAI-Ltd/Toonflow-app/security/advisories/new)。其他不宜公开的敏感事项可通过[联系邮箱](mailto:ltlctools@outlook.com)说明。
 
 ## 准备开发环境
 
@@ -37,10 +38,12 @@
 - 使用 Bun 安装依赖、运行脚本，不混用 npm、Yarn 或 pnpm 的安装流程。
 - 除特别说明外，下面的命令都在仓库根目录执行。桌面端另有平台要求，见下方说明。
 
-需要提交 PR 时，可以先 Fork 仓库，再克隆自己的 Fork；下面演示从项目仓库开始：
+提交安全修复时，请按[私密 PR 提交流程](./SECURITY.md)克隆临时私有 Fork。提交普通 PR 时，可以克隆自己的 Fork。
+
+如果只需在本地运行开发版，可以直接克隆项目仓库的 `develop` 分支。
 
 ```sh
-git clone https://github.com/HBAI-Ltd/Toonflow-app.git
+git clone --branch develop https://github.com/HBAI-Ltd/Toonflow-app.git
 cd Toonflow-app
 bun install
 ```
@@ -55,7 +58,7 @@ bun run dev:plugins
 bun run dev
 ```
 
-打开 `http://localhost:5173`，若该端口被占用，以 Vite 终端输出为准。业务 Server 监听 `3000`；Vite 将 `/api`、`/a2a`、`/mcp` 代理到 `127.0.0.1:3000`。启动失败时先检查端口占用，不要重复启动同一服务。
+打开 `http://localhost:5273`，若该端口被占用，以 Vite 终端输出为准。业务 Server 监听 `3000`，Vite 将 `/api`、`/a2a`、`/mcp` 代理到 `127.0.0.1:3000`。启动失败时先检查端口占用，不要重复启动同一服务。
 
 `dev` 只启动 Web 和 Server，**不会自动执行 `dev:plugins`，也不会启动桌面窗口**。日常开发按需选择：
 
@@ -175,7 +178,7 @@ bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
 | `bun run --cwd apps/server routes` | 服务端路由文件新增、移动、重命名或删除后生成注册文件。 |
 | `bun run --cwd apps/web typecheck` | 检查 Web 的 TypeScript 与 Vue 类型。 |
 | `bun run --cwd apps/server typecheck` | 检查业务 Server 类型。 |
-| `bun run typecheck` | 完成对应环境准备后，检查各工作区类型；适合共享接口或跨包改动。 |
+| `bun run typecheck` | 完成环境准备后执行各工作区已有的类型检查，包括单网页版适配层和多租户模块。 |
 | `bun run --cwd apps/web build` | 验证 Web 构建，输出到 `build/web/`。 |
 | `bun run --cwd apps/server build` | 构建 Server、MCP，并输出技能与提供方文件；不代替路由生成。 |
 | `bun run build` | 与 `bun run build:server` 相同，构建独立部署所需的节点、工具、文件扩展、Web、Server、MCP 和技能。 |
@@ -183,6 +186,8 @@ bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
 | `bun run package:desktop` | 重新构建并制作 Windows NSIS、macOS PKG 或 Linux DEB 安装包，需满足对应平台的打包要求。 |
 
 验证构建后的 Web 与独立 Server 时，依次执行 `bun run build`、`bun run start:server`，访问 `http://localhost:3000`。独立 Server 首次启动会从 `build/nodes/` 初始化内置节点。另行部署时还需准备运行依赖、配置和工作区。避免与开发 Server 同时占用 `3000`。
+
+Bun 1.4.5 在 Windows 上用工作区过滤器会漏掉 `packages/multiTenant/*`。根命令先检查其余两个命名空间，再按目录依次运行多租户模块的 `typecheck`。目前声明检查的 67 个工作区中，56 个由过滤器命中，另 11 个按目录执行。新增模块时同步更新根命令。复核时按 `workspaces` 目录清点声明、对照执行列表和退出码。可用 `bun run --cwd packages/webHook typecheck` 或 `bun run --cwd packages/multiTenant/billing typecheck` 单独补跑相应目录，并在报告中列出仍未执行的包。
 
 仅改文档时，检查内容、命令、链接和 Markdown 展示即可。代码改动按受影响范围进行类型检查、构建或实际操作验证，不要求每次都执行全部命令。
 
@@ -192,7 +197,11 @@ bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
 
 ## 提交 Pull Request
 
-从当前代码创建自己的工作分支，保持提交内容围绕本次修改。推送前检查 diff，确认没有混入本机数据和无关文件。
+**普通 PR 的目标分支是 `develop`。** 安全修复请按[安全政策](./SECURITY.md)提交私密 PR。
+
+1. 从上游仓库最新的 `develop` 创建自己的工作分支。
+2. 推送前检查 diff，确认没有混入本机数据和无关文件，再将工作分支推送到自己的 Fork。
+3. 在 GitHub 创建 PR 时，目标仓库选 `HBAI-Ltd/Toonflow-app`，目标分支（base）选 `develop`，来源分支（compare）选自己 Fork 中的工作分支。如果默认选中了 `master`，请切换到 `develop`。
 
 PR 标题直接说明解决的问题，正文建议包含：
 

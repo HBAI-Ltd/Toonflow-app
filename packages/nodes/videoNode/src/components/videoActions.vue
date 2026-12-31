@@ -57,9 +57,9 @@
         <div class="clipTimes">
           <label><span>开始时间</span><input v-model.number="start" class="timeInput" type="number" min="0" :max="clipLimit" step="0.01" :disabled="processing || !duration" aria-label="片段开始时间" @input="seekPreview(($event.target as HTMLInputElement).valueAsNumber)" /><span>秒</span></label>
           <label><span>结束时间</span><input v-model.number="end" class="timeInput" type="number" min="0" :max="clipLimit" step="0.01" :disabled="processing || !duration" aria-label="片段结束时间" @input="seekPreview(($event.target as HTMLInputElement).valueAsNumber)" /><span>秒</span></label>
-          <span class="selectionDuration">时长 {{ validRange ? (end - start).toFixed(2) : '—' }} 秒</span>
+          <span class="selectionDuration">选区时长 {{ validRange ? (end - start).toFixed(2) : '—' }} 秒</span>
         </div>
-        <p class="actionHint">{{ validRange ? '截取后生成新视频节点，原视频会保留。' : '请选择有效的起止时间。' }}</p>
+        <p class="actionHint" role="status">{{ rangeError || rangeHint }}</p>
       </template>
       <p v-else class="actionHint">{{ action === 'extractAudio' ? '将视频里的声音保存到新音频节点。' : '生成静音视频和音频两个节点，保留原视频。' }}</p>
       <div v-if="processing" class="processingStatus" role="status" aria-live="polite">
@@ -72,19 +72,22 @@
       </div>
     </div>
   </el-dialog>
-  <mediaToolDialog ref="toolDialog" :file="file" :src="src" :disabled="disabled || processing || creatingAnalysis" :run="runVideoTool" />
+  <mediaToolDialog ref="toolDialog" :file="file" :src="src" :disabled="disabled || processing || creatingRetake" :run="runVideoTool" />
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { t } from "@toonflow/i18n/vue";
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import videoFilmstrip from "./videoFilmstrip.vue";
 import videoPlayer from "./videoPlayer.vue";
 import { useNode, useVueFlow, type Node } from "@vue-flow/core";
 import { ElButton, ElDialog, ElMessage, ElProgress } from "element-plus";
-import { useNodeFiles, useNodeFfmpeg, useNodeEvent, type WorkspaceFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { useCreateConnectedNode, useNodeFiles, useNodeFfmpeg, useNodeEvent, type WorkspaceFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
 import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
+import { probeMedia } from "@toonflow/node-shared/mediaCommands";
+import { videoRangeFrames, videoTiming } from "@toonflow/ffmpeg/videoTrim";
 import { processVideo } from "../videoProcessing";
 import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
 import type { MediaToolSelection } from "@toonflow/node-shared/mediaTools";
@@ -92,7 +95,8 @@ import { videoTools, runVideoTool } from "../videoTools";
 
 const props = defineProps<{ file?: NodeMediaValue; src: string; disabled?: boolean }>();
 const { node } = useNode();
-const { addNodes, addEdges, removeNodes, findNode, getNodes, nodeTypes, removeSelectedElements, addSelectedNodes, nodesSelectionActive, fitView, setCenter } = useVueFlow();
+const { addNodes, findNode, getNodes, nodeTypes } = useVueFlow();
+const createConnectedNode = useCreateConnectedNode();
 const files = useNodeFiles();
 const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const loadFfmpeg = useNodeFfmpeg();
@@ -106,9 +110,9 @@ const visible = ref(false);
 const dialogMounted = ref(false);
 watch(visible, value => { if (value) dialogMounted.value = true; }, { flush: "sync" });
 const processing = ref(false);
-const creatingAnalysis = ref(false);
+const creatingRetake = ref(false);
 const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
-const toolProcessing = computed(() => processing.value || !!toolDialog.value?.busy);
+const toolProcessing = computed(() => processing.value || creatingRetake.value || !!toolDialog.value?.busy);
 const cancelling = ref(false);
 // 播放器里的视频元素：截取时要直接定位、暂停并跟随播放进度。
 const preview = shallowRef<HTMLVideoElement>();
@@ -123,7 +127,26 @@ const clipLimit = computed(() => duration.value < 0.01 ? duration.value : Math.f
 const minimumLength = computed(() => Math.min(0.01, clipLimit.value));
 const startPercent = computed(() => duration.value && Number.isFinite(start.value) ? Math.min(100, Math.max(0, start.value / duration.value * 100)) : 0);
 const endPercent = computed(() => duration.value && Number.isFinite(end.value) ? Math.min(100, Math.max(0, end.value / duration.value * 100)) : 100);
-const validRange = computed(() => Number.isFinite(start.value) && Number.isFinite(end.value) && start.value >= 0 && end.value > start.value && end.value <= duration.value);
+const timing = shallowRef<ReturnType<typeof videoTiming>>();
+const timingError = ref("");
+const selectedFrames = computed(() => timing.value && videoRangeFrames(timing.value, start.value, end.value));
+const rangeHint = computed(() => {
+  const frames = selectedFrames.value;
+  const fps = timing.value?.fps;
+  if (frames && fps && Math.abs(frames / fps - (end.value - start.value)) >= 0.005) {
+    return t`选区包含 ${frames} 帧，画面时长约 ${(frames / fps).toFixed(2)} 秒。原视频会保留。`;
+  }
+  return t`截取后生成新视频节点，原视频会保留。`;
+});
+const rangeError = computed(() => {
+  if (timingError.value) return timingError.value;
+  if (!timing.value || !duration.value) return t`正在读取视频信息…`;
+  if (!Number.isFinite(start.value) || !Number.isFinite(end.value) || start.value < 0 || end.value <= start.value || end.value > duration.value) {
+    return t`请选择有效的起止时间。`;
+  }
+  return selectedFrames.value === 0 ? t`当前选区没有视频帧，请扩大截取范围。` : "";
+});
+const validRange = computed(() => !rangeError.value);
 let controller: AbortController | undefined;
 let job: Promise<void> | undefined;
 let drag: { pointerId: number; target: HTMLElement; x: number; time: number; width: number } | undefined;
@@ -146,6 +169,24 @@ watch(() => props.src, reset, { flush: "sync" });
 watch(() => props.disabled, disabled => { if (disabled) reset(); }, { flush: "sync" });
 watch(() => getCanvas?.()?.id, reset, { flush: "sync" });
 watch(visible, value => { if (!value) clearPreview(); });
+watch(() => visible.value && action.value === "trim" && props.file?.url, async (source, _previous, cleanup) => {
+  timing.value = undefined;
+  timingError.value = "";
+  if (!source) return;
+  const request = new AbortController();
+  cleanup(() => request.abort());
+  const { signal } = request;
+  try {
+    const media = getPlatformName()
+      ? await runMediaJob<Awaited<ReturnType<typeof probeMedia>>>("/api/workspaces/processMedia", {
+        directory: getDirectory(), source, output: "", options: { action: "probe" },
+      }, signal)
+      : await probeMedia(await loadFfmpeg(signal), source, signal);
+    if (!signal.aborted) timing.value = videoTiming(media);
+  } catch (error) {
+    if (!signal.aborted) timingError.value = error instanceof Error ? error.message : "无法读取视频信息，请重新打开";
+  }
+});
 watch(preview, (element, _previous, onCleanup) => {
   if (!element) return;
   element.addEventListener("timeupdate", readTime);
@@ -162,7 +203,7 @@ nodeEvent.on("save", reason => {
 nodeEvent.on("delete", async () => { cancel(); await job; });
 
 function open(value: keyof typeof actionLabels) {
-  if (toolProcessing.value || creatingAnalysis.value || props.disabled || !props.file) return;
+  if (toolProcessing.value || props.disabled || !props.file) return;
   toolDialog.value?.close();
   action.value = value;
   duration.value = start.value = end.value = 0;
@@ -171,64 +212,28 @@ function open(value: keyof typeof actionLabels) {
   if (value !== "trim") run();
 }
 
-async function createVideoChild(retake = false) {
-  if (toolProcessing.value || creatingAnalysis.value || props.disabled || !props.file) return;
-  const type = retake ? "remote-videoGenerationNode" : "remote-frameAnalysisNode";
-  const label = retake ? "重新生成片段" : "逐帧拉片";
-  const canvasId = getCanvas?.()?.id;
-  const source = props.file.url;
-  const nodeId = crypto.randomUUID();
-  creatingAnalysis.value = true;
+async function createRetake() {
+  if (toolProcessing.value || props.disabled || !props.file) return;
+  creatingRetake.value = true;
   try {
-    if (!nodeTypes?.value?.[type]) throw new Error(retake ? "请先启用视频生成节点插件" : "请先启用逐帧拉片节点插件");
-    if (findNode(node.id) !== node) throw new Error("原视频节点已变化，请重新操作");
-    const width = Math.max(240, node.dimensions.width || 320);
-    const x = node.computedPosition.x + (node.dimensions.width || 320) + 80;
-    let y = node.computedPosition.y;
-    for (const other of [...getNodes.value].sort((left, right) => left.computedPosition.y - right.computedPosition.y)) {
-      const position = other.computedPosition;
-      if (position.x < x + width && position.x + (other.dimensions.width || 320) > x
-        && position.y < y + 320 && position.y + (other.dimensions.height || 300) > y) {
-        y = position.y + (other.dimensions.height || 300) + 40;
-      }
-    }
-    await batchHistory(async () => {
-      try {
-        // 组内视频使用绝对坐标，新拉片节点直接放到画布，不继承父组的相对位置。
-        addNodes({ id: nodeId, type, position: { x, y }, data: { label: `${node.data.label || "视频"} · ${label}`, ...(retake && { retake: true, duration: 4 }) } });
-        await nextTick();
-        if (getCanvas?.()?.id !== canvasId || findNode(node.id) !== node || props.file?.url !== source
-          || !nodeTypes?.value?.[type] || !findNode(nodeId)) throw new Error("画布或视频已变化，请重新操作");
-        addEdges({ id: crypto.randomUUID(), source: node.id, sourceHandle: "video", target: nodeId, targetHandle: "in" });
-      } catch (error) {
-        removeNodes(nodeId, true, false);
-        throw error;
-      }
+    await createConnectedNode({
+      type: "videoGenerationNode", label: "重新生成片段", sourceHandle: "video", targetHandle: "in",
+      data: { retake: true, duration: 4 },
     });
-    const created = findNode(nodeId);
-    if (!created || getCanvas?.()?.id !== canvasId) return;
-    removeSelectedElements();
-    addSelectedNodes([created]);
-    nodesSelectionActive.value = false;
-    await nextTick();
-    if (findNode(nodeId) !== created || getCanvas?.()?.id !== canvasId) return;
-    if (!await fitView({ nodes: [nodeId], padding: 0.4, maxZoom: 1, duration: 200 })) {
-      await setCenter(x + width / 2, y + 160, { zoom: 1, duration: 200 });
-    }
   } catch (error) {
-    showNodeError(error, `创建${label}节点失败`);
+    showNodeError(error, "创建片段重拍节点失败");
   } finally {
-    creatingAnalysis.value = false;
+    creatingRetake.value = false;
   }
 }
 
 function openTool(choice: MediaToolSelection) {
-  if (toolProcessing.value || creatingAnalysis.value || props.disabled || !props.file) return;
+  if (toolProcessing.value || props.disabled || !props.file) return;
   visible.value = false;
   toolDialog.value?.open(choice);
 }
 
-defineExpose({ open, processing: toolProcessing, createFrameAnalysis: () => createVideoChild(), createRetake: () => createVideoChild(true), creatingAnalysis, tools: videoTools, openTool, toolDialog });
+defineExpose({ open, processing: toolProcessing, createRetake, tools: videoTools, openTool, toolDialog });
 
 // 播放器确认画面可以解码后才启用时间轴；还没就绪、加载失败或正在换成兼容预览时停用。
 function readDuration(ready: boolean) {
@@ -341,7 +346,7 @@ async function process() {
   try {
     const audio = outputs.find(output => output.audio);
     const video = outputs.find(output => !output.audio);
-    let media: { width?: number; height?: number };
+    let media: { width?: number; height?: number; duration?: number };
     if (getPlatformName()) {
       const options = { action: operation, audioId: audio?.id, videoId: video?.id,
         ...(operation === "trim" && { start: clipStart, end: clipEnd }) };
@@ -386,7 +391,9 @@ async function process() {
       committed = true;
     });
     visible.value = false;
-    ElMessage.success(`${actionLabels[operation]}完成，已生成 ${nodes.length} 个节点`);
+    ElMessage.success(operation === "trim" && media.duration
+      ? `截取片段完成，已生成 ${media.duration.toFixed(2)} 秒的视频`
+      : `${actionLabels[operation]}完成，已生成 ${nodes.length} 个节点`);
   } catch (error) {
     if (!current.signal.aborted) showNodeError(error, `${actionLabels[operation]}失败`);
   } finally {

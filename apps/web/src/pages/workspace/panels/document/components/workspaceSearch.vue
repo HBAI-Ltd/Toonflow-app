@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" title="工作区全文搜索" width="min(900px, calc(100vw - 32px))" alignCenter appendToBody
+  <el-dialog v-model="visible" class="workspaceSearchDialog" title="工作区全文搜索" width="min(900px, calc(100% - 32px))" alignCenter appendToBody
     :closeOnClickModal="false" :closeOnPressEscape="!replacing" :showClose="!replacing" @closed="onClosed">
     <div class="workspaceSearch">
       <form class="searchControls" @submit.prevent="search">
@@ -264,7 +264,13 @@ async function replaceSelected() {
         const text = replaceMatches(file, value);
         if (text !== file.text) await props.replaceFile(file.path, file.text, text);
         succeeded++;
-        results.value = results.value.map(item => item === file ? { ...item, saved: true, selected: false, error: undefined } : item);
+        // 已写入的文件只展示新正文仍命中的内容。失败和未处理的文件保留原选择、错误说明。
+        const remaining = findMatches(text, searchedQuery, caseSensitive.value, file.matches.length);
+        results.value = results.value.flatMap(item => {
+          if (item !== file) return [item];
+          if (!remaining.matches.length) return [];
+          return [{ ...item, text, ...remaining, saved: true, selected: false, error: undefined }];
+        });
       } catch (error) {
         failed++;
         results.value = results.value.map(item => item === file ? { ...item, error: failureMessage(error) } : item);
@@ -274,8 +280,8 @@ async function replaceSelected() {
     replacing.value = false;
     previewing.value = false;
     if (props.directory === directory && props.active) status.value = succeeded + failed < files.length
-      ? msg`替换已停止：成功 ${succeeded} 个文件，失败 ${failed} 个，未处理 ${files.length - succeeded - failed} 个。请重新搜索以刷新结果。`
-      : msg`替换结束：成功 ${succeeded} 个文件，失败 ${failed} 个，未处理 ${files.length - succeeded - failed} 个。请重新搜索以刷新结果。`;
+      ? msg`替换已停止：成功 ${succeeded} 个文件，失败 ${failed} 个，未处理 ${files.length - succeeded - failed} 个。`
+      : msg`替换结束：成功 ${succeeded} 个文件，失败 ${failed} 个，未处理 ${files.length - succeeded - failed} 个。`;
   }
 }
 
@@ -295,20 +301,40 @@ onBeforeUnmount(() => { cancelSearch(); replaceCancelled.value = true; });
 defineExpose({ open });
 </script>
 
+<style lang="scss">
+.el-dialog.workspaceSearchDialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 24px);
+  margin-block: 12px;
+  > .el-dialog__body {
+    min-height: 0;
+    overflow: auto;
+  }
+}
+</style>
+
 <style scoped lang="scss">
 .workspaceSearch {
-  .searchControls, .replaceControls { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .searchControls { .el-input { flex: 1; } }
-  .replaceControls { .el-input { flex: 1; } }
+  .searchControls, .replaceControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+
+    .el-input { flex: 1 1 12em; min-width: 0; }
+    .el-checkbox, .el-button { margin: 0; }
+  }
   .searchScope, .searchCounts, .replaceNotice { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; margin: 8px 0; }
   .searchStatus { margin: 10px 0; font-size: 13px; }
-  .previewHeader { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
+  .previewHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
   .searchResults {
-    max-height: min(52vh, 560px); overflow: auto; margin-top: 12px; border-top: 1px solid var(--el-border-color-lighter);
+    margin-top: 12px; border-top: 1px solid var(--el-border-color-lighter);
     .fileResult {
       padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter);
-      .fileHeader { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 12px;
-        .filePath { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+      .fileHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 8px; font-size: 12px;
+        .filePath { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
         .savedStatus { color: var(--el-color-success); }
       }
       .fileNotice, .fileError { margin: 6px 8px; font-size: 12px; color: var(--el-color-warning); overflow-wrap: anywhere; }

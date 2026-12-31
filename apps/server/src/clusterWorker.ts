@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// PM2 的 Bun 容器通过 require 加载入口，服务端构建产物含顶层 await。
+// PM2 的 Bun 容器通过 require 加载入口，须先设好进程环境再加载服务端。
 // 为两个进程保留独立端口，便于代理把插件、对话的后续控制请求交回原进程。
 async function startWorker() {
   const slot = process.env.NODE_APP_INSTANCE;
@@ -18,7 +18,8 @@ async function startWorker() {
   process.env.TOONFLOW_SERVER_PORT = String(Number(basePort) + Number(slot));
   process.env.TOONFLOW_SERVER_LOOPBACK = "1";
   const entry = process.env.TOONFLOW_SERVER_ENTRY || resolve(import.meta.dirname, "index.js");
-  await import(pathToFileURL(resolve(entry)).href);
+  const { startup } = await import(pathToFileURL(resolve(entry)).href);
+  await startup;
 }
 
 startWorker().catch(error => {

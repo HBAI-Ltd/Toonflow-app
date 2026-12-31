@@ -11,6 +11,7 @@ type HttpRequestConfig = Pick<AxiosRequestConfig, "data" | "headers" | "params" 
 };
 type HttpResponse<T> = { code: number; data: T; message?: string };
 let sessionCheck: Promise<void> | undefined;
+let channelUnauthorized: ((authorization: string) => void) | undefined;
 let loggedOut = false;
 export const adminPath = adminEntryPath();
 // 后台还复用了直接通过 Axios 读写的设置和插件面板。只为本应用的接口添加入口路径。
@@ -33,6 +34,11 @@ export function loggedOutSinceLoad() {
 function isApiUrl(url: string | URL) {
   const target = new URL(url, window.location.href);
   return target.origin === window.location.origin && target.pathname.startsWith(adminPath + "/api/");
+}
+
+// 账号设置在创作端初始化后才可用，登录页不加载设置。
+export function onChannelUnauthorized(handler: (authorization: string) => void) {
+  channelUnauthorized = handler;
 }
 
 // 多租户创作端：被维护挡下的请求带 x-toonflow-maintenance，整页刷新后成员看到维护页；
@@ -91,10 +97,10 @@ export function watchFetchResponses() {
   return () => { if (window.fetch === observed) window.fetch = nativeFetch; };
 }
 
-export default async function http<T>(config: HttpRequestConfig): Promise<T> {
+export default async function http<T>(config: HttpRequestConfig, client: AxiosInstance = axios): Promise<T> {
   if (!/^\/api\/[a-zA-Z0-9]+(?:\/[a-zA-Z0-9]+)*$/.test(config.url)) throw new Error("请求必须使用本地接口路径");
   try {
-    const { data } = await axios.request<HttpResponse<T>>({
+    const { data } = await client.request<HttpResponse<T>>({
       timeout: 25000,
       ...config,
       headers: { ...config.headers, "x-toonflow-workspace": "1" },
@@ -108,8 +114,12 @@ export default async function http<T>(config: HttpRequestConfig): Promise<T> {
     }
     return data.data;
   } catch (error) {
-    // 维护、登录失效和错误文案已由挂在全局 axios 上的统一处理完成。
+    // 渠道使用独立的账号凭据。按请求的本地路径判断，单个 HTML 从磁盘打开时也适用。
     if (axios.isCancel(error) || !axios.isAxiosError(error)) throw error;
+    if (error.response?.status === 401 && !config.signal?.aborted && config.url.startsWith("/api/channel/")) {
+      const authorization = error.config?.headers.get("Authorization");
+      if (typeof authorization === "string") channelUnauthorized?.(authorization);
+    }
     throw Object.assign(new Error(error.message), { status: error.response?.status });
   }
 }

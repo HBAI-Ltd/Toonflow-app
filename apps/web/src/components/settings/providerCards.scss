@@ -1,0 +1,53 @@
+@use "@toonflow/provider-web/providerList.scss";
+
+.providerList .itemList .providerItem {
+  --el-card-padding: 18px;
+  margin-bottom: 10px;
+
+  .providerHeader {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+
+    .providerMark {
+      flex-basis: 44px;
+      height: 44px;
+    }
+
+    .providerInfo {
+      flex-basis: min(210px, calc(100% - 58px));
+      grid-template-columns: minmax(0, 1fr);
+
+      .providerHeading, .providerMeta { max-width: 100%; }
+      .providerMeta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+
+        .el-tag { height: auto; min-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+      }
+    }
+
+    .itemActions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      max-width: 100%;
+      margin-inline-start: auto;
+
+      .el-button { margin: 0; }
+      .moreButton { width: 32px; padding: 0; font-size: 18px; }
+      .itemSwitch {
+        margin-inline-start: 6px;
+        padding-inline-start: 16px;
+        border-inline-start: 1px solid var(--el-border-color);
+      }
+    }
+  }
+
+  .el-alert { margin-top: 12px; }
+}
+
+.deleteAction:not(.is-disabled) { color: var(--el-color-danger); }

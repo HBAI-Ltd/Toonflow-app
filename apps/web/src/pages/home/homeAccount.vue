@@ -13,7 +13,7 @@
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item class="accountMenuItem" :icon="IconSettings" command="settings">设置</el-dropdown-item>
-          <el-dropdown-item v-if="!publicWeb" class="accountMenuItem" :class="{ connected: deviceHubEnabled || mobileConnection.online === true }" command="deviceLink" :icon="deviceHubEnabled || mobileConnection.mode === 'remote' ? IconDeviceDesktop : IconQrcode">
+          <el-dropdown-item v-if="!publicWeb" class="accountMenuItem" :class="{ connected: deviceHubEnabled || mobileConnection.online === true }" command="deviceLink" :disabled="!!disabledReason('deviceLink')" :title="disabledReason('deviceLink')" :icon="deviceHubEnabled || mobileConnection.mode === 'remote' ? IconDevices : IconQrcode">
             <span>{{ mobileConnectionLabel }}</span>
           </el-dropdown-item>
           <el-dropdown-item v-if="!publicWeb" class="accountMenuItem" :icon="IconBrandGithub" command="github">Github</el-dropdown-item>
@@ -34,7 +34,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { IconBrandGithub, IconDeviceDesktop, IconDownload, IconLogin, IconLogout, IconQrcode, IconSettings } from "@tabler/icons-vue";
+import { IconBrandGithub, IconDevices, IconDownload, IconLogin, IconLogout, IconQrcode, IconSettings } from "@tabler/icons-vue";
 import { locale, translate } from "@toonflow/i18n/vue";
 import type { Login, PreviewData } from "@toonflow/contracts/channel";
 import http from "@/lib/http";
@@ -43,6 +43,7 @@ import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { useTenantIndicator } from "@/pages/multiTenant/tenantUi";
 import { desktopUpdateAction, desktopUpdateSnapshot, hasDesktopUpdate } from "@/stores/desktopUpdate";
 import { deviceHubEnabled, mobileConnection, mobileConnectionLabel } from "@/lib/mobile";
+import { disabledReason } from "@toonflow2/webHook/features";
 
 defineProps<{ collapsed: boolean }>();
 const emit = defineEmits<{ openSettings: []; openAccount: []; openUpdate: []; openDeviceLink: [] }>();
@@ -198,7 +199,7 @@ onBeforeUnmount(() => {
     .updateBadge .updateButton { width: 42px; min-height: 36px; padding: 0; :deep(.el-icon + span) { margin-left: 0; } }
   }
 
-  @media (max-width: 900px) {
+  @container home (max-width: 900px) {
     flex-direction: column;
 
     .accountDropdown { width: 100%; }

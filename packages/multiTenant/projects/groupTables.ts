@@ -229,6 +229,29 @@ export async function openGroups(directory: string, scope: string) {
       const membership = members(trx ?? db).select("teamId").where("userId", "=", userId).where("teamId", "=", team.id);
       return !!await (trx ? locked(membership) : membership).executeTakeFirst();
     },
+    async assetMembers(userId: string) {
+      const currentTeam = members(db).select("teamId").where("userId", "=", userId);
+      return db.selectFrom("multiTenantSponsorMember as m")
+        .innerJoin("multiTenantSponsorTeam as t", "t.id", "m.teamId")
+        .where("t.scope", "=", scope).where("m.scope", "=", scope).where("t.id", "=", currentTeam)
+        .select(["m.teamId", "m.userId"]).orderBy("m.userId").execute();
+    },
+    async verifyAssetAccess(teamId: string, userIds: string[], transaction?: unknown) {
+      const trx = transaction as Kysely<Tables> | undefined;
+      // 与退队、移除和解散保持相同锁序。解散后团队行仍在，但成员已全部转出。
+      const query = teams(trx ?? db).select("id").where("id", "=", teamId);
+      const team = await (trx ? locked(query) : query).executeTakeFirst();
+      if (!team || team.id !== teamId) return missing();
+      const batchSize = 500;
+      for (let offset = 0; offset < userIds.length; offset += batchSize) {
+        const ids = userIds.slice(offset, offset + batchSize);
+        const membership = members(trx ?? db).select("userId").where("teamId", "=", teamId)
+          .where("userId", "in", ids).orderBy("userId");
+        const rows = await (trx ? locked(membership) : membership).execute();
+        const found = new Set(rows.map(row => row.userId));
+        if (ids.some(id => !found.has(id))) return missing();
+      }
+    },
     async updateMember(actor: string, input: Extract<GroupCommand, { action: "leave" | "remove" | "limit" }>) {
       const { teamId, revision } = input;
       const userId = input.action === "leave" ? actor : input.userId;

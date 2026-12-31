@@ -2,6 +2,7 @@ import { createMultiTenantConfig } from "@toonflow/multi-tenant-scaffold/build";
 
 export default createMultiTenantConfig({
   name: "platform",
+  version: "1.0.3",
   displayName: "平台设置",
   setupPrompt: { order: 10, afterLogin: true },
   description: "站点信息、维护状态和操作日志。",

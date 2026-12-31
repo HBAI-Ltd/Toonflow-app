@@ -1,81 +1,68 @@
 <template>
   <div class="personalization">
-    <section class="settingSection" aria-labelledby="instructionsTitle">
-      <div class="settingInfo">
-        <h3 id="instructionsTitle">Toonflow 说明</h3>
-        <p class="description">为所有聊天提供额外说明和上下文。支持 Markdown，保存后下一次发送消息时生效。</p>
-      </div>
-      <el-alert v-if="document.error" :title="getDocumentError(document)" type="error" :closable="false" showIcon />
-      <el-input
-        v-model="document.content"
-        type="textarea"
-        :autosize="{ minRows: 4, maxRows: 8 }"
-        :maxlength="maxLength"
-        :disabled="!document.loaded || document.loading"
-        resize="none"
-        aria-label="Toonflow 说明内容" />
-      <div class="editorFooter">
-        <span class="editorStatus">
-          {{ document.loading ? "正在读取…" : isDirty(document) ? "有未保存的修改" : "" }}
-          <span>{{ document.content.length }} / {{ maxLength }}</span>
-        </span>
-        <div class="editorActions">
-          <el-button
-            :icon="IconRefresh"
-            :loading="document.loading"
-            :disabled="document.saving"
-            aria-label="重新加载 Toonflow 说明"
-            @click="reloadDocument(document, 'agents')">
-            {{ document.loaded ? "重新加载" : "重试" }}
-          </el-button>
-          <el-button
-            type="primary"
-            :icon="IconDeviceFloppy"
-            :loading="document.saving"
-            :disabled="!document.loaded || document.loading || document.conflict || !isDirty(document) || document.content.length > maxLength"
-            aria-label="保存 Toonflow 说明"
-            @click="saveDocument(document, 'agents')">
-            保存
-          </el-button>
-        </div>
-      </div>
-    </section>
-    <section class="settingSection">
-      <div class="memoryOptions">
-        <div class="settingHeader">
-          <div class="settingInfo">
-            <h4>启用本地记忆</h4>
-            <p class="description">记住你的偏好，在后续聊天中使用。关闭后仍保留已保存的内容。</p>
+    <settingGroup title="聊天偏好">
+      <settingRow title="Toonflow 说明" titleId="instructionsTitle" :icon="IconFileText"
+        description="为所有聊天补充说明和上下文。支持 Markdown，保存后从下一条消息起生效。">
+        <template #extra>
+          <div class="instructionsEditor">
+            <el-alert v-if="document.error" :title="getDocumentError(document)" type="error" :closable="false" showIcon />
+            <el-input
+              v-model="document.content"
+              type="textarea"
+              :autosize="{ minRows: 4, maxRows: 8 }"
+              :maxlength="maxLength"
+              :disabled="!document.loaded || document.loading"
+              resize="none"
+              aria-label="Toonflow 说明内容" />
+            <div class="editorFooter">
+              <span class="editorStatus">
+                <span>{{ document.content.length }} / {{ maxLength }}</span>
+                <span aria-live="polite">{{ document.loading ? "正在读取…" : isDirty(document) ? "有未保存的修改" : "" }}</span>
+              </span>
+              <div class="editorActions">
+                <el-button
+                  :loading="document.loading"
+                  :disabled="document.saving"
+                  aria-label="重新加载 Toonflow 说明"
+                  @click="reloadDocument(document, 'agents')">
+                  {{ document.loaded ? "重新加载" : "重试" }}
+                </el-button>
+                <el-button
+                  type="primary"
+                  :loading="document.saving"
+                  :disabled="!document.loaded || document.loading || document.conflict || !isDirty(document) || document.content.length > maxLength"
+                  aria-label="保存 Toonflow 说明"
+                  @click="saveDocument(document, 'agents')">
+                  保存
+                </el-button>
+              </div>
+            </div>
           </div>
-          <el-switch
-            :modelValue="memoryEnabled"
-            :loading="savingMemorySetting"
-            aria-label="启用本地记忆"
-            @change="(value) => setMemoryEnabled(value === true)" />
-        </div>
-        <div class="settingHeader">
-          <div class="settingInfo">
-            <h4>删除本地记忆</h4>
-          </div>
-          <el-button
-            :icon="IconTrash"
-            :loading="memoryAction === 'delete'"
-            :disabled="!!memoryAction || memoryDocument.loading || memoryDocument.saving"
-            aria-label="删除本地记忆"
-            @click="deleteMemory">
-            删除
-          </el-button>
-        </div>
-        <div class="settingHeader">
-          <div class="settingInfo">
-            <h4>查看本地记忆</h4>
-          </div>
-          <el-button :icon="IconEye" :loading="memoryAction === 'view'" :disabled="!!memoryAction || memoryDocument.loading || memoryDocument.saving" aria-label="查看本地记忆" @click="viewMemory">
-            查看
-          </el-button>
-        </div>
-      </div>
-    </section>
+        </template>
+      </settingRow>
+    </settingGroup>
+
+    <settingGroup title="记忆管理">
+      <settingRow title="启用本地记忆" titleId="memoryEnabledTitle" :icon="IconBrain"
+        description="在后续聊天中使用你的偏好。关闭后仍保留已保存的记忆。">
+        <el-switch
+          :modelValue="memoryEnabled"
+          :loading="savingMemorySetting"
+          aria-label="启用本地记忆"
+          @change="value => setMemoryEnabled(value === true)" />
+      </settingRow>
+      <settingRow tag="button" title="查看本地记忆" titleId="viewMemoryTitle" :icon="IconNotes"
+        :description="isDirty(memoryDocument) ? '有未保存的修改' : undefined"
+        aria-haspopup="dialog" :aria-busy="memoryAction === 'view'" :disabled="memoryBusy" @click="viewMemory">
+        <el-icon v-if="memoryAction === 'view'" class="is-loading" aria-hidden="true"><icon-loader-2 :size="16" /></el-icon>
+      </settingRow>
+      <settingRow title="删除本地记忆" titleId="deleteMemoryTitle" :icon="IconTrash"
+        description="删除所有工作区共用的记忆，无法撤销。Toonflow 说明会保留。">
+        <el-button type="danger" plain :loading="memoryAction === 'delete'" :disabled="memoryBusy" aria-label="删除本地记忆" @click="deleteMemory">
+          删除
+        </el-button>
+      </settingRow>
+    </settingGroup>
     <el-dialog v-model="memoryVisible" title="Toonflow 记忆" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="memoryContent">
         <el-alert v-if="memoryDocument.error" :title="getDocumentError(memoryDocument)" type="error" :closable="false" showIcon />
@@ -92,13 +79,13 @@
         <el-empty v-else description="暂无本地记忆" :imageSize="80" />
       </div>
       <template #footer>
-        <div class="memoryFooter">
+        <div class="editorFooter">
           <span class="editorStatus">
-            {{ isDirty(memoryDocument) ? "有未保存的修改 · " : "" }}{{ memoryDocument.content.length }} / {{ maxLength }}
+            <span>{{ memoryDocument.content.length }} / {{ maxLength }}</span>
+            <span v-if="isDirty(memoryDocument)">有未保存的修改</span>
           </span>
           <div class="editorActions">
             <el-button
-              :icon="IconRefresh"
               :loading="memoryDocument.loading"
               :disabled="memoryDocument.saving"
               aria-label="重新加载本地记忆"
@@ -108,14 +95,13 @@
             <el-button
               v-if="memoryEditing"
               type="primary"
-              :icon="IconDeviceFloppy"
               :loading="memoryDocument.saving"
               :disabled="memoryDocument.loading || memoryDocument.conflict || !isDirty(memoryDocument) || memoryDocument.content.length > maxLength"
               aria-label="保存本地记忆"
               @click="saveMemory">
               保存
             </el-button>
-            <el-button v-else type="primary" :icon="IconPencil" :disabled="memoryDocument.loading" aria-label="编辑本地记忆" @click="memoryEditing = true">
+            <el-button v-else type="primary" :disabled="memoryDocument.loading" aria-label="编辑本地记忆" @click="memoryEditing = true">
               编辑
             </el-button>
           </div>
@@ -130,9 +116,11 @@ import { msg, translate } from "@toonflow/i18n/vue";
 import { computed, onActivated, reactive, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconDeviceFloppy, IconPencil, IconEye, IconRefresh, IconTrash } from "@tabler/icons-vue";
+import { IconBrain, IconFileText, IconLoader2, IconNotes, IconTrash } from "@tabler/icons-vue";
 import { saveSettings, settings } from "@/stores/settings";
 import messageMarkdown from "@/components/messageMarkdown.vue";
+import settingGroup from "../../settingGroup.vue";
+import settingRow from "../../settingRow.vue";
 
 defineOptions({ name: "personalization" });
 
@@ -172,6 +160,7 @@ const memoryEditing = ref(false);
 const memoryDocument = reactive<DocumentState>({
   content: "", revision: "", savedContent: "", loaded: false, loading: false, saving: false, conflict: false, error: "",
 });
+const memoryBusy = computed(() => !!memoryAction.value || memoryDocument.loading || memoryDocument.saving);
 
 function isDirty(document: DocumentState) {
   return document.content !== document.savedContent;
@@ -281,7 +270,7 @@ async function readMemory() {
 }
 
 async function viewMemory() {
-  if (memoryAction.value || memoryDocument.loading || memoryDocument.saving) return;
+  if (memoryBusy.value) return;
   memoryAction.value = "view";
   try {
     await loadDocument(memoryDocument, "memory");
@@ -299,7 +288,7 @@ async function saveMemory() {
 }
 
 async function deleteMemory() {
-  if (memoryAction.value || memoryDocument.loading || memoryDocument.saving) return;
+  if (memoryBusy.value) return;
   memoryAction.value = "delete";
   try {
     const memory = await readMemory();
@@ -348,77 +337,18 @@ onActivated(refreshDocument);
 .personalization {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 0 4px 8px;
+  gap: 22px;
+  padding-bottom: 8px;
 
-  .settingSection {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    gap: 12px;
+  .instructionsEditor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
 
-    h3,
-    h4 {
-      margin: 0;
-      color: var(--el-text-color-primary);
-      font-size: 14px;
-      font-weight: 600;
-    }
-
-    .settingInfo {
-      min-width: 0;
-
-      .description {
-        margin: 6px 0 0;
-        color: var(--el-text-color-secondary);
-        font-size: 12px;
-        line-height: 1.6;
-      }
-    }
-
-    .memoryOptions {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-
-      .settingHeader {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 24px;
-
-        > .el-button,
-        > .el-switch {
-          flex-shrink: 0;
-        }
-      }
-    }
-
-    .editorFooter {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-
-      .editorStatus {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        color: var(--el-text-color-secondary);
-        font-size: 12px;
-      }
-
-      .editorActions {
-        display: flex;
-        gap: 8px;
-        margin-left: auto;
-
-        .el-button {
-          margin-left: 0;
-        }
-      }
-    }
+  .preferenceRow:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
   }
 }
 
@@ -430,24 +360,30 @@ onActivated(refreshDocument);
   overflow: auto;
 }
 
-.memoryFooter {
+.editorFooter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 
   .editorStatus {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     color: var(--el-text-color-secondary);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
 
   .editorActions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
-    margin-left: auto;
+    margin-inline-start: auto;
 
-    .el-button { margin-left: 0; }
+    .el-button { margin-inline-start: 0; }
   }
 }
 </style>

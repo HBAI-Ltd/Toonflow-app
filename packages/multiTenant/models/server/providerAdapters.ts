@@ -7,17 +7,17 @@ import { getConfiguredProviders, providerSchema } from "@toonflow/multi-tenant-s
 import { getMediaProvider, listMediaProviders, mediaModelsSchema, replaceMediaProviderModels, validateMediaProviderSource, validateTextProviderSource } from "@toonflow/multi-tenant-scaffold/host/utils/media/provider";
 
 // 仅在一次目录读取或路由保存中复用同一份源码的解析结果。保存供应商时的严格校验仍单独执行。
-const mediaMetadata = new AsyncLocalStorage<Map<string, ReturnType<typeof validateMediaProviderSource>>>();
-export function withMediaMetadata<T>(read: () => Promise<T>) {
-  return mediaMetadata.run(new Map(), read);
+const mediaMetadata = new AsyncLocalStorage<{ cache: Map<string, ReturnType<typeof validateMediaProviderSource>>; pricing: boolean }>();
+export function withMediaMetadata<T>(read: () => Promise<T>, pricing = false) {
+  return mediaMetadata.run({ cache: new Map(), pricing }, read);
 }
 
 export function readMediaMetadata(source: string) {
-  const cache = mediaMetadata.getStore();
-  const cached = cache?.get(source);
+  const context = mediaMetadata.getStore();
+  const cached = context?.cache.get(source);
   if (cached) return cached;
-  const metadata = validateMediaProviderSource(source);
-  cache?.set(source, metadata);
+  const metadata = validateMediaProviderSource(source, false, context?.pricing);
+  context?.cache.set(source, metadata);
   return metadata;
 }
 
@@ -58,7 +58,7 @@ function describe(providers: ModelProvider[]): ManagedModelProvider[] {
     if (provider.kind === "media") {
       const metadata = validateMediaProviderSource(provider.source!);
       return { ...provider, models: metadata.models, rules: metadata.rules,
-        icon: metadata.icon, version: metadata.version, readme: metadata.readme };
+        icon: metadata.icon, version: metadata.version, readme: metadata.readme, modelsUrl: metadata.modelsUrl };
     }
     const metadata = provider.source ? validateTextProviderSource(provider.source) : undefined;
     const configuration = providerSchema.parse(provider.config);

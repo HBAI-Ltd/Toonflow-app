@@ -81,6 +81,10 @@ export const landscapeSpaceBatchEightDesigns = [
     const deck = polygon("拥有四个贯通种植孔的浮垫框", liner, [[-6.7, -4.7], [6.7, -4.7], [6.7, 4.7], [-6.7, 4.7]], .16, [0, 2.12, 0], holes);
     deck.vertices = deck.indices!.map(i => deck.vertices![i]!); delete deck.indices;
     const parts: ModelPart[] = [deck, ...[-1, 1].map(s => cylinder("沿长边承托植垫的封闭浮筒", s * 6.55, 2, 0, .6, 9.2, liner, [90, 0, 0])), ...[-1, 1].map(s => cylinder("沿短边承托植垫的封闭浮筒", 0, 2, s * 4.55, .6, 13.1, liner, [0, 0, 90]))];
+    for (const x of [-3.3, 3.3]) for (const z of [-2.1, 2.1]) for (const side of [-1, 1]) {
+      parts.push(part("种植孔两侧的纵向围梁", "box", liner, [x + side * 1.04, 2.2, z], [.11, .18, 2.16]),
+        part("种植孔前后的横向围梁", "box", liner, [x, 2.2, z + side * 1.03], [1.98, .18, .105]));
+    }
     const stems: ModelPart[] = [], leaves: ModelPart[] = [], roots: ModelPart[] = [], plantSupports: ModelPart[] = [];
     for (const x of [-3.3, 3.3]) for (const z of [-2.1, 2.1]) {
       for (let row = 0; row < 4; row++) { const pz = z + (row - 1.5) * .42; plantSupports.push(slab("穿孔内两端搭入浮框且托住茎根的稀疏载植横梁", [[x - 1.05, 2.18, pz - .05], [x + 1.05, 2.18, pz - .05], [x + 1.05, 2.18, pz + .05], [x - 1.05, 2.18, pz + .05]], .08, liner)); }

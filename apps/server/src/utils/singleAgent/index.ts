@@ -13,8 +13,13 @@ import { getToolResultText } from "@/agent/runtime/sessions";
 import { createQuestionContext, answerQuestion } from "@/agent/bridge/question";
 import { listTools, loadTool, validateToolConfig } from "@/utils/plugins/tools";
 import { listNodeServerTools, loadNodeServerTool } from "@/utils/plugins/nodes";
-import { browserRuntime } from "@/utils/browser";
+import { browserRuntime, createBrowserContext } from "@/utils/browser";
+import { currentIdentity } from "@/utils/multiTenant/context";
+import { getCapability } from "@/utils/multiTenant/registry";
+import { isEnabled as isMultiTenantEnabled } from "@/utils/multiTenant/mode";
+import { getRuntimePlatform } from "@/lib/platform";
 import conf from "@/utils/conf";
+import { providerDocument } from "./providerDocument";
 import type { ThinkingLevel } from "@/lib/modelReasoning";
 import type { SingleAgentEvent, SingleAgentResult, SingleAgentStatus, SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult } from "./types";
 
@@ -38,6 +43,9 @@ type RunState = {
 };
 type SingleSession = {
   id: string;
+  adminId?: string;
+  paymentAssistant: boolean;
+  idleTimer?: ReturnType<typeof setTimeout>;
   cwd: string;
   workspaceAvailable: boolean;
   history: SessionManager;
@@ -48,13 +56,39 @@ type SingleSession = {
   closing?: Promise<void>;
 };
 
-// ACT: 临时对话只保存在当前进程内，关闭后销毁；多进程部署需共享会话及回调通道。
+// ACT: 临时对话只在当前进程内保存，多实例依赖部署入口的会话保持，切换实例后需重开助手。
 const sessions = new Map<string, SingleSession>();
+
+function assistantOwner() {
+  if (!isMultiTenantEnabled()) return;
+  const actor = currentIdentity();
+  if (actor?.role !== "admin") throw Object.assign(new Error("仅管理员可使用后台助手"), { status: 403 });
+  return actor.id;
+}
+
+function validatePaymentText(text: string) {
+  const billing = getCapability<{ validatePaymentAssistantText?(text: string): void }>("wallet.service");
+  if (!billing?.validatePaymentAssistantText) throw Object.assign(new Error("当前站点未启用支付助手"), { status: 403 });
+  billing.validatePaymentAssistantText(text);
+}
 
 function getSession(sessionId: string) {
   const session = sessions.get(sessionId);
-  if (!session || session.closed) throw Object.assign(new Error("临时对话不存在或已关闭"), { status: 404 });
+  if (!session || session.closed || session.adminId !== assistantOwner()) throw Object.assign(new Error("临时对话不存在或已关闭，请重新打开助手"), { status: 404 });
   return session;
+}
+
+export function modelPurpose(sessionId: string) {
+  return getSession(sessionId).adminId ? "providerAssistant" : undefined;
+}
+
+function expireWhenIdle(session: SingleSession) {
+  if (!session.adminId || session.closed) return;
+  // 直接关闭网页时可能收不到 close，空闲半小时后释放临时目录和浏览器。
+  session.idleTimer = setTimeout(() => {
+    void disposeSession(session).catch(error => console.error("清理后台助手失败", error));
+  }, 30 * 60 * 1000);
+  session.idleTimer.unref();
 }
 
 function setStatus(active: RunState, status: SingleAgentStatus) {
@@ -113,11 +147,22 @@ export async function create(options: {
   systemPrompt?: string;
 }, signal?: AbortSignal) {
   signal?.throwIfAborted();
+  const adminId = assistantOwner();
+  const paymentAssistant = !!adminId && options.tools.some(tool => typeof tool === "object" && "name" in tool && tool.name === "readPaymentSource");
+  if (adminId) {
+    // 各助手只允许自己的一对前端工具，不能混用、指定节点或打开工作目录。
+    const clientTools = new Set(paymentAssistant ? ["readPaymentSource", "submitPayment"] : ["readProviderSource", "submitProvider"]);
+    const valid = options.tools.every(tool => typeof tool === "string"
+      ? tool === "askUser" || tool === "browser" && getRuntimePlatform().browserSupported
+      : "name" in tool && clientTools.delete(tool.name));
+    if (options.directory || !valid || clientTools.size) throw Object.assign(new Error("仅可创建媒体供应商或支付方式助手"), { status: 403 });
+    if (paymentAssistant) validatePaymentText(options.systemPrompt ?? "");
+  }
   const id = crypto.randomUUID();
-  const cwd = options.directory ?? join(dirname(conf.path), "singleAgent", id);
+  const cwd = options.directory ?? join(dirname(conf.path), adminId ? "multiTenant" : "", "singleAgent", id);
   if (!options.directory) await mkdir(cwd, { recursive: true });
   const session: SingleSession = {
-    id, cwd, workspaceAvailable: !!options.directory, history: SessionManager.inMemory(cwd),
+    id, adminId, paymentAssistant, cwd, workspaceAvailable: !!options.directory, history: SessionManager.inMemory(cwd),
     systemPrompt: options.systemPrompt ?? "", tools: [], closed: false,
   };
   sessions.set(id, session);
@@ -128,11 +173,14 @@ export async function create(options: {
       return active.questions.context.ask(...args);
     } };
     const context = createAgentToolContext(cwd, {}, undefined, question, session.workspaceAvailable);
+    if (adminId) context.browser = createBrowserContext(cwd);
     const available = new Map((await listTools()).map(tool => [tool.name, tool]));
     let nodeServices: Awaited<ReturnType<typeof listNodeServerTools>> | undefined;
     // 记录工具来源，重名时报出两个插件。
     const names = new Map<string, string>();
-    for (const reference of options.tools) {
+    for (const input of options.tools) {
+      // 指定插件和工具名，防止同名节点服务抢先匹配或插件额外导出其他工具。
+      const reference = adminId && typeof input === "string" ? { plugin: input, names: [input] } : input;
       signal?.throwIfAborted();
       let definitions: ToolDefinition[];
       const label = typeof reference === "string" ? reference : "node" in reference ? reference.node : "plugin" in reference ? reference.plugin : "client";
@@ -167,6 +215,7 @@ export async function create(options: {
       }
     }
     signal?.throwIfAborted();
+    expireWhenIdle(session);
     return { sessionId: id };
   } catch (error) {
     await close(id);
@@ -188,6 +237,11 @@ export async function run(options: {
 }, send: (event: SingleAgentEvent) => void, signal?: AbortSignal, onStart?: () => void) {
   const state = getSession(options.sessionId);
   if (state.active) throw Object.assign(new Error("此对话正在运行，请等待当前回复完成"), { status: 409 });
+  if (state.paymentAssistant) {
+    if (options.images?.length || options.prompt.length > 16000) throw Object.assign(new Error("支付助手每轮仅接收 16000 字以内的文字"), { status: 400 });
+    validatePaymentText(options.prompt);
+  }
+  clearTimeout(state.idleTimer);
   const active: RunState = {
     id: options.runId, controller: new AbortController(), status: "idle", pauseRequested: false, activeActions: 0,
     finished: Promise.withResolvers<void>(), send, questionIds: new Set(), clientCalls: new Map(),
@@ -208,7 +262,9 @@ export async function run(options: {
       active.questionIds.add(event.callId);
       send(event);
     }, () => active.controller.abort(new Error("用户取消了提问")));
-    const tools = state.tools.map(tool => ({
+    const turnTools = state.adminId && !state.tools.some(tool => tool.name === "browser")
+      ? [...state.tools, providerDocument(options.prompt)] : state.tools;
+    const tools = turnTools.map(tool => ({
       ...tool,
       async execute(...args: Parameters<ToolDefinition["execute"]>) {
         await waitForResume(active);
@@ -223,7 +279,7 @@ export async function run(options: {
         finally { finishAction(active); }
       },
     }));
-    const { runtime, runtimeModel, effectiveThinkingLevel } = await createAgentModel(options.providerId, options.modelId, options.thinkingLevel);
+    const { runtime, runtimeModel, effectiveThinkingLevel } = await createAgentModel(options.providerId, options.modelId, options.thinkingLevel, state.adminId ? "providerAssistant" : undefined);
     if (options.images?.length && !runtimeModel.input.includes("image")) throw new Error(t`所选模型不支持图片输入，请选择支持视觉的模型`);
     active.controller.signal.throwIfAborted();
     const settingsManager = SettingsManager.inMemory({
@@ -339,6 +395,7 @@ export async function run(options: {
       }
     } finally {
       state.active = undefined;
+      expireWhenIdle(state);
       try { setStatus(active, "idle"); send({ type: "done" }); }
       finally { active.finished.resolve(); }
     }
@@ -367,8 +424,16 @@ export async function control(sessionId: string, action: "pause" | "resume" | "s
 }
 
 export function toolResult(sessionId: string, callId: string, response: { result?: SingleAgentToolResult; error?: string; partial?: boolean }) {
-  const call = getSession(sessionId).active?.clientCalls.get(callId);
+  const session = getSession(sessionId);
+  const call = session.active?.clientCalls.get(callId);
   if (!call) throw Object.assign(new Error("工具调用不存在或已结束"), { status: 404 });
+  if (session.paymentAssistant) {
+    if (response.error) validatePaymentText(response.error);
+    for (const part of response.result?.content ?? []) {
+      if (part.type !== "text") throw Object.assign(new Error("支付助手只接受文本工具结果"), { status: 400 });
+      validatePaymentText(part.text);
+    }
+  }
   if (response.partial) { if (response.result) call.onUpdate?.(response.result); return; }
   call.finish(response.error !== undefined ? new Error(response.error) : response.result!);
 }
@@ -376,6 +441,10 @@ export function toolResult(sessionId: string, callId: string, response: { result
 export function answer(sessionId: string, callId: string, response: Parameters<typeof answerQuestion>[2]) {
   const session = getSession(sessionId);
   if (!session.active?.questionIds.has(callId)) throw Object.assign(new Error("提问不属于此对话或已结束"), { status: 404 });
+  if (session.paymentAssistant) {
+    validatePaymentText(response.answer ?? "");
+    if (response.values !== undefined) validatePaymentText(JSON.stringify(response.values));
+  }
   const result = answerQuestion(session.id, callId, response);
   session.active.questionIds.delete(callId);
   return result;
@@ -388,6 +457,7 @@ export function getBrowserScope(sessionId: string, browserSessionId: string): st
 }
 
 export function assertWorkspaceBrowserAccess(browserSessionId: string) {
+  if (isMultiTenantEnabled()) throw Object.assign(new Error("只能操作供应商助手的浏览器"), { status: 403 });
   // ACT: 临时对话数量由打开的弹窗决定；若未来支持大量常驻任务，改用浏览器会话到任务的索引。
   for (const session of sessions.values()) {
     if (browserRuntime.hasOwner(session.cwd, session.history.getSessionId(), browserSessionId)) throw Object.assign(new Error("请通过临时对话身份访问此浏览器"), { status: 403 });
@@ -396,8 +466,13 @@ export function assertWorkspaceBrowserAccess(browserSessionId: string) {
 
 export async function close(sessionId: string) {
   const session = sessions.get(sessionId);
-  if (!session) return;
+  if (!session || session.adminId !== assistantOwner()) return;
+  return disposeSession(session);
+}
+
+async function disposeSession(session: SingleSession) {
   if (session.closing) return session.closing;
+  clearTimeout(session.idleTimer);
   session.closed = true;
   const active = session.active;
   active?.controller.abort(new Error("临时对话已关闭"));
@@ -408,9 +483,9 @@ export async function close(sessionId: string) {
       try { await browserRuntime.closeOwner(session.cwd, session.history.getSessionId()); }
       finally { await active?.finished.promise; }
     } finally {
-      sessions.delete(sessionId);
+      sessions.delete(session.id);
       // 仅清理 create 分配的私有目录，用户提供的工作区由用户管理。
-      if (!session.workspaceAvailable) await rm(join(dirname(conf.path), "singleAgent", session.id), { recursive: true, force: true });
+      if (!session.workspaceAvailable) await rm(session.cwd, { recursive: true, force: true });
     }
   })();
   return session.closing;

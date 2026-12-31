@@ -2,39 +2,40 @@
   <titleBar ref="bar" :platform="platform" @menu="openMenu">
     <img class="appLogo" :class="{ customLogo }" :src="brandLogo" alt="" />
     <span class="appTitle">{{ brandName }}</span>
-    <nav v-if="workspaceStore.openedProjects.length" ref="tabsElement" class="projectTabs" aria-label="已打开的项目">
-      <button type="button" class="actionButton iconButton homeButton" :class="{ active: route.path === '/home' }" :aria-current="route.path === '/home' ? 'page' : undefined" aria-label="首页" title="首页" @click="openHome">
+    <nav v-if="titleTabs.length" ref="tabsElement" class="projectTabs" aria-label="已打开的项目">
+      <button type="button" class="actionButton iconButton homeButton" :class="{ active: homeActive }" :aria-current="homeActive ? 'page' : undefined" aria-label="首页" title="首页" @click="openHome">
         <icon-home :size="16" aria-hidden="true" />
       </button>
-      <div v-for="project in workspaceStore.openedProjects" :key="project.directory" class="projectTab"
-        :class="{ active: project.directory === activeDirectory, overflowed: overflowDirectories.has(project.directory), menuOpen: menuVisible && menuProject?.directory === project.directory }"
-        @contextmenu.stop="renaming?.directory !== project.directory && openMenu($event, project)">
-        <label v-if="renaming?.directory === project.directory" class="tabOpen">
-          <icon-folder :size="14" aria-hidden="true" />
+      <div v-for="tab in titleTabs" :key="tab.key" class="projectTab"
+        :class="{ active: tab.key === activeKey, overflowed: overflowKeys.has(tab.key), menuOpen: menuVisible && tab.project && menuProject?.directory === tab.project.directory }"
+        @mousedown.middle.stop.prevent="closeTab(tab)" @auxclick.middle.stop.prevent
+        @contextmenu.stop="tab.project && renaming?.directory !== tab.project.directory && openMenu($event, tab.project)">
+        <label v-if="tab.project && renaming?.directory === tab.project.directory" class="tabOpen" @mousedown.middle.stop @auxclick.middle.stop>
+          <component :is="tab.icon" class="tabIcon" aria-hidden="true" />
           <span class="tabName renameField" :data-name="renaming.name">
             <input ref="renameInput" v-model="renaming.name" aria-label="项目名称" @keydown.stop @keydown.enter="saveRename" @keydown.esc.prevent="renaming = undefined" @blur="saveRename" />
           </span>
         </label>
-        <button v-else type="button" class="tabOpen" :aria-current="project.directory === activeDirectory ? 'page' : undefined" :title="project.name" @click="openProject(project)">
-          <span v-if="project.shared" class="sharedLabel" title="团队共享，修改将保存到原项目">共享</span>
-          <icon-folder v-else :size="14" aria-hidden="true" />
-          <span class="tabName">{{ project.name }}</span>
+        <button v-else type="button" class="tabOpen" :aria-current="tab.key === activeKey ? 'page' : undefined" :title="tab.name" @click="openTab(tab)">
+          <span v-if="tab.project?.shared" class="sharedLabel" title="团队共享，修改将保存到原项目">共享</span>
+          <component v-else :is="tab.icon" class="tabIcon" aria-hidden="true" />
+          <span class="tabName">{{ tab.name }}</span>
         </button>
-        <button v-if="!project.shared && renaming?.directory !== project.directory" type="button" class="tabMenu" :aria-label="`更多 ${project.name}`" title="更多" aria-haspopup="menu" @click="openMenu($event, project)">
+        <button v-if="tab.project && !tab.project.shared && renaming?.directory !== tab.project.directory" type="button" class="tabMenu" :aria-label="`更多 ${tab.name}`" title="更多" aria-haspopup="menu" @click="openMenu($event, tab.project)">
           <icon-dots :size="14" aria-hidden="true" />
         </button>
-        <button type="button" class="tabClose" :aria-label="`关闭 ${project.name}`" :title="`关闭 ${project.name}`" @click="closeProject(project)">
+        <button type="button" class="tabClose" :aria-label="`关闭 ${tab.name}`" :title="`关闭 ${tab.name}`" @click="closeTab(tab)">
           <icon-x :size="12" aria-hidden="true" />
         </button>
       </div>
-      <el-dropdown v-if="overflowProjects.length" class="tabMore" placement="bottom-end" @command="openProject">
+      <el-dropdown v-if="overflowTabs.length" class="tabMore" placement="bottom-end" @command="openTab">
         <button type="button" class="actionButton iconButton" aria-label="其余已打开的项目">
           <icon-dots :size="16" aria-hidden="true" />
         </button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item v-for="project in overflowProjects" :key="project.directory" :command="project" :icon="project.shared ? IconFolderShare : IconFolder">
-              <span class="moreName" :title="project.name">{{ project.name }}</span>
+            <el-dropdown-item v-for="tab in overflowTabs" :key="tab.key" :command="tab" :icon="tab.icon">
+              <span class="moreName" :title="tab.name">{{ tab.name }}</span>
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -62,7 +63,7 @@
           <el-dropdown-menu>
             <template v-if="menuProject">
               <el-dropdown-item command="rename">重命名</el-dropdown-item>
-              <el-dropdown-item v-if="canReveal" command="reveal">打开项目文件夹</el-dropdown-item>
+              <el-dropdown-item v-if="canRevealWorkspaceFiles" command="reveal">打开项目文件夹</el-dropdown-item>
             </template>
             <el-dropdown-item v-else command="toggleMaximize">{{ bar?.state.maximized ? "向下还原" : "最大化" }}</el-dropdown-item>
           </el-dropdown-menu>
@@ -73,12 +74,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import axios from "axios";
 import { ElMessage, type DropdownInstance } from "element-plus";
 import { QRCode } from "tdesign-vue-next";
-import { IconDots, IconFolder, IconFolderShare, IconHome, IconKeyboard, IconSettings, IconX } from "@tabler/icons-vue";
+import { IconDots, IconHome, IconKeyboard, IconPuzzle, IconSettings, IconUsers, IconVector, IconX } from "@tabler/icons-vue";
 import titleBar from "@toonflow/title-bar/titleBar";
 import { brandLogo, brandName, customLogo, publicWeb } from "@/stores/multiTenant";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
@@ -86,8 +87,9 @@ import { settingsOpener } from "@/stores/settings";
 import shortcutGuide from "@/components/shortcutGuide.vue";
 import providerBalances from "@/components/providerBalances.vue";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import { isLocalDesktop, titleBarHeight } from "@/lib/platform";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { panelTabs, usePanelTabs, type PanelTab } from "@/stores/panelWorkspaces";
+import { titleBarHeight } from "@/lib/platform";
+import useWorkspaceFiles, { canRevealWorkspaceFiles } from "@/lib/workspaceFiles";
 
 defineProps<{ platform: "windows" | "mac" | "browser" }>();
 
@@ -97,23 +99,30 @@ const workspaceStore = useWorkspaceStore();
 const route = useRoute();
 const router = useRouter();
 const guideVisible = ref(false);
-// 只在工作区里高亮当前项目，首页等页面不选中标签。
+type TitleTab = { key: string; name: string; icon: Component } & ({ project: Project; panel?: never } | { project?: never; panel: PanelTab });
+const { activePanelTab, showPanelTab, closePanelTab } = usePanelTabs();
+const titleTabs = computed<TitleTab[]>(() => [
+  ...workspaceStore.openedProjects.map(project => ({ key: "project:" + project.directory, name: project.name, icon: project.shared ? IconUsers : IconVector, project })),
+  ...panelTabs.value.map(panel => ({ key: panel.key, name: panel.title, icon: panel.icon ?? IconPuzzle, panel })),
+]);
+const homeActive = computed(() => route.path === "/home" && !activePanelTab.value);
 const activeDirectory = computed(() => route.path === "/workspace" ? workspaceStore.project?.directory : undefined);
+const activeKey = computed(() => activeDirectory.value ? "project:" + activeDirectory.value : activePanelTab.value?.key);
 let closing = false;
 
 // 标签放不下时，只显示放得下的前几个和当前项目，其余收进末尾的“…”菜单。
 const tabsElement = ref<HTMLElement>();
-const overflowDirectories = ref(new Set<string>());
-const overflowProjects = computed(() => workspaceStore.openedProjects.filter(project => overflowDirectories.value.has(project.directory)));
+const overflowKeys = ref(new Set<string>());
+const overflowTabs = computed(() => titleTabs.value.filter(tab => overflowKeys.value.has(tab.key)));
 
 function layoutTabs() {
   const nav = tabsElement.value;
   const leading = nav?.parentElement;
-  const projects = workspaceStore.openedProjects;
+  const items = titleTabs.value;
   const home = nav?.querySelector(".homeButton");
   const tabs = Array.from(nav?.querySelectorAll<HTMLElement>(".projectTab") ?? []);
   // 列表刚变、标签还没渲染出来时先不算，渲染后会再算一次。
-  if (!nav || !leading || !home || tabs.length !== projects.length) return;
+  if (!nav || !leading || !home || tabs.length !== items.length) return;
   const gap = parseFloat(getComputedStyle(nav).columnGap) || 0;
   const widths = tabs.map(tab => tab.getBoundingClientRect().width);
   // 标签排在首页按钮后面，可用宽度从它右边算到标题栏左半区的右边界；收起的标签不占位，不能用标签栏自己的宽度。
@@ -122,21 +131,21 @@ function layoutTabs() {
   if (widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1) > available) {
     // “…”按钮宽 28px，和标签之间还有一个间距。
     const limit = available - 28 - gap;
-    const activeIndex = projects.findIndex(project => project.directory === activeDirectory.value);
+    const activeIndex = items.findIndex(tab => tab.key === activeKey.value);
     let used = activeIndex < 0 ? -gap : widths[activeIndex]!;
     let full = false;
-    projects.forEach((project, index) => {
+    items.forEach((tab, index) => {
       if (index === activeIndex) return;
       if (!full && used + gap + widths[index]! <= limit) used += gap + widths[index]!;
       else {
         // 从第一个放不下的开始全部收起，保持标签顺序，不挑后面更短的来填空。
         full = true;
-        hidden.add(project.directory);
+        hidden.add(tab.key);
       }
     });
   }
-  const current = overflowDirectories.value;
-  if (hidden.size !== current.size || [...hidden].some(directory => !current.has(directory))) overflowDirectories.value = hidden;
+  const current = overflowKeys.value;
+  if (hidden.size !== current.size || [...hidden].some(key => !current.has(key))) overflowKeys.value = hidden;
 }
 
 // 窗口或右侧按钮区变宽变窄时，左半区的宽度跟着变。
@@ -145,18 +154,21 @@ watch(tabsElement, element => {
   tabsObserver.disconnect();
   if (element?.parentElement) tabsObserver.observe(element.parentElement);
 });
-watch([() => workspaceStore.openedProjects, activeDirectory, brandName], layoutTabs, { deep: true, flush: "post" });
+watch([titleTabs, activeKey, brandName], layoutTabs, { flush: "post" });
 onBeforeUnmount(() => tabsObserver.disconnect());
 
 // 打开的项目都常驻在后台，切换只换显示的工作区，不重新加载，也不需要先保存。
-async function openProject(project: Project) {
-  workspaceStore.project = project;
+async function openTab(tab: TitleTab) {
+  if (tab.panel) return showPanelTab(tab.panel);
+  workspaceStore.project = tab.project;
   await router.push("/workspace");
 }
 
-// 关闭标签先保存该项目，再卸载它的工作区；不删除项目文件，也不移出首页的项目列表。
-async function closeProject(project: Project) {
+async function closeTab(tab: TitleTab) {
+  if (tab.panel) return closePanelTab(tab.panel);
   if (closing) return;
+  // 先保存该项目，再卸载它的工作区；不删除项目文件，也不移出首页的项目列表。
+  const { project } = tab;
   closing = true;
   try {
     const leave = workspaceStore.leaveChecks.get(project.directory);
@@ -215,8 +227,6 @@ const titleMenu = ref<DropdownInstance>();
 const menuAnchor = shallowRef({ getBoundingClientRect: () => new DOMRect() });
 const menuProject = ref<Project>();
 const menuVisible = ref(false);
-// 和打开位置接口的放行范围一致：桌面客户端，或本机开发页面（服务端以开发模式跑在 Windows、macOS 上）。
-const canReveal = isLocalDesktop || import.meta.env.DEV;
 
 function openMenu(event: MouseEvent, project?: Project) {
   event.preventDefault();
@@ -329,6 +339,12 @@ function handleMenuCommand(command: "rename" | "reveal" | "toggleMaximize") {
       // 按钮默认用系统字体，改名的输入框用页面字体；统一成页面字体，进出改名时文字不跳。
       font-family: inherit;
       font-size: 13px;
+
+      .tabIcon {
+        flex: none;
+        width: 14px;
+        height: 14px;
+      }
 
       .sharedLabel {
         flex: none;

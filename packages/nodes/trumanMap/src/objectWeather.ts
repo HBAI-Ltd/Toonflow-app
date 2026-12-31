@@ -1,8 +1,10 @@
 import { Box3, Group, InstancedMesh, Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, Sphere, Vector2, Vector3 } from "three";
 import type { SceneAsset, SceneWeather } from "./sceneDocument";
 import { getWeatherEnvironment, type WeatherEnvironment } from "./worldWeather";
-import { isVegetationAsset } from "./assetMetadata";
+import { isPersonShape, isVegetationAsset } from "./assetMetadata";
 import { modelPartBatches } from "./modelGeometry";
+import { waterSurfaceName, waterSurfaces } from "./waterDetail";
+import { surfaceFinish, surfaceFinishes, untexturedPeople } from "./surfaceKinds";
 
 type WeatherMesh = Mesh & { boundingSphere?: Sphere | null };
 
@@ -20,7 +22,8 @@ export function createObjectWeather(group: Group, asset: SceneAsset) {
   const inverseMatrix = new Matrix4();
   let boundsSynced = false;
   const vegetation = isVegetationAsset(asset);
-  const materials = new Map<MeshStandardMaterial, { roughness: number; compile: MeshStandardMaterial["onBeforeCompile"]; cacheKey: MeshStandardMaterial["customProgramCacheKey"]; wind: boolean }>();
+  const mannequin = isPersonShape({ asset }) || asset.itemType === "人物";
+  const materials = new Map<MeshStandardMaterial, { roughness: number; compile: MeshStandardMaterial["onBeforeCompile"]; cacheKey: MeshStandardMaterial["customProgramCacheKey"]; wind: boolean; water: boolean }>();
   const meshes: Mesh[] = [];
   let weather: SceneWeather | undefined;
   let seconds = 0;
@@ -31,11 +34,18 @@ export function createObjectWeather(group: Group, asset: SceneAsset) {
     // ACT: 只为已知静态的程序化批次开启实例风摆；外部实例仍保留原动画与深度材质。
     const wind = vegetation && !("isSkinnedMesh" in child) && (!(child instanceof InstancedMesh) || modelPartBatches.has(child))
       && !child.morphTargetInfluences?.length && !Array.isArray(child.material) && !child.customDepthMaterial;
+    const name = typeof child.userData.name === "string" ? child.userData.name : child.name;
+    const waterMesh = waterSurfaceName.test(name);
     for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+      // 人物保持原白模或导入时的外观，仍参与全场景光照和投影。
+      if (mannequin) untexturedPeople.add(material);
       if (!(material instanceof MeshStandardMaterial)) continue;
+      // 外部模型及从模板克隆的材质，在网格名被合批丢弃前记录用途。
+      if (!surfaceFinishes.has(material)) surfaceFinishes.set(material, surfaceFinish((material.name + " " + name).trim(), asset.name, material.metalness));
+      const water = waterMesh || !!material.name && waterSurfaceName.test(material.name);
       const previous = materials.get(material);
-      if (previous) previous.wind &&= wind;
-      else materials.set(material, { roughness: material.roughness, compile: material.onBeforeCompile, cacheKey: material.customProgramCacheKey, wind });
+      if (previous) { previous.wind &&= wind; previous.water &&= water; }
+      else materials.set(material, { roughness: material.roughness, compile: material.onBeforeCompile, cacheKey: material.customProgramCacheKey, wind, water });
     }
   });
 
@@ -102,7 +112,11 @@ export function createObjectWeather(group: Group, asset: SceneAsset) {
 
   const depthMaterials = new Map<MeshStandardMaterial, MeshDepthMaterial>();
   const windMeshes: { mesh: WeatherMesh; bounds: Box3; sphere: Sphere; originalSphere: Sphere | null | undefined; hadOwnSphere: boolean }[] = [];
-  for (const [material, state] of materials) applyShader(material, state.wind, true);
+  let waterWindRain: Vector3 | undefined;
+  for (const [material, state] of materials) {
+    applyShader(material, state.wind, true);
+    if (state.water) waterSurfaces.set(material, waterWindRain ??= new Vector3());
+  }
   for (const mesh of meshes) {
     if (!(mesh.material instanceof MeshStandardMaterial) || !materials.get(mesh.material)?.wind) continue;
     let depth = depthMaterials.get(mesh.material);
@@ -143,6 +157,10 @@ export function createObjectWeather(group: Group, asset: SceneAsset) {
     seconds = Number.isFinite(time) ? Math.max(0, time) : 0;
     if (!materials.size) return false;
     const environment = sharedEnvironment ?? getWeatherEnvironment(weather, seconds);
+    if (waterWindRain) {
+      const gust = Math.max(0.001, environment.gust);
+      waterWindRain.set(environment.windX / gust, environment.windZ / gust, environment.rain);
+    }
     if (uniforms.objectWeatherWetness.value !== environment.rain) {
       uniforms.objectWeatherWetness.value = environment.rain;
       for (const [material, state] of materials) material.roughness = state.roughness * (1 - environment.rain * 0.55);
@@ -200,6 +218,7 @@ export function createObjectWeather(group: Group, asset: SceneAsset) {
     }
     for (const depth of depthMaterials.values()) depth.dispose();
     for (const [material, state] of materials) {
+      if (state.water) waterSurfaces.delete(material);
       material.onBeforeCompile = state.compile;
       material.customProgramCacheKey = state.cacheKey;
       material.roughness = state.roughness;

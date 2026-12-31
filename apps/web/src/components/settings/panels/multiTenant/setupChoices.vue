@@ -66,6 +66,10 @@ const groupId = useId();
     .check, .emptyCheck { flex: none; margin-inline-start: auto; color: var(--el-color-primary); }
     .emptyCheck { box-sizing: border-box; width: 18px; height: 18px; margin-inline-end: 2px; border-radius: 50%; border: 1px solid var(--el-border-color-darker); }
   }
+  @media (min-width: 801px) and (max-height: 800px) {
+    gap: 10px;
+    .choice { padding-block: 10px; }
+  }
   @media (max-width: 540px) {
     gap: 10px;
     .choice {

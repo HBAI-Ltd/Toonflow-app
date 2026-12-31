@@ -53,6 +53,9 @@ export const landscapeSpaceBatchSixDesigns = [
     const angle = Math.atan(.2) * 180 / Math.PI;
     const parts: ModelPart[] = [part("整条鱼道连续向下倾斜的承水底板", "box", concrete, [0, 4, 0], [1.8, .25, Math.hypot(30, 6)], [angle, 0, 0])];
     for (const s of [-1, 1]) parts.push(part("不分池的连续挡水侧墙", "extrude", concrete, [s * .85, 0, 0], [1, 1, 1], [0, 90, 0], { depth: .15, profile: [{ x: 15, y: 6.9 }, { x: 15, y: 8.4 }, { x: -15, y: 2.4 }, { x: -15, y: .9 }] }));
+    for (const side of [-1, 1]) {
+      parts.push(part("同坡挡水墙连续挑边", "box", concrete, [side * .86, 5.45, 0], [.26, .12, Math.hypot(30, 6)], [angle, 0, 0]));
+    }
     for (let i = 0; i < 27; i++) {
       const z = -14.2 + i * 1.08;
       parts.push(part("向上游倾斜并保留中间通孔的独立U形折流板", "extrude", steel, [0, 4 - z * .2 + .12, z], [1, 1, 1], [-45, 0, 0], { depth: .055, profile: [{ x: -.75, y: 0 }, { x: .75, y: 0 }, { x: .75, y: 1 }, { x: .5, y: 1 }, { x: .32, y: .2 }, { x: -.32, y: .2 }, { x: -.5, y: 1 }, { x: -.75, y: 1 }] }));

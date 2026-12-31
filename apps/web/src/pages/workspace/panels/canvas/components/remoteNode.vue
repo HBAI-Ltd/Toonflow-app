@@ -31,13 +31,14 @@ import { nodeMounts } from "../useDeferredNodes";
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{ component?: Component | string; error?: string; loading?: boolean }>();
-const { node } = useNode<NodeData>();
+const { node, nodeEl } = useNode<NodeData>();
 const { removeNodes } = useVueFlow();
 const reload = inject<((type: string) => Promise<void>)>("reloadRemoteNode");
 const runtimeError = ref("");
 const reloading = ref(false);
 const preparing = shallowRef<Promise<void>>();
 nodeMounts.set(node, {
+  get element() { return nodeEl.value; },
   get ready() { return !!props.component && !props.loading && !preparing.value && !props.error && !runtimeError.value; },
   get pending() { return preparing.value; },
 });

@@ -1,23 +1,24 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { getPublicModelId, getTargetKey, modelRouteSchema, modelRouteTargetSchema, modelRoutesSchema, modelRoutingRevisionSchema, modelUsageSchema, publicModelIdSchema, modelProviderSchema, modelProvidersSchema } from "./config";
+import { defaultModelCircuit, getPublicModelId, getTargetKey, modelRouteSchema, modelRouteTargetSchema, modelRoutesSchema, modelRoutingRevisionSchema, modelUsageSchema, publicModelIdSchema, modelProviderSchema, modelProvidersSchema, providerActionSchema, providerDisabled, type ProviderAction } from "./config";
 import type { AdminModelRouting, ManagedModelProvider, ModelProvider, ModelRoute, ModelRouteTarget, ModelRoutingSnapshot, ModelUsage, ProviderConfigurationSnapshot, RouteAvailability } from "./config";
 import { createModelRouting } from "./routing";
-import type { AvailableModel, ModelAttempt, ModelCircuitState, ModelExecution, ModelFinalization, ModelGatewayOptions, ModelMap, ModelOutcome, ModelRequestContext, ModelRunFailure, ModelRunInput, ModelTargetUpstream, ModelType, ModelExecutionResources, PublicModel } from "./types";
+import type { AvailableModel, ModelAttempt, ModelCircuitState, ModelExecution, ModelFinalization, ModelGatewayOptions, ModelMap, ModelOutcome, ModelRequestContext, ModelRunFailure, ModelRunInput, ModelTargetUpstream, ModelType, PublicModel } from "./types";
 
 // 统一模型网关：对外模型解析成转发目标、公开目录与报价、按权重尝试与熔断，以及每次请求的预占、结算与释放。
 // 只有账务挂载时才调用它提供的计价、调用前拦截与完成处理。
 type ModelRouting = ReturnType<typeof createModelRouting>;
 
-// 本模块接口的访问规则（路径相对于模块的接口前缀）：全部只有管理员能调用；解析供应商代码只做检查、不改数据，不记操作日志。
+// 本模块接口的访问规则（路径相对于模块的接口前缀）：全部只有管理员能调用；下载和解析源码不改数据，不记录链接或代码。
 // 成员用到的模型目录、报价与生成走宿主的创作接口，由宿主的规则放行。
-const accessRules = { public: [], shared: [], user: [], unaudited: ["/providers/inspect"] };
+const accessRules = { public: [], shared: [], user: [], unaudited: ["/providers/inspect", "/providers/download", "/providers/fetchModels"] };
 
 const modelTypes = ["text", "image", "video", "audio"] as const;
 const modelTargets = ["backend", "toonflowCloud"] as const;
 const revisionSchema = z.number().int().min(1).max(2147483647);
 const providerConfigurationSchema = z.strictObject({ providers: modelProvidersSchema });
 const managedProviderSchema = modelProviderSchema.extend({
+  modelsUrl: z.string().optional(),
   models: z.array(z.looseObject({ id: z.string().min(1), label: z.string().min(1), type: z.enum(modelTypes) })),
   rules: z.array(z.record(z.string(), z.unknown())).optional(),
   version: z.string().optional(), icon: z.string().optional(), readme: z.string().optional(),
@@ -167,12 +168,15 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     }
   }
 
-  async function readProviders(revision: number) {
+  async function readProviders(revision: number, purpose?: "providerAssistant" | "savedOnly") {
     const raw = await routeAccess(() => routing.readProviders(revision));
+    if (raw === null && purpose === "savedOnly") fail("请先在后台保存已有供应商配置，再执行此操作", 409);
+    if (raw === null && purpose === "providerAssistant") return [];
     return providerAccess(async () => {
       const providers = raw === null ? modelProvidersSchema.parse(await options.providers.legacy())
         : providerConfigurationSchema.parse(raw).providers;
-      return modelProvidersSchema.parse(await options.providers.normalize(providers));
+      const selected = purpose === "providerAssistant" ? providers.filter(item => item.kind === "text") : providers;
+      return modelProvidersSchema.parse(await options.providers.normalize(selected));
     });
   }
 
@@ -187,40 +191,81 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     }, status);
   }
 
-  function executionResources(revision: number): ModelExecutionResources<Cloud> {
+  function executionResources({ revision, disabledProviders }: ModelRoutingSnapshot, purpose?: "providerAssistant") {
     let cloud: Promise<Cloud> | undefined;
     let providers: Promise<ModelProvider[]> | undefined;
-    return { cloud: () => cloud ??= readCloud(revision), providers: () => providers ??= readProviders(revision) };
+    return { disabledProviders, cloud: () => cloud ??= readCloud(revision), providers: () => providers ??= readProviders(revision, purpose) };
   }
 
-  async function available() {
+  async function availableCatalog(purpose?: "providerAssistant" | "providerManagement",
+    pricing?: { expectedRevision: number; refreshCloud: boolean; signal: AbortSignal }) {
     const snapshot = await read();
-    const providers = await readProviders(snapshot.revision);
-    const cloud = snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
+    if (pricing && snapshot.revision !== pricing.expectedRevision) fail("供应商或路由已变更，请重新加载后再定价", 409);
+    const assistant = purpose === "providerAssistant" ? purpose : undefined;
+    const providers = await readProviders(snapshot.revision, assistant);
+    const savedCloud = snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
+    const prices = pricing?.refreshCloud && savedCloud ? await options.cloud.refreshPrices(savedCloud, pricing.signal) : undefined;
+    // 询价期间其他管理员可能更换了上游账号，不能将原账号的价格用于新配置。
+    if (prices && (await read()).revision !== snapshot.revision) fail("供应商或路由已变更，请重新加载后再定价", 409);
+    const cloud = prices?.cloud ?? savedCloud;
     const models: AvailableModel[] = [];
     const seen = new Set<string>();
     for (const type of modelTypes) {
+      if (assistant && type !== "text") continue;
       for (const target of modelTargets) {
-        for (const model of await routeAccess(() => options.adapters[type].sources[target].available(type, { cloud, providers }))) {
+        for (const model of await routeAccess(() => options.adapters[type].sources[target].available(type, { cloud, providers, purpose: assistant }))) {
           if (model.type !== type || model.target !== target) continue;
+          if (purpose !== "providerManagement" && providerDisabled(snapshot.disabledProviders, type === "text" ? "text" : "media", model.providerId)) continue;
           const key = JSON.stringify([model.type, model.target, model.providerId, model.modelId]);
           if (seen.has(key)) continue;
           seen.add(key);
+          if (target === "toonflowCloud" && prices?.billingTypes) {
+            const priceKey = model.type + ":" + model.modelId;
+            model.officialBillingType = prices.billingTypes.get(priceKey);
+            if (!model.upstreamPrice) model.officialQuote = prices.officialQuotes?.get(priceKey);
+          }
           models.push(model);
         }
       }
     }
-    return models;
+    const priceLoginRequired = prices?.status === "loginRequired";
+    const priceSyncedAt = prices?.status === "success" ? prices.syncedAt : undefined;
+    return { models, priceSyncFailed: priceLoginRequired || prices?.status === "failed", priceLoginRequired, priceSyncedAt };
   }
 
-  function readUpstream<K extends ModelType>(type: K, target: ModelRouteTarget, resources: ModelExecutionResources<Cloud>) {
+  async function available(purpose?: "providerAssistant" | "providerManagement") {
+    return (await availableCatalog(purpose)).models;
+  }
+
+  function readUpstream<K extends ModelType>(type: K, target: ModelRouteTarget, resources: ReturnType<typeof executionResources>) {
+    // 仅新请求和可用目录走这里。已封存的任务按原执行快照恢复。
+    const providerId = target.target === "toonflowCloud" ? "toonflow" : target.providerId;
+    if (providerDisabled(resources.disabledProviders, type === "text" ? "text" : "media", providerId)) fail("模型供应商已禁用，请重新选择模型", 409);
     return routeAccess(() => options.adapters[type].sources[target.target].resolve(type, target, resources));
   }
 
-  async function currentTerms({ id, type }: ModelRoute) {
+  // 只有这里签发的临时路由可由站点承担费用。按对象身份绑定管理员，不接受请求中的免计费标记。
+  const assistantOwners = new WeakMap<ModelRoute, string>();
+  async function resolveProviderAssistant(providerId: string, modelId: string, actor: NonNullable<ModelRequestContext["actor"]>) {
+    if (!options.enabled() || actor.role !== "admin") fail("仅管理员可以使用供应商助手", 403);
+    const current = await read();
+    const target = modelRouteTargetSchema.parse({
+      target: providerId === "toonflow" ? "toonflowCloud" : "backend", providerId, upstreamModelId: modelId, weight: 0,
+    });
+    const upstream = await readUpstream("text", target, executionResources(current, "providerAssistant"));
+    const route: ModelRoute = {
+      id: crypto.randomUUID(), type: "text", label: modelId.slice(0, 128), enabled: true, targets: [target], circuit: defaultModelCircuit,
+    };
+    assistantOwners.set(route, actor.id);
+    return { route, revision: current.revision, targets: [{ target, upstream }] };
+  }
+
+  async function currentTerms(route: ModelRoute) {
+    if (assistantOwners.has(route)) return undefined;
+    const { id, type } = route;
     const billing = options.billing();
     if (!billing) return undefined;
-    const plans = await billingAccess(() => billing.terms([{ id, type }]));
+    const plans = await billingAccess(() => billing.terms([{ id, type }], "request"));
     const terms = plans.get(id)?.value;
     if (terms === undefined) fail("该模型尚未设置售价，请联系管理员", 409);
     return terms;
@@ -252,7 +297,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       terms = await currentTerms(found);
       route = found;
       revision = current.revision;
-      const resources = executionResources(revision);
+      const resources = executionResources(current);
       for (const target of route.targets) {
         try { targets.push({ target, upstream: await readUpstream(type, target, resources) }); }
         catch (cause) { firstError ??= cause; }
@@ -288,6 +333,13 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     if (execution.terms === undefined) return null;
     const price = requireBilling().quote(execution.terms, usage, request, phase);
     return price ? { ...price, revision: execution.revision } : null;
+  }
+
+  // 按成品时长收费的音频在生成前只知道预占额，报价和任务都从本次计费快照取得标记。
+  async function audioMetering(execution: ModelExecution) {
+    if (execution.route.type !== "audio" || execution.terms === undefined) return {};
+    const needsDuration = await billingAccess(() => requireBilling().needsDuration(execution.terms));
+    return needsDuration ? { needsDuration } : {};
   }
 
   // 只包住准入和预占，不包住上游执行或结算。公开的事件数据不含模型参数、提示词和上游配置。
@@ -363,7 +415,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
 
   // 后台开放状态与成员目录共用同一次判定。成员接口只报告分类为空的原因，不公开内部路由。
   async function buildCatalog<K extends ModelType>(current: ModelRoutingSnapshot, types: readonly K[]) {
-    const resources = executionResources(current.revision);
+    const resources = executionResources(current);
     const catalog: (Catalogs[K] & PublicModel)[] = [];
     const availability: Record<string, RouteAvailability> = {};
     const billing = options.billing();
@@ -419,6 +471,8 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     read,
     legacyPrices: routing.legacyPrices,
     available,
+    pricingCatalog: (expectedRevision: number, refreshCloud: boolean, signal: AbortSignal) =>
+      availableCatalog(undefined, { expectedRevision, refreshCloud, signal }),
     async save(input: ModelRoute[], expectedRevision: number) {
       const routes = modelRoutesSchema.parse(input);
       const revision = modelRoutingRevisionSchema.parse(expectedRevision);
@@ -439,12 +493,42 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
           fail("启用的模型路由必须绑定可用的上游模型");
         }
       }
+      // 停用期间可先定价，重新上架时再核对整份计价计划。既有绑定的改名和停用不受影响。
+      const activated = routes.filter(route => route.enabled && route.type === "video" &&
+        !current.routes.some(previous => previous.id === route.id && previous.enabled && previous.type === route.type));
+      if (activated.length) {
+        const billing = options.billing();
+        if (billing) await billingAccess(() => billing.terms(activated.map(({ id, type }) => ({ id, type })), "enable"));
+      }
       return routeAccess(() => routing.save(routes, revision));
     },
-    async getProviders(): Promise<ProviderConfigurationSnapshot> {
+    async getProviders(savedOnly = false): Promise<ProviderConfigurationSnapshot> {
       const current = await read();
-      return { providers: await describeProviders(await readProviders(current.revision)),
+      return { providers: await describeProviders(await readProviders(current.revision, savedOnly ? "savedOnly" : undefined)), disabledProviders: current.disabledProviders,
         revision: current.revision, cloudConfigured: current.cloudConfigured };
+    },
+    async manageProvider(input: ProviderAction): Promise<ProviderConfigurationSnapshot> {
+      const { kind, id, action, expectedRevision } = providerActionSchema.parse(input);
+      const current = await read();
+      if (current.revision !== expectedRevision) fail("供应商配置已被更新，请刷新后重试", 409);
+      const official = id === "toonflow";
+      if (official && action === "remove") fail("不能删除 Toonflow 官方供应商");
+      const previous = await readProviders(expectedRevision, action === "remove" ? "savedOnly" : undefined);
+      const matches = (item: Pick<ModelProvider, "kind" | "id">) => item.kind === kind && item.id === id;
+      if (official ? !current.cloudConfigured : !previous.some(matches)) fail("供应商不存在，请刷新后重试", 404);
+      const disabledProviders = current.disabledProviders.filter(item => !matches(item));
+      if (action === "disable") disabledProviders.push({ kind, id });
+      let providers: ModelProvider[] | undefined;
+      if (action === "remove") {
+        // 只允许显式移除已保存的指定项。整表保存不能靠漏传供应商绕过此检查。
+        const bound = current.routes.filter(route => route.enabled && (route.type === "text" ? "text" : "media") === kind
+          && route.targets.some(target => target.target === "backend" && target.providerId === id));
+        if (bound.length) fail(`请先在「模型路由」停用或改绑引用此供应商的路由：${bound.map(route => route.label).join("、")}`, 409);
+        providers = previous.filter(item => !matches(item));
+      }
+      const described = await describeProviders(providers ?? previous);
+      const saved = await routeAccess(() => routing.saveProviders({ providers, disabledProviders }, expectedRevision));
+      return { providers: described, disabledProviders: saved.disabledProviders, revision: saved.revision, cloudConfigured: saved.cloudConfigured };
     },
     async saveProviders(input: ModelProvider[], expectedRevision: number): Promise<ProviderConfigurationSnapshot> {
       const values = modelProvidersSchema.parse(input);
@@ -474,7 +558,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
         fail("启用的模型路由必须绑定可用的上游模型");
       }
       const saved = await routeAccess(() => routing.saveProviders({ providers }, revision));
-      return { providers: described, revision: saved.revision, cloudConfigured: saved.cloudConfigured };
+      return { providers: described, disabledProviders: saved.disabledProviders, revision: saved.revision, cloudConfigured: saved.cloudConfigured };
     },
     inspectProvider(kind: ModelProvider["kind"], source: string, config: ModelProvider["config"], models?: unknown): Promise<ManagedModelProvider> {
       const input = z.strictObject({ kind: z.enum(["text", "media"]), source: z.string().min(1).max(2 * 1024 * 1024),
@@ -498,6 +582,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       return { revision: saved.revision, cloudConfigured: saved.cloudConfigured };
     },
     resolve,
+    resolveProviderAssistant,
     currentTerms,
     async capture<K extends ModelType>(type: K, providerId: string, modelId: string, request: unknown, context?: ModelRequestContext) {
       const platformFunded = !options.billing();
@@ -505,7 +590,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       const seal = () => routeAccess(() => routing.sealExecution(JSON.parse(JSON.stringify({ kind: "multiTenantModelExecution", ...execution }))));
       // 平台承担的媒体任务不会预占，在封存快照时准入一次。收费任务留到 reserveSnapshot 时执行。
       const modelRouteCipher = platformFunded && options.runEvent ? await admit(execution.route, contextSchema.parse(context), true, seal) : await seal();
-      return { modelRouteCipher, platformFunded };
+      return { modelRouteCipher, platformFunded, ...await audioMetering(execution) };
     },
     async catalog<K extends ModelType>(types: readonly K[], onEmpty?: (type: K, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void) {
       if (!options.enabled()) fail("多租户模型路由尚未开启", 403);
@@ -528,7 +613,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       if (!options.billing()) return null;
       const result = await routeAccess(() => quote(execution, maximumUsage(execution, request), request, "reserve"));
       if (!result) fail("当前模型暂时无法报价");
-      return result;
+      return { ...result, ...await audioMetering(execution) };
     },
     async reserveSnapshot<K extends ModelType>(type: K, providerId: string, modelId: string, snapshot: string, request: unknown, context: ModelRequestContext) {
       const billing = requireBilling();
@@ -540,12 +625,14 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       return billingAccess(() => requireBilling().claimSubmission(chargeId, userId, previous));
     },
     async getCharge(chargeId: string, userId: string) {
-      const { status, amount } = await billingAccess(() => requireBilling().getCharge(chargeId, userId));
-      return { status, amount };
+      const { status, amount, submissionId } = await billingAccess(() => requireBilling().getCharge(chargeId, userId));
+      return { status, amount, ...(submissionId ? { submissionId } : {}) };
     },
     async run<Upstream extends Upstreams[ModelType], Value>(input: ModelRunInput<Upstream, Value>) {
       // 在第一次尝试前选定一次。失败转移和流式响应结束沿用同一实例，不会随模块切换重复预占。
-      const billing = options.billing();
+      const owner = assistantOwners.get(input.execution.route);
+      if (owner && (input.context.actor?.role !== "admin" || input.context.actor.id !== owner || input.context.projectId)) fail("供应商助手身份无效", 403);
+      const billing = owner ? undefined : options.billing();
       const chargeId = await reserve(input.execution as ModelExecution<Upstreams[ModelType]>, input.context, billing);
       const complete = async (outcome: ModelOutcome) => {
         if (input.delivered() && outcome.kind !== "usage") outcome = { kind: "unknown" };
@@ -560,7 +647,8 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
         throw runFailure(cause, settlement);
       };
       let attempts: ModelAttempt<Upstream>[];
-      try { attempts = await orderAttempts(routing, input.execution); }
+      // 临时路由仅有一个指定上游，不读写成员路由的熔断表。
+      try { attempts = owner ? input.execution.targets.map(item => attemptOf(input.execution, item)) : await orderAttempts(routing, input.execution); }
       catch (cause) { return settleFailure(cause, { kind: "notSubmitted" }); }
       let lastCause: unknown;
       let lastOutcome: ModelOutcome = { kind: "notSubmitted" };
@@ -575,7 +663,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
           const aborted = input.signal?.aborted ?? false;
           const outcome = input.failure();
           // 熔断只统计已经发到上游的失败，本地参数或文件问题不算目标故障。
-          if (!aborted && outcome.kind !== "notSubmitted") await failAttempt(routing, attempt);
+          if (!owner && !aborted && outcome.kind !== "notSubmitted") await failAttempt(routing, attempt);
           uncertain ||= outcome.kind === "unknown";
           lastOutcome = uncertain ? { kind: "unknown" } : outcome;
           // 还没向调用方交付内容、调用方也没取消，就换下一个目标；同一预占继续用于下一次尝试。
@@ -583,7 +671,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
           lastCause = cause;
           continue;
         }
-        await succeedAttempt(routing, attempt);
+        if (!owner) await succeedAttempt(routing, attempt);
         // ACT: 结算失败只能保留预占，不能回到 execute 的失败分支将已交付内容退款。
         let settlement: ModelFinalization | undefined;
         try { settlement = await complete(result.outcome); }

@@ -2,19 +2,24 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
+AllowSkipFiles off
 XPStyle on
 ManifestDPIAware true
-SetFont "Microsoft YaHei UI" 9
+SetFont "Segoe UI" 9
 
 !define appName "Toonflow"
 VIProductVersion "${appVersion}.0"
 VIFileVersion "${appVersion}.0"
-VIAddVersionKey /LANG=2052 "ProductName" "${appName}"
-VIAddVersionKey /LANG=2052 "CompanyName" "HBAI-Ltd"
-VIAddVersionKey /LANG=2052 "FileDescription" "Toonflow 安装程序"
-VIAddVersionKey /LANG=2052 "FileVersion" "${appVersion}.0"
-VIAddVersionKey /LANG=2052 "ProductVersion" "${appVersion}"
-VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (c) HBAI-Ltd"
+!macro addVersionInfo language description
+  VIAddVersionKey /LANG=${language} "ProductName" "${appName}"
+  VIAddVersionKey /LANG=${language} "CompanyName" "HBAI-Ltd"
+  VIAddVersionKey /LANG=${language} "FileDescription" "${description}"
+  VIAddVersionKey /LANG=${language} "FileVersion" "${appVersion}.0"
+  VIAddVersionKey /LANG=${language} "ProductVersion" "${appVersion}"
+  VIAddVersionKey /LANG=${language} "LegalCopyright" "Copyright (c) HBAI-Ltd"
+!macroend
+!insertmacro addVersionInfo 1033 "Toonflow Setup"
+!insertmacro addVersionInfo 2052 "Toonflow 安装程序"
 ; ACT: 编译时签署内嵌卸载器；不运行安装包来提取卸载器，签名失败即停止。
 !ifdef windowsSignCommand
   !uninstfinalize '${windowsSignCommand} "%1"' = 0
@@ -24,6 +29,8 @@ Var removeUserData
 Var removeUserDataCheckbox
 Var installStep
 Var installDetail
+Var installDiagnostic
+Var languageLabel
 
 Name "${appName}"
 Caption "${appName}"
@@ -40,43 +47,84 @@ ShowInstDetails show
 !include MUI2.nsh
 !define MUI_ICON "${appIcon}"
 !define MUI_UNICON "${appIcon}"
-!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择 Toonflow 的安装目录。"
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_WINDOWTITLE "${appName}"
+!define MUI_LANGDLL_INFO "$languageLabel"
+!define MUI_CUSTOMFUNCTION_GUIINIT checkArchitecture
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\app\Resources\app\startupLauncher.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "立即打开 Toonflow"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW showFinishPage
 !insertmacro MUI_PAGE_FINISH
 UninstPage custom un.showUninstallOptions un.leaveUninstallOptions
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "SimpChinese"
+!include "${installerLanguages}"
+ReserveFile "${languagePicker}"
+!insertmacro MUI_RESERVEFILE_LANGDLL
 
 !include webview2.nsh
 !include nsDialogs.nsh
 !include x64.nsh
 
+!macro chooseLanguage
+  ; 仅复用同一安装目录的语言。安装或卸载取消时不保存选择。
+  StrCpy $2 ""
+  ReadRegStr $0 HKCU "${uninstallKey}" "toonflowInstallDirectory"
+  ${If} $0 == $INSTDIR
+    ReadRegDWORD $2 HKCU "${uninstallKey}" "toonflowInstallerLanguage"
+  ${EndIf}
+  ClearErrors
+  !insertmacro selectLanguage
+  ${Unless} ${Silent}
+    InitPluginsDir
+    ClearErrors
+    File "/oname=$PLUGINSDIR\languagePicker.exe" "${languagePicker}"
+    IfErrors nativePicker
+    ExecWait '"$PLUGINSDIR\languagePicker.exe" $LANGUAGE' $2
+    IfErrors nativePicker
+    ${If} $2 == 0
+      Abort
+    ${EndIf}
+    !insertmacro applySupportedLanguage
+    StrCmp $2 $LANGUAGE languageChosen
+  nativePicker:
+    ; .NET 不可用或返回未知语言时，仍可通过 NSIS 原生对话框选择。
+    ClearErrors
+    !insertmacro MUI_LANGDLL_DISPLAY
+  languageChosen:
+  ${EndUnless}
+!macroend
+
 Function .onInit
+  !insertmacro chooseLanguage
+  ; 交互安装在 .onInit 返回、NSIS 切换语言表后再显示架构错误。
+  ${If} ${Silent}
+    Call checkArchitecture
+  ${EndIf}
+FunctionEnd
+
+Function checkArchitecture
 !if "${appArch}" == "arm64"
   ${IfNot} ${IsNativeARM64}
-    MessageBox MB_OK|MB_ICONSTOP "此安装包适用于 Windows ARM64，请下载与你的电脑架构对应的版本。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(armRequired)" /SD IDOK
     SetErrorLevel 2
-    Abort
+    Quit
   ${EndIf}
 !else
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK|MB_ICONSTOP "此安装包需要 64 位 Windows。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(x64Required)" /SD IDOK
     SetErrorLevel 2
-    Abort
+    Quit
   ${EndIf}
 !endif
 FunctionEnd
 
-!macro ensureAppStopped operation
+!macro ensureAppStopped
   InitPluginsDir
   ClearErrors
   File "/oname=$PLUGINSDIR\checkRunning.exe" "${runningChecker}"
   ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONSTOP "无法准备运行状态检查程序，已停止${operation}。请重新运行安装或卸载程序。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(checkerFailed)" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
@@ -86,9 +134,18 @@ checkRunning:
   Pop $1
   ${If} $0 != 0
     ${If} $0 == 1
-      StrCpy $2 "Toonflow 仍在运行，请先关闭此安装目录的应用，再点击“重试”。$\r$\n$INSTDIR$\r$\n$1"
+      StrCpy $2 "$(stillRunning)$\r$\n$INSTDIR$\r$\n$1"
     ${Else}
-      StrCpy $2 "无法确认 Toonflow 是否已关闭，已停止${operation}。请关闭应用后重试。$\r$\n检测返回码：$0$\r$\n$1"
+      StrCpy $2 "$(checkFailed)"
+      ClearErrors
+      FileOpen $3 "$TEMP\toonflowInstall.log" w
+      ${IfNot} ${Errors}
+        FileWriteUTF16LE /BOM $3 "checkRunning: $0$\r$\n$1$\r$\n"
+        FileClose $3
+      ${EndIf}
+      ${IfNot} ${Errors}
+        StrCpy $2 "$2$\r$\n$(log): $TEMP\toonflowInstall.log"
+      ${EndIf}
     ${EndIf}
     DetailPrint "$2"
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$2" /SD IDCANCEL IDRETRY checkRunning
@@ -120,13 +177,14 @@ Function logInstallFailure
   ClearErrors
   FileOpen $3 "$TEMP\toonflowInstall.log" w
   ${IfNot} ${Errors}
-    FileWriteUTF16LE /BOM $3 "Toonflow ${appVersion} ${appArch}$\r$\n失败步骤：$installStep$\r$\n安装目录：$INSTDIR$\r$\n$installDetail$\r$\n"
+    FileWriteUTF16LE /BOM $3 "Toonflow ${appVersion} ${appArch}$\r$\n$(stepFailed): $installStep$\r$\n$(^DirSubText): $INSTDIR$\r$\n$installDetail$\r$\n$installDiagnostic$\r$\n"
     FileClose $3
   ${EndIf}
   ClearErrors
 FunctionEnd
 
 Function un.onInit
+  !insertmacro chooseLanguage
   StrCpy $removeUserData ${BST_UNCHECKED}
 FunctionEnd
 
@@ -137,15 +195,16 @@ Function un.showUninstallOptions
     SetErrorLevel 2
     Quit
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 24u "即将卸载 Toonflow，点击“卸载”继续。"
+  nsDialogs::SetRTL $(^RTL)
+  ${NSD_CreateLabel} 0 0 100% 28u "$(^UninstallCaption)$\r$\n$(^ClickUninstall)"
   Pop $0
-  ${NSD_CreateCheckbox} 0 36u 100% 14u "同时删除用户数据"
+  ${NSD_CreateCheckbox} 0 34u 100% 18u "$(removeData)"
   Pop $removeUserDataCheckbox
   ${NSD_SetState} $removeUserDataCheckbox $removeUserData
-  ${NSD_CreateLabel} 12u 56u 94% 36u "删除本安装目录内的设置、素材、插件、项目列表及 WebView2 本地状态（若存在）。勾选后无法恢复；不勾选则保留。"
+  ${NSD_CreateLabel} 12u 56u 94% 74u "$(removeWarning)"
   Pop $0
   GetDlgItem $0 $HWNDPARENT 1
-  ${NSD_SetText} $0 "卸载"
+  ${NSD_SetText} $0 "$(^UninstallBtn)"
   nsDialogs::Show
 FunctionEnd
 
@@ -155,19 +214,19 @@ FunctionEnd
 
 Section "Install"
   SetShellVarContext current
-  StrCpy $installStep "创建安装目录"
+  StrCpy $installStep "$(createRoot)"
   ClearErrors
   CreateDirectory "$INSTDIR"
   IfErrors installFailed
   ; ACT: NSIS 的 GetFullPathName 要求目录已存在；先创建，再通过临时变量保留失败时的原路径。
-  StrCpy $installStep "确认安装目录"
+  StrCpy $installStep "$(resolveRoot)"
   GetFullPathName $0 "$INSTDIR"
   IfErrors installFailed
   StrCpy $INSTDIR $0
   IfFileExists "$INSTDIR\app\*.*" 0 installApp
   ReadINIStr $0 "$INSTDIR\toonflow.ini" "application" "identifier"
   ${If} $0 != "${appIdentifier}"
-    MessageBox MB_OK|MB_ICONSTOP "所选目录中已有不属于 Toonflow 的 app 文件夹，请选择其他安装目录。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(wrongFolder)" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
@@ -176,53 +235,46 @@ installApp:
   ; ACT: 下载成功前不覆盖 app；取消后保留已验证缓存和续传文件，重新安装可以复用。
   InitPluginsDir
   ClearErrors
-  StrCpy $installStep "准备必要运行时下载"
+  StrCpy $installStep "$(downloadRuntime)"
   File "/oname=$PLUGINSDIR\runtimeDownloader.exe" "${runtimeDownloader}"
   IfErrors installFailed
   CreateDirectory "$PLUGINSDIR\runtimeBin"
   IfErrors installFailed
-  DetailPrint "正在准备必要运行时，首次安装需要下载，完成后将自动继续。"
+  DetailPrint "$(preparingRuntime)"
   ${If} ${Silent}
-    ExecWait '"$PLUGINSDIR\runtimeDownloader.exe" "$PLUGINSDIR\runtimeBin" --quiet' $0
+    ExecWait '"$PLUGINSDIR\runtimeDownloader.exe" "$PLUGINSDIR\runtimeBin" --language=$LANGUAGE --quiet' $0
   ${Else}
-    ExecWait '"$PLUGINSDIR\runtimeDownloader.exe" "$PLUGINSDIR\runtimeBin"' $0
+    ExecWait '"$PLUGINSDIR\runtimeDownloader.exe" "$PLUGINSDIR\runtimeBin" --language=$LANGUAGE' $0
   ${EndIf}
   IfErrors installFailed
   ${If} $0 == 2
-    DetailPrint "已取消必要运行时下载，应用文件未修改。"
+    DetailPrint "$(downloadCancelled)"
     SetErrorLevel 2
     Abort
   ${EndIf}
   ${If} $0 != 0
-    StrCpy $installDetail "下载助手返回码：$0；下载记录见 $LOCALAPPDATA\${appIdentifier}\runtime\bun 内的 download.log"
+    StrCpy $installDetail "$(code): $0$\r$\n$(log): $LOCALAPPDATA\${appIdentifier}\runtime\bun\${runtimeVersion}\windows${appArch}\download.log"
     Goto installFailed
   ${EndIf}
   IfFileExists "$PLUGINSDIR\runtimeBin\bun.exe" 0 installFailed
   Call ensureWebView2
-  !insertmacro ensureAppStopped "安装"
+  !insertmacro ensureAppStopped
   ClearErrors
-  StrCpy $installStep "释放应用解压助手"
-  File "/oname=$PLUGINSDIR\updateHelper.exe" "${updateHelper}"
-  IfErrors installFailed
-  StrCpy $installStep "创建应用目录"
+  StrCpy $installStep "$(createApp)"
   SetOutPath "$INSTDIR\app"
   IfErrors installFailed
-  StrCpy $installStep "写入安装标识"
+  StrCpy $installStep "$(writeId)"
   WriteINIStr "$INSTDIR\toonflow.ini" "application" "identifier" "${appIdentifier}"
   IfErrors installFailed
-  StrCpy $installStep "保存安装目录"
+  StrCpy $installStep "$(saveFolder)"
   WriteINIStr "$INSTDIR\toonflow.ini" "application" "installDirectory" "$INSTDIR"
   IfErrors installFailed
-  StrCpy $installStep "创建更新文件目录"
-  SetOutPath "$INSTDIR\self-extraction"
-  IfErrors installFailed
-  StrCpy $installStep "释放应用压缩包"
-  File "/oname=installerPayload.tar" "${appTar}"
-  IfErrors installFailed
   ; 重新解压前清理包内插件副本，避免旧构建的文件残留并在下次启动时被同步。
-  StrCpy $installStep "更新内置插件文件"
+  StrCpy $installStep "$(updatePlugins)"
   IfFileExists "$INSTDIR\app\Resources\app\nodes\*.*" 0 +2
     RMDir /r "$INSTDIR\app\Resources\app\nodes"
+  IfFileExists "$INSTDIR\app\Resources\app\panel\*.*" 0 +2
+    RMDir /r "$INSTDIR\app\Resources\app\panel"
   IfFileExists "$INSTDIR\app\Resources\app\tools\*.*" 0 +2
     RMDir /r "$INSTDIR\app\Resources\app\tools"
   IfFileExists "$INSTDIR\app\Resources\app\skills\*.*" 0 +2
@@ -230,45 +282,39 @@ installApp:
   IfFileExists "$INSTDIR\app\Resources\app\providers\*.*" 0 +2
     RMDir /r "$INSTDIR\app\Resources\app\providers"
   IfErrors installFailed
-  ; ACT: 安装专用轻量 tar 不等于 SDK 的完整更新归档，使用独立文件名，不能作为增量基线。
-  StrCpy $installStep "解压应用文件"
-  nsExec::ExecToStack '"$PLUGINSDIR\updateHelper.exe" --extract-install "$INSTDIR" "$INSTDIR\self-extraction\installerPayload.tar" --quiet --utf16'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    StrCpy $installDetail "解压返回码：$0$\r$\n$1"
-    Goto installFailed
-  ${EndIf}
-  StrCpy $installStep "清理安装压缩包"
-  ClearErrors
-  Delete "$INSTDIR\self-extraction\installerPayload.tar"
+  ; NSIS 直接释放构建时已校验的应用目录，更新缓存只由应用更新流程维护。
+  StrCpy $installStep "$(extractApp)"
+  DetailPrint "$installStep"
+  SetDetailsPrint textonly
+  SetOverwrite on
+  File /r "${appDir}\*"
+  SetDetailsPrint both
   IfErrors installFailed
-  StrCpy $installStep "安装必要运行时"
+  StrCpy $installStep "$(installRuntime)"
   ClearErrors
   CopyFiles /SILENT "$PLUGINSDIR\runtimeBin\bun.exe" "$INSTDIR\app\bin\bun.exe"
   IfErrors installFailed
   IfFileExists "$INSTDIR\app\bin\bun.exe" 0 installFailed
-  StrCpy $installStep "检查应用启动文件"
+  StrCpy $installStep "$(checkLauncher)"
   IfFileExists "$INSTDIR\app\bin\launcher.exe" 0 installFailed
   IfFileExists "$INSTDIR\app\Resources\app\startupLauncher.exe" 0 installFailed
-  StrCpy $installStep "设置应用启动目录"
+  StrCpy $installStep "$(setFolder)"
   SetOutPath "$INSTDIR\app\bin"
   IfErrors installFailed
-  StrCpy $installStep "初始化 SDK 安装记录"
+  StrCpy $installStep "$(initialize)"
   File "/oname=$PLUGINSDIR\initializeInstall.js" "${initializeInstallScript}"
   IfErrors installFailed
   nsExec::ExecToStack '"$INSTDIR\app\bin\bun.exe" "$PLUGINSDIR\initializeInstall.js" "$INSTDIR" "$DESKTOP" "$SMPROGRAMS"'
   Pop $0
   Pop $1
   ${If} $0 != 0
-    StrCpy $installDetail "初始化返回码：$0$\r$\n$1"
-    Goto installFailed
+    Goto helperFailed
   ${EndIf}
   ; SDK 将 uninstall.exe 当作原生更新助手，NSIS 卸载器必须使用不同名称。
-  StrCpy $installStep "生成卸载程序"
+  StrCpy $installStep "$(makeUninstaller)"
   WriteUninstaller "$INSTDIR\UninstallNSIS.exe"
   IfErrors installFailed
-  StrCpy $installStep "写入系统卸载信息"
+  StrCpy $installStep "$(registerUninstall)"
   WriteRegStr HKCU "${uninstallKey}" "DisplayName" "${appName}"
   WriteRegStr HKCU "${uninstallKey}" "DisplayVersion" "${appVersion}"
   WriteRegStr HKCU "${uninstallKey}" "InstallLocation" "$INSTDIR"
@@ -277,7 +323,7 @@ installApp:
   WriteRegStr HKCU "${uninstallKey}" "UninstallString" '$\"$INSTDIR\UninstallNSIS.exe$\"'
   WriteRegStr HKCU "${uninstallKey}" "QuietUninstallString" '$\"$INSTDIR\UninstallNSIS.exe$\" /S'
   IfErrors installFailed
-  StrCpy $installStep "注册 toonflow:// 协议"
+  StrCpy $installStep "$(registerProtocol)"
   WriteRegStr HKCU "Software\Classes\toonflow" "" "URL:Toonflow Protocol"
   WriteRegStr HKCU "Software\Classes\toonflow" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\toonflow\DefaultIcon" "" '$\"$INSTDIR\app\Resources\app.ico$\",0'
@@ -286,17 +332,27 @@ installApp:
   CreateShortCut "$DESKTOP\${appName}.lnk" "$INSTDIR\app\Resources\app\startupLauncher.exe" "" "$INSTDIR\app\Resources\app.ico"
   IfErrors 0 installDone
   ; ACT: 快捷方式不影响程序使用，失败时保留成功安装结果并告知手动启动路径。
-  MessageBox MB_OK|MB_ICONEXCLAMATION "Toonflow 已安装，但无法创建桌面快捷方式。可以从以下位置启动：$\r$\n$INSTDIR\app\Resources\app\startupLauncher.exe" /SD IDOK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(shortcutFailed)$\r$\n$INSTDIR\app\Resources\app\startupLauncher.exe" /SD IDOK
   Goto installDone
 
+helperFailed:
+  StrCpy $installDiagnostic "result=$0$\r$\n$1"
+  ${If} $0 != "error"
+  ${AndIf} $0 != "timeout"
+    StrCpy $installDetail "$(code): $0"
+  ${EndIf}
 installFailed:
-  DetailPrint "安装未完成，失败步骤：$installStep"
+  DetailPrint "$(stepFailed): $installStep"
   DetailPrint "$installDetail"
   Call logInstallFailure
-  MessageBox MB_OK|MB_ICONSTOP "安装未完成。$\r$\n失败步骤：$installStep$\r$\n安装目录：$INSTDIR$\r$\n$installDetail$\r$\n$\r$\n请确认目录可写并关闭 Toonflow 后重试。$\r$\n诊断日志：$TEMP\toonflowInstall.log" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "$(stepFailed): $installStep$\r$\n$(^DirSubText): $INSTDIR$\r$\n$installDetail$\r$\n$\r$\n$(retry)$\r$\n$(log): $TEMP\toonflowInstall.log" /SD IDOK
   SetErrorLevel 2
   Abort
 installDone:
+  ClearErrors
+  StrCpy $installStep "$(registerUninstall)"
+  WriteRegDWORD HKCU "${uninstallKey}" "toonflowInstallerLanguage" $LANGUAGE
+  IfErrors installFailed
 SectionEnd
 
 Section "Uninstall"
@@ -304,17 +360,17 @@ Section "Uninstall"
   GetFullPathName $0 "$INSTDIR"
   ReadINIStr $1 "$INSTDIR\toonflow.ini" "application" "installDirectory"
   ${If} $0 != $1
-    MessageBox MB_OK|MB_ICONSTOP "卸载目录与 Toonflow 的安装目录不一致，已停止卸载。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(wrongUninstallFolder)" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
   ReadINIStr $0 "$INSTDIR\toonflow.ini" "application" "identifier"
   ${If} $0 != "${appIdentifier}"
-    MessageBox MB_OK|MB_ICONSTOP "无法确认此目录属于 Toonflow，已停止卸载。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(unknownApp)" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
-  !insertmacro ensureAppStopped "卸载"
+  !insertmacro ensureAppStopped
   SetOutPath "$TEMP"
   ClearErrors
   RMDir /r "$INSTDIR\app"
@@ -364,16 +420,16 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   ${If} $removeUserData == ${BST_CHECKED}
   ${AndIf} ${Errors}
-    MessageBox MB_OK|MB_ICONEXCLAMATION "程序已卸载，但安装目录仍有其他文件，请手动确认：$\r$\n$INSTDIR" /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(filesRemain)$\r$\n$INSTDIR" /SD IDOK
     SetErrorLevel 2
   ${EndIf}
   Goto uninstallDone
 uninstallMetadataFailed:
-  MessageBox MB_OK|MB_ICONEXCLAMATION "程序已卸载，但卸载信息清理失败，请检查安装目录及系统的应用列表。$\r$\n$INSTDIR" /SD IDOK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(metadataFailed)$\r$\n$INSTDIR" /SD IDOK
   SetErrorLevel 2
   Goto uninstallDone
 uninstallFailed:
-  MessageBox MB_OK|MB_ICONSTOP "未能删除全部文件，请关闭 Toonflow 及相关窗口后重新卸载。用户数据仅按刚才的选择处理。" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "$(uninstallFailed)" /SD IDOK
   SetErrorLevel 2
   Abort
 uninstallDone:

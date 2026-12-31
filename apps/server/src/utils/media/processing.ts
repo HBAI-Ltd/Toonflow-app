@@ -3,8 +3,8 @@ import { basename, dirname, extname, join } from "node:path";
 import { lstat, mkdir, readFile } from "@toonflow/file";
 import { decodeSceneFrames, withMediaFiles, type MediaFiles } from "@toonflow/ffmpeg";
 import { runAudioTool } from "@toonflow/node-audio/processing";
-import { createSceneReader, renderSceneAsset } from "@toonflow/node-frame-analysis/scenes";
-import { runVideoJob } from "@toonflow/node-video/videoJobs";
+import { createSceneReader, defaultSceneOptions, renderSceneAsset, renderSceneSamples, videoInfo } from "@toonflow/node-frame-analysis/scenes";
+import { composeVideo, runVideoJob, validCompositionPaths } from "@toonflow/node-video/videoJobs";
 import { processVideo, spliceVideo } from "@toonflow/node-video/videoProcessing";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
 import type { MediaToolResult } from "@toonflow/node-shared/mediaToolTypes";
@@ -27,7 +27,9 @@ const scenes = {
 function validateDestination({ source, output, options }: MediaRequest) {
   switch (options.action) {
     case "probe": case "scenes": return output === "";
-    case "audio": case "video": return folder.test(output);
+    case "audio": case "video": case "sceneSamples": return folder.test(output);
+    case "compose": return validCompositionPaths([source, ...options.attachments], output);
+    case "sceneReference": return /^assets\/clips\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.mp4$/i.test(output);
     case "slides": return folder.test(output) && source === output + "/slides/slide0000.png" && (options.count === 1 || options.duration <= 120);
     case "subtitle": return output.endsWith("/preview.vtt") && folder.test(dirname(output));
     case "retake": case "splice": return /^assets\/[\w-]{1,128}\/retake[\da-f-]{36}\.mp4$/.test(output);
@@ -35,12 +37,13 @@ function validateDestination({ source, output, options }: MediaRequest) {
   }
 }
 
-export async function commitMedia(root: string, project: string, result: string, destinations: string[], signal: AbortSignal, retake = false) {
+export async function commitMedia(root: string, project: string, result: string, destinations: string[], signal: AbortSignal, createParent = false) {
   const pending: { file: string; target: string }[] = [];
   let bytes = 0;
   for (const path of destinations) {
+    signal.throwIfAborted();
     const file = join(result, basename(path));
-    const target = await resolveWorkspacePath(root, path, retake);
+    const target = await resolveWorkspacePath(root, path, createParent);
     const info = await lstat(file);
     if (!info.isFile() || !info.size || info.size > 100 * 1024 * 1024) throw new Error("媒体处理结果无效或超过 100 MB");
     bytes += info.size;
@@ -50,16 +53,21 @@ export async function commitMedia(root: string, project: string, result: string,
   try {
     await withWorkspaceWrite({ project, directory: root, bytes, target: pending[0]!.target }, async () => {
       for (const { target } of pending) {
+        signal.throwIfAborted();
         const info = await lstat(target).catch(cause => {
           if (cause.code !== "ENOENT") throw cause;
         });
         if (info) throw Object.assign(new Error("输出文件已存在，请重新处理"), { status: 409 });
       }
       signal.throwIfAborted();
-      // 首次重拍可能还没有节点目录，待授权与配额通过后再创建。
-      if (retake) await mkdir(dirname(pending[0]!.target), { recursive: true });
+      // 新任务可能还没有素材目录，待授权与配额通过后再创建。
+      if (createParent) await mkdir(dirname(pending[0]!.target), { recursive: true });
       // 按整批结果核对所有者配额。写入过程中存储故障时保留已经提交的对象。
-      for (const { file, target } of pending) await writeWorkspaceFile(target, await readFile(file), true);
+      for (const { file, target } of pending) {
+        const content = await readFile(file, { signal });
+        signal.throwIfAborted();
+        await writeWorkspaceFile(target, content, true);
+      }
     });
   } finally { unlock(); }
 }
@@ -78,7 +86,8 @@ async function render(files: MediaFiles, root: string, input: MediaRequest, prog
     return name;
   }
   const single = async () => {
-    await commitMedia(root, input.directory, files.result, [output], signal, options.action === "retake" || options.action === "splice");
+    const createParent = options.action === "retake" || options.action === "splice" || options.action === "sceneReference" || options.action === "compose";
+    await commitMedia(root, input.directory, files.result, [output], signal, createParent);
     return {};
   };
   const multiple = async (results: MediaToolResult[]) => {
@@ -108,11 +117,19 @@ async function render(files: MediaFiles, root: string, input: MediaRequest, prog
   }
 
   const original = await files.stage(await resolve(source), "source", options.action === "audio" && options.pcm ? "pcm" : undefined);
-  if (options.action === "probe" || options.action === "scenes") {
+  if (options.action === "probe" || options.action === "scenes" || options.action === "sceneSamples") {
     const probe = await files.probe(original);
     if (options.action === "probe") return probe;
     const path = join(files.directory, original);
-    return decodeSceneFrames(executable, path, files.optionsFor(path), createSceneReader(probe, options, progress), signal);
+    const reader = options.action === "scenes" ? createSceneReader(probe, options, progress)
+      : createSceneReader(probe, defaultSceneOptions, (done, total) => progress(done / total * 55, 100));
+    const detected = await decodeSceneFrames(executable, path, files.optionsFor(path), reader, signal);
+    if (options.action === "scenes") return detected;
+    const result = await renderSceneSamples(ffmpeg, original, output, videoInfo(probe), detected, signal,
+      (done, total) => progress(55 + done / total * 40, 100), "result");
+    const samples = result.scenes.flatMap(scene => scene.samples.map(sample => sample.path));
+    await commitMedia(root, input.directory, files.result, samples, signal, true);
+    return result;
   }
   if (options.action === "video" || options.action === "audio") {
     const attachments: string[] = [];
@@ -130,7 +147,11 @@ async function render(files: MediaFiles, root: string, input: MediaRequest, prog
       : await runVideoJob(options.id, job));
   }
   const target = "result/" + basename(output);
-  if (options.action === "retake") {
+  if (options.action === "compose") {
+    const clips = [original];
+    for (const path of options.attachments) clips.push(await files.stage(await resolve(path), "input" + clips.length));
+    await composeVideo(ffmpeg, clips, target, signal, progress);
+  } else if (options.action === "retake") {
     await processVideo(ffmpeg, original, { ...options, action: "trim", videoPath: target }, signal);
   } else if (options.action === "splice") {
     const replacements = [];

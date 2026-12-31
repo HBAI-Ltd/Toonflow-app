@@ -1,6 +1,6 @@
 <template>
   <article class="adminPage sitePage" :aria-busy="loading">
-    <div v-if="loaded" class="adminTabs" role="group" :aria-label="translate('站点设置')">
+    <div v-if="loaded && !setupStep" class="adminTabs" role="group" :aria-label="translate('站点设置')">
       <button type="button" :aria-pressed="section === 'brand'" @click="selectSection('brand')">{{ translate("站点外观") }}</button>
       <button type="button" :aria-pressed="section === 'general'" @click="selectSection('general')">{{ translate("通用设置") }}</button>
       <button type="button" :aria-pressed="section === 'notice'" @click="selectSection('notice')">{{ translate("成员公告") }}</button>
@@ -10,7 +10,29 @@
     </el-alert>
     <el-skeleton v-if="loading && !loaded" :rows="4" animated />
     <div v-if="loaded" class="siteForm">
-      <el-form v-show="section === 'brand'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
+      <template v-if="section === 'brand'">
+        <input ref="logoInput" class="fileInput" type="file" accept="image/png,image/jpeg,image/webp" :aria-label="translate('站点标识')" :disabled="saving || reading" @change="selectImage('logo', $event)" />
+        <input ref="loginImageInput" class="fileInput" type="file" accept="image/png,image/jpeg,image/webp" :aria-label="translate('登录页图片')" :disabled="saving || reading" @change="selectImage('loginImage', $event)" />
+      </template>
+      <div v-if="setupStep" class="brandSetup">
+        <label for="siteName">{{ translate("站点名称") }}</label>
+        <el-input id="siteName" v-model="form.siteName" size="large" clearable :disabled="saving || reading" :maxlength="32" placeholder="Toonflow" autocomplete="off" />
+        <div class="brandImages">
+          <div v-for="item in pictures" :key="item.name" class="picture">
+            <button class="upload" type="button" :disabled="saving || reading" :title="item.hint" @click="item.input?.click()">
+              <img v-if="item.src" :src="item.src" alt="" />
+              <component v-else :is="item.icon" :size="29" stroke="1.6" aria-hidden="true" />
+              <span>
+                <strong>{{ item.label }}</strong>
+                <small>{{ item.src ? translate("点击更换") : t`点击上传 · 最大 ${item.limit}` }}</small>
+              </span>
+            </button>
+            <el-button v-if="item.src" text circle :icon="IconX" :disabled="saving || reading" :aria-label="t`恢复默认${item.label}`"
+              :title="translate('恢复默认')" @click="changes[item.name] = null" />
+          </div>
+        </div>
+      </div>
+      <el-form v-else-if="section === 'brand'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
         <div class="settingRow">
           <div class="settingInfo">
             <label class="rowTitle" for="siteName">{{ translate("站点名称") }}</label>
@@ -25,7 +47,6 @@
           </div>
           <div class="rowControl">
             <span class="logoPreview"><img v-if="preview('logo')" :src="preview('logo')" alt="" /><icon-photo v-else :size="18" aria-hidden="true" /></span>
-            <input ref="logoInput" class="fileInput" type="file" accept="image/png,image/jpeg,image/webp" aria-labelledby="siteLogoLabel" :disabled="saving" @change="selectImage('logo', $event)" />
             <el-button size="small" :icon="IconUpload" @click="logoInput?.click()">{{ translate("上传图片") }}</el-button>
             <el-button v-if="preview('logo')" size="small" @click="changes.logo = null">{{ translate("恢复默认") }}</el-button>
           </div>
@@ -41,7 +62,6 @@
               <span v-else>{{ translate("默认胶片") }}</span>
             </div>
             <div class="rowControl">
-              <input ref="loginImageInput" class="fileInput" type="file" accept="image/png,image/jpeg,image/webp" aria-labelledby="siteLoginImageLabel" :disabled="saving" @change="selectImage('loginImage', $event)" />
               <el-button size="small" :icon="IconUpload" @click="loginImageInput?.click()">{{ preview("loginImage") ? translate("更换图片") : translate("上传图片") }}</el-button>
               <el-button v-if="preview('loginImage')" size="small" @click="changes.loginImage = null">{{ translate("恢复默认") }}</el-button>
             </div>
@@ -55,7 +75,7 @@
         </div>
         <el-alert v-else :title="translate('当前版本未提供通用设置编辑器，已保存的默认值仍会保留。')" type="warning" :closable="false" showIcon />
       </template>
-      <el-form v-show="section === 'notice'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
+      <el-form v-if="section === 'notice'" class="settingCard" :disabled="saving || reading" @submit.prevent="save">
         <div class="settingRow stackedRow">
           <div class="settingInfo">
             <label class="rowTitle" for="siteAnnouncement">{{ translate("公告") }}</label>
@@ -64,7 +84,11 @@
           <el-input id="siteAnnouncement" v-model="form.announcement" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :maxlength="500" showWordLimit aria-describedby="siteAnnouncementHint" />
         </div>
       </el-form>
-      <div class="saveBar">
+      <div v-if="inSetupFlow && (dirty || formError)" class="brandActions">
+        <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+        <el-button v-if="dirty" link :disabled="saving || reading" @click="reset">{{ translate("撤销修改") }}</el-button>
+      </div>
+      <div v-else-if="!setupStep || dirty || formError" class="saveBar" :class="{ guided: setupStep }">
         <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
         <div class="formActions">
           <span v-if="dirty" role="status">{{ t`${changedSections.join("、")}未保存` }}</span>
@@ -82,10 +106,10 @@ import { useAdminSection } from "@toonflow/multi-tenant-scaffold/admin/routes";
 import { panelKey } from "@toonflow/multi-tenant-scaffold/admin/sharedPanel";
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
-import { IconPhoto, IconUpload } from "@tabler/icons-vue";
+import { IconPhoto, IconSticker, IconUpload, IconX } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElForm, ElInput, ElMessage, ElSkeleton } from "element-plus";
 import { adminShellKey } from "@toonflow/multi-tenant-scaffold/admin/types";
-import type { AdminRequest, SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
+import type { AdminRequest, AdminSetupStatus, SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/form/style/css";
@@ -96,12 +120,13 @@ import "element-plus/es/components/skeleton/style/css";
 type ImageName = "logo" | "loginImage";
 type Image = { type: string; data: string };
 type SiteSnapshot = { settings: { siteName: string; announcement: string; defaults: SiteDefaults }; logoUrl: string; loginImageUrl: string; revision: number };
-const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string }>();
+const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string; setupStep?: string; inSetupFlow?: boolean }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
 const shell = inject(adminShellKey);
 const generalPanel = inject(panelKey)?.get("general");
 const router = useRouter();
-const { section, selectSection } = useAdminSection(["brand", "general", "notice"]);
+const { section: selectedSection, selectSection } = useAdminSection(["brand", "general", "notice"]);
+const section = computed(() => props.setupStep ? "brand" : selectedSection.value);
 const limits: Record<ImageName, number> = { logo: 512 * 1024, loginImage: 5 * 1024 * 1024 };
 const form = reactive<SiteSnapshot["settings"]>({ siteName: "", announcement: "", defaults: { ui: {}, general: {} } });
 const snapshot = ref<SiteSnapshot>();
@@ -120,12 +145,23 @@ const dirty = computed(() => changedSections.value.length > 0);
 const reading = ref(false);
 const logoInput = ref<HTMLInputElement>();
 const loginImageInput = ref<HTMLInputElement>();
+const pictures = computed(() => [
+  { name: "logo" as const, label: translate("站点标识"), src: preview("logo"), input: logoInput.value, icon: IconSticker, limit: "512 KB", hint: translate("PNG、JPEG 或 WebP，最大 512 KB。") },
+  { name: "loginImage" as const, label: translate("登录页图片"), src: preview("loginImage"), input: loginImageInput.value, icon: IconPhoto, limit: "5 MB", hint: translate("PNG、JPEG 或 WebP，最大 5 MB。") },
+]);
 const loaded = ref(false);
 const loading = ref(false);
 const saving = ref(false);
 const loadError = ref("");
 const formError = ref("");
 const controller = new AbortController();
+const setupStatus = computed<AdminSetupStatus>(() => ({
+  busy: saving.value || reading.value || loading.value,
+  dirty: dirty.value,
+  save: props.inSetupFlow ? save : undefined,
+  message: !loaded.value && !loading.value ? translate("请重新读取站点设置，或先跳过。") : undefined,
+}));
+defineExpose({ setupStatus });
 
 // 两组默认值均为独立的标量选项，重新设置同一个值时不受字段顺序影响。
 function defaultsChanged(current: Record<string, unknown>, saved: Record<string, unknown>) {
@@ -226,6 +262,38 @@ onBeforeUnmount(() => controller.abort());
 
     .rowInput { width: min(320px, 100%); flex-shrink: 0; }
     .fileInput { display: none; }
+    .brandSetup {
+      display: grid; gap: 10px; min-width: 0;
+      > label { font-size: 14px; font-weight: 500; }
+      :deep(.el-input__wrapper) { min-height: 44px; border-radius: 10px; background: var(--el-bg-color-overlay); }
+      .brandImages {
+        margin-top: 4px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+        .picture {
+          display: flex; position: relative; min-width: 0;
+          .upload {
+            display: flex; align-items: center; gap: 13px; padding: 14px 36px 14px 18px;
+            width: 100%; min-height: 80px; text-align: start; font: inherit; color: inherit; cursor: pointer;
+            border-radius: 14px; background: var(--el-bg-color-overlay); border: 1px dashed var(--el-border-color);
+            &:enabled:hover { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+            &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+            &:disabled { cursor: default; }
+            > svg { color: var(--el-color-primary); flex-shrink: 0; }
+            img { width: 42px; height: 42px; object-fit: contain; border-radius: 7px; }
+            span { min-width: 0; overflow-wrap: anywhere; }
+            strong { font-size: 16px; font-weight: 600; }
+            small { display: block; margin-top: 6px; font-size: 13px; color: var(--el-text-color-regular); }
+            @container setupFlow (max-width: 520px) {
+              padding: 15px 8px; gap: 8px; flex-direction: column; text-align: center;
+              strong { font-size: 15px; }
+              small { font-size: 12px; }
+            }
+          }
+          &:last-child .upload img { object-fit: cover; }
+          .el-button { position: absolute; inset: 4px 4px auto auto; }
+        }
+      }
+    }
+    .brandActions { display: flex; gap: 12px; align-items: center; justify-content: end; }
     .logoPreview {
       display: grid;
       place-items: center;
@@ -269,6 +337,7 @@ onBeforeUnmount(() => controller.abort());
       gap: 8px;
       padding-block: 12px;
       background: var(--el-bg-color-page);
+      &.guided { background: var(--el-bg-color); }
 
       .formActions {
         display: flex;

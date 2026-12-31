@@ -22,11 +22,12 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
   let saving = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disk: TextSnapshot | undefined;
+  const lifetime = new AbortController();
   let nodeLease: Awaited<ReturnType<NodeObserver>> | undefined;
   const loading = ref(true);
   const extensionDisabled = ref(false);
   const locks = ref(0);
-  const context = shallowReactive<Omit<ExtContext, "server">>({
+  const context = shallowReactive<Omit<ExtContext, "server" | "db">>({
     resource, files, text: "", error: "", dirty: false, active: true,
     get loading() { return loading.value || locks.value > 0 || extensionDisabled.value; },
     get config() { return extensionConfig(extension.id); },
@@ -38,6 +39,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
       cancelRead();
       context.text = text;
       context.dirty = true;
+      session.copiedTo = "";
       context.error = "";
       revision++;
       clearTimeout(timer);
@@ -53,6 +55,13 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
     loading.value = false;
   }
 
+  function textForDisk() {
+    // textarea 会把 CRLF 统一为 LF。原稿和另存副本都沿用磁盘上已有的统一换行格式。
+    const source = disk?.text;
+    if (source?.includes("\r\n") && !/(^|[^\r])\n|\r(?!\n)/.test(source)) return context.text.replace(/\r?\n/g, "\r\n");
+    return context.text;
+  }
+
   async function flushSave() {
     if (resource.kind === "canvasNode") {
       try { await session.ready; }
@@ -63,7 +72,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
       clearTimeout(timer);
       if (context.dirty && queuedRevision !== revision) {
         const currentRevision = revision;
-        const text = context.text;
+        const text = textForDisk();
         queuedRevision = currentRevision;
         // ACT: 保存始终绑定打开时的目录和文件，排队期间切换 Tab 不改变写入目标。
         saving = saving.catch(() => {}).then(async () => {
@@ -92,7 +101,8 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
 
   const session = shallowReactive({
     context, extension, component: undefined as Component | undefined,
-    closing: false, handleId: "", conflict: false, extensionChanged: false,
+    closing: false, handleId: "", conflict: false, extensionChanged: false, copiedTo: "",
+    get disposed() { return disposed; },
     get extensionDisabled() { return extensionDisabled.value; },
     set extensionDisabled(value: boolean) { extensionDisabled.value = value; },
     ready: Promise.resolve(),
@@ -138,6 +148,22 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
         if (readController === controller) { readController = undefined; loading.value = false; }
       }
     },
+    async saveCopy(path: string) {
+      if (disposed || !extension.text || !disk) throw new Error("文档已关闭或尚未读取");
+      const currentRevision = revision;
+      const text = textForDisk();
+      const encoding = disk.encoding;
+      await files.createText(path, text, encoding, undefined, lifetime.signal);
+      await saving.catch(() => {});
+      // 只解除已完整备份的这一版的关闭保护。后续输入仍按原文件的快照校验。
+      if (disposed || revision !== currentRevision || !context.dirty) return;
+      clearTimeout(timer);
+      saving = Promise.resolve();
+      queuedRevision = -1;
+      session.copiedTo = path;
+      context.dirty = false;
+      context.error = "";
+    },
     async reloadDisk() {
       if (!extension.text || disposed) return;
       clearTimeout(timer);
@@ -154,6 +180,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
         context.text = snapshot.text;
         context.dirty = false;
         context.error = "";
+        session.copiedTo = "";
         session.conflict = false;
         revision++;
         queuedRevision = -1;
@@ -167,7 +194,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
       }
     },
     refreshDisk(): Promise<void> {
-      if (!extension.text || disposed || context.loading || context.dirty) return Promise.resolve();
+      if (!extension.text || disposed || context.loading || context.dirty || session.copiedTo) return Promise.resolve();
       if (refreshing) return refreshing;
       const currentRevision = revision;
       const controller = readController = new AbortController();
@@ -175,6 +202,11 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
         try {
           const snapshot = await files.readTextSnapshot(resource.path, { signal: controller.signal });
           if (disposed || controller.signal.aborted || context.dirty || context.loading || currentRevision !== revision) return;
+          if (disk && disk.identity !== snapshot.identity) {
+            session.conflict = true;
+            context.error = t`原文件已移动或被替换，当前标签保留原稿。请确认后再载入当前位置的文件。`;
+            return;
+          }
           disk = snapshot;
           context.text = snapshot.text;
           context.error = "";
@@ -186,7 +218,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
       })();
       return refreshing;
     },
-    cancelSave() { clearTimeout(timer); disposed = true; cancelRead(); nodeLease?.release(); },
+    cancelSave() { clearTimeout(timer); disposed = true; lifetime.abort(); cancelRead(); nodeLease?.release(); },
   });
   session.ready = session.load();
   void session.ready.catch(() => {});
@@ -196,4 +228,10 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
 export type DocumentSession = ReturnType<typeof createDocumentSession>;
 export type TabAction = "close" | "closeOthers" | "closeRight" | "closeAll" | "reopen" | "splitRight" | "splitDown" | "keepOpen";
 export type EditorView = { preview: boolean; description: string; location?: ExtContext["location"] };
-export type EditorParams = { session: DocumentSession; view: EditorView; close: () => Promise<void>; action: (action: TabAction) => void };
+export type EditorParams = {
+  session: DocumentSession;
+  view: EditorView;
+  refreshFileTree: () => void;
+  close: () => Promise<void>;
+  action: (action: TabAction) => void;
+};

@@ -1,7 +1,6 @@
 {
   "· 原音轨": "· Original audio track",
   "{0} 个镜头": "{0} shots",
-  "{0} 秒": "{0} seconds",
   "按镜头边界切割视频片段": "Cut the video into clips at shot boundaries",
   "保留完整原声，包含人声、音乐和环境声": "Keep the complete original sound, including voices, music and ambience",
   "本地分析": "Local analysis",
@@ -12,9 +11,7 @@
   "查看镜头 S{0}": "View shot S{0}",
   "当前格式无法预览，仍可尝试本地处理": "This format cannot be previewed; you can still try local processing",
   "等待上游视频": "Waiting for upstream video",
-  "第 {0} 个关键帧生成失败": "Failed to generate keyframe {0}",
   "第 {0} 个镜头的 AI 参考画面生成失败": "Failed to generate the AI reference frame for shot {0}",
-  "第 {0} 个视频片段生成失败": "Failed to generate video clip {0}",
   "分镜采样信息无效，请重新执行本地分析": "Invalid shot sampling information. Please run the local analysis again",
   "分镜检测需要完整的 RGB24 帧": "Shot detection requires complete RGB24 frames",
   "分镜检测已经结束": "Shot detection has already ended",
@@ -55,7 +52,6 @@
   "每个镜头提取一张关键帧": "Extract one keyframe per shot",
   "请勾选关键帧或视频片段后重新分析": "Select keyframes or video clips and analyze again.",
   "请填写有效的画面变化幅度和最短镜头时长": "Please enter a valid amount of visual change and minimum shot duration",
-  "请先启用{0}节点插件": "Please enable the {0} node plugin first",
   "请先选择有效工作区并完成本地分析": "Please select a valid workspace and finish the local analysis first",
   "请先选择支持图片输入的 AI 模型": "Please select an AI model that supports image input first",
   "请先在设置中添加模型": "Add a model in Settings first",
@@ -105,5 +101,14 @@
   "AI 分析报告已生成": "AI analysis report ready",
   "AI 辅助": "AI assist",
   "AI 每次最多分析 200 个镜头，请先将长视频分段；本地分析结果已保留": "AI can analyze up to 200 shots at a time. Split longer videos into sections. Your local results have been saved.",
-  "AI 未返回有效 JSON，请重新进行 AI 分析": "The AI did not return valid JSON. Please run AI analysis again"
+  "AI 未返回有效 JSON，请重新进行 AI 分析": "The AI did not return valid JSON. Please run AI analysis again",
+  "关键帧生成失败": "Failed to generate keyframes",
+  "没有读取到视频画面": "Could not read any video frames",
+  "视频片段生成失败": "Failed to generate video clips",
+  "逐帧拉片": "Frame-by-frame breakdown",
+  "参考视频时间范围无效": "Invalid reference video time range",
+  "分镜缺少采样时间": "Missing shot sample time",
+  "分镜缺少可用画面": "No usable frames in this shot",
+  "截取后的参考视频超过 100 MB": "Trimmed reference video exceeds 100 MB",
+  "未能截取有效的镜头参考视频": "Couldn’t extract a valid shot reference video"
 }

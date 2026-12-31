@@ -1,7 +1,7 @@
 <template>
   <el-config-provider :locale="elementLocale">
     <config-provider :globalConfig="tdesignLocale">
-      <appTitleBar v-if="titleBarPlatform" :platform="titleBarPlatform" />
+      <appTitleBar v-if="titleBarPlatform" :platform="titleBarPlatform" class="appTitleBar" />
       <!-- 换页不做渐变：渐变要先把旧页面淡到全透明再建新页面，中间必然空白。
         工作区和首页都常驻，来回切换只是把页面放回去；首页重建一次要一百多毫秒，换页会卡一下。 -->
       <router-view v-slot="{ Component: currentComponent }">
@@ -59,8 +59,7 @@ import tdesignAr from "tdesign-vue-next/es/locale/ar_KW";
 import { locale } from "@toonflow/i18n/vue";
 import type { updateSnapshot } from "@toonflow/contracts/desktop";
 import { chatLocale } from "@/lib/i18n";
-import { actualPlatform, isMobile, titleBarPlatform } from "@/lib/platform";
-import { uiSettings } from "@/stores/settings";
+import { actualPlatform, titleBarPlatform } from "@/lib/platform";
 import { desktopUpdateSnapshot, stopDesktopUpdateObservation } from "@/stores/desktopUpdate";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { publicWeb } from "@/stores/multiTenant";
@@ -149,23 +148,21 @@ onBeforeUnmount(() => {
 });
 
 // 页面高度按标题栏扣减，手机端没有标题栏，变量为 0。
-document.documentElement.style.setProperty("--titleBarHeight", titleBarPlatform ? "40px" : "0px");
+document.documentElement.style.setProperty("--titleBarBaseHeight", titleBarPlatform ? "40px" : "0px");
 
 const { currentZIndex } = useZIndex();
 // vue-stream-markdown 复用这个浮层容器，避免每次打开弹窗都修改整页继承的样式。
 const markdownOverlay = document.getElementById("stream-markdown-overlay")!;
 watchEffect(() => markdownOverlay.style.setProperty("--markdown-tooltip-z-index", String(currentZIndex.value + 1)));
 
-watchEffect(() => {
-  if (!isMobile) return;
-  const scale = uiSettings.value.mobileScale / 100;
-  // ACT: 移动端视口比例由设置统一控制，避免输入聚焦自动放大后无法还原；画布仍由 Vue Flow 缩放。
-  document.querySelector('meta[name="viewport"]')?.setAttribute("content", `width=device-width, initial-scale=${scale}, minimum-scale=${scale}, maximum-scale=${scale}, user-scalable=no`);
-});
-
 </script>
 
 <style lang="scss">
+.appTitleBar {
+  --titleBarHeight: var(--titleBarBaseHeight);
+  zoom: calc(var(--controlZoom) / var(--uiZoom));
+}
+
 html {
   --canvasGridBackground: var(--el-bg-color);
   background-color: var(--el-bg-color);
@@ -253,21 +250,19 @@ input[inputmode="decimal"],
   --vf-connection-path: var(--el-text-color-secondary);
   --vf-handle: var(--el-text-color-secondary);
 
-  .vue-flow__background { background-color: var(--canvasGridBackground); }
-
   html[theme-mode="light"] & {
     .vue-flow__node {
       .contentCard,
-      .groupNode {
-        border-color: color-mix(in srgb, var(--el-text-color-regular) 70%, var(--el-border-color));
-
-        &.selected {
-          border-color: color-mix(in srgb, var(--el-color-primary) 40%, var(--el-text-color-primary));
-          outline: 1px solid var(--el-color-primary);
-        }
+      .groupNode:not(.selected) {
+        border-color: var(--canvasCardBorder, color-mix(in srgb, var(--el-text-color-regular) 70%, var(--el-border-color)));
       }
 
-      .groupLabel { color: var(--el-text-color-regular); }
+      .contentCard.selected {
+        border-color: var(--canvasCardSelected, color-mix(in srgb, var(--el-color-primary) 40%, var(--el-text-color-primary)));
+        outline: 1px solid var(--canvasCardSelected, var(--el-color-primary));
+      }
+
+      .groupNode:not(.selected) .groupLabel { color: var(--el-text-color-regular); }
     }
   }
 

@@ -3,6 +3,7 @@ import { createRequire, isBuiltin } from "node:module";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readFile, readFileSync, realpath, realpathSync, statSync } from "@toonflow/file";
 import { file } from "@toonflow/file/bun";
+import { nodeEntry } from "@toonflow/nodes-scaffold/slotMetadata";
 import { babelParse, compileScript, compileStyle, compileTemplate, parse, registerTS } from "vue/compiler-sfc";
 import pxtorem from "postcss-pxtorem";
 import type { Loader } from "bun";
@@ -184,7 +185,7 @@ export async function buildBrowser(root: string, sdkModules: string, manifest: P
     return { contents, loader: (descriptor.scriptSetup?.lang ?? descriptor.script?.lang)?.endsWith("x") ? "tsx" as const : "ts" as const };
   }
 
-  const entries = manifest.type === "node" ? [["default", "src/index.vue"]] : Object.entries(manifest.components ?? {});
+  const entries = manifest.type === "node" ? [["default", nodeEntry(manifest.slotOnly)]] : Object.entries(manifest.components ?? {});
   const imports = entries.map(([, path], index) => `import component${index} from ${JSON.stringify(resolve(root, path!))};`);
   const entrySource = manifest.type === "node" ? `${imports.join("\n")}\nexport default component0;`
     : `${imports.join("\n")}\nexport default Object.fromEntries([${entries.map(([name], index) => `[${JSON.stringify(name)},component${index}]`).join(",")}]);`;

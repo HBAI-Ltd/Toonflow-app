@@ -18,7 +18,6 @@
   "切换到原文": "Beralih ke sumber",
   "请从文件树打开工作区内的链接": "Silakan buka tautan di dalam ruang kerja dari pohon file",
   "请先在设置中添加模型": "Tambahkan model di pengaturan terlebih dahulu",
-  "取消": "Batal",
   "生成": "Hasilkan",
   "生成模型": "Model generasi",
   "文本保存失败": "Penyimpanan teks gagal",
@@ -26,9 +25,7 @@
   "文本内容无效": "Konten teks tidak valid",
   "文本尚未加载": "Teks belum dimuat",
   "文本尚未加载，无法保存": "Teks belum dimuat dan tidak dapat disimpan",
-  "文本生成中，请稍后修改": "Teks sedang dibuat. Silakan mengubahnya nanti",
   "文本文件路径无效": "Jalur file teks tidak valid",
-  "文本文件已被其他编辑器修改，请重新加载节点": "File teks telah dimodifikasi oleh editor lain. Silakan muat ulang node",
   "文本正在生成，请完成后再刷新节点": "Teks sedang dibuat. Harap selesaikan sebelum menyegarkan node",
   "文件路径必须位于工作区内": "Jalur file harus berada di dalam ruang kerja",
   "文件路径超出工作区": "Jalur file berada di luar ruang kerja",
@@ -47,5 +44,13 @@
   "Markdown 编辑工具": "Alat pengeditan Markdown",
   "Markdown 预览失败": "Pratinjau Markdown gagal",
   "编辑字幕": "Edit takarir",
-  "编辑字幕原文": "Edit teks sumber takarir"
+  "编辑字幕原文": "Edit teks sumber takarir",
+  "文档内容已变化，请重新读取后编辑": "Isi dokumen telah berubah, harap dibaca kembali dan diedit.",
+  "画布中的正文与磁盘内容不同，未覆盖磁盘。请先复制当前正文，再重新读取磁盘": "Teks utama di kanvas berbeda dengan isi disk. File di disk tidak ditimpa. Salin teks utama saat ini lalu baca ulang dari disk",
+  "浏览器无法暂存生成编号，刷新后请在节点目录中查看生成结果": "Browser tidak dapat menyimpan sementara ID pembuatan. Setelah menyegarkan halaman, lihat hasil di direktori node",
+  "未能确认生成结果，已保留原文。可在项目中核对 {0}": "Hasil pembuatan belum bisa dipastikan. Teks asli dipertahankan. Periksa {0} di proyek",
+  "正文尚未保存，请稍后重试": "Teks utama belum disimpan. Coba lagi nanti",
+  "正文已变化，生成结果已单独保存在 {0}": "Teks utama telah berubah. Hasil pembuatan disimpan terpisah di {0}",
+  "正在生成或输入文本，请稍后修改": "Teks sedang dibuat atau dimasukkan. Edit nanti",
+  "重试保存": "Coba simpan lagi"
 }

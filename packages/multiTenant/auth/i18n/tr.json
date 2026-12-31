@@ -22,7 +22,6 @@
   "修改注册开关": "Kayıt bağlantısı değiştirme",
   "已关闭自助注册": "Kendini destekleyen kayıtlar kapatıldı.",
   "已开放自助注册": "Kendi Kendine Yardım Kayıt Açık",
-  "用户": "Kullanıcı",
   "用户管理": "Kullanıcı yönetimi",
   "用户与团队": "Kullanıcılar ve Ekipler",
   "允许注册": "Kayıt olmaya izin ver",
@@ -34,5 +33,15 @@
   "重置账号密码": "Hesap Şifresini Yeniden Kurun",
   "注册设置": "Kayıt ayarları",
   "自助注册": "Kendini Destekleme Kayıt",
-  "最近登录": "Son giriş"
+  "最近登录": "Son giriş",
+  "成员账号": "Üye Hesabı",
+  "成员怎么加入？": "Üyeler nasıl katılsın?",
+  "成员自行注册": "Üyeler kendileri kaydolsun",
+  "管理员添加": "Yönetici eklesin",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Yönetici hesabı yalnızca site yönetiminde kullanılabilir. Siz ve ekip üyeleri üretim arayüzüne üye hesabıyla giriş yapmalısınız.",
+  "仅管理员能创建账号": "Yalnızca yönetici hesap oluşturabilir",
+  "请新增一个成员账号，或允许成员自行注册。": "Bir üye hesabı ekleyin veya üyelerin kendilerinin kaydolmasına izin verin.",
+  "已有可登录的成员账号。": "Giriş yapılabilecek bir üye hesabı var.",
+  "允许成员自行注册吗？": "Üyeler kendileri kaydolabilsin mi?",
+  "在登录页注册账号": "Giriş sayfasından kaydolun"
 }

@@ -1,28 +1,42 @@
 <template>
-  <section v-if="tools.length" class="browserPanel" aria-label="浏览器画面">
-      <header class="browserHeader">
+  <section v-if="embedded || tools.length" class="browserPanel" :class="{ embeddedBrowser: embedded }" aria-label="浏览器画面">
+    <nav v-if="embedded && active" class="embeddedToolbar" aria-label="网页导航">
+      <button type="button" :disabled="!canNavigate || !session?.canGoBack" title="后退" aria-label="后退" @click="navigateBrowser({ type: 'back' })"><icon-arrow-left :size="16" /></button>
+      <button type="button" :disabled="!canNavigate || !session?.canGoForward" title="前进" aria-label="前进" @click="navigateBrowser({ type: 'forward' })"><icon-arrow-right :size="16" /></button>
+      <button type="button" :disabled="!canNavigate" title="刷新网页" aria-label="刷新网页" @click="navigateBrowser({ type: 'reload' })">
+        <icon-loader-2 v-if="navigationPending" class="is-loading" :size="16" />
+        <icon-refresh v-else :size="16" />
+      </button>
+      <span class="embeddedAddress" :class="{ keyboardFocus }" dir="ltr">{{ session?.url }}</span>
+      <span class="embeddedStatus" :class="{ connected: status === 'live' }" role="status">{{ statusLabel }}</span>
+      <button ref="zoomButton" type="button" :disabled="!frame" :aria-pressed="zoomed" :title="zoomed ? '适应窗口' : '原始大小'" :aria-label="zoomed ? '适应窗口' : '原始大小'" @click="zoomed = !zoomed">
+        <icon-zoom-out v-if="zoomed" :size="17" /><icon-zoom-in v-else :size="17" />
+      </button>
+    </nav>
+    <header v-else-if="!embedded" class="browserHeader">
         <icon-browser :size="14" aria-hidden="true" />
         <span class="browserTitle" :title="session?.url || session?.title">{{ browserAddress || session?.title || "网页浏览器" }}</span>
         <el-button text size="small" :disabled="!frame" @click="expanded = true"><icon-maximize :size="12" aria-hidden="true" /><span>放大</span></el-button>
-      </header>
+    </header>
     <teleport :to="dialogScreenTarget || 'body'" :disabled="!expanded || !dialogScreenTarget">
-      <div class="browserPanelScreen" :class="{ expandedScreen: expanded }" :aria-busy="status === 'connecting' || status === 'waiting'" @pointerdown="capturePointer" @mousedown.prevent="downScreen" @pointermove="moveScreen" @pointerup="upScreen" @mouseup="upScreen" @pointercancel="resetInput" @lostpointercapture="lostPointer" @pointerleave="leaveScreen" @click.prevent @auxclick.prevent @contextmenu.prevent @wheel.prevent="wheelScreen">
-        <img v-if="frame" ref="frameImage" class="browserFrame" :src="frame" :alt="session?.title ? `${session.title}的浏览器画面` : '浏览器实时画面'" draggable="false" @error="frameError" />
+      <div class="browserPanelScreen" :class="{ expandedScreen: expanded, zoomedScreen: zoomed && active }" :aria-busy="status === 'connecting' || status === 'waiting'" @pointerdown="capturePointer" @mousedown.prevent="downScreen" @pointermove="moveScreen" @pointerup="upScreen" @mouseup="upScreen" @pointercancel="resetInput" @lostpointercapture="lostPointer" @pointerleave="leaveScreen" @click.prevent @auxclick.prevent @contextmenu.prevent @wheel="wheelScreen">
+        <img v-if="frame" ref="frameImage" class="browserFrame" :src="frame" :alt="session?.title ? `${session.title}的浏览器画面` : '浏览器实时画面'"
+          :style="zoomed && active ? { width: frameViewport.width + 'px' } : undefined" draggable="false" @error="frameError" />
         <div v-if="status !== 'live' && !(status === 'paused' && frame)" class="browserNotice" role="status" aria-live="polite">
           <icon-loader-2 v-if="status === 'connecting' || status === 'waiting'" class="is-loading" :size="22" aria-hidden="true" />
           <icon-alert-circle v-else-if="status === 'error'" :size="22" aria-hidden="true" />
           <icon-browser v-else :size="22" aria-hidden="true" />
           <span>{{ connectionMessage || statusLabel }}</span>
         </div>
-        <textarea ref="keyboardInput" class="browserKeyboardInput" aria-label="输入到网页" autocomplete="off" autocapitalize="off" spellcheck="false" :disabled="!canInteract" @keydown="keyScreen" @keyup="keyScreen" @blur="resetInput" @input="textScreen" @compositionstart="composing = true" @compositionend="commitComposition" />
+        <textarea ref="keyboardInput" class="browserKeyboardInput" aria-label="输入到网页" autocomplete="off" autocapitalize="off" spellcheck="false" :disabled="!canInteract" @focus="keyboardFocus = true" @keydown="keyScreen" @keyup="keyScreen" @blur="resetInput" @input="textScreen" @compositionstart="composing = true" @compositionend="commitComposition" />
       </div>
     </teleport>
-    <footer class="browserFooter">
+    <footer v-if="!embedded" class="browserFooter">
       <span class="browserOperation" role="status">{{ toolError ? "操作未完成" : operationLabel || "网页浏览器" }}</span>
       <span class="browserStatus" :class="{ liveStatus: status === 'live' }" role="status"><span class="statusDot" aria-hidden="true" />{{ statusLabel }}</span>
     </footer>
     <p v-if="toolError || inputError" class="browserToolError" role="alert">{{ inputError || toolError }}</p>
-    <el-dialog v-model="expanded" class="browserPanelDialog" title="浏览器画面" width="80%" alignCenter appendToBody destroyOnClose :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" @closed="keyboardInput?.blur()">
+    <el-dialog v-if="!embedded" v-model="expanded" class="browserPanelDialog" title="浏览器画面" width="80%" alignCenter appendToBody destroyOnClose :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" @closed="keyboardInput?.blur()">
       <template #header>
         <div class="browserHeader"><icon-browser :size="16" aria-hidden="true" /><span class="browserTitle" :title="session?.url">{{ session?.title || browserAddress || "网页浏览器" }}</span><el-button text size="small" @click="expanded = false"><icon-x :size="15" aria-hidden="true" /><span>关闭</span></el-button></div>
         <nav class="browserNavigation" aria-label="网页导航">
@@ -40,8 +54,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { ElButton, ElDialog, ElInput } from "element-plus";
-import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconBrowser, IconLoader2, IconMaximize, IconRefresh, IconX } from "@tabler/icons-vue";
+import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconBrowser, IconLoader2, IconMaximize, IconRefresh, IconX, IconZoomIn, IconZoomOut } from "@tabler/icons-vue";
 import "element-plus/es/components/base/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/dialog/style/css";
@@ -50,16 +65,29 @@ import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
 import type { BrowserInput, BrowserSessionState, BrowserStreamEvent } from "./protocol";
 
 type PanelSession = Pick<BrowserSessionState, "browserSessionId"> & Partial<Omit<BrowserSessionState, "browserSessionId">>;
-const props = withDefaults(defineProps<{ tools: ToolCall[]; directory?: string; toolSessionId?: string; active: boolean; live?: boolean; interactive?: boolean }>(), { interactive: true });
-type BrowserScope = { directory: string } | { toolSessionId: string };
-const browserScope = computed<BrowserScope | undefined>(() => props.toolSessionId ? { toolSessionId: props.toolSessionId } : props.directory ? { directory: props.directory } : undefined);
+type EmbeddedSession = { sessionId: string; endpoint: string };
+const props = withDefaults(defineProps<{
+  tools?: ToolCall[]; apiBase?: string; directory?: string; toolSessionId?: string; embedded?: EmbeddedSession;
+  active: boolean; live?: boolean; interactive?: boolean;
+}>(), { tools: () => [], interactive: true, apiBase: "" });
+const emit = defineEmits<{ connection: [state: "connecting" | "live" | "error" | "ended"] }>();
+type BrowserScope = { directory?: string; toolSessionId?: string };
+const browserScope = computed<BrowserScope | undefined>(() => {
+  if (props.embedded) return {};
+  if (props.toolSessionId) return { toolSessionId: props.toolSessionId };
+  if (props.directory) return { directory: props.directory };
+});
+const endpoint = computed(() => props.embedded?.endpoint ?? `${props.apiBase}/api/browser`);
 const latestTool = computed(() => props.tools.at(-1));
 const session = shallowRef<PanelSession>();
 const frame = ref("");
 const expanded = ref(false);
+const zoomed = ref(false);
+const zoomButton = ref<HTMLButtonElement>();
 const dialogScreenTarget = ref<HTMLElement>();
 const frameImage = ref<HTMLImageElement>();
 const keyboardInput = ref<HTMLTextAreaElement>();
+const keyboardFocus = ref(false);
 const frameViewport = ref({ width: 0, height: 0 });
 const inputError = ref("");
 const addressDraft = ref("");
@@ -82,6 +110,10 @@ let pendingMove: BrowserInput | undefined;
 let wheelTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingWheel: Extract<BrowserInput, { type: "wheel" }> | undefined;
 const status = ref<"waiting" | "connecting" | "live" | "paused" | "ended" | "error">("waiting");
+watch(status, value => {
+  if (!props.embedded || value === "paused") return;
+  emit("connection", value === "waiting" ? "connecting" : value);
+});
 const connectionMessage = ref("");
 const browserAddress = computed(() => {
   const url = session.value?.url || "";
@@ -93,20 +125,20 @@ const statusLabel = computed(() => ({
 })[status.value]);
 const toolError = computed(() => {
   const tool = latestTool.value;
-  if (tool?.status === "interrupted") return "浏览器操作已中断";
+  if (tool?.status === "interrupted") return translate("浏览器操作已中断");
   if (tool?.status !== "error") return "";
   try {
     const result: unknown = JSON.parse(tool.result ?? "null");
     if (result && typeof result === "object" && "error" in result && typeof result.error === "string") return result.error;
   } catch { /* 工具失败也可能返回普通文本。 */ }
-  return tool.result?.trim() || "浏览器操作失败";
+  return tool.result?.trim() || translate("浏览器操作失败");
 });
 const operationLabel = computed(() => {
   const tool = latestTool.value;
   if (!tool || tool.status === "error" || tool.status === "interrupted") return "";
   const labels: Record<string, string> = { open: "打开网页", navigate: "访问网页", snapshot: "读取页面快照", read: "读取正文", hover: "悬停页面", click: "点击页面", type: "填写内容", pressKey: "发送按键", scroll: "滚动页面", screenshot: "截取画面", tabs: "查看标签页", newTab: "打开标签页", selectTab: "切换标签页", closeTab: "关闭标签页", close: "关闭浏览器" };
   const label = typeof tool.args?.action === "string" ? labels[tool.args.action] : undefined;
-  return label ? `${label}${tool.status === "running" ? "…" : "完成"}` : "";
+  return label ? (tool.status === "running" ? t`${label}…` : t`${label}完成`) : "";
 });
 let streamController: AbortController | undefined;
 let sessionIdentity = "";
@@ -123,7 +155,11 @@ function readSession(tool: ToolCall): PanelSession | undefined {
   } catch { return; }
 }
 
-watch(() => [latestTool.value?.id, latestTool.value?.result, latestTool.value?.status, latestTool.value?.args?.browserSessionId, props.tools.length] as const, (current, previous) => {
+watch(() => [latestTool.value?.id, latestTool.value?.result, latestTool.value?.status, latestTool.value?.args?.browserSessionId, props.tools.length, props.embedded?.sessionId] as const, (current, previous) => {
+  if (props.embedded) {
+    session.value = { browserSessionId: props.embedded.sessionId };
+    return;
+  }
   const tool = latestTool.value;
   if (!tool) { session.value = undefined; return; }
   let next = readSession(tool);
@@ -173,6 +209,7 @@ function navigateBrowser(input: Extract<BrowserInput, { type: "navigate" | "back
 }
 
 function resetInput() {
+  keyboardFocus.value = false;
   navigationPending.value = false;
   const target = inputTarget;
   inputTarget = undefined;
@@ -194,10 +231,10 @@ function resetInput() {
   if (keyboardInput.value) keyboardInput.value.value = "";
   keyboardInput.value?.blur();
   // ACT: 释放必须排在已开始的输入之后，不能随观看流一起取消，否则远端会留下按住的键或鼠标。
-  if (target) releasePending = releasePending.then(() => fetch("/api/browser/input", { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input: { type: "release" } }), keepalive: true, signal: AbortSignal.timeout(5000) })).then(() => {}, () => {});
+  if (target) releasePending = releasePending.then(() => postInput(target, { type: "release" }, AbortSignal.timeout(5000), true)).then(() => {}, () => {});
 }
 
-watch(expanded, resetInput);
+watch([expanded, zoomed], resetInput);
 watch(() => props.interactive, interactive => { if (!interactive) resetInput(); }, { flush: "sync" });
 
 function stopStream() {
@@ -206,7 +243,7 @@ function stopStream() {
   streamController = undefined;
 }
 
-function endSession(message = "该浏览器会话已结束，无法继续观看") {
+function endSession(message = translate("该浏览器会话已结束，无法继续观看")) {
   resetInput();
   sessionEnded = true;
   status.value = "ended";
@@ -227,6 +264,8 @@ watch([() => props.active, browserScope, () => session.value?.browserSessionId, 
   if (live === false) { expanded.value = false; status.value = "paused"; connectionMessage.value = ""; return; }
   if (closed || sessionEnded) { endSession(); return; }
   if (!scope || !sessionId) { status.value = "waiting"; return; }
+  // 保存页保留最后一帧供核对，返回预览后必须等到实时画面才能继续交互。
+  if (props.embedded) frame.value = "";
   status.value = "connecting";
   connectionMessage.value = "";
   const controller = new AbortController();
@@ -238,14 +277,18 @@ function receiveEvent(event: BrowserStreamEvent, sessionId: string) {
   if (event.type === "state") {
     const state = event.session;
     if (!state || state.browserSessionId !== sessionId || typeof state.tabId !== "string" || typeof state.url !== "string" || typeof state.title !== "string" || !["running", "closed"].includes(state.status)) throw new Error("浏览器状态无效");
-    if (state.tabId !== session.value?.tabId) { frame.value = ""; resetInput(); }
+    if (state.tabId !== session.value?.tabId || props.embedded && state.url !== session.value?.url) {
+      frame.value = "";
+      resetInput();
+    }
     session.value = state;
     if (state.status === "closed") { endSession(); return false; }
     status.value = frame.value ? "live" : "waiting";
   }
   if (event.type === "frame") {
     if (event.sessionId !== sessionId || event.tabId !== session.value?.tabId) return true;
-    if (event.mimeType !== "image/jpeg" || typeof event.data !== "string" || !event.data) throw new Error("浏览器画面无效");
+    if (event.mimeType !== "image/jpeg" || typeof event.data !== "string" || !event.data
+      || !Number.isFinite(event.width) || !Number.isFinite(event.height) || event.width <= 0 || event.height <= 0) throw new Error("浏览器画面无效");
     frameViewport.value = { width: event.width, height: event.height };
     frame.value = `data:image/jpeg;base64,${event.data}`;
     connectionMessage.value = "";
@@ -259,11 +302,15 @@ function receiveEvent(event: BrowserStreamEvent, sessionId: string) {
 async function connect(scope: BrowserScope, sessionId: string, controller: AbortController) {
   let reader: ReadableStreamDefaultReader<string> | undefined;
   try {
-    const query = new URLSearchParams({ ...scope, sessionId });
-    const response = await fetch(`/api/browser/stream?${query}`, { headers: { "x-toonflow-workspace": "1" }, signal: controller.signal });
+    const query = props.embedded ? "" : "?" + new URLSearchParams({ ...scope, sessionId });
+    const response = await fetch(`${endpoint.value}/stream${query}`, {
+      headers: { "x-toonflow-workspace": "1", ...(props.embedded && { "Content-Type": "application/json" }) },
+      ...(props.embedded && { method: "POST", body: JSON.stringify({ sessionId }) }),
+      signal: controller.signal,
+    });
     controller.signal.throwIfAborted();
     if (streamController !== controller) return;
-    if (response.status === 404) { endSession(); return; }
+    if (response.status === 404 || response.status === 410) { endSession(); return; }
     if (!response.ok) {
       const result = await response.json().catch(() => null);
       throw new Error(result?.message || `浏览器画面请求失败（${response.status}）`);
@@ -272,12 +319,13 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
     reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = "";
     while (true) {
-      const { value, done } = await reader.read();
+      const { value = "", done } = await reader.read();
       controller.signal.throwIfAborted();
-      pending += value ?? "";
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      if (done) lines.push(pending);
+      // 高清帧可能分多次到达，只扫描新片段，收齐一行后再合并解析。
+      if (!done && !value.includes("\n")) { pending += value; continue; }
+      const lines = value.split("\n");
+      lines[0] = pending + lines[0];
+      pending = done ? "" : lines.pop()!;
       for (const line of lines) {
         if (!line.trim()) continue;
         const event: unknown = JSON.parse(line);
@@ -290,7 +338,7 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
     if (controller.signal.aborted || streamController !== controller) return;
     resetInput();
     status.value = "error";
-    connectionMessage.value = error instanceof Error ? error.message : "浏览器画面连接失败";
+    connectionMessage.value = error instanceof Error ? error.message : translate("浏览器画面连接失败");
   } finally {
     await reader?.cancel().catch(() => {});
     reader?.releaseLock();
@@ -301,11 +349,13 @@ async function connect(scope: BrowserScope, sessionId: string, controller: Abort
 function frameError() {
   resetInput();
   status.value = "error";
-  connectionMessage.value = "浏览器画面读取失败";
+  connectionMessage.value = translate("浏览器画面读取失败");
 }
 
 function focusInput() {
   if (canInteract.value) keyboardInput.value?.focus({ preventScroll: true });
+  // 点击或触摸画面也会聚焦输入框，只有键盘切入时才提示焦点。
+  keyboardFocus.value = false;
 }
 
 function screenPoint(event: MouseEvent, outside = false) {
@@ -336,6 +386,13 @@ function sendInput(input: BrowserInput) {
   void drainInput();
 }
 
+function postInput(target: InputTarget, input: BrowserInput, signal: AbortSignal, keepalive = false) {
+  return fetch(`${endpoint.value}/input`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    body: JSON.stringify({ ...target, input }), signal, keepalive,
+  });
+}
+
 async function drainInput() {
   if (sendingInput) return;
   sendingInput = true;
@@ -344,10 +401,10 @@ async function drainInput() {
     await releasePending;
     if (controller.signal.aborted) continue;
     try {
-      const response = await fetch("/api/browser/input", { method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" }, body: JSON.stringify({ ...target, input }), signal: controller.signal });
+      const response = await postInput(target, input, controller.signal);
       const result = await response.json();
       if (controller.signal.aborted) continue;
-      if (response.status === 404) { endSession(result.message); continue; }
+      if (response.status === 404 || response.status === 410) { endSession(result.message); continue; }
       if (!response.ok || result.code !== 200) throw new Error(result.message || "网页操作失败");
       if (["navigate", "back", "forward", "reload"].includes(input.type)) receiveEvent({ type: "state", session: result.data }, target.sessionId);
       inputError.value = "";
@@ -372,7 +429,12 @@ function mouseButton(button: number) {
 }
 
 function capturePointer(event: PointerEvent) {
-  if (event.pointerType === "touch" || event.button > 2 || !screenPoint(event)) return;
+  if (event.button > 2 || !screenPoint(event)) return;
+  if (event.pointerType === "touch") {
+    if (!props.embedded || !event.isPrimary) return;
+    event.preventDefault();
+    downScreen(event);
+  }
   const element = event.currentTarget as HTMLElement;
   capturedPointer = { element, id: event.pointerId };
   element.setPointerCapture(event.pointerId);
@@ -391,7 +453,7 @@ function downScreen(event: MouseEvent) {
 }
 
 function moveScreen(event: PointerEvent) {
-  if (!canInteract.value || event.pointerType === "touch") return;
+  if (!canInteract.value || event.pointerType === "touch" && capturedPointer?.id !== event.pointerId) return;
   const point = screenPoint(event, pressedButtons.size > 0);
   pendingMove = { type: "mouse", event: "move", ...(point || { x: -1, y: -1 }), modifiers: inputModifiers(event) };
   if (!moveTimer) moveTimer = setTimeout(flushMove, 32);
@@ -425,6 +487,8 @@ function leaveScreen(event: PointerEvent) {
 }
 
 function wheelScreen(event: WheelEvent) {
+  if (props.embedded && (!canInteract.value || zoomed.value && !event.ctrlKey)) return;
+  event.preventDefault();
   const point = screenPoint(event);
   if (!point) return;
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? frameViewport.value.height : 1;
@@ -442,6 +506,12 @@ function flushWheel() {
 
 function keyScreen(event: KeyboardEvent) {
   if (!canInteract.value) return;
+  if (props.embedded && event.key === "Escape" && !event.isComposing) {
+    event.preventDefault();
+    event.stopPropagation();
+    zoomButton.value?.focus();
+    return;
+  }
   const code = event.code || event.key;
   if (event.type === "keyup") {
     const key = pressedKeys.get(code);
@@ -526,6 +596,64 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color-overlay);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--el-text-color-primary) 4%, transparent);
   .browserHeader { flex-shrink: 0; height: 30px; padding: 0 6px 0 8px; }
+  &.embeddedBrowser {
+    width: 100%;
+    .embeddedToolbar {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--el-border-color-lighter);
+      background: var(--el-fill-color-extra-light);
+      button {
+        display: grid;
+        place-items: center;
+        flex: 0 0 30px;
+        height: 30px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--el-text-color-regular);
+        cursor: pointer;
+        &:enabled:hover { color: var(--el-text-color-primary); background: var(--el-fill-color); }
+        &:focus-visible { outline: 2px solid var(--el-color-primary); }
+        &:disabled { opacity: 0.4; cursor: default; }
+      }
+      .embeddedAddress {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        margin-inline: 8px;
+        color: var(--el-text-color-regular);
+        font: 12px/1.5 ui-monospace, monospace;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        &.keyboardFocus { text-decoration: underline; text-underline-offset: 3px; }
+      }
+      .embeddedStatus {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-inline-end: 8px;
+        font-size: 12px;
+        color: var(--el-text-color-regular);
+        &::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--el-text-color-placeholder); }
+        &.connected::before { background: var(--el-color-success); }
+        @media (max-width: 620px) { display: none; }
+      }
+    }
+    .browserPanelScreen {
+      max-height: none;
+      &.zoomedScreen {
+        overflow: auto;
+        align-items: start;
+        justify-content: start;
+        overscroll-behavior: contain;
+        .browserFrame { flex: none; max-width: none; height: auto; }
+      }
+    }
+  }
   .browserFooter {
     display: flex;
     flex-shrink: 0;

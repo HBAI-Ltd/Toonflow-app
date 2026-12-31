@@ -1,4 +1,6 @@
 import type { ManagedModelProvider, ModelProvider, ModelRoute, ModelRouteTarget, ModelUsage } from "./config";
+import type { ProviderModelPrice } from "@toonflow/providers/model";
+import type { ModelPriceData } from "@toonflow/multi-tenant-scaffold/host/utils/channel";
 
 export type ModelType = ModelRoute["type"];
 // 一次请求解析出的路由与它全部可用的转发目标；每次尝试（ModelAttempt）只用其中一个目标。
@@ -16,14 +18,25 @@ export type ModelRequestContext = {
   projectId?: string;
   recoverExisting?: boolean;
 };
+export type UpstreamPrice = ProviderModelPrice;
 export type AvailableModel = {
   target: ModelRouteTarget["target"];
   providerId: string;
   providerLabel: string;
   modelId: string;
   label: string;
+  icon?: string;
+  imageSizes?: string[];
+  videoResolutions?: string[];
+  videoSpecs?: { duration: number[]; resolution: string[] }[];
   type: ModelType;
+  upstreamPrice?: UpstreamPrice;
+  officialBillingType?: number;
+  officialQuote?: ModelPriceData["billing"];
+  contextWindow?: number;
+  maxOutputTokens?: number;
 };
+export type PricingCatalog = { models: AvailableModel[]; priceSyncFailed: boolean; priceLoginRequired?: boolean; priceSyncedAt?: number };
 export type PublicModel = {
   providerId: "multiTenant";
   providerLabel: string;
@@ -44,19 +57,20 @@ export type ModelFinalization = ModelSettlement | { status: "held" };
 // 只由宿主挂载。模型服务传递已验证的请求、用量和交付结果，不解释定价快照或改动钱包。
 export type ModelBilling = {
   assertNoReservations(): Promise<void>;
-  terms(routes: Pick<ModelRoute, "id" | "type">[]): Promise<Map<string, { value: unknown; label: string }>>;
+  terms(routes: Pick<ModelRoute, "id" | "type">[], purpose?: "enable" | "request"): Promise<Map<string, { value: unknown; label: string }>>;
+  needsDuration(terms: unknown): boolean;
   quote(terms: unknown, usage: ModelUsage, payload: unknown, phase: "reserve" | "settle"): { amount: string; unit: string } | null;
   before(input: { userId: string; requestId: string; requestHash: string; recoverExisting?: boolean;
     verifyPayer?(transaction: unknown): Promise<{ userId: string; projectId: string }>;
     route: Pick<ModelRoute, "id" | "type" | "label">; revision: number; terms: unknown; usage: ModelUsage; payload: unknown }): Promise<{ id: string }>;
   claimSubmission(chargeId: string, userId: string, previous?: string): Promise<string | null>;
   after(chargeId: string, userId: string, outcome: ModelOutcome, missingOkay?: boolean, submissionId?: string): Promise<ModelFinalization | undefined>;
-  getCharge(requestId: string, userId: string): Promise<{ status: "reserved" | "settled" | "released"; amount: string }>;
+  getCharge(requestId: string, userId: string): Promise<{ status: "reserved" | "settled" | "released"; amount: string; submissionId?: string }>;
 };
 export type ModelRunFailure = Error & { billing?: ModelFinalization; status?: number; code?: string };
 export type ModelMap = { [K in ModelType]: unknown };
 
-export type ModelCatalogResources<Cloud> = { cloud: Cloud | null; providers: ModelProvider[] };
+export type ModelCatalogResources<Cloud> = { cloud: Cloud | null; providers: ModelProvider[]; purpose?: "providerAssistant" };
 export type ModelExecutionResources<Cloud> = { cloud(): Promise<Cloud>; providers(): Promise<ModelProvider[]> };
 
 export interface ModelSource<T, Cloud extends Record<string, unknown>> {
@@ -82,6 +96,10 @@ export type ModelGatewayOptions<Upstreams extends ModelMap, Catalogs extends Mod
   cloud: {
     parse(value: unknown): Cloud;
     load(token: string, signal?: AbortSignal): Promise<Cloud>;
+    refreshPrices(cloud: Cloud, signal: AbortSignal): Promise<{
+      cloud: Cloud; status: "success" | "failed" | "loginRequired"; billingTypes?: Map<string, number>;
+      officialQuotes?: Map<string, ModelPriceData["billing"]>; syncedAt?: number;
+    }>;
   };
   providers: {
     legacy(): Promise<ModelProvider[]>;

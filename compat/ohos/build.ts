@@ -1,24 +1,23 @@
-import { copyFile, cp, existsSync, mkdir, readFile, readdir, realpath, rm, writeAtomic } from "@toonflow/file";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { appVersion } from "../../appVersion";
+import { copyFile, cp, existsSync, mkdir, readFile, writeAtomic } from "@toonflow/file";
+import { dirname, join, resolve } from "node:path";
+import rootPackage from "../../package.json";
 import { installAbortSignalAny } from "../abortSignal";
-import nodeBuildPlugin from "./nodeBuildPlugin";
 import { installBrowserCompatibility } from "./browserCompatibility";
 
 const projectRoot = resolve(import.meta.dir, "../..");
 const buildRoot = join(projectRoot, "build/ohos");
-const staging = join(buildRoot, "project");
+const staging = join(buildRoot, "bunProject");
 const deveco = process.env.DEVECO_HOME || "C:/Program Files/Huawei/DevEco Studio";
 const sdkRoot = process.env.DEVECO_SDK_HOME || join(deveco, "sdk");
 const sdk = join(sdkRoot, "default/openharmony");
 const node = join(deveco, "tools/node/node.exe");
 const hvigor = join(deveco, "tools/hvigor/bin/hvigorw.js");
 const ohpm = join(deveco, "tools/ohpm/bin/pm-cli.js");
+const readelf = join(sdk, "native/llvm/bin/llvm-readelf.exe");
 const setup = process.argv[2] === "setup";
-const runtimePath = resolve(process.env.ohosNodePath || join(buildRoot, "runtime/libnode.so"));
-const nodeHeaders = resolve(process.env.ohosNodeHeaders || join(buildRoot, "nodeHeaders/node-v24.2.0/include/node"));
+const runtimePath = resolve(process.env.ohosBunPath || join(buildRoot, "runtime/libbun.so"));
 const abi = process.env.ohosArch || "arm64-v8a";
-const version = appVersion;
+const version = process.env.appVersion?.trim() || rootPackage.version;
 if (process.argv.length > (setup ? 3 : 2)) throw new Error("用法：bun compat/ohos/build.ts [setup]");
 if (process.platform !== "win32") throw new Error("当前 OHOS 打包使用 Windows DevEco Studio SDK。");
 if (!["arm64-v8a", "x86_64"].includes(abi)) throw new Error("ohosArch 必须为 arm64-v8a 或 x86_64。");
@@ -28,15 +27,25 @@ const versionCode = major * 1000000 + minor * 1000 + patch;
 if (![major, minor, patch].every(Number.isSafeInteger) || minor > 999 || patch > 999 || versionCode <= 0 || versionCode > 2147483647) {
   throw new Error("OHOS 版本号超出 versionCode 范围，minor 和 patch 必须为 0–999。");
 }
-for (const path of [node, hvigor, ohpm, join(sdk, "toolchains/lib/hap-sign-tool.jar"), runtimePath, join(nodeHeaders, "node.h"), join(buildRoot, "runtime/nodeLicense.txt")]) {
-  if (!existsSync(path)) throw new Error(`找不到 ${path}。请安装 DevEco Studio，并显式执行 bun run --cwd compat/ohos setup。`);
+for (const path of [node, hvigor, ohpm, readelf, join(sdk, "toolchains/lib/hap-sign-tool.jar")]) {
+  if (!existsSync(path)) throw new Error(`找不到 ${path}。请安装 DevEco Studio 并配置 SDK。`);
 }
-const runtime = await readFile(runtimePath);
-const machine = runtime.length >= 20 ? runtime.readUInt16LE(18) : 0;
-if (runtime.subarray(0, 4).toString("hex") !== "7f454c46" || runtime[4] !== 2 || runtime[5] !== 1 || runtime.readUInt16LE(16) !== 3 || machine !== (abi === "arm64-v8a" ? 183 : 62)) {
-  throw new Error(`Node 共享库与 ${abi} 不匹配；x86_64 需要单独提供兼容 OHOS 的 ohosNodePath 和同版本头文件。`);
+if (!existsSync(runtimePath)) throw new Error(`找不到 ${runtimePath}。请先编译鸿蒙版 libbun.so 或通过 ohosBunPath 指定路径。`);
+const elf = Bun.spawnSync([readelf, "-W", "-h", "-l", "-d", "--dyn-syms", runtimePath]);
+if (!elf.success) throw new Error(`无法读取 libbun.so：${elf.stderr.toString()}`);
+const headers = elf.stdout.toString();
+const machine = abi === "arm64-v8a" ? /Machine:\s+AArch64/ : /Machine:\s+Advanced Micro Devices X86-64/;
+if (!/Class:\s+ELF64/.test(headers) || !/Data:.*little endian/.test(headers) || !machine.test(headers)) {
+  throw new Error(`Bun 共享库与 ${abi} 不匹配。`);
 }
-const env = { ...process.env, JAVA_HOME: join(deveco, "jbr"), DEVECO_SDK_HOME: sdkRoot };
+if (!/Type:\s+DYN/.test(headers) || /\bINTERP\b|\(FLAGS_1\).*\bPIE\b/.test(headers) || !/\(SONAME\).*\[libbun\.so\]/.test(headers)) {
+  throw new Error("请使用 SONAME 为 libbun.so 的鸿蒙共享库，不能使用 Bun 命令行可执行文件。");
+}
+for (const name of ["bunRun", "bunEmbedVersion"]) {
+  if (!new RegExp(`GLOBAL\\s+DEFAULT\\s+\\d+\\s+${name}(?:@@\\S+)?\\s*$`, "m").test(headers)) throw new Error(`libbun.so 缺少嵌入接口 ${name}。`);
+}
+const javaHome = join(deveco, "jbr");
+const env = { ...process.env, JAVA_HOME: javaHome, Path: `${join(javaHome, "bin")};${process.env.PATH}`, DEVECO_SDK_HOME: sdkRoot };
 async function run(command: string[], cwd = staging) {
   const child = Bun.spawn(command, { cwd, env, stdout: "inherit", stderr: "inherit" });
   if (await child.exited !== 0) throw new Error(`命令执行失败：${command[0]}`);
@@ -79,15 +88,14 @@ await write("entry/src/main/resources/base/profile/mainPages.json", { src: ["pag
 await write("entry/src/main/resources/base/element/color.json", { color: [{ name: "startBackground", value: "#18181b" }] });
 await write("entry/src/main/cpp/CMakeLists.txt", `cmake_minimum_required(VERSION 3.5.0)
 project(toonflowRuntime)
-add_library(nodeRuntime SHARED IMPORTED)
-set_target_properties(nodeRuntime PROPERTIES IMPORTED_LOCATION "\${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/${abi}/libnode.so")
-add_library(toonflowNodeHost SHARED nodeHost.cpp imageNative.cpp)
-target_compile_features(toonflowNodeHost PRIVATE cxx_std_20)
-target_compile_options(toonflowNodeHost PRIVATE -fvisibility=hidden)
-set_source_files_properties(nodeHost.cpp PROPERTIES INCLUDE_DIRECTORIES "${nodeHeaders.replaceAll("\\", "/")}")
-target_link_libraries(toonflowNodeHost PRIVATE nodeRuntime image_source image_packer pixelmap)
-target_link_options(toonflowNodeHost PRIVATE -Wl,-z,defs)
-set_target_properties(toonflowNodeHost PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+add_library(bunRuntime SHARED IMPORTED)
+set_target_properties(bunRuntime PROPERTIES IMPORTED_LOCATION "\${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/${abi}/libbun.so")
+add_library(toonflowBunHost SHARED bunHost.cpp)
+target_compile_features(toonflowBunHost PRIVATE cxx_std_17)
+target_compile_options(toonflowBunHost PRIVATE -fvisibility=hidden)
+target_link_libraries(toonflowBunHost PRIVATE bunRuntime)
+target_link_options(toonflowBunHost PRIVATE -Wl,-z,defs -Wl,-z,nodelete)
+set_target_properties(toonflowBunHost PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "$ORIGIN")
 add_library(toonflowRuntime SHARED runtime.cpp)
 target_compile_features(toonflowRuntime PRIVATE cxx_std_17)
 target_compile_options(toonflowRuntime PRIVATE -fvisibility=hidden)
@@ -95,48 +103,13 @@ target_link_libraries(toonflowRuntime PUBLIC libace_napi.z.so libhilog_ndk.z.so)
 target_link_options(toonflowRuntime PRIVATE -Wl,-z,defs)
 `);
 await copyFile(join(import.meta.dir, "native/runtime.cpp"), join(staging, "entry/src/main/cpp/runtime.cpp"));
-await copyFile(join(import.meta.dir, "native/nodeHost.cpp"), join(staging, "entry/src/main/cpp/nodeHost.cpp"));
-for (const name of ["imageNative.cpp", "imageNative.h"]) {
-  await copyFile(join(import.meta.dir, "native", name), join(staging, "entry/src/main/cpp", name));
-}
+await copyFile(join(import.meta.dir, "native/bunHost.cpp"), join(staging, "entry/src/main/cpp/bunHost.cpp"));
 await cp(join(import.meta.dir, "native/ets"), join(staging, "entry/src/main/ets"), { recursive: true });
 const browserCompatibility = [installBrowserCompatibility, installAbortSignalAny].map(install => `(${install.toString()})();`).join("\n");
 await write("entry/src/main/ets/browserCompatibility.ets", `export default ${JSON.stringify(browserCompatibility)};\n`);
 const nativeDirectory = join(staging, "entry/libs", abi);
 await mkdir(nativeDirectory, { recursive: true });
-await rm(join(nativeDirectory, "libbun.so"), { force: true });
-// ACT: 发布库 SONAME 带 ABI 后缀；HAP 原生库使用 .so 文件名，只调整链接名，执行代码不变。
-const packagedRuntime = Buffer.from(runtime);
-const programHeaders = Number(runtime.readBigUInt64LE(32));
-const programHeaderSize = runtime.readUInt16LE(54);
-const programHeaderCount = runtime.readUInt16LE(56);
-const segments: { offset: number; address: number; size: number }[] = [];
-let dynamicOffset = 0;
-let dynamicSize = 0;
-for (let index = 0; index < programHeaderCount; index++) {
-  const offset = programHeaders + index * programHeaderSize;
-  const type = runtime.readUInt32LE(offset);
-  if (type === 3) throw new Error("OHOS Node 必须是真正共享库，不能使用 PIE 可执行文件");
-  if (type === 1) segments.push({ offset: Number(runtime.readBigUInt64LE(offset + 8)), address: Number(runtime.readBigUInt64LE(offset + 16)), size: Number(runtime.readBigUInt64LE(offset + 32)) });
-  if (type === 2) { dynamicOffset = Number(runtime.readBigUInt64LE(offset + 8)); dynamicSize = Number(runtime.readBigUInt64LE(offset + 32)); }
-}
-let stringsAddress = 0;
-let nameOffset = -1;
-for (let offset = dynamicOffset; offset < dynamicOffset + dynamicSize; offset += 16) {
-  const type = Number(runtime.readBigInt64LE(offset));
-  if (type === 0) break;
-  if (type === 5) stringsAddress = Number(runtime.readBigUInt64LE(offset + 8));
-  if (type === 14) nameOffset = Number(runtime.readBigUInt64LE(offset + 8));
-}
-const stringsSegment = segments.find(segment => stringsAddress >= segment.address && stringsAddress < segment.address + segment.size);
-if (!stringsSegment || nameOffset < 0) throw new Error("Node 共享库缺少动态链接名");
-const nameStart = stringsSegment.offset + stringsAddress - stringsSegment.address + nameOffset;
-const nameEnd = runtime.indexOf(0, nameStart);
-if (nameStart < 0 || nameEnd < nameStart || nameEnd - nameStart > 255) throw new Error("Node 动态链接名越界或无效");
-const originalName = runtime.subarray(nameStart, nameEnd).toString();
-if (!/^libnode\.so(?:\.\d+)?$/.test(originalName)) throw new Error(`不支持的 Node 动态链接名：${originalName}`);
-packagedRuntime.write("libnode.so\0", nameStart);
-await writeAtomic(join(nativeDirectory, "libnode.so"), packagedRuntime);
+await copyFile(runtimePath, join(nativeDirectory, "libbun.so"));
 if (setup) {
   await run([node, ohpm, "install", "--all"]);
   console.log(`已准备鸿蒙工程与本地 NAPI 类型：${staging}`);
@@ -144,61 +117,14 @@ if (setup) {
 }
 if (!existsSync(join(staging, "entry/oh_modules/libtoonflowRuntime.so"))) throw new Error("请先显式执行 bun run --cwd compat/ohos setup 准备 NAPI 类型。");
 await run([process.execPath, "run", "build:server"], projectRoot);
+await run([process.execPath, "apps/mobile/scripts/build.ts", "--ohos"], projectRoot);
 
 const payload = join(buildRoot, "payload");
-if (existsSync(payload)) {
-  const path = relative(await realpath(buildRoot), await realpath(payload));
-  if (!path || path.startsWith("..") || isAbsolute(path)) throw new Error("拒绝清理 OHOS 构建目录之外的 payload");
-  await rm(payload, { recursive: true });
-}
-await mkdir(payload, { recursive: true });
-const result = await Bun.build({
-  entrypoints: [join(projectRoot, "apps/mobile/src/server.ts"), join(projectRoot, "packages/mcp/src/stdio.ts"), join(projectRoot, "packages/ffmpeg/src/ffmpegWorker.ts")],
-  target: "node", format: "esm", splitting: true, outdir: payload, naming: "[name].js", minify: true,
-  plugins: [nodeBuildPlugin],
-  external: ["@silvia-odwyer/photon-node", "@firecrawl/anydoc", "@firecrawl/anydoc-wasm", "just-bash"], define: { "process.env.appVersion": JSON.stringify(version) },
-});
-if (!result.success) throw new AggregateError(result.logs, "构建 OHOS 移动端服务失败");
-const aiDirectory = dirname(Bun.resolveSync("@earendil-works/pi-ai", join(projectRoot, "apps/server")));
-const googleDirectory = dirname(Bun.resolveSync("@google/genai", aiDirectory));
-const fetchPath = Bun.resolveSync("node-fetch/src/index.js", googleDirectory);
-const codingAgentDirectory = dirname(Bun.resolveSync("@earendil-works/pi-coding-agent", join(projectRoot, "apps/server")));
-const webApiPath = Bun.resolveSync("undici/index.js", codingAgentDirectory);
-const bootstrap = await Bun.build({
-  entrypoints: [join(import.meta.dir, "bootstrap.ts")], target: "node", format: "cjs", outdir: payload,
-  naming: "bootstrap.cjs", minify: true,
-  plugins: [{ name: "ohosFetch", setup(build) {
-    build.onResolve({ filter: /^toonflow:nodeFetch$/ }, () => ({ path: fetchPath }));
-    build.onResolve({ filter: /^toonflow:webApi$/ }, () => ({ path: webApiPath }));
-    build.onResolve({ filter: /^toonflow:webRequest$/ }, () => ({ path: join(dirname(webApiPath), "lib/web/fetch/request.js") }));
-    build.onResolve({ filter: /^toonflow:webResponse$/ }, () => ({ path: join(dirname(webApiPath), "lib/web/fetch/response.js") }));
-  } }],
-});
-if (!bootstrap.success) throw new AggregateError(bootstrap.logs, "构建 OHOS 服务引导失败");
-for (const directory of ["web", "nodes", "tools", "ext", "providers", "skills"]) {
-  await cp(join(projectRoot, "build", directory), join(payload, directory), { recursive: true });
-}
-await cp(join(projectRoot, "build/server/node_modules"), join(payload, "node_modules"), { recursive: true });
-const revision = new Bun.CryptoHasher("sha256").update(runtime);
-async function hashPayload(directory: string) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) await hashPayload(path);
-    else revision.update(relative(payload, path).replaceAll("\\", "/")).update("\0").update(await readFile(path)).update("\0");
-  }
-}
-await hashPayload(payload);
-const payloadRevision = revision.digest("hex");
-await writeAtomic(join(payload, "revision.txt"), payloadRevision);
 const raw = join(staging, "entry/src/main/resources/rawfile");
 await mkdir(raw, { recursive: true });
-await rm(join(raw, "payload.zip"), { force: true });
-await rm(join(raw, "bun"), { force: true });
-await rm(join(raw, "bunLicense.md"), { force: true });
-await copyFile(join(buildRoot, "runtime/nodeLicense.txt"), join(raw, "nodeLicense.txt"));
+await copyFile(join(import.meta.dir, "bunLicense.md"), join(raw, "bunLicense.md"));
 await copyFile(join(import.meta.dir, "readme.md"), join(raw, "readme.md"));
-await writeAtomic(join(raw, "revision.txt"), payloadRevision);
+await copyFile(join(payload, "revision.txt"), join(raw, "revision.txt"));
 await run(["tar.exe", "--format=zip", "-cf", join(raw, "payload.zip"), "-C", payload, "."]);
 await run([node, hvigor, "--mode", "module", "-p", "product=default", "-p", "module=entry@default", "-p", "buildMode=debug", "assembleHap", "--no-daemon"]);
 const signed = signingConfig ? "signed" : "unsigned";

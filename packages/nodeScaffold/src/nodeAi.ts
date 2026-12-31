@@ -1,6 +1,6 @@
 import { computed, inject, onScopeDispose, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
 import { runAgentLoop, type AgentTool, type AgentToolResult } from "@earendil-works/pi-agent-core";
-import { createAssistantMessageEventStream, type AssistantMessage, type Context, type Message, type Model } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, type AssistantMessage, type Context, type Message, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { locale } from "@toonflow/i18n/vue";
 import type { MediaGenerationRequest, MediaModel } from "@toonflow/tools-scaffold/runtime";
@@ -18,6 +18,7 @@ export type NodeAiModel = {
   tags?: { text: string; style: string }[];
   icon?: string;
   protocol: "openai-completions" | "openai-responses" | "anthropic-messages" | "cli";
+  reasoningLevels: ModelThinkingLevel[];
   contextWindow?: number;
   maxOutputTokens?: number;
 };
@@ -105,6 +106,9 @@ export type NodeAudioResult = { path: string; mimeType: string; mediaType: "audi
 export type NodeAiRequest = {
   providerId: string;
   modelId: string;
+  /** 多租户文本节点的单轮请求。服务端按同一编号保存完整结果。 */
+  textTask?: { nodeId: string; requestId: string; onRejected?: () => void };
+  thinkingLevel?: ModelThinkingLevel;
   prompt: string;
   systemPrompt?: string;
   directory?: string;
@@ -161,6 +165,18 @@ export type NodeMediaTaskStatus = {
   /** 进行中任务已用的毫秒数，从提交任务算起。 */
   elapsed?: number;
 };
+export type MediaTaskInspection = Pick<NodeMediaTaskStatus, "taskId" | "state" | "nodeId" | "canvasPath"> & {
+  chargeStatus?: "pendingReview" | "settled" | "released";
+};
+
+/** 读取进度或核实费用，不启动任务恢复。 */
+export function inspectMediaTasks(directory: string, taskIds: string[], signal: AbortSignal) {
+  return nodeFetch("/api/ai/media/tasks/status", {
+    method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    body: JSON.stringify({ directory, taskIds, inspectOnly: true }), signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  }).then(readResult<MediaTaskInspection[]>);
+}
+
 export type NodeMediaTaskOptions = {
   taskId?: string;
   nodeId?: string;
@@ -274,15 +290,19 @@ function createMediaTasks() {
 }
 
 async function requestModel(input: NodeAiRequest, context: Context, model: Model<NodeAiModel["protocol"]>, signal: AbortSignal) {
-  const { providerId, modelId, references, directory, onEvent } = input;
+  const { providerId, modelId, thinkingLevel, references, directory, onEvent } = input;
   const stream = createAssistantMessageEventStream();
   try {
     signal.throwIfAborted();
     const response = await nodeFetch("/api/ai/generate", {
       method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
-      body: JSON.stringify({ providerId, modelId, context, directory, references, requestId: crypto.randomUUID() }), signal,
+      body: JSON.stringify({ providerId, modelId, thinkingLevel, context, directory, references,
+        requestId: input.textTask?.requestId ?? crypto.randomUUID(), textNodeId: input.textTask?.nodeId }), signal,
     });
-    if (!response.ok) await readResult(response);
+    if (!response.ok) {
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) input.textTask?.onRejected?.();
+      await readResult(response);
+    }
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("AI 未返回预期的 SSE 数据流，无法接收生成内容。");
     const reader = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader();
     try {
@@ -291,7 +311,10 @@ async function requestModel(input: NodeAiRequest, context: Context, model: Model
         signal.throwIfAborted();
         if (done) throw new Error("AI 数据流提前结束，生成内容可能不完整，请重试。");
         const event = JSON.parse(value.data);
-        if (event.type === "error") throw new Error(event.message || "AI 生成失败");
+        if (event.type === "error") {
+          input.textTask?.onRejected?.();
+          throw new Error(event.message || "AI 生成失败");
+        }
         if (event.type === "text" || event.type === "reasoning") onEvent?.(event);
         if (event.type !== "done") continue;
         const message = event.message as AssistantMessage;
@@ -504,15 +527,16 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
   async function generate(input: NodeAiRequest): Promise<NodeAiResult> {
     const signal = requestSignal(input.signal);
     const callSignal = input.tools?.length ? AbortSignal.any([signal, AbortSignal.timeout(600000)]) : signal;
-    const { providerId, modelId, prompt, systemPrompt, onEvent } = input;
+    const { providerId, modelId, thinkingLevel, prompt, systemPrompt, onEvent } = input;
     if (!prompt.trim()) throw new Error("请输入提示词");
     const definitions = input.tools ?? [];
+    if (input.textTask && definitions.length) throw new Error("文本节点只支持单轮生成");
     if (new Set(definitions.map(tool => tool.name)).size !== definitions.length) throw new Error("工具名称不能重复");
     const selected = findNodeModel(await getModels(callSignal), { providerId, modelId });
     if (!selected) throw new Error("所选模型不存在，请重新选择");
     const model: Model<NodeAiModel["protocol"]> = {
       id: selected.modelId, name: selected.label, provider: selected.providerId, api: selected.protocol, baseUrl: "",
-      reasoning: false, input: ["text", "image"],
+      reasoning: thinkingLevel !== undefined, input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: selected.contextWindow ?? 262144, maxTokens: selected.maxOutputTokens ?? 32768,
     };
@@ -545,7 +569,10 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       const current = requests++ === 0 || selected.providerId !== "multiTenant" ? selected
         : findNodeModel(await getModels(callSignal), identity);
       if (!current) throw new Error("所选模型不存在，请重新选择");
-      return requestModel({ ...input, providerId: current.providerId, modelId: current.modelId }, context, model, callSignal);
+      if (thinkingLevel !== undefined && !current.reasoningLevels?.includes(thinkingLevel)) {
+        throw new Error("当前文本模型不支持所选思考强度，请重新选择");
+      }
+      return requestModel({ ...input, providerId: current.providerId, modelId: current.modelId, thinkingLevel }, context, model, callSignal);
     });
     callSignal.throwIfAborted();
     const message = messages.findLast((message): message is AssistantMessage => message.role === "assistant");

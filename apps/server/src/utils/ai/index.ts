@@ -6,13 +6,16 @@ import { z } from "zod";
 import { readReference } from "@/utils/media/generation";
 import { createFileTransport, getUnsupportedFileText, type FileProvider } from "@/utils/ai/files";
 import { getRequestFiles } from "@/utils/ai/requestFiles";
-import { readFile, stat } from "@toonflow/file";
-import { resolveWorkspacePath } from "@/utils/workspace/files";
+import { dirname, resolve } from "node:path";
+import { mkdir, readFile, stat } from "@toonflow/file";
+import { withWorkspaceWrite } from "@/utils/workspace";
+import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
+import type { ThinkingLevel } from "@/lib/modelReasoning";
 import { readDocument } from "@/utils/documents";
 import { compareModelIndex, getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, isProviderDisabled, localProviderSchema, providerSchema } from "@/utils/ai/provider";
 import { streamCli } from "@/utils/ai/cli";
-import { platformModels, requireDirectModelAccess } from "@/utils/ai/platformModels";
+import { platformModels, requireDirectModelAccess, resolveProviderAssistant } from "@/utils/ai/platformModels";
 import type { EmptyModelReporter, PlatformAttempt, PlatformExecution, TextUpstream } from "@/utils/ai/platformModels";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
@@ -23,10 +26,12 @@ export { cliAdapters } from "@/utils/ai/cli/adapters";
 export { listCliModels } from "@/utils/ai/cli";
 export { accountProviderSchema, getAccountProvider, getAccountToken, getConfiguredProviders, getModelLimits, getModelReasoning, localProviderSchema, providerSchema, reasoningEffortsSchema, withOfficialBalanceHint } from "@/utils/ai/provider";
 
-export async function getConfiguredModel(providerId: string, modelId: string) {
-  const execution = isEnabled() ? await platformModels().resolve("text", providerId, modelId) : undefined;
+export async function getConfiguredModel(providerId: string, modelId: string, purpose?: "providerAssistant") {
+  const execution = purpose === "providerAssistant" ? await resolveProviderAssistant(providerId, modelId)
+    : isEnabled() ? await platformModels().resolve("text", providerId, modelId) : undefined;
   // 多租户下先按权重最高的目标组装，创作端看到的能力与它一致；真正发请求时用 configureAttempt 按每次尝试的目标重新组装。
-  const primary = execution && [...execution.targets].sort((left, right) => left.target.weight - right.target.weight)[0]!;
+  const primary = execution && [...execution.targets].sort((left, right) => left.target.weight - right.target.weight)[0];
+  if (isEnabled() && !primary?.upstream) throw Object.assign(new Error("平台模型上游不存在"), { status: 503 });
   return buildConfiguredModel(providerId, modelId, execution, primary && { route: execution.route, revision: execution.revision, ...primary });
 }
 
@@ -63,9 +68,26 @@ export function configureAttempt(configured: ConfiguredModel, attempt: TextAttem
 
 export type ConfiguredModel = Awaited<ReturnType<typeof getConfiguredModel>>;
 
-export function getLocalModelAuth({ provider, execution, baseUrl }: ConfiguredModel) {
-  if (execution || provider.apiKey || provider.protocol === "cli" || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname)) return;
-  // SDK 要求非空密钥。仅在本机无密钥请求里满足 SDK 校验，用 null 取消它自动生成的鉴权头，保留用户指定的头。
+export async function saveTextResult(target: { directory: string; project: string; userId: string; file: string }, message: AssistantMessage) {
+  const text = message.content.filter(part => part.type === "text").map(part => part.text).join("");
+  if (message.stopReason !== "stop" || !text.trim()) throw new Error("文本生成未返回完整正文");
+  const { directory, project, userId, file } = target;
+  const path = resolve(directory, file);
+  const release = lockWorkspaceFiles([path]);
+  try {
+    await withWorkspaceWrite({ directory, project, target: path, bytes: Buffer.byteLength(text) }, async () => {
+      const current = await resolveWorkspacePath(directory, file, true);
+      if (current.path !== path) throw Object.assign(new Error("文本节点的结果目录已变化"), { status: 409 });
+      await mkdir(dirname(path), { recursive: true });
+      await writeWorkspaceFile(path, text, true);
+    }, userId);
+  } finally { release(); }
+}
+
+export function getLocalModelAuth({ provider, execution, baseUrl }: ConfiguredModel, purpose?: "providerAssistant") {
+  if (provider.apiKey || provider.protocol === "cli") return;
+  if (!purpose && (execution || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname))) return;
+  // 本机和后台助手的无密钥请求不借用宿主环境凭据。仅满足 SDK 校验，取消自动鉴权头，保留显式配置的头。
   return { apiKey: "unused", headers: { authorization: null, "x-api-key": null, ...provider.headers } };
 }
 
@@ -219,11 +241,17 @@ export function streamAi(
   context: Context,
   signal: AbortSignal,
   references: Awaited<ReturnType<typeof readAiReferences>> = [],
+  thinkingLevel?: ThinkingLevel,
+  purpose?: "providerAssistant",
 ) {
   const { provider, model: configuredModel, baseUrl } = configured;
   const model: Model<typeof provider.protocol> = {
     id: configuredModel.id, name: configuredModel.label, provider: "toonflow", api: provider.protocol, baseUrl,
-    reasoning: false, input: ["text", "image"],
+    // SDK 用 reasoning=false 保留供应商默认行为，显式关闭时仍需模型的 off 映射。
+    reasoning: thinkingLevel !== undefined && configuredModel.reasoning,
+    thinkingLevelMap: configuredModel.thinkingLevelMap,
+    compat: thinkingLevel === undefined ? undefined : configuredModel.compat,
+    input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: configuredModel.contextWindow,
     maxTokens: configuredModel.maxOutputTokens,
@@ -241,9 +269,10 @@ export function streamAi(
       ? { ...message, provider: model.provider, model: model.id } : message),
   } : context;
   const stream = aiApis[provider.protocol].streamSimple(model, { ...requestContext, tools: portableTools(context.tools) }, {
+    reasoning: thinkingLevel === "off" ? undefined : thinkingLevel,
     apiKey: provider.apiKey,
     headers: provider.headers,
-    ...getLocalModelAuth(configured),
+    ...getLocalModelAuth(configured, purpose),
     signal,
     ...(configured.route ? { maxTokens: configuredModel.maxOutputTokens } : {}),
     // 此入口没有 AgentSession，仅重试尚未交付响应的请求，已输出的流不能直接拼接重放。

@@ -43,16 +43,17 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
-import { computed, nextTick, ref, shallowRef } from "vue";
+import { t, translate } from "@toonflow/i18n/vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import axios from "axios";
 import saveFile from "@/lib/saveFile";
+import { promptFileName } from "@/lib/fileNameInput";
+import { assetPathLabel, assetUrl, type AssetEntry } from "@/lib/assetUrl";
 import { ElMessage, ElMessageBox, type DropdownInstance } from "element-plus";
 import { IconChevronRight, IconFolder, IconFolderPlus } from "@tabler/icons-vue";
-import { assetColors, type AssetColor, type AssetMark } from "@toonflow/contracts/assetMarks";
+import { assetColors, type AssetColor } from "@toonflow/contracts/assetMarks";
 import assetMenuItems from "./assetMenuItems.vue";
 
-type AssetEntry = AssetMark & { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; remote?: boolean };
 // insert：拖放到画布的替代入口，供触屏等无法原生拖放的场景把素材放到视口中心。
 const props = defineProps<{ entries: AssetEntry[]; insert?: (path: string) => Promise<void> }>();
 const emit = defineEmits<{ changed: [path?: string, target?: string] }>();
@@ -61,16 +62,25 @@ const menuAnchor = shallowRef({ getBoundingClientRect: () => new DOMRect() });
 const activeEntry = shallowRef<AssetEntry>();
 const moveVisible = ref(false);
 const busy = ref(false);
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
 const parentPath = computed(() => activeEntry.value?.path.split("/").slice(0, -1).join("/") || ".");
 const moveFolders = computed(() => {
   function flatten(items: AssetEntry[]): { label: string; path: string }[] {
     return items.filter(item => item.type === "directory").flatMap(item => [
-      { label: item.path, path: item.path },
+      { label: assetPathLabel(props.entries, item.path), path: item.path },
       ...flatten(item.children ?? []),
     ]);
   }
-  return [{ label: translate("素材库根目录"), path: "." }, ...flatten(props.entries)];
+  const folders = flatten(props.entries);
+  if (!props.entries.some(entry => entry.member)) folders.unshift({ label: translate("素材库根目录"), path: "." });
+  return folders;
 });
+
+function memberDirectory(path: string) {
+  const root = path.split("/", 1)[0];
+  return props.entries.find(entry => entry.member && entry.path === root);
+}
 
 // 本地素材与远端文件夹之间不支持移动，只允许在同一侧内选择目标。
 function remoteRoot(path: string) {
@@ -84,6 +94,7 @@ function destinationDisabled(path: string) {
 }
 
 async function openMenu(event: MouseEvent, entry: AssetEntry) {
+  if (entry.member) return;
   menu.value?.handleClose();
   moveVisible.value = false;
   activeEntry.value = entry;
@@ -105,9 +116,10 @@ function showError(error: unknown) {
 }
 
 async function relocate(entry: AssetEntry, target: string) {
+  if (disposed) return;
   busy.value = true;
   try {
-    await axios.post("/api/assets/rename", { path: entry.path, target });
+    await axios.post(assetUrl("/api/assets/rename"), { path: entry.path, target });
     emit("changed", entry.path, target);
   } finally {
     busy.value = false;
@@ -118,6 +130,13 @@ async function moveTo(directory: string) {
   const entry = activeEntry.value!;
   closeMenu();
   try {
+    const source = memberDirectory(entry.path);
+    const target = memberDirectory(directory);
+    if (source && target && source.path !== target.path) {
+      await ElMessageBox.confirm(`将“${entry.name}”从“${source.name}”移到“${target.name}”的素材库？移动后原件归“${target.name}”所有。`, "跨成员移动素材", {
+        confirmButtonText: "移动", cancelButtonText: "取消",
+      });
+    }
     await relocate(entry, directory === "." ? entry.name : directory + "/" + entry.name);
   } catch (error) {
     showError(error);
@@ -126,10 +145,13 @@ async function moveTo(directory: string) {
 
 async function createMoveFolder() {
   const entry = activeEntry.value!;
-  const root = remoteRoot(entry.path);
+  const member = memberDirectory(entry.path);
+  const root = member?.path ?? remoteRoot(entry.path);
   closeMenu();
   try {
-    const { value } = await ElMessageBox.prompt(root ? `新文件夹将创建在远端文件夹“${root}”中` : "新文件夹将创建在素材库根目录", "新建文件夹", {
+    const message = member ? t`新文件夹将创建在“${member.name}”的素材库中`
+      : root ? t`新文件夹将创建在远端文件夹“${root}”中` : t`新文件夹将创建在素材库根目录`;
+    const { value } = await ElMessageBox.prompt(message, "新建文件夹", {
       inputValue: "新建文件夹",
       inputPattern: /^[^\\/]+$/,
       inputValidator: value => !!value?.trim() || "请输入文件夹名称",
@@ -137,8 +159,9 @@ async function createMoveFolder() {
       confirmButtonText: "创建并移动",
       cancelButtonText: "取消",
     });
+    if (disposed) return;
     const path = root ? `${root}/${value.trim()}` : value.trim();
-    await axios.post("/api/assets/mkdir", { path });
+    await axios.post(assetUrl("/api/assets/mkdir"), { path });
     await relocate(entry, path + "/" + entry.name);
   } catch (error) {
     showError(error);
@@ -176,7 +199,7 @@ async function saveMark() {
   if (!entry || busy.value) return;
   busy.value = true;
   try {
-    await axios.post("/api/assets/mark", { path: entry.path, tags: markTags.value, color: markColor.value, rating: markRating.value });
+    await axios.post(assetUrl("/api/assets/mark"), { path: entry.path, tags: markTags.value, color: markColor.value, rating: markRating.value });
     markVisible.value = false;
     emit("changed");
   } catch (error) {
@@ -199,18 +222,18 @@ async function handleCommand(command: string) {
     if (command === "insert") await props.insert?.(entry.path);
     if (command === "download") {
       // ACT: 与全局下载一致，部分 WebView2 环境下 blob 响应读大视频会失败，改读 ArrayBuffer 再自建 Blob；读取时短暂占用双份内存。
-      await saveFile(() => axios.get<ArrayBuffer>("/api/assets/read", { params: { path: entry.path, download: true }, responseType: "arraybuffer" })
+      await saveFile(() => axios.get<ArrayBuffer>(assetUrl("/api/assets/read", entry.path), { params: { download: true }, responseType: "arraybuffer" })
         .then(({ data, headers }) => new Blob([data], { type: String(headers["content-type"] || "") })), entry.name);
     }
     if (command === "rename") {
-      const { value } = await ElMessageBox.prompt("名称", "重命名", {
+      const { value } = await promptFileName("名称", "重命名", {
         inputValue: entry.name,
         inputPattern: /^[^\\/]+$/,
         inputValidator: value => !!value?.trim() || "请输入名称",
         inputErrorMessage: "名称不能包含斜杠",
         confirmButtonText: "保存",
         cancelButtonText: "取消",
-      });
+      }, entry.type === "directory");
       await relocate(entry, parent === "." ? value.trim() : parent + "/" + value.trim());
     }
     if (command === "removeRemote") {
@@ -224,12 +247,15 @@ async function handleCommand(command: string) {
       }
     }
     if (command === "delete") {
-      await ElMessageBox.confirm(entry.type === "directory"
-        ? `确定删除文件夹“${entry.name}”及其全部内容？此操作无法撤销。`
-        : "确定删除“" + entry.name + "”？", "删除素材", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
+      const member = memberDirectory(entry.path);
+      const message = member
+        ? `确定删除“${member.name}”素材库中的“${entry.name}”${entry.type === "directory" ? "及其全部内容" : ""}？删除原件会影响所有团队成员，此操作无法撤销。`
+        : entry.type === "directory" ? `确定删除文件夹“${entry.name}”及其全部内容？此操作无法撤销。` : "确定删除“" + entry.name + "”？";
+      await ElMessageBox.confirm(message, "删除素材", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
+      if (disposed) return;
       busy.value = true;
       try {
-        await axios.delete("/api/assets/remove", { data: { path: entry.path } });
+        await axios.delete(assetUrl("/api/assets/remove"), { data: { path: entry.path } });
         emit("changed", entry.path);
       } finally {
         busy.value = false;

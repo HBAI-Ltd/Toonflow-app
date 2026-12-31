@@ -6,26 +6,31 @@ import { getCapability, requireCapability, runEvent } from "@toonflow/multi-tena
 
 type Wallet = {
   teamUsage(teamId: string, userId?: string): Promise<TeamUsage[]>;
+  readUnit?(): Promise<{ unit: string }>;
 };
 type Workspace = { ownership: Pick<ProjectService, "sharedProjects" | "setSharing"> };
 const workspace = () => requireCapability<Workspace>("workspace.projects").ownership;
 const wallet = () => getCapability<{ billing: Wallet }>("wallet.service")?.billing;
+async function withUnit<T>(result: Promise<T>) {
+  const [data, settings] = await Promise.all([result, wallet()?.readUnit?.()]);
+  return { ...data, unit: settings?.unit ?? "Credits" };
+}
 const scope = process.env.TOONFLOW_MODULES_SCOPE ?? "default";
 const groups = createGroups(dataDirectory, {
   scope, workspace,
   teamUsage: (teamId, userId) => wallet()?.teamUsage(teamId, userId),
 });
-export const { resolveSponsor, canUseSharedProject } = groups;
+export const { resolveSponsor, canUseSharedProject, assetTeam, verifyAssetAccess } = groups;
 export function listAdminGroups(req: Request, query: GroupAdminQuery) {
   requireAdmin(req);
   return accessControl(() => groups.admin(query));
 }
 export function listAdminMembers(req: Request, query: GroupMembersQuery) {
   requireAdmin(req);
-  return accessControl(() => groups.adminMembers(query));
+  return accessControl(() => withUnit(groups.adminMembers(query)));
 }
 export function listGroups(req: Request) {
-  return accessControl(() => groups.list(member(req)));
+  return accessControl(() => withUnit(groups.list(member(req))));
 }
 export function manageGroup(req: Request, input: GroupCommand) {
   const userId = member(req);

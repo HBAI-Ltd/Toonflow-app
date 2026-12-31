@@ -103,6 +103,14 @@ export function pinModule(name: string) {
   const binding = currentModules()?.bindings.get(name);
   pin("slot:" + name, next => next.bindings.get(name) === binding);
 }
+// 后台批次没有 HTTP 响应，沿用事件的生命周期保护，直到该批次完全结束才允许更换模块。
+export async function runModuleBackground(module: HostModule) {
+  const check = (next: Snapshot) => next.bindings.get(module.name)?.adapter.default === module;
+  if (!active || !check(active) || switchingTo && !check(switchingTo)) return;
+  events.add(check);
+  try { await module.background?.(); }
+  finally { events.delete(check); }
+}
 export function pinRoute(request: { path: string; method: string }) {
   const owner = currentModules()?.access.owner(request);
   pin("route", next => next.access.owner(request) === owner);

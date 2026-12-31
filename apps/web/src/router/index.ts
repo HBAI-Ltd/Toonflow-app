@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from "vue-router";
 import { useHelloStore } from "@/stores/hello";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { publicWeb } from "@/stores/multiTenant";
+import { browserOnly, singleHtml } from "@toonflow2/webHook/features";
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
@@ -11,7 +12,10 @@ const router = createRouter({
     },
     {
       path: "/hello",
-      beforeEnter: async () => publicWeb.value || await useHelloStore().load() ? { path: "/home", replace: true } : true,
+      beforeEnter: async to => {
+        if (browserOnly && !to.redirectedFrom) return true;
+        return publicWeb.value || await useHelloStore().load() ? { path: "/home", replace: true } : true;
+      },
       component: () => import("@/pages/hello/index.vue"),
     },
     {
@@ -24,7 +28,7 @@ const router = createRouter({
     },
     {
       path: "/workspace",
-      beforeEnter: () => publicWeb.value && !useWorkspaceStore().project ? { path: "/home", replace: true } : true,
+      beforeEnter: () => (publicWeb.value || singleHtml) && !useWorkspaceStore().project ? { path: "/home", replace: true } : true,
       component: () => import("@/pages/workspace/host.vue"),
     },
     { path: "/multiTenant/:pathMatch(.*)*", redirect: "/home" },

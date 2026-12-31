@@ -14,15 +14,7 @@ export function field(key: string, label: string, value = "", type: "text" | "te
   return { key, label, type, value };
 }
 
-export function videoFrameRate(stream?: { avg_frame_rate?: string; r_frame_rate?: string }) {
-  for (const value of [stream?.avg_frame_rate, stream?.r_frame_rate]) {
-    if (!value || !/^\d+(?:\/\d+|\.\d+)?$/.test(value)) continue;
-    const [frames, seconds = 1] = value.split("/").map(Number);
-    if (frames !== undefined && Number.isFinite(frames) && frames > 0 && Number.isSafeInteger(seconds) && seconds > 0) {
-      return { expression: value, fps: frames / seconds };
-    }
-  }
-}
+export { videoFrameRate } from "@toonflow/ffmpeg/videoTrim";
 
 export const timeField = numeric("start", "时间点（秒）", 1, 0, 86400, 0.1);
 export const durationField = numeric("seconds", "时长（秒）", 2, 0.1, 86400, 0.1);
@@ -109,7 +101,7 @@ export async function prepareJob(tool: MediaTool, context: VideoToolContext) {
     if (af && audio) cmd.audioFilters(af);
     return mp4(cmd, [`[0:${video?.index}]${vf}[v]`]);
   }
-  return { source, attachments, workspace, duration, video, audio, width, height, signal, reportOutputs: context.reportOutputs,
+  return { source, attachments, workspace, media, duration, video, audio, width, height, signal, reportOutputs: context.reportOutputs,
     n: (key: string) => Number(values[key]), s: (key: string) => String(values[key] ?? ""), command, probe, run, file, output, mp4, filter };
 }
 

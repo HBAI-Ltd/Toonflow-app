@@ -12,8 +12,7 @@ const WOOD = /木|板|栅|棚屋/;
 
 type Look = "scifi" | "cyber" | "steam" | "waste" | "wood";
 
-export function dressPanels(parts: ModelPart[], theme: string | undefined, room: number, seed: number, maxQuads = 200): ModelPart[] {
-  if (room < 1) return [];
+export function dressPanels(parts: ModelPart[], theme: string | undefined, seed: number): ModelPart[] {
   const metal = theme === "科幻" ? "scifi" : theme === "赛博朋克" ? "cyber" : theme === "蒸汽朋克" ? "steam" : theme === "废土" ? "waste" : undefined;
   const b = new FacadeBuilder();
   b.group("seam", "外壳面板接缝", "#3c4650", { roughness: .8, metalness: .3 })
@@ -22,10 +21,9 @@ export function dressPanels(parts: ModelPart[], theme: string | undefined, room:
     .group("plank", "木板缝", "#4a382a", { roughness: .95 });
   const neon = seed % 2 ? { color: "#ff7ac8", emissive: "#ff3ea5" } : { color: "#7af2ff", emissive: "#27d8ff" };
   b.group("strip", "外壳灯带", metal === "cyber" ? neon.color : "#8fe4ff", { emissive: metal === "cyber" ? neon.emissive : "#4fd0ff", emissiveIntensity: 1, roughness: .4 });
-  let quads = 0, any = false;
-  const flat = (key: string, x: number, y: number, z: number, w: number, h: number, dir: number) => { if (quads >= maxQuads) return; quads++; any = true; b.rect(key, x, y, z, w, h, dir); };
+  let any = false;
+  const flat = (key: string, x: number, y: number, z: number, w: number, h: number, dir: number) => { any = true; b.rect(key, x, y, z, w, h, dir); };
   for (const value of parts) {
-    if (quads >= maxQuads) break;
     if (value.shape !== "box" || NOT_PANEL.test(value.name)) continue;
     const yaw = yawOf(value);
     if (yaw === undefined) continue;
@@ -39,7 +37,7 @@ export function dressPanels(parts: ModelPart[], theme: string | undefined, room:
     ];
     const holes = bodyHoles.get(value);
     for (const [faceId, face] of faces.entries()) {
-      if (face.width < .8 || quads >= maxQuads) continue;
+      if (face.width < .8) continue;
       const at = (t: number, n: number): [number, number] => {
         const lx = face.along ? t : face.sign * (face.half + n), lz = face.along ? face.sign * (face.half + n) : t;
         return [value.position.x + lx * c + lz * s, value.position.z - lx * s + lz * c];
@@ -75,5 +73,5 @@ export function dressPanels(parts: ModelPart[], theme: string | undefined, room:
   const made = b.parts();
   // 接缝颜色随壳体变深，免得在深色壳体上看不出
   for (const value of made) if (value.name === "外壳面板接缝") value.color = shade(parts.find(p => p.shape === "box" && !NOT_PANEL.test(p.name))?.color ?? "#6f7b86", .55);
-  return made.slice(0, room);
+  return made;
 }

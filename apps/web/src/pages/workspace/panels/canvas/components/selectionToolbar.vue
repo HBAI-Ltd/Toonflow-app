@@ -1,6 +1,7 @@
 <template>
   <el-card
     v-if="visible"
+    ref="toolbar"
     class="selectionToolbar nodrag nopan nowheel"
     shadow="never"
     :bodyStyle="{ padding: '4px' }"
@@ -34,7 +35,7 @@
             :key="color.value"
             type="button"
             class="colorSwatch"
-            :style="{ background: color.value }"
+            :style="{ backgroundColor: color.value }"
             :title="color.label"
             :aria-label="color.label"
             :aria-pressed="selectedColors.every(item => item.value === color.value && item.opacity === 25)"
@@ -60,24 +61,45 @@
         :icon="action.icon"
         :disabled="!canArrangeSelection"
         @click="operate(action.mode)">{{ action.label }}</el-button>
-      <span class="toolbarDivider" aria-hidden="true" />
+      <el-dropdown trigger="click" :disabled="!canMerge" :showArrow="false" @command="openMerge">
+        <el-button text :icon="IconPhotoPlus" :disabled="!canMerge">合并图片<icon-chevron-down :size="14" /></el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="current" :icon="IconLayoutDashboard">以当前位置合并</el-dropdown-item>
+            <el-dropdown-item command="custom" :icon="IconArrowsMove">自定义位置</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <el-button text :icon="IconCopyPlus" :disabled="busy || disabled" @click="operate('duplicate')">创建副本</el-button>
       <el-button text :icon="IconFolderPlus" :disabled="busy || disabled" @click="operate('group')">打组</el-button>
       <el-button text :icon="IconFolderOff" :disabled="busy || disabled || !hasGroup" @click="operate('ungroup')">解组</el-button>
-      <el-button text :icon="IconTrash" :disabled="busy || disabled || !canDelete" @click="emit('deleteSelection')">删除</el-button>
+      <div class="endActions">
+        <el-button text :icon="IconDownload" :loading="!!downloadProgress" :disabled="!canDownload" @click="downloadAssets">
+          <span aria-live="polite">{{ downloadLabel }}</span>
+        </el-button>
+        <el-button text :icon="IconTrash" :disabled="busy || disabled || !canDelete" @click="emit('deleteSelection')">删除</el-button>
+      </div>
     </div>
   </el-card>
+  <imageMergeDialog v-if="merge && !disabled" :request="merge" :batchHistory="batchHistory" @close="merge = undefined" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
 import { getRectOfNodes, useVueFlow, type GraphNode, type Node, type XYPosition } from "@vue-flow/core";
-import { ElButton, ElCard, ElColorPicker, ElMessage, ElPopover } from "element-plus";
+import { ElButton, ElCard, ElColorPicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElPopover } from "element-plus";
 import {
   IconCopyPlus, IconFolderPlus, IconFolderOff, IconTrash,
   IconLayoutGrid, IconLayoutColumns, IconLayoutRows,
+  IconArrowsMove, IconChevronDown, IconDownload, IconLayoutDashboard, IconPhotoPlus,
 } from "@tabler/icons-vue";
-import { finishGroupDrag, getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { useWorkspaceProject } from "@/stores/workspace";
+import { isNodeOutput } from "@toonflow/nodes-scaffold/values";
+import { t, translate } from "@toonflow/i18n/vue";
+import { countDownloadFiles, downloadSelection } from "../selectionDownload";
+import { createMergeRequest, type MergeRequest } from "../imageMerge";
+import imageMergeDialog from "./imageMergeDialog.vue";
+import { finishGroupDrag, getSelectionRoots, getSelectionTree, selectionPadding } from "../selectionNodes";
 import { measureNodes } from "../arrangeCanvas";
 import { arrangeSelection, type ArrangeSelectionMode } from "../arrangeSelection";
 import { copyNodeData, isNodeReady } from "../useDeferredNodes";
@@ -87,11 +109,18 @@ const props = defineProps<{
   batchHistory: (action: () => Promise<void>) => Promise<void>;
   getSignal: () => AbortSignal;
   canDelete: boolean;
+  titleSpace: number;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ deleteSelection: [] }>();
 const flow = useVueFlow();
-const busy = ref(false);
+const project = useWorkspaceProject();
+const activeNodeComponent = inject<(type: string) => unknown>("activeNodeComponent");
+const stackedControls = inject("stackedCanvasControls", ref(false));
+const operating = ref(false);
+const downloadProgress = ref<{ completed: number; total: number }>();
+const merge = shallowRef<MergeRequest>();
+const busy = computed(() => operating.value || !!downloadProgress.value || !!merge.value);
 const colorMenuVisible = ref(false);
 const colors = [
   { label: "灰色", value: "#808080" },
@@ -131,16 +160,88 @@ const customColor = computed(() => {
 });
 const visible = computed(() => !props.disabled && !flow.userSelectionActive.value && flow.getSelectedNodes.value.length > 0
   && (flow.nodesSelectionActive.value || hasGroup.value));
+const selectedContent = computed(() => {
+  const selection = flow.getSelectedNodes.value;
+  const nodes = hasGroup.value ? getSelectionTree(selection, flow.getNodes.value) : selection;
+  return nodes.filter(node => node.type !== "canvasGroup" && !node.hidden);
+});
+const downloadCount = computed(() => visible.value ? countDownloadFiles(selectedContent.value) : 0);
+const canDownload = computed(() => !busy.value && visible.value && downloadCount.value !== 0);
+const downloadLabel = computed(() => {
+  const progress = downloadProgress.value;
+  if (!progress) return downloadCount.value ? t`批量下载（${downloadCount.value}）` : translate("批量下载");
+  if (!progress.total) return translate("准备下载…");
+  return progress.completed === progress.total ? translate("保存中…") : t`打包中 ${progress.completed}/${progress.total}`;
+});
+const selectedImages = computed(() => {
+  if (selectedContent.value.length < 2) return [];
+  const images = [];
+  for (const node of selectedContent.value) {
+    // 只取当前正式输出，跳过历史记录、重绘标注和处理中的临时预览。
+    const image = node.data?.outputs?.image;
+    if ((node.type !== "remote-imageNode" && node.type !== "remote-imageGenerationNode")
+      || !isNodeReady(node) || !isNodeOutput(image) || image.dataType !== "IMAGE") return [];
+    images.push({ node, label: String(node.data.label || "图片"), url: image.value.url, mimeType: image.value.mimeType });
+  }
+  return images;
+});
+const canMerge = computed(() => !busy.value && visible.value && selectedImages.value.length >= 2);
+watch(() => props.disabled, disabled => { if (disabled) merge.value = undefined; });
+
+async function downloadAssets() {
+  const directory = project.value?.directory;
+  if (!canDownload.value || !directory) return;
+  const signal = props.getSignal();
+  downloadProgress.value = { completed: 0, total: 0 };
+  try {
+    await downloadSelection(directory, selectedContent.value, flow, signal, (completed, total) => {
+      downloadProgress.value = { completed, total };
+    });
+  } catch (error) {
+    if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : "批量下载失败");
+  } finally {
+    downloadProgress.value = undefined;
+  }
+}
+
+function openMerge(mode: "current" | "custom") {
+  const directory = project.value?.directory;
+  if (!canMerge.value || !directory) return;
+  if (!activeNodeComponent?.("remote-imageNode")) return void ElMessage.error("请先启用图片节点插件");
+  merge.value = createMergeRequest(mode, selectedImages.value, selectionBounds.value, directory, props.getSignal());
+}
+
 watch(() => visible.value && hasGroup.value, value => {
   if (!value) colorMenuVisible.value = false;
 });
 const selectionBounds = computed(() => getRectOfNodes(flow.getSelectedNodes.value));
+const toolbar = ref<InstanceType<typeof ElCard>>();
+const toolbarHeight = ref(0);
+watch(toolbar, (card, _, onCleanup) => {
+  const element = card?.$el as HTMLElement | undefined;
+  if (!element) return;
+  const measure = () => { toolbarHeight.value = element.offsetHeight; };
+  const observer = new ResizeObserver(measure);
+  observer.observe(element);
+  measure();
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
 const toolbarStyle = computed(() => {
   const bounds = selectionBounds.value;
   const { x, y, zoom } = flow.viewport.value;
+  const top = y + bounds.y * zoom;
+  const height = toolbarHeight.value;
+  const gap = flow.nodesSelectionActive.value ? 8 + selectionPadding * zoom : 12;
+  let toolbarTop = top - gap - props.titleSpace * zoom - height;
+  // 上方空间不够时优先移到组外。下方还要留出画布控件（窄窗分两排），否则贴着组内上沿。
+  if (hasGroup.value && toolbarTop < 64) {
+    const below = top + bounds.height * zoom + gap;
+    const controls = stackedControls.value ? 128 : 72;
+    toolbarTop = below + height + controls <= flow.dimensions.value.height ? below : top + 12;
+  }
   return {
     "--selectionCenter": `${x + (bounds.x + bounds.width / 2) * zoom}px`,
-    "--selectionTop": `${y + bounds.y * zoom - 12 - (hasGroup.value ? 30 * zoom : 0)}px`,
+    "--toolbarTop": `${toolbarTop}px`,
     "--canvasWidth": `${flow.dimensions.value.width}px`,
     "--canvasHeight": `${flow.dimensions.value.height}px`,
   };
@@ -314,7 +415,7 @@ function startDragCopy(selection: GraphNode[], withEdges: boolean) {
   }
 
   async function createCopies() {
-    busy.value = true;
+    operating.value = true;
     signal.addEventListener("abort", finish, { once: true });
     try {
       await props.batchHistory(async () => {
@@ -334,7 +435,7 @@ function startDragCopy(selection: GraphNode[], withEdges: boolean) {
       if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : "拖动复制失败");
     } finally {
       signal.removeEventListener("abort", finish);
-      busy.value = false;
+      operating.value = false;
     }
   }
 
@@ -363,7 +464,7 @@ async function operate(command: "duplicate" | "group" | "ungroup" | "mergeGroup"
   const selection = [...flow.getSelectedNodes.value];
   if (!selection.length) return;
   const signal = props.getSignal();
-  busy.value = true;
+  operating.value = true;
   try {
     await props.batchHistory(async () => {
       signal.throwIfAborted();
@@ -382,7 +483,7 @@ async function operate(command: "duplicate" | "group" | "ungroup" | "mergeGroup"
   } catch (error) {
     if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : "选区操作失败");
   } finally {
-    busy.value = false;
+    operating.value = false;
   }
 }
 
@@ -400,10 +501,9 @@ defineExpose({ operate, startDragCopy, busy });
   max-height: calc(100% - 72px);
   overflow-y: auto;
   transition-property: box-shadow;
-  // translate 的百分比随工具栏实际尺寸变化，换行时仍贴近选区并避开顶部导航。
   transform: translate(
     clamp(8px, calc(var(--selectionCenter) - 50%), calc(var(--canvasWidth) - 100% - 8px)),
-    clamp(64px, calc(var(--selectionTop) - 100%), calc(var(--canvasHeight) - 100% - 8px))
+    clamp(64px, var(--toolbarTop), calc(var(--canvasHeight) - 100% - 8px))
   );
 
   .toolbarActions {
@@ -424,6 +524,12 @@ defineExpose({ operate, startDragCopy, busy });
       overflow-wrap: anywhere;
     }
 
+    .endActions {
+      display: flex;
+      gap: 2px;
+      max-width: 100%;
+    }
+
     .colorButton {
       width: 28px;
       padding: 0;
@@ -434,12 +540,6 @@ defineExpose({ operate, startDragCopy, busy });
         border: 1px solid rgb(255 255 255 / 20%);
         border-radius: 50%;
       }
-    }
-
-    .toolbarDivider {
-      height: 16px;
-      margin: 0 4px;
-      border-left: 1px solid var(--el-border-color-lighter);
     }
   }
 }
@@ -478,8 +578,13 @@ defineExpose({ operate, startDragCopy, busy });
     border-radius: 50%;
     cursor: pointer;
 
-    &[aria-pressed="true"],
     &:focus-visible {
+      border: 2px dashed var(--el-text-color-primary);
+      background-clip: padding-box;
+      outline: none;
+    }
+
+    &[aria-pressed="true"] {
       outline: 2px solid var(--el-text-color-primary);
       outline-offset: 3px;
     }

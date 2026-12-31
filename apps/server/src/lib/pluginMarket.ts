@@ -8,7 +8,7 @@ import type { Plugin, PluginsParams } from "@/utils/channel/types";
 
 export const searchPluginMarketSchema = z.strictObject({
   searchKeyword: z.string().trim().max(1000).optional(),
-  type: z.enum(["all", "node", "tool", "skill", "ext", "agent"]).default("all"),
+  type: z.enum(["all", "node", "tool", "skill", "ext", "agent", "panel"]).default("all"),
   page: z.number().int().positive().default(1),
   limit: z.number().int().min(1).max(50).default(20),
 });

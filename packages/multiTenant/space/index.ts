@@ -12,7 +12,7 @@ export const defaultStorageLimitSchema = z.number().int().min(0).max(1048576);
 export const storageLimitListSchema = z.strictObject({ userIds: z.array(z.uuid()).max(100) });
 
 export type SpaceOptions = {
-  /** 只枚举有效项目，归属和回收站状态由工作区判定。 */
+  /** 枚举账号拥有的有效项目和个人素材库，目录归属由工作区判定。 */
   directories(userId: string): Promise<string[]>;
 };
 export type SpaceService = ReturnType<typeof createSpace>;
@@ -83,7 +83,7 @@ export function createSpace(dataDirectory: string, options: SpaceOptions) {
       const { effective } = await storageLimit(id);
       if (lost) fail("空间管理暂不可用", 503);
       if (delta > 0 && effective > 0 && used + delta > effective * 1024 * 1024) {
-        fail("项目剩余空间不足，请删除不用的项目或联系管理员", 413);
+        fail("账号剩余空间不足，请释放项目或素材库空间，或联系管理员", 413);
       }
       return Object.assign(release, { verify: (transaction: unknown) => db.verify(transaction, id, token) });
     } catch (error) {
@@ -125,7 +125,7 @@ export function createSpace(dataDirectory: string, options: SpaceOptions) {
     /** 新建项目、写文件、克隆、发起生成前调用：超过空间上限时拒绝。回收站里的项目不计入。 */
     async assertStorageAvailable(userId: string) {
       const { effective } = await storageLimit(userId);
-      if (effective > 0 && await usage(userId) >= effective * 1024 * 1024) fail("项目空间已满，请删除不用的项目或联系管理员", 413);
+      if (effective > 0 && await usage(userId) >= effective * 1024 * 1024) fail("账号空间已满，请释放项目或素材库空间，或联系管理员", 413);
     },
     /** 某个成员已用的字节数（不含回收站）与上限；与 setStorageLimit 一样只认成员账号，不存在或不是成员时 404。 */
     async userStorage(userId: string) {

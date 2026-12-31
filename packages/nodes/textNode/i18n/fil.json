@@ -16,7 +16,6 @@
   "切换到原文": "Lumipat sa pinagmulan",
   "请从文件树打开工作区内的链接": "Mangyaring buksan ang mga link sa loob ng workspace mula sa file tree",
   "请先在设置中添加模型": "Magdagdag muna ng modelo sa mga setting",
-  "取消": "Kanselahin",
   "生成": "Bumuo",
   "生成模型": "Modelo ng henerasyon",
   "文本保存失败": "Nabigo ang pag-save ng text",
@@ -24,9 +23,7 @@
   "文本内容无效": "Di-wastong nilalaman ng teksto",
   "文本尚未加载": "Hindi pa naglo-load ang text",
   "文本尚未加载，无法保存": "Hindi pa naglo-load ang text at hindi ma-save",
-  "文本生成中，请稍后修改": "Binubuo ang teksto. Mangyaring baguhin ito mamaya",
   "文本文件路径无效": "Di-wastong path ng text file",
-  "文本文件已被其他编辑器修改，请重新加载节点": "Ang text file ay binago ng isa pang editor. Paki-reload ang node",
   "文本正在生成，请完成后再刷新节点": "Binubuo ang teksto. Mangyaring tapusin bago i-refresh ang node",
   "文件路径必须位于工作区内": "Dapat nasa loob ng workspace ang path ng file",
   "文件路径超出工作区": "Ang path ng file ay nasa labas ng workspace",
@@ -47,5 +44,13 @@
   "富文本": "Rich text",
   "斜体": "Pahilig",
   "编辑字幕": "I-edit ang mga subtitle",
-  "编辑字幕原文": "I-edit ang orihinal na teksto ng subtitle"
+  "编辑字幕原文": "I-edit ang orihinal na teksto ng subtitle",
+  "文档内容已变化，请重新读取后编辑": "Ang nilalaman ng dokumento ay nagbago, mangyaring basahin itong muli at i-edit ito.",
+  "画布中的正文与磁盘内容不同，未覆盖磁盘。请先复制当前正文，再重新读取磁盘": "Iba ang teksto sa canvas at disk. Hindi pinalitan ang nasa disk. Kopyahin muna ang teksto bago i-reload mula sa disk.",
+  "浏览器无法暂存生成编号，刷新后请在节点目录中查看生成结果": "Hindi naitabi ng browser ang ID. Pag-refresh, tingnan ang resulta sa folder ng node.",
+  "未能确认生成结果，已保留原文。可在项目中核对 {0}": "Hindi makumpirma ang resulta. Nananatili ang orihinal. Tingnan ang {0} sa proyekto.",
+  "正文尚未保存，请稍后重试": "Hindi pa nai-save ang teksto. Subukan mamaya.",
+  "正文已变化，生成结果已单独保存在 {0}": "Nagbago ang teksto. Hiwalay na nai-save ang resulta sa {0}.",
+  "正在生成或输入文本，请稍后修改": "May pagbuo o pagta-type pa. Mag-edit mamaya.",
+  "重试保存": "Subukang i-save muli"
 }

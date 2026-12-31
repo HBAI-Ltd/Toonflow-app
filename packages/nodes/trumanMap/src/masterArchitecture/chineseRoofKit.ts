@@ -1,8 +1,10 @@
 import { part, type ModelPart } from "../assetModelParts";
 
 // 中式屋面套件：用高度场网格生成凹曲屋面、翘角、瓦垄、压脊、戗脊、鸱吻和檐口装饰。
-// 单个 mesh 部件受模型规则限制（≤512 顶点、≤1024 三角形），所以按颜色和用途拆成少量部件。
+// 同材质构件分批合并，减少绘制调用。满一批后另开网格，完整保留每个构件。
+export const meshBatchSize = 4096;
 type P = [number, number, number];
+type Transform = (x: number, y: number, z: number) => P;
 export type RoofStyle = "gable" | "hip" | "xieshan" | "shed";
 export type RoofKitInput = {
   width: number; depth: number; style: RoofStyle; color: string; trimColor?: string; ribs?: boolean; lanterns?: boolean;
@@ -16,6 +18,8 @@ export type RoofKitInput = {
   gableWall?: string;
   /** 部件名前缀，便于在模型里区分多层屋面 */
   label?: string;
+  /** 飞檐下的圆瓦当与内收的封檐板。 */
+  eaveTiles?: boolean;
   /** 茅草屋面：厚缘、无翘角与脊饰，草束瓦垄；shed 单坡以 +x 侧为高边（靠墙一侧） */
   thatch?: boolean;
   /** 非中式的平直坡屋面：无翘角、无脊饰，薄檐口，瓦垄改为顺脊线的横向瓦行；shed/gable 可用 */
@@ -26,7 +30,7 @@ const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: P, b: P): P => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a: P, b: P) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const norm = (a: P): P => { const length = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / length, a[1] / length, a[2] / length]; };
-const round = (value: number) => Math.round(value * 1000) / 1000;
+export const roundCoordinate = (value: number) => Math.round(value * 10000) / 10000;
 const UP: P = [0, 1, 0];
 
 export function shade(hex: string, factor: number) {
@@ -38,72 +42,102 @@ export function shade(hex: string, factor: number) {
 export class Soup {
   vertices: { x: number; y: number; z: number }[] = [];
   indices: number[] = [];
-  vertex(p: P) { this.vertices.push({ x: round(p[0]), y: round(p[1]), z: round(p[2]) }); return this.vertices.length - 1; }
+  vertex(p: P) { this.vertices.push({ x: roundCoordinate(p[0]), y: roundCoordinate(p[1]), z: roundCoordinate(p[2]) }); return this.vertices.length - 1; }
   point(index: number): P { const v = this.vertices[index]!; return [v.x, v.y, v.z]; }
   // 三角形朝向由 hint 方向校正，避免逐面推算绕序；退化三角形直接丢弃（模型校验不接受）。
   tri(a: number, b: number, c: number, hint: P) {
     const n = cross(sub(this.point(b), this.point(a)), sub(this.point(c), this.point(a)));
-    if (dot(n, n) < 1e-10) return;
+    if (dot(n, n) < 1e-16) return;
     if (dot(n, hint) < 0) this.indices.push(a, c, b); else this.indices.push(a, b, c);
   }
   quad(a: number, b: number, c: number, d: number, hint: P) { this.tri(a, b, c, hint); this.tri(a, c, d, hint); }
   box(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) {
-    const hx = sx / 2, hy = sy / 2, hz = sz / 2;
-    for (const s of [-1, 1]) {
-      this.quad(this.vertex([cx + s * hx, cy - hy, cz - hz]), this.vertex([cx + s * hx, cy + hy, cz - hz]), this.vertex([cx + s * hx, cy + hy, cz + hz]), this.vertex([cx + s * hx, cy - hy, cz + hz]), [s, 0, 0]);
-      this.quad(this.vertex([cx - hx, cy + s * hy, cz - hz]), this.vertex([cx + hx, cy + s * hy, cz - hz]), this.vertex([cx + hx, cy + s * hy, cz + hz]), this.vertex([cx - hx, cy + s * hy, cz + hz]), [0, s, 0]);
-      this.quad(this.vertex([cx - hx, cy - hy, cz + s * hz]), this.vertex([cx + hx, cy - hy, cz + s * hz]), this.vertex([cx + hx, cy + hy, cz + s * hz]), this.vertex([cx - hx, cy + hy, cz + s * hz]), [0, 0, s]);
-    }
+    this.boxYaw(cx, cy, cz, sx, sy, sz, 0);
   }
   // 绕竖轴旋转 yaw 度的长方体：中心 (cx,cy,cz)，局部尺寸 (sx,sy,sz)，局部 x 轴转到 (cosθ,0,-sinθ)。
   boxYaw(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, yawDeg: number) {
-    const angle = yawDeg * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle), hx = sx / 2, hy = sy / 2, hz = sz / 2;
-    const at = (x: number, y: number, z: number): P => [cx + x * c + z * s, cy + y, cz - x * s + z * c];
-    const dir = (x: number, y: number, z: number): P => [x * c + z * s, y, -x * s + z * c];
-    for (const sign of [-1, 1]) {
-      this.quad(this.vertex(at(sign * hx, -hy, -hz)), this.vertex(at(sign * hx, hy, -hz)), this.vertex(at(sign * hx, hy, hz)), this.vertex(at(sign * hx, -hy, hz)), dir(sign, 0, 0));
-      this.quad(this.vertex(at(-hx, sign * hy, -hz)), this.vertex(at(hx, sign * hy, -hz)), this.vertex(at(hx, sign * hy, hz)), this.vertex(at(-hx, sign * hy, hz)), dir(0, sign, 0));
-      this.quad(this.vertex(at(-hx, -hy, sign * hz)), this.vertex(at(hx, -hy, sign * hz)), this.vertex(at(hx, hy, sign * hz)), this.vertex(at(-hx, hy, sign * hz)), dir(0, 0, sign));
+    const angle = yawDeg * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
+    this.boxFaces([sx, sy, sz], (x, y, z) => [cx + x * c + z * s, cy + y, cz - x * s + z * c], (x, y, z) => [x * c + z * s, y, -x * s + z * c]);
+  }
+  // 斜梁、窗框等共用八个角点，渲染时按直角拆分法线。位置变换包含平移，方向变换只取朝向。
+  boxFaces(size: P, point: Transform, direction: Transform) {
+    const hx = size[0] / 2, hy = size[1] / 2, hz = size[2] / 2;
+    const at = (x: number, y: number, z: number) => this.vertex(point(x, y, z));
+    const a = at(-hx, -hy, -hz), b = at(hx, -hy, -hz), c = at(hx, -hy, hz), d = at(-hx, -hy, hz);
+    const e = at(-hx, hy, -hz), f = at(hx, hy, -hz), g = at(hx, hy, hz), h = at(-hx, hy, hz);
+    this.quad(a, b, c, d, direction(0, -1, 0));
+    this.quad(e, f, g, h, direction(0, 1, 0));
+    this.quad(a, b, f, e, direction(0, 0, -1));
+    this.quad(d, c, g, h, direction(0, 0, 1));
+    this.quad(a, e, h, d, direction(-1, 0, 0));
+    this.quad(b, f, g, c, direction(1, 0, 0));
+  }
+  // 筒瓦的半圆截面沿坡面走向铺设。下缘埋入瓦面，两端封口，檐下能看到逐垄的瓦当。
+  tile(path: P[], lateral: P, half: number, rise: number) {
+    const rows = path.map(([x, y, z]) => [-1, -.7071, 0, .7071, 1].map((offset, i) => {
+      const h = i === 0 || i === 4 ? -.022 : i === 2 ? rise : rise * .7071;
+      return this.vertex([x + lateral[0] * half * offset, y + h, z + lateral[2] * half * offset]);
+    }));
+    for (let k = 1; k < rows.length; k++) {
+      const a = rows[k - 1]!, b = rows[k]!;
+      for (let i = 0; i < 4; i++) this.quad(a[i]!, a[i + 1]!, b[i + 1]!, b[i]!, UP);
+    }
+    for (const k of [0, rows.length - 1]) {
+      const row = rows[k]!, out = sub(path[k]!, path[k === 0 ? 1 : 0]!);
+      for (let i = 1; i < 4; i++) this.tri(row[0]!, row[i]!, row[i + 1]!, [out[0], 0, out[2]]);
     }
   }
   // 沿路径扫掠的小管，半径逐点变化，用于脊条、戗脊与卷曲脊饰。
-  sweep(path: P[], radii: number[], sides = 5) {
-    const rings: number[][] = [], radial: P[][] = [];
-    for (let k = 0; k < path.length; k++) {
-      const tangent = norm(sub(path[Math.min(path.length - 1, k + 1)]!, path[Math.max(0, k - 1)]!));
-      const ref: P = Math.abs(tangent[1]) < .9 ? UP : [1, 0, 0];
-      const n = norm(cross(ref, tangent)), b = cross(tangent, n), ring: number[] = [], dirs: P[] = [];
+  sweep(path: P[], radii: number[], sides = 16) {
+    if (path.length < 2) return;
+    // 仅保留相邻两圈的临时数据，闭环额外记住首圈。
+    let first: number[] = [], previousRing: number[] = [], previousDirs: P[] = [];
+    const join = (ring: number[]) => {
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        this.quad(previousRing[i]!, previousRing[j]!, ring[j]!, ring[i]!, previousDirs[i]!);
+      }
+    };
+    const last = path.length - 1, closed = last >= 3 && radii[0] === radii[last] && Math.hypot(...sub(path[0]!, path[last]!)) < 1e-8;
+    // 闭环共用首尾截面，平面环从所在平面的法线开始。弯管沿切线传递截面，避免靠近竖直方向时突然翻面。
+    let previous = closed ? norm(cross(sub(path[1]!, path[0]!), sub(path[last - 1]!, path[0]!))) : undefined;
+    for (let k = 0; k < (closed ? last : path.length); k++) {
+      const before = k ? k - 1 : closed ? last - 1 : 0;
+      const tangent = norm(sub(path[Math.min(last, k + 1)]!, path[before]!));
+      const projected: P = previous ? cross(tangent, cross(previous, tangent)) : [0, 0, 0];
+      const n: P = norm(dot(projected, projected) > 1e-8 ? projected : cross(Math.abs(tangent[1]) < .9 ? UP : [1, 0, 0], tangent));
+      previous = n;
+      const b = cross(tangent, n), ring: number[] = [], dirs: P[] = [];
       for (let s = 0; s < sides; s++) {
         const angle = s / sides * Math.PI * 2, c = Math.cos(angle), si = Math.sin(angle);
         const dir: P = [n[0] * c + b[0] * si, n[1] * c + b[1] * si, n[2] * c + b[2] * si];
         dirs.push(dir); ring.push(this.vertex([path[k]![0] + dir[0] * radii[k]!, path[k]![1] + dir[1] * radii[k]!, path[k]![2] + dir[2] * radii[k]!]));
       }
-      rings.push(ring); radial.push(dirs);
+      if (k === 0) first = ring; else join(ring);
+      previousRing = ring; previousDirs = dirs;
     }
-    for (let k = 0; k + 1 < rings.length; k++) for (let s = 0; s < sides; s++) {
-      const t = (s + 1) % sides;
-      this.quad(rings[k]![s]!, rings[k]![t]!, rings[k + 1]![t]!, rings[k + 1]![s]!, radial[k]![s]!);
-    }
+    if (closed) join(first);
   }
-  sphere(center: P, radius: number, segments = 7, rings = 4) {
-    const grid: number[][] = [];
-    for (let r = 0; r <= rings; r++) {
-      const phi = Math.PI * r / rings, row: number[] = [];
-      for (let s = 0; s < (r === 0 || r === rings ? 1 : segments); s++) {
-        const theta = Math.PI * 2 * s / segments;
-        row.push(this.vertex([center[0] + radius * Math.sin(phi) * Math.cos(theta), center[1] + radius * Math.cos(phi), center[2] + radius * Math.sin(phi) * Math.sin(theta)]));
+  sphere(center: P, radius: number, segments = 20, rings = 12) {
+    let previous = [this.vertex([center[0], center[1] + radius, center[2]])];
+    for (let r = 1; r <= rings; r++) {
+      const angle = Math.PI * r / rings, y = center[1] + radius * Math.cos(angle), width = radius * Math.sin(angle);
+      const row: number[] = [];
+      for (let i = 0; i < (r === rings ? 1 : segments); i++) {
+        const theta = Math.PI * 2 * i / segments;
+        row.push(this.vertex([center[0] + width * Math.cos(theta), y, center[2] + width * Math.sin(theta)]));
       }
-      grid.push(row);
-    }
-    const at = (r: number, s: number) => grid[r]![r === 0 || r === rings ? 0 : s % segments]!;
-    for (let r = 0; r < rings; r++) for (let s = 0; s < segments; s++) {
-      const mid = norm(sub(this.point(at(r, s)), center));
-      this.quad(at(r, s), at(r + 1, s), at(r + 1, s + 1), at(r, s + 1), mid);
+      for (let i = 0; i < segments; i++) {
+        const j = (i + 1) % segments, a = previous[r === 1 ? 0 : i]!, hint = sub(this.point(a), center);
+        if (r === 1) this.tri(a, row[i]!, row[j]!, hint);
+        else if (r === rings) this.tri(a, row[0]!, previous[j]!, hint);
+        else this.quad(a, row[i]!, row[j]!, previous[j]!, hint);
+      }
+      previous = row;
     }
   }
   toPart(name: string, color: string, extra: Partial<ModelPart> = {}): ModelPart | undefined {
-    // 超出单个 mesh 上限的部件会令整个模型校验失败，宁可舍弃该细节。
-    if (this.indices.length < 3 || this.vertices.length > 512 || this.indices.length > 3072) return undefined;
+    if (this.indices.length < 3) return undefined;
     return part(name, "mesh", color, [0, 0, 0], [1, 1, 1], [0, 0, 0], { vertices: this.vertices, indices: this.indices, ...extra });
   }
 }
@@ -144,11 +178,13 @@ function heightAt(s: Shape, x: number, z: number, out = true) {
   return h + liftAt(s, x, z);
 }
 
+const roofColumns = (s: Shape) => Array.from({ length: 33 }, (_, i) => s.a * Math.sin(Math.PI / 2 * (i - 16) / 16));
+
 function buildSurface(s: Shape) {
-  const xs = Array.from({ length: 13 }, (_, i) => s.a * Math.sin(Math.PI / 2 * (i - 6) / 6));
+  const xs = roofColumns(s);
   const half: { z: number; out: boolean }[] = [];
   const specials = [s.rh, s.rg].filter(v => v > .25 && v < s.b - .25);
-  for (let j = 0; j <= 7; j++) { const z = s.b * (1 - Math.pow(1 - j / 7, 1.35)); if (j === 0 || j === 7 || !specials.some(v => Math.abs(v - z) < .4)) half.push({ z, out: true }); }
+  for (let j = 0; j <= 16; j++) { const z = s.b * (1 - Math.pow(1 - j / 16, 1.35)); if (j === 0 || j === 16 || !specials.some(v => Math.abs(v - z) < .4)) half.push({ z, out: true }); }
   if (s.style === "xieshan") half.push({ z: s.rg, out: false }, { z: s.rg, out: true }, { z: s.rh, out: true });
   else if (s.rh < s.b - .25) half.push({ z: s.rh, out: true });
   half.sort((p, q) => p.z - q.z || Number(p.out) - Number(q.out));
@@ -166,27 +202,28 @@ function buildSurface(s: Shape) {
   for (let i = nx - 2; i >= 0; i--) ring.push([i, nz - 1]);
   for (let j = nz - 2; j >= 1; j--) ring.push([0, j]);
   const edge = ring.map(([i, j]) => { const x = xs[i]!, z = rows[j]!.z, y = heightAt(s, x, z, rows[j]!.out); return { x, y, z, bottom: Math.min(y - .08, -.25 + liftAt(s, x, z)) }; });
-  const skirtTop = edge.map(e => soup.vertex([e.x, e.y, e.z])), skirtBottom = edge.map(e => soup.vertex([e.x, e.bottom, e.z])), under = edge.map(e => soup.vertex([e.x, e.bottom, e.z])), center = soup.vertex([0, -.25, 0]);
+  // 裙边共用屋面与底面的边界。
+  const skirtTop = ring.map(([i, j]) => grid[j]![i]!), skirtBottom = edge.map(e => soup.vertex([e.x, e.bottom, e.z])), center = soup.vertex([0, -.25, 0]);
   for (let k = 0; k < edge.length; k++) {
     const n = (k + 1) % edge.length, here = edge[k]!, outward: P = norm([Math.abs(here.x) >= s.a - 1e-6 ? Math.sign(here.x) : 0, 0, Math.abs(here.z) >= s.b - 1e-6 ? Math.sign(here.z) : 0]);
     soup.quad(skirtTop[k]!, skirtTop[n]!, skirtBottom[n]!, skirtBottom[k]!, outward);
-    soup.tri(center, under[k]!, under[n]!, [0, -1, 0]);
+    soup.tri(center, skirtBottom[k]!, skirtBottom[n]!, [0, -1, 0]);
   }
   return { soup, edge, xs, rows };
 }
 
+const tileSpacing = (s: Shape) => (s.thatch ? 1.3 : 1) * Math.max(.36, Math.min(.5, s.a / 10));
+
 function ribSoups(s: Shape) {
   const soups: Soup[] = [new Soup()];
-  const spacing = (s.thatch ? 1.3 : 1) * Math.max(.36, Math.min(.5, s.a / 10)), half = s.thatch ? .11 : s.plain ? .06 : .085, tall = s.thatch ? .07 : s.plain ? .045 : .11;
+  const spacing = tileSpacing(s), half = s.thatch ? .11 : s.plain ? .06 : .085, tall = s.thatch ? .07 : s.plain ? .045 : .11;
   const rib = (path: P[], lateral: P) => {
     if (path.length < 2) return;
     let soup = soups[soups.length - 1]!;
-    if (soup.vertices.length + path.length * 4 > 508) soups.push(soup = new Soup());
-    // 每条瓦垄用独立顶点的三角截面，两侧坡面分别着色，远看也有明暗条纹。
-    const rows = path.map(p => [soup.vertex([p[0] - lateral[0] * half, p[1] - .01, p[2] - lateral[2] * half]), soup.vertex([p[0], p[1] + tall, p[2]]), soup.vertex([p[0], p[1] + tall, p[2]]), soup.vertex([p[0] + lateral[0] * half, p[1] - .01, p[2] + lateral[2] * half])]);
-    for (let k = 0; k + 1 < rows.length; k++) { soup.quad(rows[k]![0]!, rows[k]![1]!, rows[k + 1]![1]!, rows[k + 1]![0]!, UP); soup.quad(rows[k]![2]!, rows[k]![3]!, rows[k + 1]![3]!, rows[k + 1]![2]!, UP); }
+    if (soup.vertices.length >= meshBatchSize) soups.push(soup = new Soup());
+    soup.tile(path, lateral, half, tall);
   };
-  const samples = 4;
+  const samples = 12;
   // 左右两坡：沿 x 向脊线爬升，垄间沿 z 排布；翼角区止于戗脊交线。
   const zCount = Math.max(1, Math.floor((s.b - .35) / spacing));
   if (s.plain) {
@@ -232,21 +269,50 @@ function ribSoups(s: Shape) {
   return soups;
 }
 
-function edgeTrim(s: Shape, edge: { x: number; y: number; z: number }[]) {
+function edgeTrim(s: Shape, edge: { x: number; y: number; z: number }[], recessed: boolean) {
   const soup = new Soup();
   // 檐口缘板：沿屋面周边抬起一圈，向外略探。
   const drop = s.thatch ? .34 : s.plain ? .16 : .25, lip = s.thatch ? .14 : s.plain ? .03 : .1, reach = s.thatch ? .12 : s.plain ? .05 : .08;
   const sections = edge.map(e => {
     const out: P = norm([Math.abs(e.x) >= s.a - 1e-6 ? Math.sign(e.x) : 0, 0, Math.abs(e.z) >= s.b - 1e-6 ? Math.sign(e.z) : 0]);
     const inX = e.x - out[0] * .4, inZ = e.z - out[2] * .4;
-    return { low: soup.vertex([e.x + out[0] * reach, e.y - drop, e.z + out[2] * reach]), top: soup.vertex([e.x + out[0] * reach, e.y + lip, e.z + out[2] * reach]), inner: soup.vertex([inX, heightAt(s, inX, inZ) + lip - .01, inZ]), out, high: s.style === "shed" && e.x >= s.a - 1e-6 };
+    const at = (offset: number, h: number) => soup.vertex([e.x + out[0] * offset, e.y + h, e.z + out[2] * offset]);
+    const low = at(reach, -drop), top = at(reach, lip);
+    const front = recessed ? [low, at(.035, -.17), at(.035, .04), top] : [low, top];
+    return { front, top, inner: soup.vertex([inX, heightAt(s, inX, inZ) + lip - .01, inZ]), out, high: s.style === "shed" && e.x >= s.a - 1e-6 };
   });
   for (let k = 0; k < sections.length; k++) {
     const a = sections[k]!, b = sections[(k + 1) % sections.length]!;
     if (a.high || b.high) continue;
-    soup.quad(a.low, a.top, b.top, b.low, a.out); soup.quad(a.top, a.inner, b.inner, b.top, UP);
+    for (let i = 1; i < a.front.length; i++) soup.quad(a.front[i - 1]!, a.front[i]!, b.front[i]!, b.front[i - 1]!, a.out);
+    soup.quad(a.top, a.inner, b.inner, b.top, UP);
   }
   return soup;
+}
+
+// 瓦当按瓦垄的间距落在封檐板的凹槽内，沿翼角弧线抬起，外缘不超过原檐口。
+function addTileEnds(soup: Soup, s: Shape) {
+  const spacing = tileSpacing(s);
+  function row(acrossX: boolean, side: number) {
+    const span = (acrossX ? s.a : s.b) - .35;
+    const count = Math.max(1, Math.floor(span / spacing));
+    const out: P = acrossX ? [0, 0, side] : [side, 0, 0];
+    for (let i = -count; i <= count; i++) {
+      const x = acrossX ? span * i / count : s.a * side;
+      const z = acrossX ? s.b * side : span * i / count;
+      const y = heightAt(s, x, z) - .065;
+      const center = soup.vertex([x + out[0] * .079, y, z + out[2] * .079]);
+      const ring = Array.from({ length: 8 }, (_, k) => {
+        const t = Math.cos(k * Math.PI / 4) * .083;
+        return soup.vertex([x + out[0] * .028 + out[2] * t, y + Math.sin(k * Math.PI / 4) * .083, z + out[2] * .028 + out[0] * t]);
+      });
+      for (let k = 0; k < ring.length; k++) soup.tri(center, ring[k]!, ring[(k + 1) % ring.length]!, out);
+    }
+  }
+  for (const side of [-1, 1]) {
+    row(false, side);
+    if (s.rh < s.b) row(true, side);
+  }
 }
 
 function ridgeWork(s: Shape, spire = false) {
@@ -264,43 +330,43 @@ function ridgeWork(s: Shape, spire = false) {
   }
   if (s.thatch) {
     // 草顶：脊上压一道粗大的草束，两端略下垂；戗脊处用细一些的草束收口
-    soup.sweep([[0, s.H + .02, -ridgeHalf - .12], [0, s.H + .16, -ridgeHalf + .1], [0, s.H + .2, 0], [0, s.H + .16, ridgeHalf - .1], [0, s.H + .02, ridgeHalf + .12]], [.2, .26, .27, .26, .2], 6);
+    soup.sweep([[0, s.H + .02, -ridgeHalf - .12], [0, s.H + .16, -ridgeHalf + .1], [0, s.H + .2, 0], [0, s.H + .16, ridgeHalf - .1], [0, s.H + .02, ridgeHalf + .12]], [.2, .26, .27, .26, .2]);
     if (s.style !== "gable") for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const startZ = s.style === "xieshan" ? s.rg : s.rh, path: P[] = [], radii: number[] = [];
-      for (let k = 0; k <= 6; k++) { const t = k / 6, z = startZ + (s.b - startZ) * t, x = s.a * (z - s.rh) / (s.b - s.rh); path.push([sx * x, heightAt(s, x, z) + .06, sz * z]); radii.push(.15 - .05 * t); }
-      soup.sweep(path, radii, 5);
+      for (let k = 0; k <= 14; k++) { const t = k / 14, z = startZ + (s.b - startZ) * t, x = s.a * (z - s.rh) / (s.b - s.rh); path.push([sx * x, heightAt(s, x, z) + .06, sz * z]); radii.push(.15 - .05 * t); }
+      soup.sweep(path, radii);
     }
     return soup;
   }
   soup.box(0, s.H + .06, 0, s.style === "gable" ? .62 : .54, .2, ridgeHalf * 2 + .16);
   soup.box(0, s.H + .24, 0, s.style === "gable" ? .4 : .34, .2, ridgeHalf * 2);
+  soup.tile([[0, s.H + .34, -ridgeHalf], [0, s.H + .34, ridgeHalf]], [1, 0, 0], .15, .105);
   // 戗脊：从脊端（歇山为山花墙底角）沿交线下行至翼角，并随翼角上翘。
   if (s.style !== "gable") {
     const startZ = s.style === "xieshan" ? s.rg : s.rh;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const path: P[] = [], radii: number[] = [];
-      for (let k = 0; k <= 8; k++) {
-        const t = k / 8, z = startZ + (s.b - startZ) * t, x = s.a * (z - s.rh) / (s.b - s.rh);
+      for (let k = 0; k <= 16; k++) {
+        const t = k / 16, z = startZ + (s.b - startZ) * t, x = s.a * (z - s.rh) / (s.b - s.rh);
         path.push([sx * x, heightAt(s, x, z) + .07, sz * z]); radii.push(.1 - .035 * t);
       }
-      soup.sweep(path, radii, 5);
+      soup.sweep(path, radii);
       // 翼角卷头
-      if (s.thatch) continue;
       const c = path[path.length - 1]!, d = norm([sx, 0, sz]);
-      soup.sweep([[c[0], c[1], c[2]], [c[0] + d[0] * .16, c[1] + .16, c[2] + d[2] * .16], [c[0] + d[0] * .3, c[1] + .38, c[2] + d[2] * .3], [c[0] + d[0] * .3, c[1] + .58, c[2] + d[2] * .3], [c[0] + d[0] * .18, c[1] + .64, c[2] + d[2] * .18]], [.06, .052, .045, .036, .025], 5);
+      soup.sweep([[c[0], c[1], c[2]], [c[0] + d[0] * .16, c[1] + .16, c[2] + d[2] * .16], [c[0] + d[0] * .3, c[1] + .38, c[2] + d[2] * .3], [c[0] + d[0] * .3, c[1] + .58, c[2] + d[2] * .3], [c[0] + d[0] * .18, c[1] + .64, c[2] + d[2] * .18]], [.06, .052, .045, .036, .025]);
     }
   }
   if (spire) {
     // 攒尖宝顶：仰莲座、宝珠与刹尖。
     soup.box(0, s.H + .3, 0, .62, .16, .62);
-    soup.sphere([0, s.H + .62, 0], .26, 8, 5);
-    soup.sweep([[0, s.H + .8, 0], [0, s.H + 1.15, 0], [0, s.H + 1.55, 0]], [.09, .06, .015], 5);
+    soup.sphere([0, s.H + .62, 0], .26);
+    soup.sweep([[0, s.H + .8, 0], [0, s.H + 1.15, 0], [0, s.H + 1.55, 0]], [.09, .06, .015]);
   }
   // 鸱吻：脊端上卷，向脊心回勾；小屋面按比例缩小。
   const fs = Math.min(1, Math.max(.5, s.b / 3.4));
   for (const sz of spire ? [] : [-1, 1]) {
     const z0 = sz * ridgeHalf, y0 = s.H + .26;
-    soup.sweep([[0, y0, z0], [0, y0 + .22 * fs, z0 + sz * .05 * fs], [0, y0 + .44 * fs, z0 + sz * .12 * fs], [0, y0 + .62 * fs, z0 + sz * .08 * fs], [0, y0 + .7 * fs, z0 - sz * .06 * fs], [0, y0 + .62 * fs, z0 - sz * .17 * fs], [0, y0 + .5 * fs, z0 - sz * .13 * fs]], [.12, .105, .095, .08, .068, .052, .034].map(r => r * fs), 6);
+    soup.sweep([[0, y0, z0], [0, y0 + .22 * fs, z0 + sz * .05 * fs], [0, y0 + .44 * fs, z0 + sz * .12 * fs], [0, y0 + .62 * fs, z0 + sz * .08 * fs], [0, y0 + .7 * fs, z0 - sz * .06 * fs], [0, y0 + .62 * fs, z0 - sz * .17 * fs], [0, y0 + .5 * fs, z0 - sz * .13 * fs]], [.12, .105, .095, .08, .068, .052, .034].map(r => r * fs));
   }
   return soup;
 }
@@ -310,7 +376,7 @@ function gableFaces(s: Shape) {
   if (s.style !== "xieshan") return soup;
   for (const sz of [-1, 1]) {
     // 山花：歇山脊端的竖直三角墙，沿坡线逐段取点，外移 2cm 避免与屋面共面闪烁。
-    const z = sz * (s.rg + .02), xs = Array.from({ length: 9 }, (_, i) => s.a * i / 8);
+    const z = sz * (s.rg + .02), xs = Array.from({ length: 17 }, (_, i) => s.a * i / 16);
     const spans = xs.map(x => ({ x, top: heightAt(s, x, sz * s.rg, false), bottom: heightAt(s, x, sz * s.rg, true) }));
     for (const side of [-1, 1]) for (let i = 0; i + 1 < spans.length; i++) {
       const p = spans[i]!, q = spans[i + 1]!;
@@ -325,7 +391,7 @@ function gableFaces(s: Shape) {
 function gableWalls(s: Shape) {
   const soup = new Soup();
   if (s.style !== "gable" && s.style !== "shed") return soup;
-  const xs = Array.from({ length: 13 }, (_, i) => s.a * Math.sin(Math.PI / 2 * (i - 6) / 6));
+  const xs = roofColumns(s);
   for (const sz of [-1, 1]) {
     const z = sz * (s.b + .012), row = xs.map(x => {
       const top = heightAt(s, x, sz * s.b) - (s.thatch ? .36 : .26), bottom = -.25 + liftAt(s, x, sz * s.b) + .02;
@@ -336,10 +402,32 @@ function gableWalls(s: Shape) {
   return soup;
 }
 
-function lanternSoup(s: Shape) {
-  const soup = new Soup();
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) soup.sphere([sx * (s.a - .22), s.lift - .56, sz * (s.b - .22)], .16);
-  return soup;
+export const lanternPaper = { color: "#d84224", finish: { emissive: "#ff7025", emissiveIntensity: .48, roughness: .72 } };
+
+// 八片弧形灯纸在灯骨处断开，暗色骨架与灯纸共用接缝，不叠加共面薄片。
+export function paperLantern(paper: Soup, frame: Soup, [x, y, z]: P, r: number, cord: number) {
+  const profile = [[-.86, .54], [-.67, .85], [-.37, .97], [0, 1], [.37, .97], [.67, .85], [.86, .54]] as const;
+  const seam = (soup: Soup, angle: number) => profile.map(([h, width]) =>
+    soup.vertex([x + r * width * Math.cos(angle), y + r * h, z + r * width * Math.sin(angle)]));
+  function strip(soup: Soup, a: number[], b: number[], angle: number) {
+    const out: P = [Math.cos(angle), 0, Math.sin(angle)];
+    for (let i = 1; i < a.length; i++) soup.quad(a[i - 1]!, b[i - 1]!, b[i]!, a[i]!, out);
+  }
+  for (let i = 0; i < 8; i++) {
+    const angle = (i - .5) * Math.PI / 4;
+    strip(frame, seam(frame, angle - .033), seam(frame, angle + .033), angle);
+    const mid = seam(paper, angle + Math.PI / 8);
+    strip(paper, seam(paper, angle + .033), mid, angle + Math.PI / 16);
+    strip(paper, mid, seam(paper, angle + Math.PI / 4 - .033), angle + 3 * Math.PI / 16);
+  }
+  // 上下收口，吊灯另加绳结和下垂的流苏；坐灯底部直接接灯座。
+  for (const s of [-1, 1]) {
+    frame.sweep([.8, .85, .95, 1].map<P>(h => [x, y + s * r * h, z]), [.49, .66, .66, 0].map(v => v * r), 10);
+  }
+  if (cord > 0) {
+    frame.box(x, y + r + cord / 2, z, .018, cord + .01, .018);
+    frame.sweep([.95, 1.12, 1.22, 1.64, 1.65].map<P>(h => [x, y - r * h, z]), [.04, .105, .06, .14, 0].map(v => v * r), 6);
+  }
 }
 
 export function chooseStyle(width: number, depth: number): RoofStyle {
@@ -354,17 +442,27 @@ export function roofKitParts(input: RoofKitInput): ModelPart[] {
   const s = shapeOf(input);
   const trim = input.trimColor ?? "#b5a584";
   const surface = buildSurface(s);
+  const fascia = edgeTrim(s, surface.edge, !!input.eaveTiles);
+  if (input.eaveTiles) addTileEnds(surface.soup, s);
+  const lamps = new Soup();
+  if (input.lanterns !== false && !input.thatch && input.style !== "gable" && input.style !== "shed" && input.width >= 4.5) {
+    const x = s.a - .22, z = s.b - .22, y = s.lift - .56;
+    const cord = Math.max(.02, Math.min(.22, heightAt(s, x, z) - .03 - (y + .16)));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      paperLantern(lamps, fascia, [sx * x, y, sz * z], .16, cord);
+    }
+  }
   const body = surface.soup.toPart("曲面瓦屋顶", input.color, { roughness: .85 });
   if (!body) return [];
   const named = (value: ModelPart | undefined) => { if (value && input.label) value.name = `${input.label}${value.name}`; return value; };
   const parts: (ModelPart | undefined)[] = [
     named(body),
-    named(edgeTrim(s, surface.edge).toPart("檐口缘板", trim, { roughness: .8 })),
+    named(fascia.toPart("檐口缘板", trim, { roughness: .8 })),
     named(ridgeWork(s, input.spire).toPart("屋脊戗脊与鸱吻", trim, { roughness: .8 })),
   ];
   parts.push(named(gableFaces(s).toPart("歇山山花板", "#cfc5ad", { roughness: .9 })));
   if (input.gableWall) parts.push(named(gableWalls(s).toPart("悬山山墙", input.gableWall, { roughness: .92 })));
   if (input.ribs !== false) for (const soup of ribSoups(s)) parts.push(named(soup.toPart("瓦垄", shade(input.color, 1.1), { roughness: .85 })));
-  if (input.lanterns !== false && !input.thatch && input.style !== "gable" && input.style !== "shed" && input.width >= 4.5) parts.push(named(lanternSoup(s).toPart("檐角宫灯", "#f2e3b7", { emissive: "#f0c878", emissiveIntensity: .5, roughness: .6 })));
+  parts.push(named(lamps.toPart("檐角宫灯", lanternPaper.color, lanternPaper.finish)));
   return parts.filter((value): value is ModelPart => value !== undefined);
 }

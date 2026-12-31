@@ -1,25 +1,17 @@
-// 模型图形取自 https://github.com/SandAI-org/MAGI-1/blob/0fcefdef8ce2df37a3b8890979433c06eb003328/figures/logo_black.png
-import magiIcon from "./icons/magi.png?url&no-inline";
+import fallbackSrc from "../dist/fallback.svg?url&no-inline";
 
-const iconFiles = import.meta.glob<string>([
-  "../node_modules/@lobehub/icons-static-svg/icons/*.svg",
-  "!../node_modules/@lobehub/icons-static-svg/icons/*-text*.svg",
-  "!../node_modules/@lobehub/icons-static-svg/icons/*-brand*.svg",
-], {
+// 只收集地址，图片由浏览器按需加载。
+const iconFiles = import.meta.glob<string>("../dist/*/*.svg", {
   eager: true,
   import: "default",
   query: "?url&no-inline",
 });
-
 const icons = new Map<string, { src: string; monochrome: boolean }>();
 for (const [path, src] of Object.entries(iconFiles)) {
-  const file = path.split("/").pop()!.replace(/\.svg$/, "");
-  const name = file.replace(/-color$/, "");
-  if (name.includes("-")) continue;
-  const monochrome = file === name;
-  if (!icons.has(name) || !monochrome) icons.set(name, { src, monochrome });
+  const name = path.slice(path.lastIndexOf("/") + 1, -4);
+  icons.set(name, { src, monochrome: path.startsWith("../dist/monochrome/") });
 }
-if (!icons.has("magi")) icons.set("magi", { src: magiIcon, monochrome: true });
+const fallbackIcon = { src: fallbackSrc, monochrome: false };
 
 const serviceBrands = new Map([
   ["aliyunOss", "alibabacloud"], ["aliyunRds", "alibabacloud"],
@@ -30,11 +22,6 @@ const serviceBrands = new Map([
 export function getServiceIcon(name: string) {
   return icons.get(serviceBrands.get(name) ?? name)?.src;
 }
-
-const fallbackIcon = {
-  src: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="sparkleGradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a855f7"/><stop offset="1" stop-color="#3b82f6"/></linearGradient></defs><path fill="url(#sparkleGradient)" d="M10 3c1.1 5.2 3.8 7.9 9 9-5.2 1.1-7.9 3.8-9 9C8.9 15.8 6.2 13.1 1 12c5.2-1.1 7.9-3.8 9-9ZM19 1c.5 2.3 1.7 3.5 4 4-2.3.5-3.5 1.7-4 4-.5-2.3-1.7-3.5-4-4 2.3-.5 3.5-1.7 4-4Z"/></svg>'),
-  monochrome: false,
-};
 
 // 模型家族名与品牌图标不同的映射；同名品牌自动使用整个图标包中的资源。
 const aliases: Record<string, string[]> = {
@@ -89,8 +76,8 @@ const aliases: Record<string, string[]> = {
   kolors: ["可图", "快手可图", "kwai-kolors"],
   vidu: ["viduq", "viduai", "生数科技", "生数vidu"],
   pixverse: ["pix-verse", "pixverseai", "拍我", "拍我ai", "爱诗科技"],
-  nanobanana: ["nano-banana", "nanobananapro", "nano-bananapro", "纳米香蕉", "香蕉pro"],
-  midjourney: ["mid-journey", "mj", "niji"],
+  nanobanana: ["nano-banana", "nanobananapro", "nano-bananapro", "纳米香蕉", "香蕉pro", "全能图片n"],
+  midjourney: ["mid-journey", "mj", "niji", "图片美学模型"],
   adobefirefly: ["firefly", "adobe-firefly"],
   google: ["veo", "imagen", "lyria", "chirp-hd", "text-bison", "chat-bison", "aqa"],
   runway: ["runwayml", "gen2", "gen3", "gen4", "gen-2", "gen-3", "gen-4", "act-one", "act-two", "aleph"],
@@ -100,7 +87,7 @@ const aliases: Record<string, string[]> = {
   magi: ["sandai", "sand-ai", "sandai-magi"],
   happyhorse: ["happy-horse"],
   alibaba: ["wan", "wanx", "wanvideo", "wan-video", "wanxiang", "万相", "通义万相", "阿里万相", "万相视频", "万相图像", "通义万相视频", "通义万相图像"],
-  bytedance: ["seedance", "seedream", "seededit", "seed-dance", "seed-dream", "seed-edit", "seed-tts", "seed-1", "byte-dance", "字节跳动", "字节seedance", "字节seedream"],
+  bytedance: ["seedance", "seedream", "seededit", "seed-dance", "seed-dream", "seed-edit", "seed-tts", "seed-audio", "seed-1", "byte-dance", "字节跳动", "字节seedance", "字节seedream"],
   jimeng: ["即梦", "即梦ai", "即梦视频", "即梦图片", "即梦图像", "即梦文生图", "即梦图生视频", "dreamina"],
   hunyuan: ["hy3", "hy4", "hun-yuan", "hunyuanvideo", "hunyuanimage", "hunyuan3d", "hunyuandit", "hunyuanworld", "混元", "腾讯混元", "混元视频", "混元图像", "混元生图", "腾讯混元视频", "腾讯混元图像"],
   cogvideo: ["cogvideox", "cog-video", "cog-video-x", "清影", "智谱清影"],

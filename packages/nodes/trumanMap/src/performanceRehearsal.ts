@@ -221,7 +221,7 @@ export async function rehearsePerformance(document: SceneDocument, loadModel: (a
     for (const object of draft.objects) {
       const source = sources.get(object.id);
       if (!source || object.navigation || moving.has(object.id)) continue;
-      obstacles.push(...transformCollisionShape(createCollisionShape(source), source.matrixWorld).parts.map(part => part.bounds));
+      for (const part of transformCollisionShape(createCollisionShape(source), source.matrixWorld).parts) obstacles.push(part.bounds);
     }
     for (const track of tracks) for (const clip of track.clips ?? []) {
       if (clip.enabled === false || clip.kind !== "attach" || !clip.bone) continue;

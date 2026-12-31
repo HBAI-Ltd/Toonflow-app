@@ -17,7 +17,6 @@
             <span>已加载</span>
           </span>
           <el-text v-if="provider" class="modelCount" size="small">{{ provider.models.length }} 个模型</el-text>
-          <providerSwitch v-if="providerLoaded && provider" :scope="scope" :providerId="provider.id" label="Toonflow" />
           <el-link class="websiteLink" href="https://api.toonflow.net/" target="_blank" rel="noopener noreferrer" type="primary">
             跳转至网页查看<icon-external-link :size="12" aria-hidden="true" />
           </el-link>
@@ -27,6 +26,7 @@
         <slot name="actions" />
         <el-button class="rechargeButton" plain :icon="IconCreditCard" @click="rechargeVisible = true">充值</el-button>
         <el-button class="viewButton" plain :icon="IconEye" @click="catalogVisible = true">查看</el-button>
+        <providerSwitch v-if="providerLoaded && provider" class="itemSwitch" :scope="scope" :providerId="provider.id" label="Toonflow" />
       </div>
     </div>
   </el-card>
@@ -77,8 +77,8 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
 
 <style lang="scss" scoped>
 .officialProvider {
-  --el-card-padding: 24px;
-  margin-bottom: 16px;
+  --el-card-padding: 18px;
+  margin-bottom: 10px;
   border-color: color-mix(in srgb, var(--el-color-primary) 45%, var(--el-border-color-light));
   background: color-mix(in srgb, var(--el-color-primary) 10%, var(--el-bg-color-overlay));
 
@@ -86,20 +86,19 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 20px;
-    min-height: 72px;
+    gap: 10px 14px;
 
     .providerMark {
       display: grid;
       place-items: center;
-      flex: 0 0 60px;
-      height: 60px;
+      flex: 0 0 44px;
+      height: 44px;
       border-radius: var(--ui-radius-large);
       background: color-mix(in srgb, var(--el-color-primary) 18%, var(--el-bg-color-overlay));
 
       .providerLogo {
-        width: 42px;
-        height: 42px;
+        width: 30px;
+        height: 30px;
         object-fit: contain;
 
         .dark & { filter: invert(1); }
@@ -107,8 +106,8 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
     }
 
     .providerInfo {
-      flex: 1;
-      min-width: 120px;
+      flex: 1 1 min(240px, calc(100% - 58px));
+      min-width: 0;
 
       .providerHeading {
         display: flex;
@@ -118,7 +117,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
 
         .providerName {
           color: var(--el-text-color-primary);
-          font-size: 20px;
+          font-size: 16px;
           line-height: 1.5;
           font-weight: 600;
         }
@@ -135,7 +134,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
         flex-wrap: wrap;
         align-items: center;
         gap: 4px 12px;
-        margin-top: 8px;
+        margin-top: 4px;
 
         .loadedStatus {
           display: inline-flex;
@@ -166,7 +165,9 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
       display: flex;
       flex-wrap: wrap;
       align-items: center;
+      justify-content: flex-end;
       gap: 8px;
+      max-width: 100%;
       margin-inline-start: auto;
 
       .rechargeButton,
@@ -180,7 +181,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
         flex-shrink: 0;
         margin: 0;
         min-width: 88px;
-        height: 36px;
+        height: 32px;
         font-weight: 500;
 
         &:focus-visible {
@@ -188,36 +189,15 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
           outline-offset: 3px;
         }
       }
-    }
-  }
 
-  @media (max-width: 600px) {
-    --el-card-padding: 16px;
-
-    .providerContent {
-      gap: 12px;
-      min-height: 0;
-
-      .providerMark {
-        flex-basis: 48px;
-        height: 48px;
-
-        .providerLogo { width: 34px; height: 34px; }
-      }
-
-      .providerInfo {
-        min-width: 100px;
-
-        .providerHeading {
-          gap: 8px;
-
-          .providerName { font-size: 18px; }
-        }
+      .itemSwitch {
+        margin-inline-start: 6px;
+        padding-inline-start: 16px;
+        border-inline-start: 1px solid var(--el-border-color);
       }
     }
   }
 }
-
 </style>
 
 <style lang="scss">

@@ -1,5 +1,6 @@
 import axios from "axios";
-import { defaultUiSettings, resolveUiSettings } from "@/lib/appearance";
+import { defaultUiSettings, resolveUiSettings, scaleField } from "@/lib/appearance";
+import { resolveThemeFile, type ThemeFile } from "@/lib/themeFile";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
@@ -10,7 +11,7 @@ import { normalizeNodeMenu, type StoredNodeMenuItem } from "@toonflow/contracts/
 import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
 import type { ReasoningEfforts, ThinkingLevel } from "@toonflow/contracts/modelReasoning";
 import type { ProviderSources } from "@toonflow/contracts/channel";
-import http from "@/lib/http";
+import http, { onChannelUnauthorized } from "@/lib/http";
 import { currentUser, publicWeb, site } from "@/stores/multiTenant";
 import "element-plus/es/components/message/style/css";
 
@@ -45,7 +46,6 @@ export const settingsStorage = {
   },
 };
 
-export { defaultUiSettings };
 // 站点默认值只参与成员端读取，不把合并结果写进个人偏好。管理员的后台外观独立保存。
 export const memberDefaults = computed(() => currentUser.value?.role === "user" ? site.value.defaults : undefined);
 
@@ -54,9 +54,8 @@ function effectiveSettings(group: "ui" | "general") {
   return { ...memberDefaults.value?.[group], ...(isSettingsRecord(personal) ? personal : {}) };
 }
 
-// 移除个人覆盖后持续跟随站点，不能把当前的默认值拷贝进账号。
-export function followSiteDefaults(fields: { group: "ui" | "general"; key: string }[]) {
-  if (!memberDefaults.value) return;
+// 一次移除所选个人偏好，读取时继续跟随站点或产品默认值。
+export function resetPreferenceFields(fields: { group: "ui" | "general"; key: string }[]) {
   const next = { ...settings.value };
   for (const group of ["ui", "general"] as const) {
     const current = next[group];
@@ -68,14 +67,52 @@ export function followSiteDefaults(fields: { group: "ui" | "general"; key: strin
   settings.value = next;
 }
 
-export const uiSettings = computed(() => resolveUiSettings(effectiveSettings("ui")));
+// 主题文件只读取个人偏好，不让站点默认值向登录页或其他账号注入样式。
+export const savedThemeFile = computed(() => {
+  const ui = settings.value.ui;
+  return isSettingsRecord(ui) ? resolveThemeFile(ui.themeFile) : undefined;
+});
+// 预览只参与渲染，不进入自动保存的设置快照。刷新、离开或超时仍使用已确认的倍率。
+export const previewScale = ref<number>();
+export const uiSettings = computed(() => {
+  const ui = effectiveSettings("ui");
+  if (previewScale.value !== undefined) ui[scaleField] = previewScale.value;
+  return resolveUiSettings(ui, savedThemeFile.value);
+});
 
-export function updateUiSettings(patch: Partial<typeof defaultUiSettings>) {
+export function updateUiSettings(patch: Partial<typeof defaultUiSettings> & { themeFile?: ThemeFile }) {
   const current = settings.value.ui;
-  settings.value = { ...settings.value, ui: { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}), ...patch } };
+  const ui = { ...(isSettingsRecord(current) ? current : {}), ...patch };
+  if (ui.themeFile === undefined) delete ui.themeFile;
+  settings.value = { ...settings.value, ui };
 }
 
 export const generalSettings = computed(() => resolveGeneralSettings(effectiveSettings("general")));
+export const defaultEdgeGlowColor = "#56d4ff";
+
+// 每项单独保存，成员可以只覆盖某一主题的底色，其他选项仍跟随站点。
+export const canvasBackgroundFields = {
+  light: { background: "canvasLightBackground", pattern: "canvasLightPattern", color: "canvasLightPatternColor" },
+  dark: { background: "canvasDarkBackground", pattern: "canvasDarkPattern", color: "canvasDarkPatternColor" },
+} as const;
+export const defaultCanvasColors = {
+  canvasLightBackground: "#f2f3f5",
+  canvasLightPatternColor: "#b4bdca",
+  canvasDarkBackground: "#141414",
+  canvasDarkPatternColor: "#4c4d4f",
+};
+
+export function resolveCanvasPattern(value: unknown): "none" | "dots" | "lines" {
+  return value === "none" || value === "lines" ? value : "dots";
+}
+
+function colorSetting(value: unknown, fallback: string) {
+  return typeof value === "string" && /^#[\da-f]{6}$/i.test(value) ? value : fallback;
+}
+
+function integerSetting(value: unknown, min: number, max: number, fallback: number) {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
 
 export function resolveGeneralSettings(general: Record<string, unknown>) {
   const shortcuts = general.canvasShortcuts && typeof general.canvasShortcuts === "object" && !Array.isArray(general.canvasShortcuts)
@@ -92,9 +129,26 @@ export function resolveGeneralSettings(general: Record<string, unknown>) {
     assetFoldersExpanded: general.assetFoldersExpanded === true,
     canvasLayoutMode: resolveCanvasLayout(general.canvasLayoutMode),
     canvasCompositingEnabled: general.canvasCompositingEnabled === true,
+    canvasWebglEdgesEnabled: general.canvasWebglEdgesEnabled !== false,
+    canvasLightBackground: colorSetting(general.canvasLightBackground, defaultCanvasColors.canvasLightBackground),
+    canvasLightPattern: resolveCanvasPattern(general.canvasLightPattern),
+    canvasLightPatternColor: colorSetting(general.canvasLightPatternColor, defaultCanvasColors.canvasLightPatternColor),
+    canvasDarkBackground: colorSetting(general.canvasDarkBackground, defaultCanvasColors.canvasDarkBackground),
+    canvasDarkPattern: resolveCanvasPattern(general.canvasDarkPattern),
+    canvasDarkPatternColor: colorSetting(general.canvasDarkPatternColor, defaultCanvasColors.canvasDarkPatternColor),
+    canvasEdgeStyle: general.canvasEdgeStyle === "dashed" ? "dashed" as const : "glow" as const,
     canvasEdgeAnimationEnabled: general.canvasEdgeAnimationEnabled !== false,
+    canvasEdgeGlowStyle: general.canvasEdgeGlowStyle === "smooth" ? "smooth" as const : "meteor" as const,
+    canvasEdgeGlowColor: colorSetting(general.canvasEdgeGlowColor, defaultEdgeGlowColor),
+    canvasEdgeGlowSize: integerSetting(general.canvasEdgeGlowSize, 1, 16, 1),
+    canvasEdgeTrailLength: integerSetting(general.canvasEdgeTrailLength, 5, 80, 50),
+    canvasEdgeFlowSpeed: integerSetting(general.canvasEdgeFlowSpeed, 25, 300, 100),
+    canvasEdgeDensity: integerSetting(general.canvasEdgeDensity, 1, 6, 2),
+    canvasConnectedNodeHighlightEnabled: general.canvasConnectedNodeHighlightEnabled !== false,
+    canvasDimUnrelatedEnabled: general.canvasDimUnrelatedEnabled === true,
+    canvasDimUnrelatedOpacity: integerSetting(general.canvasDimUnrelatedOpacity, 0, 100, 30),
     canvasEdgeColorMode: general.canvasEdgeColorMode === "none" || general.canvasEdgeColorMode === "custom" ? general.canvasEdgeColorMode : "theme",
-    canvasEdgeColor: typeof general.canvasEdgeColor === "string" && /^#[\da-f]{6}$/i.test(general.canvasEdgeColor) ? general.canvasEdgeColor : defaultUiSettings.primaryColor,
+    canvasEdgeColor: colorSetting(general.canvasEdgeColor, defaultUiSettings.primaryColor),
     canvasShortcuts: Object.fromEntries(canvasShortcutFields.map(field => {
       if (savedBindings.has(field.id)) return [field.id, savedBindings.get(field.id)];
       const binding = defaultCanvasShortcuts[field.id];
@@ -175,10 +229,25 @@ export const privacySettings = computed(() => {
 
 export type CustomProviderModel = { id: string; label: string; contextWindow?: number; maxOutputTokens?: number; reasoningEfforts?: ReasoningEfforts };
 export type CustomProvider = { id: string; label: string; icon?: string; version?: string; apiUrl: string; apiKey: string; headers?: Record<string, string>; protocol: string; cli?: string; models: CustomProviderModel[] };
-export const toonflowAccountToken = computed(() => {
+const savedAccountToken = computed(() => {
   const account = settings.value.toonflowAccount as { token?: unknown } | null | undefined;
   return typeof account?.token === "string" ? account.token.trim() : "";
 });
+const expiredToken = ref("");
+export const toonflowAccountToken = computed(() => savedAccountToken.value === expiredToken.value ? "" : savedAccountToken.value);
+
+onChannelUnauthorized(authorization => {
+  const token = toonflowAccountToken.value;
+  if (publicWeb.value || !token || authorization !== `Bearer ${token}`) return;
+  // 立即停用失效凭据，合并并发的 401。保存排队和冲突重放时都要核对账号，避免退出新会话。
+  expiredToken.value = token;
+  void saveSettings(() => !publicWeb.value && savedAccountToken.value === token ? { toonflowAccount: null } : undefined).then(saved => {
+    if (saved) ElMessage.warning("账号登录已失效，请到账号与余额重新登录");
+  }, () => {
+    if (savedAccountToken.value === token) ElMessage.error("账号登录已失效，退出状态保存失败，请到账号与余额重新登录");
+  });
+});
+
 export const customProviders = computed<CustomProvider[]>(() => {
   const providers = Array.isArray(settings.value.customProviders) ? [...settings.value.customProviders] : [];
   const accountProvider = settings.value.toonflowProvider as CustomProvider | null | undefined;
@@ -224,7 +293,7 @@ export async function refreshToonflowProvider() {
   }
 }
 
-type ResolvedAiModel = { providerId: string; providerLabel: string; modelId: string; routeId?: string; label: string; tags?: { text: string; style: string }[]; icon?: string; contextWindow: number; reasoningLevels: ThinkingLevel[] };
+export type ResolvedAiModel = { providerId: string; providerLabel: string; modelId: string; routeId?: string; label: string; tags?: { text: string; style: string }[]; icon?: string; contextWindow: number; reasoningLevels: ThinkingLevel[] };
 const availableModels = ref<ResolvedAiModel[]>([]);
 const modelRequests = ref(0);
 const modelLoadFailed = ref(false);
@@ -471,6 +540,7 @@ watch(settings, () => {
   });
 }, { deep: true, flush: "sync" });
 
-watch(() => settings.value.toonflowAccount, () => {
+watch(savedAccountToken, () => { expiredToken.value = ""; }, { flush: "sync" });
+watch(toonflowAccountToken, () => {
   if (settingsReady) void refreshToonflowProvider();
 }, { flush: "sync" });

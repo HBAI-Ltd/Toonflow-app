@@ -11,7 +11,9 @@
         <li v-for="choice in visible" :key="choice.key">
           <button type="button" class="choiceCard" :aria-pressed="order.has(choice.key)" :title="choice.title" @click="emit('choose', choice)">
             <mediaChoicePreview class="tilePreview" :media="choice.media" :text="choice.text" :name="choice.name" />
-            <span v-if="order.has(choice.key)" class="choiceOrder" aria-hidden="true">{{ order.get(choice.key) }}</span>
+            <transition name="selection">
+              <span v-if="order.has(choice.key)" class="choiceOrder" aria-hidden="true">{{ order.get(choice.key) }}</span>
+            </transition>
             <span class="choiceName">{{ choice.name }}</span>
           </button>
           <el-button v-if="choice.media && /^(audio|video)\//.test(choice.media.mimeType)" class="previewButton" circle size="small"
@@ -82,7 +84,11 @@ const visible = computed(() => matches.value.slice((currentPage.value - 1) * pag
       display: grid; position: relative; width: 100%; padding: 0; border: 1px solid var(--el-border-color-lighter); overflow: hidden;
       border-radius: var(--el-border-radius-base); text-align: start; cursor: pointer; font: inherit; color: var(--el-text-color-regular); background: var(--el-fill-color-blank);
       &:hover { border-color: var(--el-border-color-darker); }
-      &[aria-pressed="true"], &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -1px; }
+      &:focus-visible {
+        outline: none;
+        .choiceName { text-decoration: underline 2px; text-underline-offset: 2px; }
+      }
+      &[aria-pressed="true"] { outline: 2px solid var(--el-color-primary); outline-offset: -1px; }
       .tilePreview { width: 100%; height: auto; max-height: 190px; aspect-ratio: 16 / 10; }
       .choiceName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 7px 9px; font-size: 12px; }
       .choiceOrder { position: absolute; top: 5px; inset-inline-end: 5px; display: grid; place-items: center; min-width: 18px; height: 18px; border-radius: 4px; background: var(--el-color-primary); color: white; font-weight: 600; font-size: 11px; }

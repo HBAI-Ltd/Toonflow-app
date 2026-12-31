@@ -23,6 +23,10 @@ const inputSchema = z.strictObject({
 export default Router().post("/", validateFields(inputSchema.shape), async (req, res) => {
   u.mcpControl.assertAppRequest(req);
   const input = inputSchema.parse(req.body);
+  if (u.multiTenant.isEnabled()) {
+    u.multiTenant.requireAdmin(req);
+    if (input.directory) throw Object.assign(new Error("供应商助手不能访问项目目录"), { status: 403 });
+  }
   const directory = input.directory ? await u.workspace.resolveWorkspace(req, input.directory) : undefined;
   const controller = new AbortController();
   let sessionId: string | undefined;

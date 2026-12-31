@@ -9,7 +9,8 @@
       v-for="group in groups"
       :key="group.id"
       ref="groupHandleRefs"
-      :nodes="[group]"
+      :node="group"
+      :selectionAnchor="selectionHandleRef?.visibleAnchor"
       @start="startSelectionConnection"
       @release="(event, nodes) => openMenu(event, true, [], undefined, nodes)" />
   </div>
@@ -31,7 +32,7 @@
       <el-dropdown-menu
         ref="menuList"
         class="nodeMenu"
-        @focus.self="menuLevel === 'nodes' && nodeMenuItemsRef?.focusFirst()"
+        @focus.self="focusCreationMenu"
         :aria-label="menuLevel === 'selection' ? '选区操作' : menuLevel === 'arrange' ? '整理选中节点' : menuLevel === 'actions' ? '操作菜单' : '添加节点'">
         <template v-if="menuLevel === 'selection'">
           <el-dropdown-item v-if="saveSelection" command="saveSelection" :icon="IconLibraryPlus" :disabled="selectionBusy || deleting || !canSaveSelection">
@@ -82,11 +83,15 @@
         </template>
         <template v-else>
           <el-dropdown-item v-if="!directNodes" command="actions" :icon="IconChevronLeft">返回操作菜单</el-dropdown-item>
-          <el-dropdown-item v-else disabled>添加节点</el-dropdown-item>
-          <el-dropdown-item v-if="!menuItems.length" disabled>{{ pendingHandle || pendingGroup.length ? "没有可连接的节点" : "没有可显示的节点" }}</el-dropdown-item>
+          <li v-if="menuItems.length" class="nodeFilter" role="none" @keydown.stop="filterKey" @pointerdown.stop @mousedown.stop @click.stop>
+            <el-input ref="filterInput" v-model="filterText" :prefixIcon="IconSearch" placeholder="搜索要添加的节点" aria-label="搜索要添加的节点" clearable />
+          </li>
+          <el-dropdown-item v-else disabled>{{ pendingHandle || pendingGroup.length ? "没有可连接的节点" : "没有可显示的节点" }}</el-dropdown-item>
+          <el-dropdown-item v-if="!creationMenu.length" disabled>没有匹配的节点</el-dropdown-item>
           <cascadeMenuItems
-            v-if="menuVisible"
+            v-else-if="menuVisible"
             ref="nodeMenuItemsRef"
+            class="creationMenu"
             :items="creationMenu"
             :icons="nodeIcons"
             :appendTo="menuContainer"
@@ -101,20 +106,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffect, type Component } from "vue";
 import { useVueFlow, type ConnectingHandle, type GraphNode, type HandleType } from "@vue-flow/core";
-import { getAssetOutputs, isTypeCompatible, useNodeEvent, validateConnection, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
+import { connectionError, getAssetOutputs, isTypeCompatible, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { ElMessage } from "element-plus";
-import type { DropdownInstance } from "element-plus";
+import type { DropdownInstance, InputInstance } from "element-plus";
 import selectionHandle from "./selectionHandle.vue";
 import cascadeMenuItems, { type CascadeMenuItem } from "@toonflow/node-shared/cascadeMenuItems";
 import { translate } from "@toonflow/i18n/vue";
 import { generalSettings } from "@/stores/settings";
+import { isMobile } from "@/lib/platform";
 import extensionMenu from "@/pages/workspace/components/extensionMenu.vue";
 import { nodeTarget, type WorkspaceTarget } from "@/pages/workspace/tenantTarget";
 import { filterNodeMenu, resolveNodeMenu } from "@toonflow/contracts/nodeMenu";
 import { getSelectionConnections } from "../selectionConnections";
-import { getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { deleteCanvasNodes, getSelectionRoots, getSelectionTree } from "../selectionNodes";
 import { canConnectNode, mountRemoteNode } from "../useDeferredNodes";
 import { arrangeSelection } from "../arrangeSelection";
+import { isPlainEdge, plainEdgeElement } from "../useWebglEdges";
 import {
   IconClipboard,
   IconCopy,
@@ -122,6 +129,7 @@ import {
   IconTrash,
   IconBox,
   IconLibraryPlus,
+  IconSearch,
   IconUpload,
   IconPlus,
   IconArrowBackUp,
@@ -134,8 +142,9 @@ import {
   IconLayoutDashboard,
 } from "@tabler/icons-vue";
 
-const { remoteNodes = [], target, disabled = false, pasteNode, uploadFiles, saveSelection, canUndo = false, canRedo = false, selectionBusy = false, canCopyAssets, batchHistory } = defineProps<{
+const { remoteNodes = [], target, getSignal, disabled = false, pasteNode, uploadFiles, saveSelection, canUndo = false, canRedo = false, selectionBusy = false, canCopyAssets, batchHistory } = defineProps<{
   target?: WorkspaceTarget;
+  getSignal: () => AbortSignal;
   remoteNodes?: { type: string; label: string }[];
   disabled?: boolean;
   pasteNode?: (position: { x: number; y: number }) => Promise<boolean>;
@@ -147,10 +156,13 @@ const { remoteNodes = [], target, disabled = false, pasteNode, uploadFiles, save
   canCopyAssets?: (nodes: GraphNode[]) => boolean;
   batchHistory?: (action: () => Promise<void>) => Promise<void>;
 }>();
-const emit = defineEmits<{ history: []; undo: []; redo: []; duplicateSelection: []; copySelectionAssets: []; copySelection: [] }>();
+const emit = defineEmits<{ history: []; undo: []; redo: []; duplicateSelection: []; copySelectionAssets: []; copySelection: []; manualCreate: [node: GraphNode] }>();
 const menu = ref<DropdownInstance>();
 const menuList = ref<{ $el: HTMLElement }>();
 const menuVisible = ref(false);
+const filterInput = ref<InputInstance>();
+const filterText = ref("");
+let touchMenu = false;
 const nodeMenuItemsRef = ref<InstanceType<typeof cascadeMenuItems>>();
 const menuContainer = computed(() => menuList.value?.$el.closest<HTMLElement>(".el-dropdown__popper") ?? undefined);
 const menuLevel = ref<"actions" | "nodes" | "selection" | "arrange">("actions");
@@ -224,15 +236,44 @@ const menuItems = computed(() => filterNodeMenu(
 ));
 
 const nodeIcons = computed(() => new Map(filteredNodes.value.map(node => [node.type, node.icon])));
-const creationMenu = computed<CascadeMenuItem[]>(() => [...menuItems.value, {
-  id: "upload", label: translate("上传"), type: "upload", icon: IconUpload, disabled: !uploadFiles, divided: true,
-}]);
+const creationMenu = computed<CascadeMenuItem[]>(() => {
+  const query = filterText.value.trim().toLocaleLowerCase();
+  if (!query) return [...menuItems.value, {
+    id: "upload", label: translate("上传"), type: "upload", icon: IconUpload, disabled: !uploadFiles, divided: true,
+  }];
+  // 从已过滤端口类型和隐藏设置的菜单取叶子，保留自定义顺序，支持用别名或原名查找。
+  const labels = new Map(remoteNodes.map(node => [node.type, node.label]));
+  const matches = (items: CascadeMenuItem[]): CascadeMenuItem[] => items.flatMap(item => {
+    if (!item.type) return matches(item.children ?? []);
+    return [item.label, labels.get(item.type)].some(label => label?.toLocaleLowerCase().includes(query)) ? [item] : [];
+  });
+  return matches(menuItems.value);
+});
+
+function focusCreationMenu() {
+  if (menuLevel.value !== "nodes" || !menuVisible.value) return;
+  if (touchMenu || !filterInput.value) nodeMenuItemsRef.value?.focusFirst();
+  else filterInput.value.focus();
+}
+
+function filterKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Tab" || event.key === "Escape") return menu.value?.handleClose();
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
+  event.preventDefault();
+  if (event.key === "ArrowDown") return nodeMenuItemsRef.value?.focusFirst(true);
+  const buttons = menuList.value?.$el.querySelectorAll<HTMLButtonElement>('.creationMenu [role="menuitem"]');
+  if (!buttons?.length) return;
+  if (event.key === "ArrowUp") return buttons[buttons.length - 1].focus();
+  // 复用首项的点击逻辑，自定义排序后首项也可能是分组。
+  if (!event.repeat) buttons[0].click();
+}
 
 async function onMenuVisibleChange(visible: boolean) {
   menuVisible.value = visible;
   if (!visible) return clearConnection();
   await nextTick();
-  if (menuLevel.value === "nodes") nodeMenuItemsRef.value?.focusFirst();
+  focusCreationMenu();
 }
 
 function clearSelectionHandles() {
@@ -275,10 +316,26 @@ flow.onConnectEnd((event) => {
   if (!handle || flow.connectionStatus.value === "valid" || !event || event.type === "touchcancel") return;
   const node = flow.findNode(handle.nodeId);
   if (!node || handle.id == null) return;
+  const end = flow.connectionEndHandle.value;
+  if (end && flow.connectionStatus.value === "invalid") {
+    if (end.nodeId === handle.nodeId && end.type === handle.type && end.id === handle.id) return;
+    const other = flow.findNode(end.nodeId);
+    if (!other || disabled) return;
+    if (end.type === handle.type) return void ElMessage.warning("请将输出端口连接到输入端口");
+    const [source, target] = handle.type === "source" ? [handle, end] : [end, handle];
+    const sourceNode = handle.type === "source" ? node : other;
+    const targetNode = handle.type === "source" ? other : node;
+    const reason = connectionError({
+      source: source.nodeId, target: target.nodeId, sourceHandle: source.id ?? null, targetHandle: target.id ?? null,
+    }, { sourceNode, targetNode, nodes: flow.getNodes.value, edges: flow.getEdges.value });
+    ElMessage.warning(reason || "目标端口当前不允许连接，请选择其他端口");
+    return;
+  }
   const point = "changedTouches" in event ? event.changedTouches[0] : event;
   if (!point) return;
   const target = document.elementFromPoint(point.clientX, point.clientY);
-  if (!target?.classList.contains("vue-flow__pane") || !flow.vueFlowRef.value?.contains(target)) return;
+  if (!target || target.closest(".vue-flow") !== flow.vueFlowRef.value) return;
+  if (!target.classList.contains("vue-flow__pane") && !plainEdgeElement(flow, target)) return;
   void openMenu(event, true, [], { node, id: handle.id, type: handle.type, start: { ...handle } });
 });
 
@@ -293,6 +350,8 @@ async function openMenu(event: MouseEvent | TouchEvent, nodesOnly = false, selec
   if (disabled || !menu.value || (handle && flow.findNode(handle.node.id) !== handle.node)) return;
   pendingHandle.value = handle;
   pendingGroup.value = group;
+  touchMenu = isMobile || "changedTouches" in event || ("pointerType" in event && event.pointerType === "touch");
+  filterText.value = "";
   directNodes.value = nodesOnly;
   selectedNodes.value = [...selection];
   menuLevel.value = selection.length ? "selection" : nodesOnly ? "nodes" : "actions";
@@ -311,6 +370,9 @@ async function openMenu(event: MouseEvent | TouchEvent, nodesOnly = false, selec
 }
 
 onPaneContextMenu(openMenu);
+flow.onEdgeContextMenu(({ event, edge }) => {
+  if (event instanceof MouseEvent && isPlainEdge(edge, flow.defaultEdgeOptions.value?.class)) flow.emits.paneContextMenu(event);
+});
 onSelectionContextMenu(({ event, nodes }) => openMenu(event, false, nodes));
 onPaneClick(() => menu.value?.handleClose());
 onMoveStart(() => menu.value?.handleClose());
@@ -332,9 +394,10 @@ async function handleCommand(command: unknown) {
   if (disabled || typeof command !== "string") return;
   if (command === "nodes" || command === "actions" || command === "selection" || command === "arrange") {
     if (command === "arrange" && !canArrangeSelection.value) return;
+    filterText.value = "";
     menuLevel.value = command;
     await nextTick();
-    if (command === "nodes") nodeMenuItemsRef.value?.focusFirst();
+    if (command === "nodes") focusCreationMenu();
     else menuList.value?.$el.focus();
     return;
   }
@@ -375,6 +438,14 @@ async function handleCommand(command: unknown) {
   await runCommand(command);
 }
 
+function finishNodeCreation(node: GraphNode) {
+  clearConnection();
+  flow.removeSelectedElements();
+  flow.nodesSelectionActive.value = false;
+  flow.addSelectedNodes([node]);
+  menu.value?.handleClose();
+}
+
 async function runCommand(command: unknown) {
   if (command === "horizontal" || command === "vertical" || command === "grid") {
     if (!canArrangeSelection.value) return;
@@ -404,18 +475,15 @@ async function runCommand(command: unknown) {
   if (group.some(source => flow.findNode(source.id) !== source)) return;
   const id = crypto.randomUUID();
   addNodes({ id, type: node.type, position: { ...nodePosition }, data: { label: node.label } });
-  if (!handle && !group.length) {
-    flow.removeSelectedElements();
-    flow.nodesSelectionActive.value = false;
-    const created = flow.findNode(id);
-    if (created) flow.addSelectedNodes([created]);
-    return menu.value?.handleClose();
-  }
+  const added = flow.findNode(id);
+  if (!added) return void ElMessage.error("节点创建失败");
+  emit("manualCreate", added);
+  if (!handle && !group.length) return finishNodeCreation(added);
   // 关菜单、重新拖线或切换画布会清掉本次连接，旧加载完成后不能操作新的菜单和选区。
   connectingId = id;
   let created: GraphNode;
   try {
-    created = await mountRemoteNode(flow, flow.findNode(id));
+    created = await mountRemoteNode(flow, added);
   } catch (error) {
     if (connectingId !== id) return;
     clearConnection();
@@ -430,27 +498,25 @@ async function runCommand(command: unknown) {
     return menu.value?.handleClose();
   }
   if (group.length) {
-    const connections = flow.nodesConnectable.value
+    const result = flow.nodesConnectable.value
       ? getSelectionConnections(group, created, flow)
       : undefined;
-    if (connections) {
-      flow.addEdges(connections);
-      flow.removeSelectedElements();
-      flow.nodesSelectionActive.value = false;
-      clearConnection();
-      menu.value?.handleClose();
+    if (result?.connections) {
+      flow.addEdges(result.connections);
+      finishNodeCreation(created);
     } else {
       flow.removeNodes(id, true);
       flow.removeSelectedElements();
       flow.addSelectedNodes(group);
       flow.nodesSelectionActive.value = true;
-      ElMessage.warning("目标节点的接收规则不允许整组连接，请尝试分别连接。");
+      ElMessage.warning(result?.error || "当前画布不允许连接");
     }
     return;
   }
   if (!handle) return;
   const sourceNode = handle.type === "source" ? handle.node : created;
   const targetNode = handle.type === "target" ? handle.node : created;
+  let reason: string | undefined;
   const connection = (created.data.handles as NodeHandle[] | undefined)
     ?.filter((item) => item.type !== handle.type)
     .map((item) => ({
@@ -459,36 +525,23 @@ async function runCommand(command: unknown) {
       sourceHandle: handle.type === "source" ? handle.id : item.id,
       targetHandle: handle.type === "target" ? handle.id : item.id,
     }))
-    .find(
-      (item) =>
-        flow.nodesConnectable.value &&
-        canConnectNode(sourceNode) &&
-        canConnectNode(targetNode) &&
-        validateConnection(item, { sourceNode, targetNode, nodes: flow.getNodes.value, edges: flow.getEdges.value })
-    );
+    .find(item => {
+      if (!flow.nodesConnectable.value || !canConnectNode(sourceNode) || !canConnectNode(targetNode)) return false;
+      reason = connectionError(item, { sourceNode, targetNode, nodes: flow.getNodes.value, edges: flow.getEdges.value });
+      return !reason;
+    });
   if (connection) flow.addEdges(connection);
-  else ElMessage.warning("节点已创建，但没有兼容的端口可连接。");
-  clearConnection();
-  menu.value?.handleClose();
+  else ElMessage.warning(reason ? `节点已创建，${reason}` : "节点已创建，但没有兼容的端口可连接。");
+  finishNodeCreation(created);
 }
 
 async function deleteSelection(selection = selectedNodes.value) {
   if (selectionBusy || deleting.value) return;
   const nodes = getSelectionTree(selection.filter(node => node.deletable !== false), flow.getNodes.value).reverse();
-  const nodeIds = new Set(nodes.filter(node => node.deletable !== false).map(node => node.id));
+  if (!nodes.length) return;
   deleting.value = true;
   try {
-    for (const node of nodes) {
-      if (node.deletable === false || flow.findNode(node.id) !== node) continue;
-      if (flow.getNodes.value.some(item => item.parentNode === node.id && !nodeIds.has(item.id))) throw new Error("分组中存在不可删除的节点");
-      if (flow.getConnectedEdges(node.id).some((edge) => edge.deletable === false)) throw new Error("节点存在不可删除的连接");
-    }
-    for (const node of nodes) {
-      if (node.deletable === false || flow.findNode(node.id) !== node) continue;
-      await useNodeEvent(node.id, flow).emit("delete");
-      if (flow.getNodes.value.some(item => item.parentNode === node.id)) throw new Error("分组内容已变化，请重新删除");
-      if (flow.findNode(node.id) === node) flow.removeNodes(node.id, true);
-    }
+    await deleteCanvasNodes(flow, nodes, getSignal());
     menu.value?.handleClose();
   } catch (error) {
     const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -512,6 +565,17 @@ async function deleteSelection(selection = selectedNodes.value) {
 
 .nodeMenu {
   min-width: 180px;
+
+  .nodeFilter {
+    padding: 4px 8px 8px;
+    list-style: none;
+    width: min(224px, calc(100vw - 36px));
+
+    &:focus-within + .creationMenu :deep(.menuButton:first-child) {
+      color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+    }
+  }
 
   :deep(.el-divider--horizontal) {
     margin: 4px 0;

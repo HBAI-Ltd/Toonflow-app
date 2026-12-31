@@ -1,7 +1,5 @@
 {
   "0 表示不限制": "0 tidak terbatas",
-  "保存后立即应用于所有使用默认上限的账号。填 0 表示不限制。超出上限后无法新建项目、上传文件或发起生成。": "Setelah disimpan, segera diterapkan pada semua akun yang menggunakan batas atas default. mengisi 0 tidak terbatas. tidak dapat membangun item baru, memuat file, atau memulai produksi setelah melebihi batas atas.",
-  "不含回收站里的项目；用量每 30 秒统计一次。": "Tidak termasuk item di stasiun kitar semula; dosis dikira sekali setiap 30 detik.",
   "不限制": "Tidak Terbatas",
   "撤销修改": "Pembatalan perubahan",
   "单独上限（MB）": "Jumlah maksimum yang terpisah ( MB )",
@@ -20,13 +18,11 @@
   "默认空间上限已更新": "Ruang batas lalai telah diperbarui",
   "默认配额": "Kuota yang dibayarkan",
   "默认上限": "Menghitung batas",
-  "默认项目空间上限（MB）": "Perbandingan ruang proyek lalai (MB )",
   "上限": "batas atas",
   "设置个人空间上限": "Menetapkan batas ruang pribadi",
   "设置默认空间上限": "Tetapkan batas ruang lalai",
   "设置默认上限": "Tetapkan batas atas",
   "使用默认": "Menggunakan default",
-  "项目空间": "Ruang proyek",
   "项目与空间": "Proyek dan Ruang",
   "已恢复默认上限": "Kembali ke batas yang sudah",
   "已用": "sudah digunakan",
@@ -36,5 +32,8 @@
   "账号空间": "Ruang Akun",
   "账号空间上限已更新": "Ruang rekening sudah diperbarui.",
   "重新读取默认上限": "Membaca ulang batas atas default",
-  "重新读取上限": "Membaca kembali batas"
+  "重新读取上限": "Membaca kembali batas",
+  "默认账号空间上限（MB）": "Batas ruang akun default (MB)",
+  "项目和个人素材库共用账号空间。填 0 表示不限制。保存后立即应用于所有使用默认上限的账号。达到上限后无法新建项目、上传文件或发起生成。": "Proyek dan pustaka pribadi menggunakan ruang akun yang sama. Isi 0 untuk penggunaan tanpa batas. Setelah disimpan, batas langsung berlaku untuk semua akun yang menggunakan batas default. Jika batas tercapai, Anda tidak dapat membuat proyek, mengunggah file, atau memulai pembuatan konten.",
+  "用量包含本人项目和个人素材库，不含回收站里的项目。": "Penggunaan mencakup proyek dan pustaka pribadi Anda, tidak termasuk proyek di tempat sampah."
 }

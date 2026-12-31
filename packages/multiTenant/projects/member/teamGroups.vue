@@ -7,20 +7,21 @@
     <div v-else-if="!team" class="welcome">
       <h2>{{ translate("团队") }}</h2>
       <p>{{ translate("队长统一付费，可为成员设置累计限额，也可以共享自己的项目。") }}</p>
+      <p :id="assetNoticeId">{{ translate("创建或加入团队后，个人素材库中现有和新增的全部素材都会与队友共享。所有成员都能添加素材、移动或删除原件。离队后，双方无法再访问彼此的素材库。") }}</p>
       <div class="choices">
         <form @submit.prevent="join">
           <icon-ticket :size="26" stroke="1.7" aria-hidden="true" />
           <h3>{{ translate("加入团队") }}</h3>
           <el-input v-model="inviteCode" :placeholder="translate('输入 16 位邀请码')" :aria-label="translate('邀请码')" :disabled="locked"
             :maxlength="64" autocomplete="off" clearable />
-          <el-button type="primary" nativeType="submit" :disabled="locked || !inviteCode.trim()">{{ translate("加入团队") }}</el-button>
+          <el-button type="primary" nativeType="submit" :aria-describedby="assetNoticeId" :disabled="locked || !inviteCode.trim()">{{ translate("加入团队") }}</el-button>
         </form>
         <form @submit.prevent="load({ action: 'create', name: teamName.trim() })">
           <icon-users-group :size="26" stroke="1.7" aria-hidden="true" />
           <h3>{{ translate("创建团队") }}</h3>
           <el-input v-model="teamName" :placeholder="translate('输入团队名称')" :aria-label="translate('团队名称')" :disabled="locked"
             :maxlength="60" autocomplete="off" clearable />
-          <el-button nativeType="submit" :disabled="locked || !teamName.trim()">{{ translate("创建团队") }}</el-button>
+          <el-button nativeType="submit" :aria-describedby="assetNoticeId" :disabled="locked || !teamName.trim()">{{ translate("创建团队") }}</el-button>
         </form>
       </div>
     </div>
@@ -77,7 +78,7 @@
           <code dir="ltr">{{ team.inviteCode }}</code>
           <el-button text type="primary" :icon="IconCopy" @click="copyCode(team.inviteCode)">{{ translate("复制邀请码") }}</el-button>
         </div>
-        <p>{{ translate("持码即可加入，新成员默认不限额。请只分享给信任的人。") }}</p>
+        <p>{{ translate("持码即可加入。新成员默认不限额，还能移动或删除所有成员的素材原件。请只分享给信任的人。") }}</p>
       </div>
 
       <template v-if="!owner">
@@ -86,7 +87,7 @@
           <div><dt>{{ translate("预占中") }}</dt><dd>{{ formatCredits(person.reservedMicros) }}</dd></div>
           <div><dt>{{ translate("累计限额") }}</dt><dd>{{ limitLabel(person) }}</dd></div>
         </dl>
-        <p class="note">{{ translate("单位为 Credits，预占也计入累计限额。") }}</p>
+        <p class="note">{{ t`单位为 ${dashboard?.unit}，预占也计入累计限额。` }}</p>
       </template>
       <teamProjects class="projects" :key="team.id" :projects="team.projects" :owner="owner" :disabled="locked || !!editing"
         @openProject="emit('openProject', $event)" @share="change({ action: 'share', projectId: $event }, translate('已共享项目'))"
@@ -98,7 +99,7 @@
         <h3>{{ translate("团队成员") }}<span>{{ team.members.length }}</span></h3>
         <div class="columns" aria-hidden="true">
           <span>{{ translate("成员") }}</span>
-          <span>{{ translate("累计消费（Credits）") }}</span>
+          <span>{{ t`累计消费（${dashboard?.unit}）` }}</span>
           <span>{{ translate("累计限额") }}</span>
           <span>{{ translate("操作") }}</span>
         </div>
@@ -143,7 +144,7 @@
           <form v-if="editing === person.userId" class="limitForm" @submit.prevent="saveLimit">
             <el-input ref="limitInputs" v-model="value" :disabled="locked" :maxlength="17" inputmode="decimal"
               :aria-label="translate('累计限额')" :placeholder="translate('不限额')" @keydown.esc="cancel">
-              <template #suffix>Credits</template>
+              <template #suffix>{{ dashboard?.unit }}</template>
             </el-input>
             <div class="actions">
               <el-button :disabled="locked" @click="cancel">{{ translate("取消") }}</el-button>
@@ -159,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox } from "element-plus";
 import {
   IconAdjustments, IconChevronDown, IconCopy, IconCrown, IconDots, IconLogout, IconPencil,
@@ -179,7 +180,8 @@ import "element-plus/es/components/message-box/style/css";
 
 const props = defineProps<MemberContext & { disabled: boolean }>();
 const emit = defineEmits<{ openProject: [id: string] }>();
-const dashboard = ref<TeamDashboard>();
+const assetNoticeId = useId();
+const dashboard = ref<TeamDashboard & { unit: string }>();
 const team = computed(() => dashboard.value?.team);
 const owner = computed(() => !!team.value && team.value.ownerUserId === dashboard.value?.userId);
 const successorName = computed(() => team.value?.members.find(person => person.userId === team.value?.transfer?.userId)?.userName);
@@ -329,7 +331,7 @@ async function load(data?: Record<string, unknown>, success?: string, quiet = fa
   try {
     if (data) await submitCommand(data, signal, success);
     if (signal.aborted) return;
-    const result = await props.request<TeamDashboard>({ method: "GET", url, signal });
+    const result = await props.request<TeamDashboard & { unit: string }>({ method: "GET", url, signal });
     if (signal.aborted || (quiet && (editing.value || confirming))) return;
     if (result.team?.id !== team.value?.id || result.team?.ownerUserId !== team.value?.ownerUserId) {
       cancel();

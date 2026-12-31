@@ -1,31 +1,32 @@
 <template>
-  <assetBrowser v-if="visible && expanded" v-model:folder="folder" v-model:searchQuery="searchQuery" v-model:newFolderName="newFolderName" :entries="entries" :loading="loading" :uploading="uploading" :newFolderParent="newFolderParent" :folderSaving="folderSaving" :mediaKind="mediaKind" :assetUrl="assetUrl" :accept="accept" :selectionOrder="selectionOrder" :canSelect="canSelect" :selecting="selecting" :expandedFolders="expandedFolders" @select="emit('select', $event)" @upload="fileInput?.click()" @startFolder="startFolder" @addRemote="openRemote" @saveFolder="saveFolder" @cancelFolder="cancelFolder" @preview="openPreview" @menu="openItemMenu" @drag="dragAsset" @expandFolder="expandFolder" @collapseFolder="collapseFolder" />
+  <assetBrowser v-if="visible && expanded" v-model:folder="folder" v-model:searchQuery="searchQuery" v-model:newFolderName="newFolderName" :entries="entries" :loading="loading || !ready" :uploading="uploading" :newFolderParent="newFolderParent" :folderSaving="folderSaving" :mediaKind="mediaKind" :accept="accept" :selectionOrder="selectionOrder" :canSelect="canSelect" :selecting="selecting" :expandedFolders="expandedFolders" @select="emit('select', $event)" @upload="chooseUpload" @startFolder="startFolder" @addRemote="openRemote" @saveFolder="saveFolder" @cancelFolder="cancelFolder" @preview="openPreview" @menu="openItemMenu" @drag="dragAsset" @expandFolder="expandFolder" @collapseFolder="collapseFolder" />
   <el-card v-else-if="visible" class="assetLibrary" shadow="never" :bodyStyle="{ padding: '8px' }" role="region" aria-label="素材库" @dblclick.stop>
     <div class="libraryToolbar">
       <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索素材" aria-label="搜索素材" clearable @keydown.esc.stop="searchQuery = ''" />
-      <el-button class="toolbarButton" text :icon="IconUpload" title="本地上传" aria-label="本地上传" :loading="uploading" :disabled="loading || newFolderParent !== undefined" @click="fileInput?.click()" />
-      <el-button class="toolbarButton" text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="newFolderParent !== undefined" @click="startFolder" />
-      <el-button class="toolbarButton" text :icon="IconCloudPlus" title="添加远端文件夹" aria-label="添加远端文件夹" :disabled="newFolderParent !== undefined" @click="openRemote" />
+      <el-button class="toolbarButton" text :icon="IconUpload" title="本地上传" aria-label="本地上传" :loading="uploading" :disabled="!canWrite || newFolderParent !== undefined" @click="chooseUpload" />
+      <el-button class="toolbarButton" text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="!canWrite || newFolderParent !== undefined" @click="startFolder" />
+      <el-button v-if="!publicWeb" class="toolbarButton" text :icon="IconCloudPlus" title="添加远端文件夹" aria-label="添加远端文件夹" :disabled="newFolderParent !== undefined" @click="openRemote" />
       <el-button class="toolbarButton" text :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="visible = false" />
     </div>
+    <p v-if="team" class="teamNotice">团队成员都能修改和删除素材原件。<span v-if="folder === '.'">请先选中成员文件夹再上传或新建。</span></p>
     <el-scrollbar class="libraryScroll" maxHeight="min(440px, calc(100dvh - 198px))">
-      <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name', class: (data: TreeNodeData) => ({ picked: pickedPaths.has(data.path) }) }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent :emptyText="loading ? '' : searchQuery.trim() ? '没有找到匹配的素材' : '暂无素材'" @nodeClick="clickEntry" @nodeExpand="(entry: AssetEntry) => expandFolder(entry.path)" @nodeCollapse="(entry: AssetEntry) => collapseFolder(entry.path)">
+      <el-tree ref="assetTree" :key="revealVersion" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name', class: (data: TreeNodeData) => ({ picked: pickedPaths.has(data.path) }) }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="expandedFolders" :autoExpandParent="false" highlightCurrent :emptyText="loading ? '' : searchQuery.trim() ? '没有找到匹配的素材' : '暂无素材'" @nodeClick="clickEntry" @nodeExpand="(entry: AssetEntry) => expandFolder(entry.path)" @nodeCollapse="(entry: AssetEntry) => collapseFolder(entry.path)">
         <template #default="{ data, node }">
-          <div class="assetEntry" :title="data.error ? data.name + '：' + data.error : data.name" :draggable="data.type === 'file'" @dragstart.stop="dragAsset($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
+          <div class="assetEntry" :title="data.error ? data.name + '：' + data.error : data.name" :draggable="data.type === 'file'" @dragstart.stop="dragAsset($event, data)" @dblclick.stop="openPreview(data, undefined, $event)" @contextmenu="openItemMenu($event, data)">
             <span v-if="data.type === 'directory'" class="fileIcon">
               <component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" />
               <component :is="data.error ? IconCloudOff : IconCloud" v-if="data.remote" class="remoteBadge" :class="{ unavailable: data.error }" :size="11" role="img" :aria-label="data.error ? '远端文件夹无法访问' : '远端文件夹'" />
             </span>
-            <mentionThumbnail v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: getMediaMimeType({ name: data.path, type: '' }) }" globalAsset @click.exact.stop="openPreview(data)"><icon-photo :size="18" /></mentionThumbnail>
-            <mentionThumbnail v-else-if="mediaKind(data) === 'video'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: mentionAssetType(data.path).mimeType }" globalAsset @click.exact.stop="openPreview(data)"><icon-video :size="18" /></mentionThumbnail>
+            <mentionThumbnail v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :thumbnail="{ url: data.path, mimeType: getMediaMimeType({ name: data.path, type: '' }) }" globalAsset @click.exact.stop="openPreview(data, undefined, $event)"><icon-photo :size="18" /></mentionThumbnail>
+            <mentionThumbnail v-else-if="mediaKind(data) === 'video'" class="assetThumbnail" @loadedmetadata.capture="readDuration(data, $event)" @durationchange.capture="readDuration(data, $event)" :thumbnail="{ url: data.path, mimeType: mentionAssetType(data.path).mimeType }" globalAsset @click.exact.stop="openPreview(data)"><icon-video :size="18" /></mentionThumbnail>
             <span v-else class="fileIcon">
               <icon-music v-if="mediaKind(data) === 'audio'" :size="18" />
               <icon-file v-else :size="18" />
             </span>
             <el-input v-if="data.draft" ref="folderInput" v-model="newFolderName" class="folderNameInput" size="small" aria-label="文件夹名称" :disabled="folderSaving" @click.stop @keydown.stop @keydown.enter.prevent="saveFolder" @keydown.esc.prevent="cancelFolder" @blur="saveFolder" />
-            <span v-else class="assetName">{{ data.name }}</span>
-            <el-button v-if="mediaKind(data)" class="moreButton" text :icon="IconEye" :aria-label="'预览 ' + data.name" title="预览（也可双击素材）" @click.stop="openPreview(data)" />
-            <el-button v-if="!data.draft" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + data.name" title="更多" @click.stop="openItemMenu($event, data)" />
+            <span v-else class="assetName">{{ assetDisplayName(data) }}</span>
+            <el-button v-if="mediaKind(data)" class="moreButton" text :icon="IconEye" :aria-label="'预览 ' + assetDisplayName(data)" title="预览（也可双击素材）" @click.stop="openPreview(data, undefined, $event)" />
+            <el-button v-if="!data.draft && !data.member" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + assetDisplayName(data)" title="更多" @click.stop="openItemMenu($event, data)" />
           </div>
         </template>
       </el-tree>
@@ -42,11 +43,35 @@
   </el-card>
 
   <input ref="fileInput" type="file" multiple hidden aria-label="选择本地素材" :disabled="uploading" @change="uploadFiles" />
-  <assetMenu v-if="visible" ref="assetMenuRef" :entries="entries" :insert="canSelect ? undefined : insertCanvasAsset" @changed="refreshAssets" />
+  <assetMenu v-if="visible && ready" :key="membership" ref="assetMenuRef" :entries="entries" :insert="canSelect ? undefined : insertCanvasAsset" @changed="refreshAssets" />
 
-  <el-image-viewer v-if="previewAsset?.kind === 'image'" :urlList="[mediaSrc]" teleported @error="handleError" @close="previewAsset = undefined" />
+  <teleport v-if="previewAsset?.kind === 'image'" to="body">
+    <dialog ref="gallery" class="imageGallery" :aria-label="'图片预览 ' + imageName" @cancel.prevent="previewAsset = undefined"
+      @keydown.capture="galleryKey" @touchstart.capture="startSwipe" @touchend="finishSwipe" @touchcancel="swipe = undefined">
+      <el-image-viewer ref="viewer" :urlList="viewerUrls" :initialIndex="imageIndex" :showProgress="imageUrls.length > 1" :closeOnPressEscape="false"
+        @switch="switchImage" @error="handleError" @close="previewAsset = undefined">
+        <template #toolbar="{ actions, reset }">
+          <button type="button" title="缩小" aria-label="缩小" @click="actions('zoomOut')"><icon-zoom-out :size="20" /></button>
+          <button type="button" title="放大" aria-label="放大" @click="actions('zoomIn')"><icon-zoom-in :size="20" /></button>
+          <button type="button" title="切换原始大小和适应窗口" aria-label="切换原始大小和适应窗口" @click="reset()"><icon-arrows-maximize :size="20" /></button>
+          <button type="button" title="向左旋转" aria-label="向左旋转" @click="actions('anticlockwise')"><icon-rotate :size="20" /></button>
+          <button type="button" title="向右旋转" aria-label="向右旋转" @click="actions('clockwise')"><icon-rotate-clockwise :size="20" /></button>
+        </template>
+        <button type="button" class="galleryClose" aria-label="关闭图片预览" title="关闭图片预览" @click="previewAsset = undefined"><icon-x :size="22" /></button>
+        <template v-if="images.length > 1">
+          <button type="button" class="galleryPrevious" aria-label="上一张图片" @click="viewer?.setActiveItem(imageIndex - 1)"><icon-chevron-left :size="22" /></button>
+          <button type="button" class="galleryNext" aria-label="下一张图片" @click="viewer?.setActiveItem(imageIndex + 1)"><icon-chevron-right :size="22" /></button>
+        </template>
+        <el-button v-if="canSelect" class="selectPreview" type="primary" round :loading="selecting" :disabled="!canSelectPreview"
+          :title="previewEntry?.name" :aria-pressed="selectionOrder ? !!previewOrder : undefined"
+          @keydown.space.stop @keydown.enter.stop @click.stop="selectPreview">
+          {{ !selectionOrder ? '引用这张' : previewOrder ? t`取消选择（第 ${previewOrder} 项）` : '加入已选' }}
+        </el-button>
+      </el-image-viewer>
+    </dialog>
+  </teleport>
 
-  <el-dialog :modelValue="previewAsset?.kind === 'video'" :title="previewAsset?.name" width="min(800px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
+  <el-dialog :modelValue="previewAsset?.kind === 'video'" class="assetVideoDialog" :title="previewAsset?.name" width="min(800px, calc(100% - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
     <videoPlayer v-if="previewAsset?.kind === 'video'" :src="previewAsset.url" :label="previewAsset.name" />
   </el-dialog>
 
@@ -58,7 +83,7 @@
     </div>
   </el-dialog>
 
-  <el-dialog v-model="saveVisible" title="保存到素材库" width="460px" alignCenter appendToBody destroyOnClose :closeOnClickModal="false" @opened="assetNameInput?.select()">
+  <el-dialog v-model="saveVisible" title="保存到素材库" width="460px" alignCenter appendToBody destroyOnClose :closeOnClickModal="false" @opened="selectFileName(assetNameInput?.input, choosingFolder)">
     <el-form class="saveForm" labelPosition="top" @submit.prevent="saveAsset">
       <el-form-item v-if="!batchOutputs.length" :label="choosingFolder ? '文件夹名称' : '素材名称'">
         <el-input ref="assetNameInput" v-model="assetName" :aria-label="choosingFolder ? '文件夹名称' : '素材名称'" :placeholder="choosingFolder ? '' : '输入完整文件名'" :disabled="saving" @keydown.enter.prevent="saveAsset" />
@@ -71,11 +96,12 @@
       <div class="saveLocation">
         <div class="locationHeader">
           <span>保存位置</span>
-          <el-button text :icon="IconFolderPlus" :disabled="saving || saveFolderName !== undefined" @click="startSaveFolder">新建文件夹</el-button>
+          <el-button text :icon="IconFolderPlus" :disabled="!canSave || saving || saveFolderName !== undefined" @click="startSaveFolder">新建文件夹</el-button>
         </div>
         <div class="locationPath" :title="saveLocationLabel">{{ saveLocationLabel }}</div>
+        <p v-if="team" class="teamNotice">保存后团队成员都能查看、修改和删除素材原件。</p>
         <el-scrollbar class="saveFolderScroll" maxHeight="220px">
-          <el-tree class="saveFolderTree" :data="folders" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="saveDirectory" :expandOnClickNode="false" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="saveExpandedKeys" highlightCurrent @nodeClick="(entry: AssetEntry) => { if (!saving && saveFolderName === undefined) saveDirectory = entry.path; }">
+          <el-tree class="saveFolderTree" :data="folders" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="saveDirectory" :expandOnClickNode="false" :defaultExpandAll="generalSettings.assetFoldersExpanded" :defaultExpandedKeys="saveExpandedKeys" highlightCurrent @nodeClick="(entry: AssetEntry) => { if (!loading && !saving && saveFolderName === undefined) saveDirectory = entry.path; }">
             <template #default="{ data, node }">
               <span class="saveFolderEntry">
                 <span class="folderIcon">
@@ -96,11 +122,11 @@
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="saveVisible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="(!batchOutputs.length && (!assetName.trim() || /[\\/]/.test(assetName))) || saveFolderName !== undefined" @click="saveAsset">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!canSave || (!batchOutputs.length && (!assetName.trim() || /[\\/]/.test(assetName))) || saveFolderName !== undefined" @click="saveAsset">保存</el-button>
     </template>
   </el-dialog>
 
-  <el-dialog v-model="remoteVisible" title="添加远端文件夹" width="460px" alignCenter appendToBody destroyOnClose :closeOnClickModal="false">
+  <el-dialog v-if="!publicWeb" v-model="remoteVisible" title="添加远端文件夹" width="460px" alignCenter appendToBody destroyOnClose :closeOnClickModal="false">
     <el-form labelPosition="top" @submit.prevent="addRemote">
       <el-form-item label="名称">
         <el-input v-model="remoteName" aria-label="远端文件夹名称" :disabled="remoteSaving" />
@@ -119,7 +145,7 @@
 <script lang="ts">
 import { onPageEvent, pageStream } from "@/lib/pageEvents";
 
-// ACT: 素材库是全局的，各项目、各画布打开的素材库共用页面公共事件流的 assets 频道，断线重连由事件流负责。
+// 各项目、各画布共用页面事件流的 assets 频道。
 const assetListeners = new Set<() => void>();
 let stopAssetEvents: (() => void) | undefined;
 
@@ -147,43 +173,54 @@ function watchAssetChanges(listener: () => void) {
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
-import { t } from "@toonflow/i18n/vue";
-import { ElMessage, ElTree, type InputInstance, type RenderContentContext, type TreeNodeData } from "element-plus";
-import { IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
+import { t, translate } from "@toonflow/i18n/vue";
+import { ElImageViewer, ElMessage, ElTree, type InputInstance, type RenderContentContext, type TreeNodeData } from "element-plus";
+import { IconArrowsMaximize, IconChevronLeft, IconRotate, IconRotateClockwise, IconZoomIn, IconZoomOut, IconChevronRight, IconCloud, IconCloudOff, IconCloudPlus, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
 import { mentionAssetType } from "@toonflow/contracts/agent/mentionSources";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
 import videoPlayer from "@/components/videoPlayer.vue";
 import { startAssetDrag } from "../canvasDrop";
+import { assetPathLabel, assetUrl, matchesAssetName, useAssetLabels, type AssetEntry } from "@/lib/assetUrl";
+import { selectFileName } from "@/lib/fileNameInput";
+import { showActionMessage } from "@/lib/actionMessage";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { generalSettings } from "@/stores/settings";
 import assetMenu from "./assetMenu.vue";
 import assetBrowser from "./assetBrowser.vue";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 
-type AssetEntry = { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean; remote?: boolean; error?: string };
+type AssetList = { teamId?: string; entries: AssetEntry[] };
 type AssetOutput = { label: string; output: NodeOutput };
 
-const props = defineProps<{ directory?: string; expanded?: boolean; accept?: string; selectionOrder?: Map<string, number>; canSelect?: (entry: AssetEntry) => boolean; selecting?: boolean }>();
-const emit = defineEmits<{ select: [entry: AssetEntry] }>();
+const props = defineProps<{ directory?: string; active?: boolean; expanded?: boolean; accept?: string; selectionOrder?: Map<string, number>; canSelect?: (entry: AssetEntry) => boolean; selecting?: boolean }>();
+const emit = defineEmits<{ select: [entry: AssetEntry]; scopeChange: [] }>();
 const visible = defineModel<boolean>({ default: false });
 const saveVisible = ref(false);
 const saving = ref(false);
 const entries = ref<AssetEntry[]>([]);
+const membership = ref<string>();
+const ready = computed(() => !publicWeb.value || membership.value !== undefined);
+const team = computed(() => !!membership.value);
 const loading = ref(false);
 const uploading = ref(false);
 const fileInput = ref<HTMLInputElement>();
+let uploadDirectory: string | undefined;
 const folder = ref(".");
+const canWrite = computed(() => ready.value && !loading.value && (!team.value || folder.value !== "."));
 const assetName = ref("");
 const assetNameInput = ref<InputInstance>();
 const saveDirectory = ref(".");
 const saveFolderName = ref<string>();
 const saveFolderInput = ref<InputInstance>();
-const saveLocationLabel = computed(() => saveDirectory.value === "." ? "素材库" : `素材库 / ${saveDirectory.value.split("/").join(" / ")}`);
+const canSave = computed(() => !publicWeb.value || ready.value && !loading.value && !!saveDirectory.value && (!team.value || saveDirectory.value !== "."));
+const saveLocationLabel = computed(() => !saveDirectory.value ? "" : saveDirectory.value === "." ? "素材库" : `素材库 / ${assetPathLabel(entries.value, saveDirectory.value, " / ")}`);
 const saveExpandedKeys = computed(() => [saveDirectory.value]);
 const expandedFolders = ref<string[]>([]);
 const searchQuery = ref("");
+const { assetDisplayName, readDuration } = useAssetLabels();
 const assetTree = ref<InstanceType<typeof ElTree>>();
 const pickedPaths = shallowRef(new Set<string>());
 let pickAnchor: string | undefined;
@@ -197,16 +234,19 @@ const previewAsset = ref<{ name: string; url: string; kind: "image" | "audio" | 
 const { src: mediaSrc, preparing, error: previewError, handleError, handleLoaded } = useMediaPreview(() => previewAsset.value?.url, () => previewAsset.value?.kind ?? "image");
 watch(previewError, error => { if (error && previewAsset.value?.kind === "image") ElMessage.error(error); });
 let loadRequest = 0;
-let stopAssetEvents: (() => void) | undefined;
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => {
-  loadRequest++;
-  closeAssetEvents();
-});
-
-function assetUrl(path: string) {
-  return `/api/assets/read?path=${encodeURIComponent(path)}`;
+let pendingReveal: { path: string; membership?: string } | undefined;
+const revealVersion = ref(0);
+let saveScope = 0;
+let savedNotice: ReturnType<typeof showActionMessage> | undefined;
+function cancelReveal() {
+  saveScope++;
+  pendingReveal = undefined;
+  savedNotice?.close();
+  savedNotice = undefined;
 }
+watch([() => props.active, () => props.directory, () => currentUser.value?.id], cancelReveal);
+onBeforeUnmount(() => { loadRequest++; cancelReveal(); });
 
 function mediaKind(entry: AssetEntry) {
   if (entry.type !== "file" || entry.draft) return;
@@ -216,15 +256,134 @@ function mediaKind(entry: AssetEntry) {
   if (kind === "image" || kind === "video" || kind === "audio") return kind;
 }
 
-function openPreview(entry: AssetEntry) {
+const viewer = ref<InstanceType<typeof ElImageViewer>>();
+const images = shallowRef<{ path: string; url: string }[]>([]);
+const imageUrls = computed(() => images.value.map(image => image.url));
+const imageIndex = ref(0);
+const imageName = computed(() => {
+  const image = images.value[imageIndex.value];
+  if (!image) return previewAsset.value?.name ?? "";
+  const entry = findEntry(entries.value, image.path);
+  return entry ? assetDisplayName(entry) : image.path.split("/").at(-1) ?? "";
+});
+const gallery = ref<HTMLDialogElement>();
+let previewTrigger: HTMLElement | undefined;
+watch(gallery, (element, previous) => {
+  if (element) {
+    element.showModal();
+    element.querySelector<HTMLElement>(".el-image-viewer__wrapper")?.focus({ preventScroll: true });
+  } else {
+    previous?.close();
+    const trigger = previewTrigger;
+    previewTrigger = undefined;
+    void nextTick(() => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); });
+  }
+}, { flush: "post" });
+
+function galleryKey(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    previewAsset.value = undefined;
+    return;
+  }
+  if (event.key === " ") {
+    // 预览器在 document 上处理空格，聚焦按钮时只保留按钮的原生操作。
+    if (event.target instanceof HTMLButtonElement) return event.stopPropagation();
+    event.preventDefault();
+    if (event.repeat) event.stopPropagation();
+    return;
+  }
+  if (event.key === "Enter") event.stopPropagation();
+  if (event.key !== "Tab") return;
+  event.preventDefault();
+  event.stopPropagation();
+  const buttons = [...gallery.value?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []];
+  const index = buttons.findIndex(button => button === document.activeElement);
+  const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
+  buttons[next]?.focus();
+}
+// 翻页顺序以打开时为准，引用时按原路径核对最新素材，不能从兼容预览的 Blob 地址反推。
+const previewEntry = computed(() => {
+  const image = images.value[imageIndex.value];
+  if (props.canSelect && visible.value && ready.value && image) return findEntry(entries.value, image.path);
+});
+const previewOrder = computed(() => previewEntry.value && props.selectionOrder?.get(previewEntry.value.path));
+const canSelectPreview = computed(() => !!previewEntry.value && !props.selecting && !preparing.value && !previewError.value && props.canSelect?.(previewEntry.value));
+
+function selectPreview() {
+  if (previewEntry.value && canSelectPreview.value) emit("select", previewEntry.value);
+}
+
+// 查看器按索引只加载当前图。需要兼容预览时，只替换这一张的显示地址。
+const viewerUrls = computed(() => {
+  if (mediaSrc.value === imageUrls.value[imageIndex.value]) return imageUrls.value;
+  const urls = imageUrls.value.slice();
+  urls[imageIndex.value] = mediaSrc.value;
+  return urls;
+});
+let swipe: Touch | undefined;
+// Element Plus 会在翻页或切换兼容预览时重新创建图片，目前未提供 alt 属性入口。
+watch([gallery, viewerUrls, imageName], () => {
+  const image = gallery.value?.querySelector<HTMLImageElement>(".el-image-viewer__img");
+  if (image) image.alt = imageName.value;
+}, { flush: "post" });
+watch(previewAsset, asset => {
+  if (asset?.kind !== "image") {
+    images.value = [];
+    swipe = undefined;
+  }
+});
+
+function openPreview(entry: AssetEntry, visibleEntries?: AssetEntry[], event?: MouseEvent) {
   const kind = mediaKind(entry);
   if (!kind) return;
+  const url = assetUrl("/api/assets/read", entry.path);
+  if (kind === "image") {
+    const target = event?.currentTarget;
+    previewTrigger = target instanceof HTMLButtonElement ? target :
+      (target instanceof Element ? target.closest(".assetEntry")?.querySelector<HTMLButtonElement>("button.moreButton") : undefined) ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+    const files = visibleEntries?.filter(item => item.type === "file").map(item => item.path) ?? visibleFiles();
+    const paths = files.filter(name => getMediaMimeType({ name, type: "" }).startsWith("image/"));
+    const index = paths.indexOf(entry.path);
+    images.value = (index === -1 ? [entry.path] : paths).map(path => ({ path, url: assetUrl("/api/assets/read", path) }));
+    imageIndex.value = Math.max(0, index);
+  }
   previewError.value = "";
-  previewAsset.value = { name: entry.name, url: assetUrl(entry.path), kind };
+  previewAsset.value = { name: assetDisplayName(entry), url, kind };
+}
+
+function switchImage(index: number) {
+  if (!previewAsset.value || !imageUrls.value[index]) return;
+  imageIndex.value = index;
+  previewAsset.value.url = imageUrls.value[index]!;
+}
+
+function startSwipe(event: TouchEvent) {
+  swipe = undefined;
+  if (imageUrls.value.length < 2 || event.touches.length !== 1 || !(event.target instanceof HTMLImageElement)) return;
+  // 放大后保留查看器原有的拖动画面操作。
+  const transform = getComputedStyle(event.target).transform;
+  if (transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity) return;
+  swipe = event.touches[0];
+  event.stopPropagation();
+  event.preventDefault();
+}
+
+function finishSwipe(event: TouchEvent) {
+  const start = swipe;
+  swipe = undefined;
+  const end = event.changedTouches[0];
+  if (!start || !end || end.identifier !== start.identifier) return;
+  const dx = end.clientX - start.clientX;
+  if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(end.clientY - start.clientY) * 1.5) {
+    viewer.value?.setActiveItem(imageIndex.value + (dx > 0 ? -1 : 1));
+  }
 }
 
 function openItemMenu(event: MouseEvent, entry: AssetEntry) {
-  if (entry.draft) return;
+  if (entry.draft || entry.member) return;
   event.preventDefault();
   event.stopPropagation();
   assetMenuRef.value?.openMenu(event, entry);
@@ -259,12 +418,13 @@ const displayEntries = computed(() => {
 });
 
 function filterEntry(query: string, entry: TreeNodeData) {
-  return !!entry.draft || entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  return !!entry.draft || matchesAssetName(entry as AssetEntry, query);
 }
 
 watch(searchQuery, query => assetTree.value?.filter(query));
 
 async function startFolder() {
+  if (!canWrite.value) return;
   searchQuery.value = "";
   expandFolder(folder.value);
   newFolderParent.value = folder.value;
@@ -301,9 +461,10 @@ const outputs = ref<AssetOutput[]>([]);
 const batchOutputs = shallowRef<AssetOutput[]>([]);
 const selectedOutput = ref(0);
 let sourceDirectory: string | undefined;
-// 只选位置和命名（如白模预演导出整包）：沿用保存对话框，确认时只交回素材库内路径，由调用方写入；关闭对话框交回 undefined。
+// 白模预演由调用方写入。路径用于请求，成员名称只用于显示导出结果。
 const choosingFolder = ref(false);
-let folderChoice: ((path?: string) => void) | undefined;
+type FolderChoice = { path: string; ownerName?: string };
+let folderChoice: ((choice?: FolderChoice) => void) | undefined;
 watch(saveVisible, open => {
   if (open) return;
   folderChoice?.();
@@ -329,19 +490,82 @@ function findEntry(items: AssetEntry[], path: string): AssetEntry | undefined {
   }
 }
 
+function membershipKey(list: AssetList) {
+  return list.teamId ? JSON.stringify([list.teamId, list.entries.map(entry => [entry.path, entry.name]).sort()]) : "";
+}
+
+// 不把上一支团队的上传、保存或节点选择重定向到新目录。
+function resetMembership() {
+  cancelReveal();
+  membership.value = undefined;
+  entries.value = [];
+  folder.value = ".";
+  uploadDirectory = undefined;
+  cancelFolder();
+  previewAsset.value = undefined;
+  expandedFolders.value = [];
+  pickedPaths.value = new Set();
+  pickAnchor = undefined;
+  searchQuery.value = "";
+  if (saveVisible.value) {
+    saveVisible.value = false;
+    ElMessage.warning("团队成员已变化，请重新选择保存位置");
+  }
+  emit("scopeChange");
+}
+
+function applyEntries(list: AssetList) {
+  const next = membershipKey(list);
+  if (membership.value !== undefined && next !== membership.value) resetMembership();
+  membership.value = next;
+  entries.value = list.entries;
+  if (publicWeb.value && folder.value !== "." && !findEntry(list.entries, folder.value)) folder.value = ".";
+  if (saveVisible.value && !saveDirectory.value) {
+    saveDirectory.value = list.teamId
+      ? list.entries.find(entry => entry.member && entry.path === `:team:${list.teamId}:${currentUser.value?.id}`)?.path ?? ""
+      : folder.value;
+  }
+}
+
+function selectSavedAsset() {
+  const reveal = pendingReveal;
+  pendingReveal = undefined;
+  if (!reveal || !visible.value || !props.active) return;
+  const { path } = reveal;
+  if ((publicWeb.value && reveal.membership !== membership.value) || !findEntry(entries.value, path)) {
+    ElMessage.warning("未找到刚保存的素材");
+    return;
+  }
+  searchQuery.value = "";
+  folder.value = path.split("/").slice(0, -1).join("/") || ".";
+  expandFolder(folder.value);
+  pickedPaths.value = new Set([path]);
+  pickAnchor = path;
+  // 直接用展开后的目录渲染，再滚动到目标行，避免多级折叠动画导致定位偏移。
+  revealVersion.value++;
+  return true;
+}
+
 async function loadEntries(silent = false) {
+  if (publicWeb.value && !visible.value && !saveVisible.value) return;
   const request = ++loadRequest;
   // 此刻发出的请求已经包含之前通知过的改动，不必再为它们补读。
   clearTimeout(reloadTimer);
   if (!silent) loading.value = true;
   try {
-    const { data } = await axios.get<{ data: { entries: AssetEntry[] } }>("/api/assets/list");
+    const { data } = await axios.get<{ data: AssetList }>(assetUrl("/api/assets/list"));
     if (request !== loadRequest) return;
-    entries.value = data.data.entries;
+    applyEntries(data.data);
+    const reveal = pendingReveal && selectSavedAsset();
     await nextTick();
-    if (request === loadRequest) assetTree.value?.filter(searchQuery.value);
+    if (request !== loadRequest) return;
+    if (reveal) assetTree.value?.$el.querySelector(".picked > .el-tree-node__content")?.scrollIntoView({ block: "nearest" });
+    else assetTree.value?.filter(searchQuery.value);
   } catch (error) {
-    if (request === loadRequest) throw error;
+    if (request !== loadRequest) return;
+    pendingReveal = undefined;
+    if (publicWeb.value && axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) resetMembership();
+    throw error;
   } finally {
     if (request === loadRequest) loading.value = false;
   }
@@ -357,15 +581,57 @@ function scheduleReload() {
   }, 300);
 }
 
-function closeAssetEvents() {
-  clearTimeout(reloadTimer);
-  stopAssetEvents?.();
-  stopAssetEvents = undefined;
-}
+watch(() => visible.value || saveVisible.value, (opened, _previous, onCleanup) => {
+  if (!opened) return;
+  const stop = watchAssetChanges(scheduleReload);
+  // 多实例之间不共用事件流。可见时只核对成员目录，关系变化后再读取整棵树。
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let checking = false;
+  async function refreshMembers() {
+    if (document.hidden || checking || loading.value) return;
+    const request = loadRequest;
+    checking = true;
+    try {
+      const { data } = await axios.get<{ data: AssetList }>(assetUrl("/api/assets/list"), { params: { membersOnly: true } });
+      if (request !== loadRequest || membershipKey(data.data) === membership.value) return;
+      if (membership.value !== undefined) resetMembership();
+      await loadEntries();
+    } catch (error) {
+      // 短暂离线保留现场，确认失权则立即清掉旧目录。
+      if (request === loadRequest && axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) resetMembership();
+    } finally {
+      checking = false;
+    }
+  }
+  if (publicWeb.value) {
+    timer = setInterval(refreshMembers, 8000);
+    window.addEventListener("focus", scheduleReload);
+    document.addEventListener("visibilitychange", refreshMembers);
+  }
+  onCleanup(() => {
+    clearTimeout(reloadTimer);
+    clearInterval(timer);
+    window.removeEventListener("focus", scheduleReload);
+    document.removeEventListener("visibilitychange", refreshMembers);
+    stop();
+    if (publicWeb.value) {
+      loadRequest++;
+      membership.value = undefined;
+      entries.value = [];
+      uploadDirectory = undefined;
+    }
+  });
+}, { immediate: true });
 
 function showError(error: unknown, name?: string) {
   const message = axios.isAxiosError<{ message: string }>(error) ? error.response?.data.message || error.message : (error as Error).message;
   ElMessage.error(name ? `${name}：${message}` : message);
+}
+
+function chooseUpload() {
+  if (!canWrite.value) return;
+  uploadDirectory = folder.value;
+  fileInput.value?.click();
 }
 
 async function uploadFiles(event: Event) {
@@ -373,7 +639,9 @@ async function uploadFiles(event: Event) {
   const files = Array.from(input.files ?? []);
   input.value = "";
   if (!files.length || uploading.value) return;
-  const directory = folder.value;
+  const directory = uploadDirectory;
+  uploadDirectory = undefined;
+  if (!directory) return ElMessage.warning("素材库已变化，请重新选择上传位置");
   let uploaded = 0;
   uploading.value = true;
   try {
@@ -381,7 +649,7 @@ async function uploadFiles(event: Event) {
       try {
         if (file.size > 100 * 1024 * 1024) throw new Error("素材文件不能超过 100 MB");
         const path = directory === "." ? file.name : `${directory}/${file.name}`;
-        await axios.put("/api/assets/save", file, { params: { path }, headers: { "Content-Type": "application/octet-stream" } });
+        await axios.put(assetUrl("/api/assets/save", path), file, { headers: { "Content-Type": "application/octet-stream" } });
         uploaded++;
       } catch (error) {
         showError(error, file.name);
@@ -397,11 +665,10 @@ async function uploadFiles(event: Event) {
 }
 
 watch(visible, opened => {
-  closeAssetEvents();
   if (opened) {
     loadEntries().catch(showError);
-    stopAssetEvents = watchAssetChanges(scheduleReload);
   } else {
+    pendingReveal = undefined;
     cancelFolder();
     previewAsset.value = undefined;
     expandedFolders.value = [];
@@ -466,7 +733,7 @@ async function startSaveFolder() {
 
 async function createFolder() {
   const name = saveFolderName.value?.trim();
-  if (!name || folderSaving.value) return;
+  if (!canSave.value || !name || folderSaving.value) return;
   folderSaving.value = true;
   try {
     const path = await createAssetFolder(saveDirectory.value, name);
@@ -510,7 +777,7 @@ async function addRemote() {
 async function createAssetFolder(parent: string, name: string) {
   if (/[\\/]/.test(name)) throw new Error("文件夹名称不能包含斜杠");
   const path = parent === "." ? name : `${parent}/${name}`;
-  await axios.post("/api/assets/mkdir", { path });
+  await axios.post(assetUrl("/api/assets/mkdir"), { path });
   return path;
 }
 
@@ -521,7 +788,7 @@ async function openSave(nodes: { label: string; outputs: AssetOutput[] }[]) {
   outputs.value = node?.outputs ?? [];
   selectedOutput.value = 0;
   assetName.value = !node || node.label.endsWith(extension.value) ? node?.label ?? "" : `${node.label}${extension.value}`;
-  saveDirectory.value = folder.value;
+  saveDirectory.value = publicWeb.value ? "" : folder.value;
   saveFolderName.value = undefined;
   sourceDirectory = props.directory;
   choosingFolder.value = false;
@@ -535,11 +802,11 @@ async function openSave(nodes: { label: string; outputs: AssetOutput[] }[]) {
 
 function chooseFolder(name: string) {
   folderChoice?.();
-  const choice = new Promise<string | undefined>(resolve => { folderChoice = resolve; });
+  const choice = new Promise<FolderChoice | undefined>(resolve => { folderChoice = resolve; });
   batchOutputs.value = [];
   outputs.value = [];
   assetName.value = name;
-  saveDirectory.value = folder.value;
+  saveDirectory.value = publicWeb.value ? "" : folder.value;
   saveFolderName.value = undefined;
   choosingFolder.value = true;
   saveVisible.value = true;
@@ -548,12 +815,15 @@ function chooseFolder(name: string) {
 }
 
 async function saveAsset() {
+  if (!canSave.value) return;
   const output = outputs.value[selectedOutput.value]?.output;
   const name = assetName.value.trim();
   const batch = batchOutputs.value;
   if (choosingFolder.value) {
     if (saving.value || saveFolderName.value !== undefined || !name || /[\\/]/.test(name)) return;
-    folderChoice?.(saveDirectory.value === "." ? name : `${saveDirectory.value}/${name}`);
+    const path = saveDirectory.value === "." ? name : `${saveDirectory.value}/${name}`;
+    const ownerName = entries.value.find(entry => entry.member && path.startsWith(entry.path + "/"))?.name;
+    folderChoice?.({ path, ownerName });
     folderChoice = undefined;
     saveVisible.value = false;
     return;
@@ -571,15 +841,23 @@ async function saveAsset() {
     return { name: fileName, output: item.output };
   });
   if (!batch.length && output) items.push({ name, output });
+  const files = sourceDirectory ? useWorkspaceFiles(sourceDirectory) : undefined;
+  const savedMembership = membership.value;
+  const scope = saveScope;
+  let firstSaved = "";
   let saved = 0;
   saving.value = true;
   try {
     for (const item of items) {
       try {
-        const content = typeof item.output.value === "object"
-          ? await useWorkspaceFiles(() => sourceDirectory).read(item.output.value.url)
-          : new Blob([String(item.output.value)]);
-        await axios.put("/api/assets/save", content, { params: { path: directory === "." ? item.name : `${directory}/${item.name}` }, headers: { "Content-Type": "application/octet-stream" } });
+        let content: ArrayBuffer | Blob;
+        if (typeof item.output.value === "object") {
+          if (!files) throw new Error("请先选择工作目录");
+          content = await files.read(item.output.value.url);
+        } else content = new Blob([String(item.output.value)]);
+        const path = directory === "." ? item.name : `${directory}/${item.name}`;
+        await axios.put(assetUrl("/api/assets/save", path), content, { headers: { "Content-Type": "application/octet-stream" } });
+        firstSaved ||= path;
         saved++;
       } catch (error) {
         showError(error, batch.length ? item.name : undefined);
@@ -587,9 +865,18 @@ async function saveAsset() {
     }
     if (!saved) return;
     saveVisible.value = false;
-    if (batch.length) ElMessage.success(t`已保存 ${saved} 个素材到素材库`);
-    else ElMessage.success("已保存到素材库");
-    await loadEntries();
+    const message = batch.length ? t`已保存 ${saved} 个素材到素材库` : translate("已保存到素材库");
+    if (!props.active || scope !== saveScope) {
+      ElMessage.success(message);
+      return;
+    }
+    savedNotice?.close();
+    savedNotice = showActionMessage(message, translate("查看"), () => {
+      pendingReveal = { path: firstSaved, membership: savedMembership };
+      if (visible.value) loadEntries().catch(showError);
+      else visible.value = true;
+    });
+    if (visible.value) await loadEntries();
   } catch (error) {
     showError(error);
   } finally {
@@ -600,7 +887,66 @@ async function saveAsset() {
 defineExpose({ openSave, chooseFolder });
 </script>
 
+<style lang="scss">
+.el-dialog.assetVideoDialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 24px);
+  > .el-dialog__header {
+    flex: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  > .el-dialog__body {
+    min-height: 0;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+  }
+}
+</style>
+
 <style lang="scss" scoped>
+.imageGallery {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  &::backdrop { background: transparent; }
+  :deep(.el-image-viewer__close), :deep(.el-image-viewer__prev), :deep(.el-image-viewer__next) { display: none; }
+  button:not(.selectPreview) {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: white;
+    cursor: pointer;
+    &:focus-visible { outline: 3px solid white; outline-offset: 1px; }
+    &.galleryClose, &.galleryPrevious, &.galleryNext { position: absolute; z-index: 1; background: rgb(0 0 0 / 58%); }
+    &.galleryClose { top: 40px; right: 32px; }
+    &.galleryPrevious, &.galleryNext { top: calc(50% - 20px); }
+    &.galleryPrevious { left: 16px; }
+    &.galleryNext { right: 16px; }
+    &:hover { background: rgb(0 0 0 / 70%); }
+  }
+
+  .selectPreview {
+    position: absolute;
+    z-index: 1;
+    top: 40px;
+    right: 96px;
+    min-height: 44px;
+  }
+}
+
 .assetLibrary {
   width: min(320px, calc(100vw - 30px));
   max-height: calc(100dvh - 140px);
@@ -638,6 +984,13 @@ defineExpose({ openSave, chooseFolder });
   .libraryScroll {
     min-height: 0;
     max-height: 440px;
+  }
+
+  .teamNotice {
+    margin: 0 4px 6px;
+    font-size: var(--el-font-size-small);
+    color: var(--el-text-color-regular);
+    line-height: 1.5;
   }
 
   .audioPreview {
@@ -767,6 +1120,12 @@ defineExpose({ openSave, chooseFolder });
       white-space: nowrap;
       font-size: var(--el-font-size-small);
       color: var(--el-text-color-secondary);
+    }
+
+    .teamNotice {
+      margin: 0 0 8px;
+      font-size: var(--el-font-size-small);
+      color: var(--el-text-color-regular);
     }
 
     .saveFolderScroll {

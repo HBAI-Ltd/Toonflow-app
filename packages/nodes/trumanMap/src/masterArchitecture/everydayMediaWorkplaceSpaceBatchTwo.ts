@@ -66,7 +66,7 @@ function courtyardPostProductionHouse(): ModelPart[] {
   frame.push({ center: [-10.15, 1.84, -12.55], size: [.16, 3.20, .16] });
   for (const z of [7.1, 11.9]) frame.push({ center: [-13.3, .47, z], size: [.12, .46, .12] });
   for (const x of [.55, 1.05]) frame.push({ center: [x, 6.49, 9.5], size: [.045, .98, .045] });
-  // ACT: 每盒24硬面顶点；20盒一组至多480顶点，不放宽公共mesh预算。
+  // ACT: 每盒保留 24 个硬面顶点，按 20 盒一组合并。
   for (let start = 0; start < frame.length; start += 20) p.push(boxesMesh("剪辑楼上下楼面及高审片屋盖与梯台银幕的真实承重结构组", steel, frame.slice(start, start + 20)));
   for (const [x, points] of [[-13.44, [[-12.06, .41], [-10.66, 1.26], [-9.54, 1.94]]], [-10.26, [[-9.54, 2.11], [-10.94, 2.96], [-12.06, 3.64]]]] as [number, [number, number][]][]) {
     for (const [z, floor] of points) posts.push({ center: [x, floor + .525, z], size: [.05, 1.05, .05] });

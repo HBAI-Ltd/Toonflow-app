@@ -3,13 +3,20 @@ import * as elementPlusRuntime from "element-plus";
 import axios from "axios";
 import formCreate from "@form-create/element-ui";
 import { createTranslator } from "@toonflow/i18n/vue";
-import type { Component } from "vue";
+import { unavailablePluginDB, type PluginDB } from "@toonflow/plugin-server/pluginDB";
+import type { Component, InjectionKey } from "vue";
 
 export { createBrowserAsr, isBrowserAsrSupported, isBrowserAudioAsrSupported, transcribeBrowserAudio } from "@toonflow/asr";
 export * from "@toonflow/plugin-server/localModelClient";
 export type { BrowserAsrState, BrowserAsrResult, BrowserAsrError, BrowserAsrOptions, BrowserAudioAsrOptions } from "@toonflow/asr";
 
 type ToolRenderer = { name: string; tools: string[]; url: string };
+const toolDBKey: InjectionKey<PluginDB> = Symbol.for("toonflow.toolDB");
+
+export function useToolDB(): PluginDB {
+  return vueRuntime.inject(toolDBKey, unavailablePluginDB);
+}
+
 const toolWindow = window as typeof window & {
   toonflowToolHost?: { vue: typeof vueRuntime; elementPlus: typeof elementPlusRuntime; axios: typeof axios; formCreate: typeof formCreate; i18n: { createTranslator: typeof createTranslator } };
   toonflowToolViews?: Record<string, Record<string, Component>>;
@@ -46,7 +53,7 @@ export function getCachedToolComponent(toolName: string): Component | undefined 
   }
 }
 
-export async function loadToolComponent(toolName: string): Promise<Component | undefined> {
+export async function loadToolComponent(toolName: string, createDB: (name: string) => PluginDB, apiBase = ""): Promise<Component | undefined> {
   // ACT: 只合并并发查询；新卡片重新查询安装状态，组件按内容版本复用。
   const current = generation;
   rendererRequest ??= axios.get<{ code: number; data: ToolRenderer[]; message?: string }>("/api/tools/renderers")
@@ -79,7 +86,7 @@ export async function loadToolComponent(toolName: string): Promise<Component | u
       if (componentLoads.get(renderer.url)?.pending !== pending) return resolve({});
       removeViews(renderer.name);
       const script = document.createElement("script");
-      script.src = renderer.url;
+      script.src = apiBase + renderer.url;
       script.onload = () => {
         script.remove();
         if (componentLoads.get(renderer.url)?.pending !== pending) {
@@ -105,10 +112,20 @@ export async function loadToolComponent(toolName: string): Promise<Component | u
   }
   const components = await load.pending;
   if (componentLoads.get(renderer.url) !== load) return;
+  const cached = load.components.get(toolName);
+  if (cached) return cached;
   const component = Object.hasOwn(components, toolName) ? components[toolName] : undefined;
   if (!component || (typeof component !== "object" && typeof component !== "function")) {
     throw new Error(`工具包未导出 ${toolName} 组件`);
   }
-  load.components.set(toolName, vueRuntime.markRaw(component));
-  return component;
+  // 按已启用的工具包绑定身份。每张卡片独立跟踪读取版本，只缓存组件定义。
+  const view = vueRuntime.markRaw(vueRuntime.defineComponent({
+    inheritAttrs: false,
+    setup(_, { attrs, slots }) {
+      vueRuntime.provide(toolDBKey, createDB(renderer.name));
+      return () => vueRuntime.h(component, attrs, slots);
+    },
+  }));
+  load.components.set(toolName, view);
+  return view;
 }

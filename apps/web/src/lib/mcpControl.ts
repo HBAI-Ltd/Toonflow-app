@@ -125,7 +125,7 @@ export function useMcpControl() {
             result = readSettings();
           } else if (request.name === "refreshResources") {
             const { type, name, removedProviderId } = request.args;
-            if (type !== "node" && type !== "tool" && type !== "skill" && type !== "provider" && type !== "ext" && type !== "agent") throw new Error("未知资源类型");
+            if (type !== "node" && type !== "panel" && type !== "tool" && type !== "skill" && type !== "provider" && type !== "ext" && type !== "agent") throw new Error("未知资源类型");
             if (type === "provider") {
               if (typeof removedProviderId === "string" && removedProviderId) await saveSettings(current => {
                 callSignal.throwIfAborted();

@@ -4,8 +4,11 @@ import type { EventPermit } from "../../registry";
 export type ProjectRegistry = {
   /** 文件正式提交前在同一个事务中锁定项目登记，核对当前归属、共享权限和项目状态。 */
   verifyWrite(transaction: unknown, userId: string, projectId: string, directory?: string): Promise<void>;
-  /** 只枚举此账号已登记且未删除的项目目录，供独立的用量策略调用。 */
+  /** 本人未删除的项目和个人素材库，供空间策略核算用量。 */
   directories(userId: string): Promise<string[]>;
+  /** 个人素材库独立于项目和团队，使用登录成员的账号编号。 */
+  assetDirectory(userId: string): Promise<string>;
+  withAssetLease<T>(userId: string, change: (verify: () => Promise<void>) => Promise<T>): Promise<T>;
   /** 新建或克隆项目前调用：确认请求来自已登录账号的应用页面。 */
   assertRequest(req: Request): void;
   /** 按项目编号核对本人或共享权限，未授权与项目不存在都返回 404。 */

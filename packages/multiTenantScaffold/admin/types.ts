@@ -1,4 +1,6 @@
 import type { Component, InjectionKey } from "vue";
+import type { ModelPriceData } from "@toonflow/contracts/channel";
+import type { ProviderModelPrice } from "@toonflow/providers/model";
 import type { RouteRecordRaw } from "vue-router";
 
 // 页面上显示的站点信息：名称留空表示使用默认名称，图片地址留空表示使用默认标识。
@@ -21,6 +23,36 @@ export type AdminRequest = <T>(config: {
 
 /** 自定义分组随模块一起注册与撤回。 */
 export type AdminMenuGroup = string;
+/** 写入或有未保存的修改时留在当前页。组合引导可提供 save，让“下一步”先保存，成功后清除 dirty。 */
+export type AdminSetupStatus = { busy?: boolean; dirty?: boolean; message?: string; save?: () => Promise<void> };
+// 同组的起点、终点都可用时合并为连续引导；缺少任一方时仍使用各自独立的设置页。
+export type AdminSetupFlow = { group: string; order?: number } & (
+  | { role: "start" | "finish"; component: Component; labels: string[] }
+  | { role: "option" | "covered" }
+);
+export type AdminSetupStep = { key?: string; title: string; description: string; component: Component; flow?: AdminSetupFlow };
+
+// 引导中传递的是可售条目和提交能力，不传递配置快照、源码或供应商凭据。
+export type SetupProduct = {
+  id: string; label: string; type: "text" | "image" | "video" | "audio"; provider: string;
+  modelId: string; icon?: string;
+  imageSizes?: string[]; videoResolutions?: string[];
+  videoSpecs?: { duration: number[]; resolution: string[] }[];
+  existing: boolean; enabled: boolean; selected: boolean; multiple: boolean; upstreamPrice?: ProviderModelPrice;
+  officialBillingType?: number;
+  officialQuote?: ModelPriceData["billing"];
+  contextWindow?: number; maxOutputTokens?: number;
+};
+export type SetupSelection = { id: string; label: string; backupId?: string; failures?: number; cooldownSeconds?: number; weight?: number };
+export type SetupCatalog = {
+  products: SetupProduct[];
+  assistantModels(signal: AbortSignal): Promise<{ providerId: string; modelId: string; providerLabel: string; label: string }[]>;
+  priceSyncFailed?: boolean;
+  priceLoginRequired?: boolean;
+  priceSyncedAt?: number;
+  activate(items: SetupSelection[]): Promise<void>;
+  verify(ids: string[]): Promise<void>;
+};
 export type AdminMenuItem = {
   group: AdminMenuGroup;
   /** 组内的排列顺序，数字小的在前。 */
@@ -33,8 +65,8 @@ export type AdminMenuItem = {
   contextKey?: string;
   /** 在同一页面内提供搜索直达入口，不新增路由或侧栏菜单。 */
   searchLinks?: () => readonly { label: string; query: Record<string, string>; keywords?: readonly string[] }[];
-  /** 开启多租户时选中的模块，登录后从这个菜单接续设置。 */
-  setupGuide?: () => { title: string; description: string; query?: Record<string, string> };
+  /** 登记菜单负责的引导页。key 与 setupPrompt.steps 对应，单步模块省略。页面通过 setupStep 接收该值。 */
+  setupGuide?: () => readonly AdminSetupStep[];
   /** 不写表示一直显示。返回 false 时不显示、直接打开地址也会回到总览；返回 undefined 表示还不知道，先不显示。 */
   visible?: () => boolean | undefined;
 };
@@ -76,11 +108,14 @@ export const adminShellKey: InjectionKey<AdminShell> = Symbol.for("toonflow.mult
 
 /**
  * 宿主提供的驱动界面（页面用 inject 取）：驱动卡片列表与安装驱动窗口，文件存储、数据库与模块里的可插拔驱动共用同一套。
- * cards 的属性：items、label、locked、removing、disabled，事件 configure、uninstall（驱动名称）；
- * install 的属性：v-model、aiAvailable、install(source, force)、prompt，事件 installed。没有提供时模块不显示驱动管理。
+ * cards 的属性：items、label、locked、removing、disabled，事件 configure、uninstall（驱动名称），外部驱动可用 actions 插槽；
+ * install 的属性：v-model、aiAvailable、assistant、startWithAssistant（可选，直接打开助手，采用后确认安装）、editing（名称与原始代码）、install(source, force)、prompt，事件 installed。没有提供时模块不显示驱动管理。
  */
-export type DriverUi = { cards: Component; install: Component };
+export type DriverUi = { cards: Component; install: Component; agentDialog?: Component; saveFile?(content: Blob, fileName: string): Promise<boolean> };
 export const driverUiKey: InjectionKey<DriverUi> = Symbol.for("toonflow.multiTenant.driverUi.v1");
 
 // 说明文字按需使用宿主 Markdown 渲染器，未注入时由页面显示纯文本。
 export const readmeRendererKey: InjectionKey<Component> = Symbol.for("toonflow.multiTenant.readmeRenderer.v1");
+export const providerAssistantKey: InjectionKey<Component> = Symbol.for("toonflow.multiTenant.providerAssistant.v1");
+export const providerTestPanelKey: InjectionKey<Component> = Symbol.for("toonflow.multiTenant.providerTestPanel.v1");
+export const providerUpgradeKey: InjectionKey<(version?: string, available?: string) => string> = Symbol.for("toonflow.multiTenant.providerUpgrade.v1");

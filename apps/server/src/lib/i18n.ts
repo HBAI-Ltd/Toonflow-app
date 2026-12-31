@@ -59,3 +59,4 @@ export function createTranslator(dictionaries: Catalogs) { return createCatalogT
 export function validationOptions() { return { error: validationLocales[getLocale()].localeError }; }
 
 export { msg };
+export { useFileCatalogs } from "@toonflow/i18n/node";

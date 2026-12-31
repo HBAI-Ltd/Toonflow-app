@@ -1,4 +1,17 @@
 html:root {
+  --el-font-family: system-ui, sans-serif;
+  --td-font-family: var(--el-font-family);
+  --uiZoom: 1;
+  --pressEase: cubic-bezier(0.34, 1.56, 0.64, 1);
+  // 设置入口和弹窗始终保持可操作，窄窗口给标题栏和滑块留出空间。
+  --maxControlZoom: 1.5;
+  --controlZoom: min(var(--maxControlZoom), max(0.75 / var(--viewportScale, 1), var(--uiZoom)));
+  @media (max-width: 540px), (max-height: 520px) {
+    --maxControlZoom: 1;
+  }
+  --titleBarHeight: calc(var(--titleBarBaseHeight, 0px) * var(--controlZoom) / var(--uiZoom));
+  // 视口单位不会随 CSS zoom 放大，整页和停靠面板共用换算后的可用高度。
+  --appContentHeight: calc(100dvh / var(--uiZoom) - var(--titleBarHeight, 0px));
   --ui-radius: 8px;
   --ui-radius-small: calc(var(--ui-radius) * 0.5);
   --ui-radius-large: calc(var(--ui-radius) * 1.5);
@@ -18,6 +31,102 @@ html:root {
   --td-brand-color-light-hover: var(--el-color-primary-light-8);
   --td-text-color-brand: var(--el-color-primary);
   --td-text-color-link: var(--el-color-primary);
+
+  &.filePalette {
+    --el-bg-color-page: var(--el-bg-color);
+    --el-fill-color-blank: var(--el-bg-color-overlay);
+    @each $level, $weight in (regular: 85%, secondary: 70%, placeholder: 55%, disabled: 43%) {
+      --el-text-color-#{$level}: color-mix(in srgb, var(--el-text-color-primary) #{$weight}, var(--el-bg-color-overlay));
+    }
+    @each $level, $weight in (darker: 25%, dark: 12%) {
+      --el-border-color-#{$level}: color-mix(in srgb, var(--el-text-color-primary) #{$weight}, var(--el-border-color));
+    }
+    @each $level, $weight in (light: 80%, lighter: 60%, extra-light: 40%) {
+      --el-border-color-#{$level}: color-mix(in srgb, var(--el-border-color) #{$weight}, var(--el-bg-color-overlay));
+    }
+    --el-fill-color: color-mix(in srgb, var(--el-text-color-primary) 8%, var(--el-bg-color-overlay));
+    @each $level, $weight in (darker: 16%, dark: 12%, light: 5%, lighter: 3%, extra-light: 2%) {
+      --el-fill-color-#{$level}: color-mix(in srgb, var(--el-text-color-primary) #{$weight}, var(--el-bg-color-overlay));
+    }
+    --td-bg-color-page: var(--el-bg-color);
+    --td-bg-color-container: var(--el-bg-color-overlay);
+    --td-text-color-primary: var(--el-text-color-primary);
+    --td-text-color-secondary: var(--el-text-color-regular);
+    --td-border-level-1-color: var(--el-border-color);
+
+  }
+
+  &.fileTheme {
+    &[data-theme-parts~="font"] {
+      --el-font-family: var(--themeFontFamily);
+      body, button, input, textarea, select { font-family: var(--themeFontFamily); }
+    }
+
+    &[data-theme-parts~="codeFont"] {
+      pre, code, kbd, .cm-editor .cm-content { font-family: var(--themeCodeFontFamily); }
+    }
+
+    &[data-theme-parts~="ui"] ::selection {
+      color: var(--themeUiSelectionText, HighlightText);
+      background-color: var(--themeUiSelection, Highlight);
+    }
+
+    &:is(.filePalette, [data-theme-parts~="node"]) .vue-flow__node {
+      .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard,
+      .remoteNodeLoading > .loadingCard,
+      > .remoteNodeState {
+        background: var(--themeNodeGradient, none), var(--themeNodeBackground, var(--nodeBackground, var(--el-card-bg-color)));
+      }
+    }
+
+    @each $part, $suffix, $type in
+      (button, Button, ":not(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger, .el-button--info)"),
+      (primaryButton, PrimaryButton, ".el-button--primary") {
+      &[data-theme-parts~="#{$part}"] .el-button#{$type}:not(.is-link, .is-text, .is-plain, .is-circle, .is-disabled) {
+        background: var(--theme#{$suffix}Background, var(--el-button-bg-color));
+        color: var(--theme#{$suffix}Text, var(--el-button-text-color));
+        border-color: var(--theme#{$suffix}Border, var(--el-button-border-color));
+        border-radius: var(--theme#{$suffix}Radius, var(--el-border-radius-base));
+        box-shadow: var(--theme#{$suffix}Shadow, none);
+        &:hover, &:focus-visible {
+          background: var(--theme#{$suffix}Hover, var(--el-button-hover-bg-color));
+          color: var(--theme#{$suffix}HoverText, var(--theme#{$suffix}Text, var(--el-button-hover-text-color)));
+        }
+      }
+    }
+
+    &[data-theme-parts~="input"] {
+      .el-input:not(.is-disabled) .el-input__wrapper,
+      .el-textarea:not(.is-disabled, [data-theme-part="composer"] *) .el-textarea__inner {
+        background: var(--themeInputBackground, var(--el-input-bg-color));
+        border-radius: var(--themeInputRadius, var(--el-input-border-radius));
+        --el-input-text-color: var(--themeInputText, var(--el-text-color-regular));
+        --el-input-placeholder-color: var(--themeInputPlaceholder, var(--el-text-color-placeholder));
+        box-shadow: 0 0 0 1px var(--themeInputBorder, var(--el-input-border-color)) inset, var(--themeInputShadow, 0 0 transparent);
+        &:focus-within {
+          box-shadow: 0 0 0 1px var(--themeInputFocus, var(--el-color-primary)) inset, var(--themeInputShadow, 0 0 transparent);
+        }
+      }
+    }
+
+    &[data-theme-parts~="dialog"] .el-dialog:not([data-theme-part]) {
+      background: var(--themeDialogBackground, var(--el-dialog-bg-color));
+      color: var(--themeDialogText, var(--el-text-color-regular));
+      --el-dialog-border-radius: var(--themeDialogRadius, var(--ui-radius-large));
+      --el-dialog-box-shadow: var(--themeDialogShadow, var(--el-box-shadow));
+      outline: 1px solid var(--themeDialogBorder, transparent);
+      -webkit-backdrop-filter: blur(var(--themeDialogBlur));
+      backdrop-filter: blur(var(--themeDialogBlur));
+      .el-dialog__body, .el-dialog__title { color: var(--themeDialogText, inherit); }
+    }
+  }
+
+  // Popper 按屏幕坐标定位，浮层外框不再缩放坐标，内部菜单仍跟随界面大小。
+  body > [id^="el-popper-container-"] {
+    zoom: calc(1 / var(--uiZoom));
+    > .el-popper > :not(.el-popper__arrow) { zoom: var(--uiZoom); }
+    > .el-popper:is(.homeAccountMenu, .scaleTooltip) > :not(.el-popper__arrow) { zoom: var(--controlZoom); }
+  }
 
   .el-card {
     --el-card-border-radius: var(--ui-radius-large);
@@ -61,8 +170,35 @@ body,
   margin: 0;
 }
 
+body,
+button,
+input,
+textarea,
+select {
+  font-family: var(--el-font-family);
+}
+
 * {
   box-sizing: border-box;
+}
+
+// 宿主与插件共用图标切换、勾选和序号反馈。
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes iconPop {
+    from { scale: 0.9; }
+    55% { scale: 1.08; }
+    to { scale: 1; }
+  }
+
+  .selection-enter-active { animation: selectionPop 200ms ease-out; }
+  .selection-leave-active { transition: opacity 90ms ease, scale 90ms ease; }
+  .selection-leave-to { opacity: 0; scale: 0.9; }
+
+  @keyframes selectionPop {
+    from { scale: 0.9; }
+    55% { scale: 1.12; }
+    to { scale: 1; }
+  }
 }
 
 // 自定义标题栏盖在所有弹层之上，顶部的消息提示和通知整体下移一个标题栏高度，不被挡住；没有标题栏时高度为 0。

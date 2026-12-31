@@ -1,5 +1,5 @@
 <template>
-  <el-button v-if="!hideTrigger" class="workspaceButton" text :icon="IconFolder" :loading="selecting" :disabled="loading || disabled" :title="publicWeb ? selectedName || '选择项目' : selectedDirectory || '选择工作目录'" :aria-label="publicWeb ? '选择项目' : '选择工作目录'" @click="chooseDirectory">
+  <el-button v-if="!hideTrigger" class="workspaceButton" text :icon="IconFolder" :loading="selecting" :disabled="loading || disabled" :title="publicWeb ? selectedName || '选择项目' : selectedDirectory || '选择工作目录'" :aria-label="publicWeb ? '选择项目' : '选择工作目录'" @click="chooseDirectory()">
     <span class="directoryName">{{ publicWeb ? selectedName || '选择项目' : selectedDirectory ? selectedDirectory.split(/[\\/]/).filter(Boolean).at(-1) || selectedDirectory : '工作目录' }}</span>
     <component :is="dialogVisible ? IconChevronUp : IconChevronDown" :size="14" aria-hidden="true" />
   </el-button>
@@ -41,6 +41,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconFolder, IconFolderPlus, IconFile, IconChevronDown, IconChevronUp, IconArrowLeft } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { promptFileName } from "@/lib/fileNameInput";
 import { actualPlatform, isLocalMobile } from "@/lib/platform";
 import { cloudStorage, publicWeb } from "@/stores/multiTenant";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -72,13 +73,13 @@ let finishSelection: ((directory: string | null) => void) | undefined;
 onBeforeUnmount(() => finishSelection?.(null));
 defineExpose({ chooseDirectory, selecting });
 
-async function chooseDirectory(): Promise<string | null> {
+async function chooseDirectory(onCreate?: () => void): Promise<string | null> {
   if (selecting.value || loading.value || props.disabled) return null;
   selecting.value = true;
   try {
     if (publicWeb.value) {
       // 多租户下选的是登记在服务端的项目，返回的项目编号就是后续文件操作使用的目录参数。
-      const project = await projectPickerRef.value?.choose();
+      const project = await projectPickerRef.value?.choose(onCreate);
       if (!project) return null;
       pickedNames.value = { ...pickedNames.value, [project.id]: project.name };
       selectedDirectory.value = project.id;
@@ -136,14 +137,14 @@ async function manageEntry(action: "mkdir" | "rename" | "remove", entry?: Worksp
       });
       await files.remove(entry.path, entry.type === "directory");
     } else {
-      const { value } = await ElMessageBox.prompt("请输入名称", action === "mkdir" ? "新建文件夹" : "重命名", {
+      const { value } = await promptFileName("请输入名称", action === "mkdir" ? "新建文件夹" : "重命名", {
         inputValue: entry?.name ?? "新建文件夹",
         inputValidator: value => {
           const name = value?.trim();
           return !!name && name !== "." && name !== ".." && !/[\\/:*?"<>|\u0000-\u001f]/.test(name) || translate("请输入有效的单个文件或文件夹名称");
         },
         confirmButtonText: action === "mkdir" ? "创建" : "保存", cancelButtonText: "取消",
-      });
+      }, entry?.type !== "file");
       const name = value.trim();
       if (action === "mkdir") {
         await files.mkdir(name);

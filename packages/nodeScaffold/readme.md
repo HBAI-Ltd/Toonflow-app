@@ -125,7 +125,7 @@ const { nodeProps, outputs } = useNode({
 </script>
 ```
 
-`useNode(options?)` 接受 `label`、`icon`、`handles`、`outputs`，返回 `id`、`node`、`config`、`nodeProps`、`handles`、`outputs`、`nodeEvent`、`nodeTools`、`files`、`ai`、`ffmpeg`、`asr`、`server`、`updateNodeInternals`。`nodeProps` 是供骨架绑定的 computed，包含标题、图标、端口和输出；`outputs` 根据默认值推导类型，并恢复当前节点保存的合法输出，只接受仍存在的 source 端口及匹配类型。文本默认值保持 `STRING`；图片节点无已保存输出时保持为空。
+`useNode(options?)` 接受 `label`、`icon`、`handles`、`outputs`，返回 `id`、`node`、`config`、`nodeProps`、`handles`、`outputs`、`nodeEvent`、`nodeTools`、`files`、`db`、`ai`、`ffmpeg`、`asr`、`server`、`updateNodeInternals`。`nodeProps` 是供骨架绑定的 computed，包含标题、图标、端口和输出；`outputs` 根据默认值推导类型，并恢复当前节点保存的合法输出，只接受仍存在的 source 端口及匹配类型。文本默认值保持 `STRING`；图片节点无已保存输出时保持为空。
 
 `files.uploadFile(file)`、`files.removeNodeFiles()` 和 `updateNodeInternals()` 已绑定当前节点，无需再次传 ID；`files` 同时提供 `getWorkspaceFiles()`、`useFileUrl()`。端口定义、具体 UI、上传校验和上传/删除互斥仍由业务节点管理。选中状态可直接使用 `node.selected`，例如绑定 `v-model:bottomVisible="node.selected"`。
 
@@ -140,6 +140,12 @@ const { nodeProps, outputs } = useNode({
 连接点未连接时使用 `IconCircleDashed`，连接后使用 `IconCircleDot`，最后一条连线移除后恢复虚线圆。图标为 18px，透明鼠标交互区域向外扩大 8px（总计 34px），不会显示原来的实心圆背景。
 
 
+
+### 插件数据
+
+在组件的 `setup` 中取得 `const { db } = useNode()`。宿主按已启用的插件名绑定数据，同一插件的所有节点实例共用一份。单机版保存在数据目录下的 `pluginDB/node/{插件名}.json`。读写接口不接受插件名、节点 ID 或路径。
+
+`await db.read()` 读取完整 JSON 对象。尚未保存时返回 `{}`，首次执行 `await db.write(value)` 才创建文件。写入会整体覆盖，字段、默认值和数据校验由插件自行管理。基于已有数据修改时先读取，若其他实例在此期间保存了新版本，写入会失败。请重新读取并合并修改后再保存。节点卸载、插件停用或换版后，旧实例不能继续读写。
 
 ### FFmpeg 媒体处理
 
@@ -231,7 +237,9 @@ await ai.generate({
 
 三个媒体 `generate*` 方法保留原返回值，并接受可选第三参数 `{ taskId, nodeId, canvasPath, onStatus }`。`ai.resumeMedia(directory, taskId, signal?, options?)` 只复查已有任务；`ai.cancelMedia(directory, taskId)` 显式取消服务端任务。传入已持久化 `taskId` 时，节点卸载和查询断线仅停止本地等待；旧的两参调用保留卸载或显式 abort 时取消任务的行为。状态查询没有响应或返回 5xx 时按临时断线最多等 90 秒；返回 4xx（例如项目已移入回收站的 404）时立即失败并带服务端的说明。408、429，一批里按单个任务抛出的 402、409，以及带系统错误码（响应 `data.code`，如 EPERM、EACCES）的 4xx 仍按临时故障等待。
 
-生成节点复用 `@toonflow/node-shared/useNodeGeneration`，在 `node.data.mediaTask` 保存任务身份和非敏感恢复数据，先通过宿主保存画布再提交；重开画布只查询已有 ID，完成后保存输出。宿主的 `useNodePersistence()` 位于 `@toonflow/nodes-scaffold/nodeDocument`，返回的上下文绑定当前目录和画布，`save()` 可等待保存完成。节点在 `defineOptions` 中声明 `nodeProject: true` 才会被宿主作为独立项目全屏打开（如白模预演），挂载后须自行打开编辑界面；此时同一模块的 `useNodeProject()` 返回 `{ close, chooseAssetFolder?, saveAssets? }`：`close(error?)` 退出项目，`chooseAssetFolder(defaultName)` 让用户在素材库里选位置并命名（取消返回 `undefined`），`saveAssets(folder, files)` 把一组文件存进全局素材库的该文件夹（重名自动编号）；在画布中返回 `undefined`。供应商未提供可恢复任务凭据时，服务进程中断后的同步生成不能自动重做；生成或恢复失败保留原输出并结束任务，节点回到可发送状态，不需手动复查或放弃。
+生成节点复用 `@toonflow/node-shared/useNodeGeneration`，在 `node.data.mediaTask` 保存任务身份和非敏感恢复数据，先通过宿主保存画布再提交。重开画布只查询已有 ID，完成后保存输出。宿主的 `useNodePersistence()` 位于 `@toonflow/nodes-scaffold/nodeDocument`，返回的上下文绑定当前目录和画布，`save()` 可等待保存完成。供应商未提供可恢复任务凭据时，服务进程中断后的同步生成不能自动重做。生成或恢复失败保留原输出并结束任务，节点回到可发送状态，不需手动复查或放弃。
+
+节点在 `defineOptions` 中声明 `nodeProject: "tab"` 后，宿主可将它作为独立项目打开，例如首页的白模预演。通过同一模块的 `useNodeProject()` 获取项目上下文，在普通画布中它返回 `undefined`。独立项目将编辑界面挂到 `project.target`，切到后台时根据 `project.active` 暂停绘制与全局快捷键。标题栏关闭标签前会等待节点的 `save` 事件完成，保存失败需抛出错误以保留标签。编辑器自行保存退出或打开失败时调用 `project.close(error?)`。可选的 `chooseAssetFolder(defaultName)` 让用户在素材库里选位置并命名，取消时返回 `undefined`。`saveAssets(folder, files)` 把一组文件存进全局素材库，文件夹重名时自动编号。
 
 `directory` 在生成前通过 `files.getWorkspaceFiles().list()` 取得快照，`outputDirectory` 使用 `assets/${id}`。结果可直接赋给 `outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } }`；使用 `files.useFileUrl` 预览。图片生成节点会合并文本参考、传入图片参考，成功后替换输出，失败或停止时保留上次图片；删除节点前取消请求。当前画布为支持撤销而保留节点素材，不随节点删除物理文件。
 
@@ -282,11 +290,15 @@ nodeTools.register({
 
 ### 上下悬浮插槽
 
-骨架提供 `top`、`bottom` 两个具名插槽，分别通过 `v-model:topVisible`、`v-model:bottomVisible` 控制显隐，默认隐藏。未提供 `top` 插槽时，上方默认显示“添加到素材库、下载、全屏”工具栏；未提供 `bottom` 插槽时不渲染下方浮层。浮层水平居中，与节点相距 12px，上方浮层位于标题栏之上，避免遮挡标题。两者不占据节点布局空间，不影响卡片和连接点位置。
+骨架提供 `top`、`bottom` 两个具名插槽，分别通过 `v-model:topVisible`、`v-model:bottomVisible` 控制原有内容的显隐，默认隐藏。未提供 `top` 插槽时，上方默认显示“添加到素材库、下载、全屏”工具栏。没有原生下方面板时，其他插件仍可挂载下方按钮。浮层水平居中，与节点相距 12px，上方浮层位于标题栏之上，避免遮挡标题。两者不占据节点布局空间，不影响卡片和连接点位置。
 
-`topWidth`、`bottomWidth` 默认均为 `"20vw"`。数字按 px 处理，字符串支持百分比等 CSS 宽度。默认工具栏建议设置 `topWidth="max-content"`；传入 `downloadUrl`、`downloadName` 控制下载，通过 `@fullscreen` 打开节点自己的全屏视图。素材库按钮复用节点的输出与宿主保存弹窗，没有输出时禁用。额外按钮放在 `topActions` 插槽，位置在下载按钮前；图片、视频、音频节点在此提供替换按钮。自定义 `top` 则替换整个工具栏。编辑浮层内容不会拖动画布或弹出节点右键菜单。
+`topWidth`、`bottomWidth` 默认均为 `"20vw"`。数字按 px 处理，字符串支持百分比等 CSS 宽度。默认工具栏建议设置 `topWidth="max-content"`。通过 `downloadUrl` 传入下载地址，`downloadName` 传入素材原文件名。下载时用当前节点名称 `label` 命名，只从 `downloadName` 取扩展名，节点名称已有相同扩展名时不会重复追加。通过 `@fullscreen` 打开节点自己的全屏视图。素材库按钮复用节点的输出与宿主保存弹窗，没有输出时禁用。额外按钮放在 `topActions` 插槽，位置在下载按钮前；图片、视频、音频节点在此提供替换按钮。自定义 `top` 则替换整个工具栏。编辑浮层内容不会拖动画布或弹出节点右键菜单。
 
 标题栏悬停时出现的刷新、移除按钮之间留有 `titleActions` 插槽，放进去的 `el-button` 自动与它们同样大小，用于节点自己的图标按钮（如视频生成节点的“生成信息”）。`processing` 传 `true` 只显示加载遮罩；传字符串时遮罩上显示这段文字（如“生成中(14s)”），节点仍可操作；传 `{ text, cancelling, cancel }` 会锁住节点、隐藏上下浮层，取消按钮移到标题栏。
+
+提供 `#processingMask="{ text }"` 插槽时，骨架在有进度文字时用该插槽替换默认遮罩。插槽位于卡片内容区外，保留原有的锁定和取消行为。只传 `true` 的上传等操作仍使用默认遮罩。
+
+预览就绪且没有处理任务时，`#statusMask` 可显示错误等状态。两个遮罩插槽各使用单个根元素，由骨架负责淡入淡出。退出中的遮罩不接收交互。
 
 ```vue
 <template>
@@ -305,6 +317,63 @@ const topVisible = ref(true);
 const bottomVisible = ref(false);
 </script>
 ```
+
+### 向其他节点注册按钮
+
+在提供按钮的插件中，用 `createNodeConfig` 的 `slotButtons` 声明挂载位置，再在入口的 `slotActions` 里按 ID 提供操作。管理页从插件头读取挂载信息，无需运行插件。画布加载插件后即可显示按钮，无需创建提供方的节点实例。
+
+普通节点在 `src/index.vue` 的 `defineOptions` 中增加 `slotActions`，具体见 [逐帧拉片的声明](../nodes/frameAnalysisNode/vite.config.ts)和[操作](../nodes/frameAnalysisNode/src/index.vue)。只提供按钮的插件设置 `slotOnly: true`，入口改用 `src/index.ts`，默认导出含 `slotActions` 的对象。它仍作为节点插件安装和启停，不进入可创建节点列表。
+
+下面的纯按钮插件为两个视频节点添加上方操作，并为普通视频节点添加一个下拉菜单。
+
+```ts
+// vite.config.ts
+import { createNodeConfig } from "@toonflow/nodes-scaffold";
+
+export default createNodeConfig({
+  name: "videoShortcuts",
+  displayName: "视频快捷操作",
+  author: "",
+  github: "",
+  slotOnly: true,
+  slotButtons: [
+    { id: "copyName", targets: ["videoNode", "videoGenerationNode"], slot: "top", index: 0 },
+    { id: "copyInfo", targets: ["videoNode"], slot: "bottom" },
+  ],
+}, import.meta.url);
+```
+
+```ts
+// src/index.ts
+import type { NodeSlotActions } from "@toonflow/nodes-scaffold/runtime";
+
+export default {
+  slotActions: {
+    copyName: {
+      label: "复制节点名",
+      visible: () => !!navigator.clipboard?.writeText,
+      onClick: ({ label }) => navigator.clipboard.writeText(label),
+    },
+    copyInfo: {
+      label: "复制信息",
+      visible: () => !!navigator.clipboard?.writeText,
+      items: [
+        { id: "copyId", label: "节点 ID", onClick: ({ nodeId }) => navigator.clipboard.writeText(nodeId) },
+        { id: "copyType", label: "节点类型", onClick: ({ nodeType }) => navigator.clipboard.writeText(nodeType) },
+      ],
+    },
+  } satisfies NodeSlotActions,
+};
+```
+
+- 每条注册使用插件内唯一的小驼峰 `id`，`targets` 至少填写一个节点插件名，省略 `remote-` 前缀。多条注册可指向同一目标。没有安装或启用任何目标也能安装、启用插件，管理页会标出缺失、禁用或不支持的目标。各目标独立生效，重新启用后自动恢复。
+- `index` 从 0 开始，表示插在第几个原有操作之前。上栏只计 `topActions` 内的直接操作，不含素材库、分隔线和右侧工具。下栏的按钮另起一行，在原有下方面板之后，按 `index` 从小到大排列。越界时排在原有操作之后，省略时排在所有指定位置的按钮之后。同一位置按插件名、插件内声明顺序排列，下拉菜单整体占一位。
+- 每个按钮提供 `label` 和可选 `icon`，普通按钮用 `onClick`，单层下拉用 `items`。菜单项按数组顺序显示，需有菜单内唯一的小驼峰 `id`。按钮和菜单项都能声明同步、无副作用的 `visible`、`disabled`。没有可见菜单项时隐藏整个下拉。
+- 判断条件可读取目标的 `nodeId`、`nodeType`、`label`、只读 `handles` 和 `outputs`。只读 `config` 来自提供按钮的插件。点击回调还会取得绑定当前工作区的 `files`、取消信号 `signal` 和 `canvas.createConnectedNode({ type, label, sourceHandle, targetHandle, data? })`。创建并连接时要求源端口有有效输出，检查目标端口及连接规则，并合并成一次撤销。
+- 异步回调应返回或等待整个任务，按 `signal` 响应取消。执行时同一目标节点的扩展按钮暂时禁用，收起工具栏不取消任务。切换画布、移除目标节点、停用或替换提供方会取消操作。
+- 普通按钮和菜单项的 `onClick` 通过 `context.db` 读写提供按钮的插件数据。目标节点及其工作区不影响数据归属。请在回调内等待操作完成，回调结束或取消后访问失效。
+
+目标节点的 `supportedSlots` 默认是 `["top", "bottom"]`，只开放部分槽位时显式声明，均不开放时传 `[]`。使用旧骨架的目标需重新构建。默认上栏跟随 `topVisible`，自定义 `#top` 时从运行时导入 `nodeSlotButtons`，在工具栏内用它包裹可插入的原有操作。下方按钮在单选或文档视图中独立显示，不强制打开原生面板。可向骨架传 `slotHidden`、`slotDisabled` 处理独占编辑或忙碌状态，监听 `@slotBusyChange` 与原有操作互斥。
 
 ### 数据类型与连接校验
 
@@ -476,7 +545,7 @@ bun run --filter '@toonflow/node-image' dev
 
 单包构建不清空这两个目录，避免删掉其它节点的产物。根目录 `bun run build:nodes` 先清空 `build/nodes` 再构建全部节点，不改动 `data/nodes`。已安装但不再需要的节点通过设置页卸载。
 
-server 从 `data/nodes` 提供节点列表 `/api/nodes/get`，并通过 `/api/nodes/files?name=<节点名>` 提供脚本。首页自动读取列表，加载对应 `window.toonflowNodes[节点名]` 并注册到 VueFlow，右键菜单中可添加已加载的节点；无需配置 `VITE_NODES_URL` 或单独启动产物服务。
+server 从 `data/nodes` 提供节点列表 `/api/nodes/get`，并通过 `/api/nodes/files?name=<节点名>` 提供脚本。画布加载对应的 `window.toonflowNodes[节点名]`，汇总已启用插件的槽位按钮，只将可创建的节点注册到 VueFlow。无需配置 `VITE_NODES_URL` 或单独启动产物服务。
 
 已安装列表支持启用、禁用和卸载。禁用状态存为 `data/nodes/<节点名>.disabled` 标记，开发同步不会重置；禁用包仍显示在已安装列表，后端停止提供它的脚本。卸载只删除 `data/nodes` 中对应的 UMD 和状态标记，保留源码及 `build/nodes` 产物；重新安装或开发同步会再次添加该节点。操作后画布添加菜单立即同步，当前画布已有实例和连线保留，刷新页面后仅加载已启用包。
 

@@ -1,5 +1,6 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { sceneAtmosphereSchema, sceneLightingSchema, sceneTimeSchema, sceneWeatherLayersSchema } from "./sceneValidation";
+import { weatherLayerDescription } from "./weatherModel";
 import type { SceneDocument } from "./sceneDocument";
 import { exportItemKeys, spriteGridLimit } from "./exportBundle";
 import { maxScriptLength } from "./shotCoverage";
@@ -61,9 +62,9 @@ export const editorEvents = {
     }),
   },
   editorPanel: {
-    description: "打开或收起编辑器面板：scene场景、object物体（需先选中）、terrain地形、brush画笔、view世界（tab选资产/空间/时间/天气/光照）、life演绎与镜头（时间轴、取景窗）、assets素材库、chat内置Agent对话；closeAll全部收起。只改界面，不改场景。",
+    description: "打开或收起编辑器面板：scene场景、object物体（需先选中）、terrain地形、brush画笔、view世界（tab选资产/空间/时间/天气/光照）、lights打光、life演绎与镜头（时间轴、取景窗）、assets素材库、chat内置Agent对话；closeAll全部收起。只改界面，不改场景。",
     parameters: z.strictObject({
-      panel: z.enum(["scene", "object", "terrain", "brush", "view", "life", "assets", "chat", "closeAll"]),
+      panel: z.enum(["scene", "object", "terrain", "brush", "view", "lights", "life", "assets", "chat", "closeAll"]),
       tab: z.enum(["assets", "space", "time", "weather", "lighting"]).optional().describe("panel=view时打开哪一页"),
     }),
   },
@@ -122,7 +123,7 @@ export const editorEvents = {
     parameters: z.strictObject({ template: z.string().trim().min(1).max(80).describe("布景模板名或id") }),
   },
   editorImportModel: {
-    description: "把工作区里的GLB模型导入场景（和素材库的“导入”一样，单个不超过50 MB）。",
+    description: "把工作区里的自包含 GLB 模型导入场景，与素材库的“导入”操作相同。",
     parameters: z.strictObject({
       path: workspacePath,
       name: z.string().trim().min(1).max(160).optional(),
@@ -130,9 +131,9 @@ export const editorEvents = {
     }),
   },
   editorWorld: {
-    description: "改世界设置，一次调用算一步撤销：mood一键氛围（日戏/黄昏/夜戏/阴天/雨夜）、time时间（hour几点、date日期、speed流速、paused暂停）、layers天气层0到1（clouds云/rain雨/snow雪/fog雾/thunder雷…）、clearLayers清掉全部天气、weather风力强度、lighting光照（null=恢复自动）、atmosphere大气雾、grid网格/axes坐标轴/shadows阴影显示、worldSize世界边长米。先应用mood，再叠加其余字段。",
+    description: `改世界设置，一次调用算一步撤销。mood一键氛围（日戏/黄昏/火烧云/夜戏/阴天/雨夜）、time时间（hour几点、date日期、speed流速、paused暂停）、layers天气层0到1（${weatherLayerDescription}）、clearLayers清掉全部天气、weather风力强度、lighting光照（null=恢复自动）、atmosphere大气雾、grid网格/axes坐标轴/shadows阴影显示、worldSize世界边长米。先应用mood，再叠加其余字段。`,
     parameters: z.strictObject({
-      mood: z.enum(["日戏", "黄昏", "夜戏", "阴天", "雨夜"]).optional(),
+      mood: z.enum(["日戏", "黄昏", "火烧云", "夜戏", "阴天", "雨夜"]).optional(),
       time: sceneTimeSchema.partial().optional(),
       layers: sceneWeatherLayersSchema.partial().optional(),
       clearLayers: z.boolean().optional(),

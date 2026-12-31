@@ -12,11 +12,13 @@ import { error, errorFromCause, success } from "@/lib/responseFormat";
 import conf from "@/utils/conf";
 import { generateMedia, isMediaNotSubmitted, isMediaTaskFailed, type MediaGenerationCheckpoint } from "@/utils/media/generation";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
-import { projectScope } from "@/utils/workspace";
+import { projectScope, withProjectMutation } from "@/utils/workspace";
+import { commitFile } from "@/utils/workspace/writeStore";
 import { cloudStorageRoot } from "@/utils/storage";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { notifyEvent } from "@/utils/multiTenant/registry";
 import { readPriceReference } from "@/utils/media/priceReference";
+export { canProbeDuration } from "@/utils/media/priceReference";
 import { openTaskLog, type TaskLog } from "@/utils/media/taskLog";
 
 const maxRecordSize = 16 * 1024 * 1024;
@@ -51,6 +53,8 @@ const recordSchema = z.strictObject({
   ownerUserId: z.uuid().optional(), modelRouteCipher: z.string().min(1).max(8 * 1024 * 1024).optional(),
   // 只由服务端创建任务时写入。已有记录即使还没写回 chargeId，也不能自动转成平台承担。
   platformFunded: z.boolean().optional(),
+  // 由账务按建任务时的价格决定，恢复时沿用，按次音频无需探测。
+  needsDuration: z.boolean().optional(),
   chargeId: z.string().min(1).max(128).optional(),
   submissionId: z.uuid().optional(),
   chargeStatus: z.enum(["settled", "released", "pendingReview"]).optional(),
@@ -83,6 +87,8 @@ type TaskRecord = Omit<z.infer<typeof recordSchema>, "blobs" | "checkpoint"> & {
 type BlobReference = z.infer<typeof blobSchema>;
 type MediaTask = {
   key: string;
+  revision?: string;
+  superseded?: boolean;
   record: TaskRecord;
   blobs: BlobReference[];
   prepared?: { source: ProviderTaskData; data: ProviderTaskData; blobs: BlobReference[] };
@@ -112,7 +118,7 @@ function invalid(message: string, status = 400): never { throw Object.assign(new
 function requireOwner(owner?: Identity | null) {
   if (isEnabled() && !owner) invalid("请先登录 Toonflow", 401);
 }
-function assertOwner(task: MediaTask, owner?: Identity | null) {
+function assertOwner(task: MediaTask, owner?: Pick<Identity, "id" | "role"> | null) {
   if (task.record.ownerUserId ? owner?.role !== "user" || task.record.ownerUserId !== owner.id : owner?.role === "user") {
     invalid("只能访问当前账号的媒体任务", 403);
   }
@@ -158,6 +164,12 @@ const cancelPath = (key: string) => key.replace(/.json$/, ".cancel");
 function runningElsewhere(task: MediaTask) {
   const runner = task.record.runner;
   return !task.active && task.record.state === "running" && !!runner && runner.instance !== instanceId && Date.now() - runner.heartbeatAt < heartbeatTimeout;
+}
+// 写入费用承担方式的任务在发单前必先落盘 target。只有明确失败才会清空目标，重启时仍由路由跳过 attempted。
+function canStartAttempt(record: TaskRecord) {
+  const { target, providerData, assets, assetCount, files } = record.checkpoint;
+  return !!record.ownerUserId && !!record.modelRouteCipher && record.platformFunded !== undefined && !target
+    && !providerData && !assets && assetCount === undefined && !files?.length;
 }
 function serialize(value: unknown) {
   return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
@@ -258,7 +270,18 @@ async function restoreBlobs(task: MediaTask) {
   task.blobs = [];
 }
 
+const revision = (content: Buffer | string) => createHash("sha256").update(content).digest("hex");
+
+function superseded(task: MediaTask): never {
+  task.superseded = true;
+  task.persistenceError = undefined;
+  if (tasks.get(task.key) === task) tasks.delete(task.key);
+  task.controller?.abort();
+  invalid("任务已由其他实例接手或状态已变更，请重新查询", 409);
+}
+
 async function persist(task: MediaTask, exclusive = false) {
+  if (task.superseded) superseded(task);
   try {
     await privateDirectory(dirname(task.key), true);
     const prepared = await prepareBlobs(task);
@@ -268,13 +291,25 @@ async function persist(task: MediaTask, exclusive = false) {
     const stored = recordSchema.parse({ ...task.record, runner, checkpoint: { ...task.record.checkpoint, providerData: prepared.data }, blobs: prepared.blobs });
     const content = JSON.stringify(stored);
     if (Buffer.byteLength(content, "utf8") > maxRecordSize) invalid("任务元数据不能超过 16 MB");
-    await writeAtomic(task.key, content, { exclusive, mode: 0o600 });
+    // 心跳过期后，旧实例仍可能恢复执行。复用成员文件提交锁，只在提交私有记录时核对版本。
+    const owner = task.record.ownerUserId;
+    const write = async () => {
+      if (owner && !exclusive && revision(await readPrivateFile(task.key, maxRecordSize)) !== task.revision) superseded(task);
+      await writeAtomic(task.key, content, { exclusive, mode: 0o600 });
+      task.revision = revision(content);
+    };
+    if (!owner) await write();
+    else if (exclusive) await withProjectMutation(projectScope(task.record.cwd), write, owner);
+    else await commitFile(owner, undefined, write);
     task.persistenceError = undefined;
     if (task.record.state === "cancelled") task.controller?.abort(new Error("生成已取消"));
-  } catch (cause) { task.persistenceError = cause; throw cause; }
+  } catch (cause) {
+    if (!task.superseded) task.persistenceError = cause;
+    throw cause;
+  }
 }
 
-async function load(cwd: string, taskId: string, key: string, owner?: Identity | null) {
+async function load(cwd: string, taskId: string, key: string, owner?: Pick<Identity, "id" | "role"> | null) {
   const cached = tasks.get(key);
   // 本实例正在执行或有没保存成功的改动时用内存里的；其余每次重读记录，拿到别的实例写入的最新状态。
   if (cached && (cached.active || cached.persistenceError)) { assertOwner(cached, owner); cached.settledAt = cached.active ? undefined : Date.now(); return cached; }
@@ -284,7 +319,7 @@ async function load(cwd: string, taskId: string, key: string, owner?: Identity |
   catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw cause; }
   const stored = recordSchema.parse(JSON.parse(bytes.toString("utf8")));
   const { blobs, ...record } = stored;
-  const task: MediaTask = { key, record, blobs: blobs ?? [], active: false, settledAt: Date.now() };
+  const task: MediaTask = { key, revision: revision(bytes), record, blobs: blobs ?? [], active: false, settledAt: Date.now() };
   assertOwner(task, owner);
   // 多租户的任务记录本来就按项目编号存放，找得到就属于这个项目；单机模式核对记录里的工作目录。
   const project = projectScope(cwd);
@@ -351,7 +386,7 @@ async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = t
   if (!files.length) invalid("媒体任务扣费记录无效", 409);
   const microsPerSecond = 1_000_000;
   let durationMicros = 0;
-  let durationKnown = record.mediaType === "video";
+  let durationKnown = record.mediaType === "video" || (record.mediaType === "audio" && record.needsDuration === true);
   const paths = await Promise.all(files.map(file => resolveWorkspacePath(record.cwd, file.path)));
   const release = lockWorkspaceFiles(paths.map(item => item.path));
   try {
@@ -362,7 +397,7 @@ async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = t
       const bytes = await readPrivateFile(paths[index]!.path, 100 * 1024 * 1024);
       if (!original || createHash("sha256").update(bytes).digest("hex") !== original.hash) invalid("任务结果文件已被修改，不能覆盖", 409);
       if (!record.platformFunded && durationKnown) {
-        const { duration } = await readPriceReference(record.cwd, file, "video", signal);
+        const { duration } = await readPriceReference(record.cwd, file, record.mediaType, signal);
         // ffprobe 输出六位小数秒。逐段还原为整数微秒，避免浮点累加后计价向上取整多收。
         const micros = Math.round((duration ?? 0) * microsPerSecond);
         if (micros <= 0 || !Number.isSafeInteger(durationMicros + micros)) durationKnown = false;
@@ -406,9 +441,20 @@ async function releaseCharge(task: MediaTask, notSubmitted = false) {
   }
   const { target, providerData, assetCount } = record.checkpoint;
   // 本地取消不能证明上游没有接单。明确失败时生成流程会先清空目标，已有结果则保留证据。
-  if (providerData || assetCount !== undefined || target && !notSubmitted) {
+  if (providerData || assetCount !== undefined || (target || record.platformFunded === undefined) && !notSubmitted) {
     if (record.chargeStatus === "pendingReview") return;
     await finalizeCharge(task, { kind: "unknown" });
+  } else if (record.chargeId && canStartAttempt(record)) {
+    // 终态已按文件版本保存。旧实例即便在崩溃前只领取了 SQL 凭据，也无法再写入目标并发单。
+    const outcome = record.submissionId && !notSubmitted ? { kind: "failed", delivered: false } as const : { kind: "notSubmitted" } as const;
+    try { await finalizeCharge(task, outcome); }
+    catch (cause) {
+      if ((cause as { status?: number } | null)?.status !== 409) throw cause;
+      const charge = await platformModels().getCharge(record.chargeId, record.ownerUserId);
+      if (charge.status === "reserved" && charge.submissionId === record.submissionId) throw cause;
+      record.submissionId = charge.submissionId;
+      await finalizeCharge(task, outcome);
+    }
   } else {
     await finalizeCharge(task, notSubmitted || !record.submissionId ? { kind: "notSubmitted" } : { kind: "failed", delivered: false });
   }
@@ -424,23 +470,44 @@ async function reconcileCharge(task: MediaTask) {
 }
 
 // 调用方已持有任务锁。先保存取消状态，再用已有交付和提交证据对账。
-async function cancelTask(task: MediaTask, exclusive = false) {
+async function cancelTask(task: MediaTask) {
   task.record.state = "cancelled";
   task.record.result = error<GeneratedMedia[]>("生成已取消", null, 499);
-  await persist(task, exclusive);
+  await persist(task);
   await releaseCharge(task);
 }
 
-async function applyPendingCancellation(task: MediaTask) {
+async function applyPendingCancellation(task: MediaTask, beforeSubmit = false) {
   const pending = await lstat(cancelPath(task.key)).then(() => true, (cause: NodeJS.ErrnoException) => cause.code === "ENOENT" ? false : Promise.reject(cause));
   if (!pending) return false;
+  if (beforeSubmit) task.record.checkpoint.target = undefined;
   await cancelTask(task);
   return true;
 }
 
+// 发送取消标记后页面会停止轮询。执行实例若已崩溃，接收取消的实例在原心跳过期后补办，不能等待下一次打开画布。
+const pendingCancellations = new Set<string>();
+function followCancellation(task: MediaTask, owner: Identity) {
+  const { key, record: { cwd, taskId, runner } } = task;
+  if (!runner || pendingCancellations.has(key)) return;
+  pendingCancellations.add(key);
+  const timer = setTimeout(() => {
+    pendingCancellations.delete(key);
+    void locked(key, async () => {
+      if (taskPath(cwd, taskId) !== key) return;
+      const current = await load(cwd, taskId, key, owner);
+      if (!current) return;
+      if (runningElsewhere(current)) return followCancellation(current, owner);
+      if (current.record.state === "running" || current.record.state === "interrupted") await applyPendingCancellation(current);
+      else if (current.record.state === "cancelled") await recoverTask(current);
+    }).catch(cause => console.error("复查跨实例取消失败", cause));
+  }, Math.max(1000, runner.heartbeatAt + heartbeatTimeout - Date.now()));
+  timer.unref();
+}
+
 async function prepareCharge(task: MediaTask, recoverExisting = false) {
   const { record } = task;
-  if (record.platformFunded || !record.ownerUserId || record.chargeId) return false;
+  if (record.platformFunded || !record.ownerUserId || record.chargeId) return;
   if (!record.modelRouteCipher || !record.request || !record.mediaType) invalid("媒体任务扣费记录无效", 409);
   try {
     const projectId = projectScope(record.cwd) ?? invalid("无法核对任务所属项目，请重新打开项目", 409);
@@ -458,8 +525,15 @@ async function prepareCharge(task: MediaTask, recoverExisting = false) {
     throw cause;
   }
   if (!record.chargeId) invalid("媒体任务扣费记录无效", 409);
-  await persist(task);
-  return true;
+  try { await persist(task); }
+  catch (cause) {
+    // 预占事务可能晚于另一实例的取消。只有重新读取后确认任务已终止，才能核销这笔迟到的预占。
+    if (task.superseded && record.state === "running") {
+      const current = await load(record.cwd, record.taskId, task.key, { id: record.ownerUserId, role: "user" });
+      if (current && (current.record.state === "cancelled" || current.record.state === "failed")) await reconcileCharge(current);
+    }
+    throw cause;
+  }
 }
 
 // 多租户下由接口传入：按当前请求的账号重新核对项目登记，项目已进回收站或不在了就抛 404。
@@ -467,7 +541,6 @@ type ProjectCheck = () => Promise<unknown>;
 
 async function execute(task: MediaTask, resume: boolean, assertProject?: ProjectCheck) {
   const { record } = task;
-  let superseded = false;
   // 节点的视频任务在节点文件夹里记生成日志；多租户转发只记阶段。
   const outputDirectory = record.request?.outputDirectory;
   if (record.nodeId && record.mediaType === "video" && outputDirectory) {
@@ -488,15 +561,13 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
         // 只有新提交才写入非空目标。首提和明确失败后的切换都须原子更新同一笔预占。
         if (patch.target && record.chargeId && record.ownerUserId) {
           const submissionId = await platformModels().claimSubmission(record.chargeId, record.ownerUserId, record.submissionId);
-          if (!submissionId) {
-            superseded = true;
-            task.controller?.abort();
-            invalid("任务已由其他实例接手或扣费状态已变更", 409);
-          }
+          if (!submissionId) superseded(task);
           record.submissionId = submissionId;
         }
         Object.assign(record.checkpoint, patch);
         await persist(task);
+        // 领取提交凭据、保存目标期间也可能收到跨实例取消，此时尚未调用供应商。
+        if (patch.target && await applyPendingCancellation(task, true)) throw new Error("生成已停止");
       }),
     });
     await locked(task.key, async () => {
@@ -508,7 +579,7 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
     });
   } catch (cause) {
     // 未取得提交权的实例不能写回失败状态或释放其他实例正在使用的预占。
-    if (superseded) return;
+    if (task.superseded) return;
     try {
       await locked(task.key, async () => {
         // 取消时文件可能仍在写入，等生成流程释放文件锁后再按交付哈希对账一次。
@@ -521,7 +592,9 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
         await persist(task);
         if (record.state === "failed") await releaseCharge(task, notSubmitted);
       });
-    } catch (failure) { task.persistenceError = failure; console.error("保存媒体任务失败", failure); }
+    } catch (failure) {
+      if (!task.superseded) { task.persistenceError = failure; console.error("保存媒体任务失败", failure); }
+    }
   } finally {
     await locked(task.key, async () => {
       task.active = false;
@@ -536,6 +609,7 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
     });
     const log = task.log;
     task.log = undefined;
+    if (task.superseded) return;
     if (record.platformFunded && ["succeeded", "failed", "cancelled"].includes(record.state)) {
       await notifyEvent("model.finalized", {
         requestId: record.taskId, userId: record.ownerUserId, outcome: record.state === "succeeded" ? "usage" : record.state,
@@ -546,7 +620,7 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
   }
 }
 
-async function launch(task: MediaTask, resume: boolean, assertProject?: ProjectCheck, exclusive = false) {
+async function launch(task: MediaTask, resume: boolean, assertProject?: ProjectCheck) {
   if (task.active) return;
   if (task.record.ownerUserId && (!task.record.modelRouteCipher || !task.record.platformFunded && !task.record.chargeId)) invalid("媒体任务执行凭据无效", 409);
   if (task.record.ownerUserId && !task.record.platformFunded) {
@@ -560,6 +634,8 @@ async function launch(task: MediaTask, resume: boolean, assertProject?: ProjectC
       await persist(task);
       invalid("媒体任务扣费状态已变更，不能重新提交", 409);
     }
+    // 旧实例可能只更新了 SQL。下方先按文件版本取得执行权，提交前再用该凭据条件领取新凭据。
+    if (!resume && canStartAttempt(task.record)) task.record.submissionId = charge.submissionId ?? task.record.submissionId;
   }
   if (activeCount >= 1000) {
     if (task.record.modelRouteCipher) {
@@ -579,7 +655,7 @@ async function launch(task: MediaTask, resume: boolean, assertProject?: ProjectC
     task.record.state = "running";
     task.record.result = undefined;
     task.controller = new AbortController();
-    await persist(task, exclusive);
+    await persist(task);
   } catch (cause) {
     task.record.state = previousState;
     task.record.result = previousResult;
@@ -591,12 +667,17 @@ async function launch(task: MediaTask, resume: boolean, assertProject?: ProjectC
   task.completion = execute(task, resume, assertProject);
 }
 
-async function recoverTask(task: MediaTask, assertProject?: ProjectCheck) {
+async function recoverTask(task: MediaTask, assertProject?: ProjectCheck, resume = false) {
   if (task.persistenceError) await persist(task);
   if (!task.active && (task.record.state === "running" || task.record.state === "interrupted")) {
     // 执行实例可能在下次心跳前离线，接手时优先处理已写入的取消。
     if (await applyPendingCancellation(task)) return;
-    if (task.record.state === "running" && await prepareCharge(task, true)) await launch(task, false, assertProject);
+    if ((task.record.state === "running" || resume) && canStartAttempt(task.record)) {
+      // 尚无账本编号时，先抢占任务版本，防止另一实例已取消任务后这里才创建预占。
+      if (!task.record.platformFunded && !task.record.chargeId) await persist(task);
+      await prepareCharge(task, true);
+      await launch(task, false, assertProject);
+    }
   }
   await reconcileCharge(task);
 }
@@ -613,15 +694,15 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
     const resolved = await resolveWorkspacePath(cwd, attachment.canvasPath, true);
     attachment = { ...attachment, canvasPath: relative(cwd, resolved.path).replace(/\\/g, "/") };
   }
+  async function existing(current: MediaTask) {
+    if (current.record.request && serialize({ mediaType: current.record.mediaType, request: current.record.request, nodeId: current.record.nodeId, canvasPath: current.record.canvasPath })
+      !== serialize({ mediaType, request: parsed, nodeId: attachment.nodeId, canvasPath: attachment.canvasPath })) invalid("相同任务 ID 不能用于不同的生成请求", 409);
+    if (!runningElsewhere(current)) await recoverTask(current, assertProject);
+    return snapshot(current, owner);
+  }
   return locked(key, async () => {
     const current = await load(cwd, taskId, key, owner);
-    if (current) {
-      if (current.record.request && serialize({ mediaType: current.record.mediaType, request: current.record.request, nodeId: current.record.nodeId, canvasPath: current.record.canvasPath })
-        !== serialize({ mediaType, request: parsed, nodeId: attachment.nodeId, canvasPath: attachment.canvasPath })) invalid("相同任务 ID 不能用于不同的生成请求", 409);
-      if (runningElsewhere(current)) return snapshot(current, owner);
-      await recoverTask(current, assertProject);
-      return snapshot(current, owner);
-    }
+    if (current) return existing(current);
     if (activeCount >= 1000) invalid("生成任务过多，请稍后重试", 429);
     const snapshotData = isEnabled()
       ? await platformModels().capture(mediaType, parsed.providerId, parsed.modelId, parsed, {
@@ -632,17 +713,25 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
     const task: MediaTask = { key, blobs: [], active: false, record: {
       version: 1, taskId, cwd, mediaType, request: parsed, ...attachment,
       ownerUserId: owner?.role === "user" ? owner.id : undefined, modelRouteCipher: snapshotData?.modelRouteCipher, platformFunded: snapshotData?.platformFunded,
+      needsDuration: snapshotData?.needsDuration,
       state: "running", createdAt: now, updatedAt: now, checkpoint: {},
     } };
+    // 另一实例可能抢先创建同一任务或保存了取消意图，必须按原账号和请求复核。
+    try { await persist(task, true); }
+    catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+      const saved = await load(cwd, taskId, key, owner);
+      if (!saved) throw cause;
+      return existing(saved);
+    }
+    tasks.set(key, task);
     try {
-      // 先持久化提交意图和费用承担方式。成员付费时还要先预占并写回 chargeId，之后才允许调用上游。
-      await persist(task, true);
-      tasks.set(key, task);
+      // 成员付费时先预占并写回 chargeId，之后才允许调用上游。
       await prepareCharge(task);
       await launch(task, false, assertProject);
     } catch (cause) {
       task.settledAt = Date.now();
-      if (!task.active && !task.persistenceError) {
+      if (!task.active && !task.persistenceError && !task.superseded) {
         task.record.state = "failed";
         const failure = errorFromCause(cause);
         task.record.result = { ...failure, data: null };
@@ -655,6 +744,23 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
   });
 }
 
+// 查询停止后的费用或其他画布的进度只读原任务，不能顺带恢复、重发或结算。
+export async function inspect(cwd: string, taskIds: string[], owner?: Identity | null) {
+  requireOwner(owner);
+  cwd = await realpath(cwd);
+  return Promise.all(taskIds.map(taskId => {
+    const key = taskPath(cwd, taskId);
+    return locked(key, async () => {
+      const task = await load(cwd, taskId, key, owner);
+      if (!task) return { taskId };
+      const { nodeId, canvasPath, state, chargeId, ownerUserId } = task.record;
+      if (owner?.role !== "user" || owner.id !== ownerUserId || !chargeId) return { taskId, nodeId, canvasPath, state };
+      const charge = await platformModels().getCharge(chargeId, owner.id);
+      return { taskId, nodeId, canvasPath, state, chargeStatus: charge.status === "reserved" ? "pendingReview" : charge.status };
+    });
+  }));
+}
+
 export async function status(cwd: string, taskIds: string[], resume = false, owner?: Identity | null, assertProject?: ProjectCheck) {
   requireOwner(owner);
   cwd = await realpath(cwd);
@@ -664,7 +770,7 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
       const task = await load(cwd, taskId, key, owner);
       if (!task) return { taskId, state: "interrupted" as const, resumable: false, result: error<GeneratedMedia[]>("生成任务不存在", null, 404) };
       if (runningElsewhere(task)) return snapshot(task, owner);
-      await recoverTask(task, assertProject);
+      await recoverTask(task, assertProject, resume);
       if (!task.active && (task.record.state === "running" || (resume && task.record.state === "interrupted"))) {
         if (await resumable(task)) await launch(task, true, assertProject);
         else {
@@ -685,26 +791,32 @@ export async function cancel(cwd: string, taskIds: string[], owner?: Identity | 
     const key = taskPath(cwd, taskId);
     return locked(key, async () => {
       let task = await load(cwd, taskId, key, owner);
-      if (task && runningElsewhere(task)) {
-        await writeAtomic(cancelPath(key), "", { exclusive: true, mode: 0o600 }).catch((cause: NodeJS.ErrnoException) => { if (cause.code !== "EEXIST") throw cause; });
-        return;
-      }
-      const now = Date.now();
-      const exclusive = !task;
       if (!task) {
+        // 首次独占创建成功前，不能缓存取消意图。否则冲突后的重试会覆盖另一个实例已经写入的任务。
+        const now = Date.now();
         task = { key, blobs: [], active: false, settledAt: now, record: {
           version: 1, taskId, cwd, ownerUserId: owner?.role === "user" ? owner.id : undefined,
           state: "cancelled", checkpoint: {}, createdAt: now, updatedAt: now,
           result: error<GeneratedMedia[]>("生成已取消", null, 499),
         } };
-        tasks.set(key, task);
-      } else if (["succeeded", "failed", "cancelled"].includes(task.record.state)) {
+        try { await persist(task, true); return; }
+        catch (cause) {
+          if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+          task = await load(cwd, taskId, key, owner);
+          if (!task) throw cause;
+        }
+      }
+      if (runningElsewhere(task)) {
+        await writeAtomic(cancelPath(key), "", { exclusive: true, mode: 0o600 }).catch((cause: NodeJS.ErrnoException) => { if (cause.code !== "EEXIST") throw cause; });
+        if (owner?.role === "user") followCancellation(task, owner);
+        return;
+      }
+      if (["succeeded", "failed", "cancelled"].includes(task.record.state)) {
         if (task.persistenceError) await persist(task);
         await reconcileCharge(task);
         return;
       }
-      // 尚未收到提交的 ID 也要保存，防止乱序请求稍后创建付费任务。
-      await cancelTask(task, exclusive);
+      await cancelTask(task);
     });
   }));
 }
@@ -726,6 +838,7 @@ export async function wait(cwd: string, taskId: string, owner?: Identity | null,
       else signal?.addEventListener("abort", abort, { once: true });
     })]);
     signal?.throwIfAborted();
+    if (task.superseded) invalid("任务状态已变更，请重新查询", 409);
     const result = task.record.result;
     if (task.record.state === "succeeded" && result?.data) return result.data;
     throw Object.assign(new Error(result?.message ?? "媒体生成失败"), { status: result?.code ?? 500, taskId });

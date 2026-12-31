@@ -24,9 +24,14 @@ export async function getModelRouting(req: Request) {
   return withMediaMetadata(async () => modelGateway.adminRouting(await modelGateway.read()));
 }
 
-export async function getAvailableModels(req: Request) {
+export async function getAvailableModels(req: Request, purpose?: "providerAssistant" | "providerManagement") {
   requireAdmin(req);
-  return withMediaMetadata(modelGateway.available);
+  return withMediaMetadata(() => modelGateway.available(purpose));
+}
+
+export async function getPricingCatalog(req: Request, expectedRevision: number, refreshCloud: boolean, signal: AbortSignal) {
+  requireAdmin(req);
+  return withMediaMetadata(() => modelGateway.pricingCatalog(expectedRevision, refreshCloud, signal), true);
 }
 
 // 各转发目标的熔断状态（所有实例共用），后台在路由卡片和图谱上显示。
@@ -42,7 +47,7 @@ export async function saveModelRouting(req: Request, input: ModelRoute[], expect
 
 async function loginCloud(credentials: LoginParams, signal: AbortSignal) {
   try {
-    const { token } = await getChannel().login(credentials, { signal });
+    const { token } = await getChannel().loginWeb(credentials, { signal });
     return token;
   } catch (cause) {
     if (signal.aborted) throw Object.assign(new Error("请求已取消"), { status: 499 });
@@ -61,9 +66,9 @@ export async function configureModelCloud(req: Request, credentials: LoginParams
   return modelGateway.configureCloud(credentials && (() => loginCloud(credentials, signal)), expectedRevision, signal);
 }
 
-export async function getModelProviders(req: Request) {
+export async function getModelProviders(req: Request, savedOnly = false) {
   requireAdmin(req);
-  return modelGateway.getProviders();
+  return modelGateway.getProviders(savedOnly);
 }
 
 export async function saveModelProviders(req: Request, providers: ModelProvider[], expectedRevision: number) {
@@ -79,6 +84,7 @@ export async function inspectModelProvider(req: Request, kind: ModelProvider["ki
 // 文本与媒体生成、对话共用同一网关。宿主从当前版本的导出中读取，不写跨版本单例。
 export const platformModelService = {
   targetKey: getTargetKey,
+  resolveProviderAssistant: modelGateway.resolveProviderAssistant,
   resolve: modelGateway.resolve, currentTerms: modelGateway.currentTerms,
   textCatalog: onEmpty => modelGateway.catalog(["text"], onEmpty),
   mediaCatalog: onEmpty => withMediaMetadata(() => modelGateway.catalog(["image", "video", "audio"], onEmpty)),
@@ -88,6 +94,12 @@ export const platformModelService = {
   run: modelGateway.run, orderAttempts: execution => modelGateway.orderAttempts<"image">(execution), beginAttempt: modelGateway.beginAttempt,
   succeedAttempt: modelGateway.succeedAttempt, failAttempt: modelGateway.failAttempt,
 } satisfies PlatformModels<ModelRoute>;
+
+// 对话、接口文档和手动试跑可能包含敏感信息，不写进后台操作日志。正式保存仍沿用供应商管理接口。
+const assistantRequests = [
+  ...["create", "run", "control", "answer", "toolResult"].map(name => `POST /api/singleAgent/${name}`),
+  "POST /api/browser/input", "POST /api/providers/media/validate", "POST /api/providers/debug/run",
+];
 
 export default {
   emits: ["model.request", "model.finalized"],
@@ -100,6 +112,8 @@ export default {
     await modelGateway.beforeUnload();
   },
   hostAccess: {
+    admin: ["GET /api/singleAgent/providerTools", "GET /api/browser/stream", "POST /api/providers/models", ...assistantRequests],
+    unaudited: ["POST /api/providers/models", ...assistantRequests],
     // 平台模型目录：页面外壳启动要读，管理员与成员都能读。
     shared: ["GET /api/ai/models", "GET /api/ai/media/models"],
     // 成员的模型调用：文本生成、媒体报价与生成、本人任务的状态与取消。

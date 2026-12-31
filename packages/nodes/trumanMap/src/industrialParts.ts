@@ -157,8 +157,7 @@ export function industrialParts(kind: IndustrialKind, w: number, h: number, d: n
     for (const side of sides) {
       for (const axis of [0, 2] as const) {
         const length = axis === 0 ? w : d;
-        // ACT: 一块平台含三个主体和四面各三件一组的分板，单模型最多 120 件。
-        const count = Math.min(9, Math.max(2, Math.round(length / 4)));
+        const count = Math.max(2, Math.ceil(length / 3));
         const size = (along: number, y: number, across: number): Triple => axis === 0 ? [along, y, across] : [across, y, along];
         for (let i = 0; i < count; i++) {
           const u = (i + 0.5) / count - 0.5;

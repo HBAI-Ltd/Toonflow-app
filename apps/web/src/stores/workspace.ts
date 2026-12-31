@@ -2,9 +2,11 @@ import { defineStore } from "pinia";
 import { computed, inject, markRaw, provide, ref, shallowRef, toRef, type InjectionKey, type Ref } from "vue";
 import axios from "axios";
 import { ElMessage } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@toonflow/i18n/vue";
+import { showActionMessage } from "@/lib/actionMessage";
+import { singleHtml } from "@toonflow2/webHook/features";
 import type { AgentAttachment } from "@/components/agent/types";
-import { listProjects, renameProject as renameServerProject } from "@/lib/workspaceProjects";
+import { listProjects, projectNameError, renameProject as renameServerProject } from "@/lib/workspaceProjects";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { registerStoreMerge, settings, stableText } from "@/stores/settings";
 
@@ -34,8 +36,10 @@ function mergeProjects(latest: unknown, local: unknown, synced: unknown) {
   return [...merged.values()].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
 }
 type SavedWorkspace = { project?: Project | null; projectList?: unknown; sceneList?: unknown };
+
+// 单文件版刷新后目录句柄可能失效，项目和场景只保留在当前页面内。
 // 当前打开的项目是各窗口自己的，合并时保留本窗口的。
-registerStoreMerge("toonflow.projectList", (latest, local, synced) => {
+if (!singleHtml) registerStoreMerge("toonflow.projectList", (latest, local, synced) => {
   const [latestValue, localValue, syncedValue] = [latest, local, synced].map(value => (value ?? {}) as SavedWorkspace);
   return {
     ...latestValue, ...localValue,
@@ -89,7 +93,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
 
   // 同一账号的别的窗口改过最近项目或场景列表、本窗口读回设置后（stores/settings.ts 的 toonflow:settings-synced）同步列表，
   // 否则本窗口下次打开项目会把旧列表整份写回、挤掉别的窗口新加的项目。当前打开的项目是各窗口自己的，不跟着换。
-  window.addEventListener("toonflow:settings-synced", () => {
+  if (!singleHtml) window.addEventListener("toonflow:settings-synced", () => {
     const stores = settings.value.stores as Record<string, { projectList?: Project[]; sceneList?: Project[] } | undefined> | undefined;
     const saved = stores?.["toonflow.projectList"];
     if (!saved) return;
@@ -154,16 +158,12 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   // 多租户下项目名就是服务端的文件夹名：先让服务端改名（连文件夹一起改），成功后才改本地显示；失败时提示原因，名称不变。返回是否改成。
   async function renameProject(path: string, name: string) {
     const value = name.trim();
-    const target = projectList.value.find(item => item.directory === path);
+    const target = projectList.value.find(item => item.directory === path) ?? openedProjects.value.find(item => item.directory === path);
     if (!value || value === (publicWeb.value ? owned.value?.names.get(path) : target?.name)) return false;
     if (publicWeb.value) {
-      // 与服务端的规则（projectNameSchema）一致：项目名就是文件夹名。服务端的参数校验只回“参数错误”，所以具体原因在这里先说清。
-      if (/[\u0000-\u001f\u007f\\/:*?"<>|]/.test(value) || value.endsWith(".") || value.length > 80) {
-        ElMessage.error(translate("项目名称最多 80 个字符，不能包含 \\ / : * ? \" < > |，也不能以点结尾"));
-        return false;
-      }
-      if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(value)) {
-        ElMessage.error(translate("项目名称不能使用 CON、NUL、COM1、LPT1 这类系统保留的名称"));
+      const message = projectNameError(value);
+      if (message) {
+        ElMessage.error(message);
         return false;
       }
       try { await renameServerProject(path, value); }
@@ -186,17 +186,31 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     openedProjects.value = openedProjects.value.filter(item => item.directory !== path);
   }
 
+  // 最近记录和后台标签各自独立。重开或真正删除过的项目不能被过期的撤销覆盖。
+  function removeRecentProject(path: string) {
+    const removed = projectList.value.find(item => item.directory === path);
+    if (!removed) return;
+    const userId = currentUser.value?.id;
+    projectList.value = projectList.value.filter(item => item !== removed);
+    showActionMessage(t`已从最近项目移除“${removed.name}”`, translate("撤销"), () => {
+      if (userId !== currentUser.value?.id || projectList.value.some(item => item.directory === path)) return;
+      if (!available([removed]).length) return;
+      projectList.value.push(openedProjects.value.find(item => item.directory === path) ?? removed);
+    });
+  }
+
   function removeProject(path: string) {
+    owned.value?.names.delete(path);
     projectList.value = projectList.value.filter(item => item.directory !== path);
     openedProjects.value = openedProjects.value.filter(item => item.directory !== path);
     if (project.value?.directory === path) project.value = null;
   }
 
-  return { project, projectList, sceneList, recentProjects, recentScenes, openedProjects, leaveChecks, projectLoading, projectLoadingDrawn, projectLoadingVisible, pendingAgentMessage, refreshRecentProjects, checkProject, addProject, addScene, renameScene, removeScene, openProject, renameProject, closeProject, removeProject };
+  return { project, projectList, sceneList, recentProjects, recentScenes, openedProjects, leaveChecks, projectLoading, projectLoadingDrawn, projectLoadingVisible, pendingAgentMessage, refreshRecentProjects, checkProject, addProject, addScene, renameScene, removeScene, openProject, renameProject, closeProject, removeRecentProject, removeProject };
 }, {
   // 当前打开的项目另存一份在本窗口的 sessionStorage，后读的覆盖先读的：刷新时回到本窗口原来的项目，不跟着别的窗口最后保存的走；
   // 新开的窗口里没有这一份，仍打开设置里记的那个。
-  persist: [
+  persist: singleHtml ? false : [
     { key: "toonflow.projectList", pick: ["project", "projectList", "sceneList"] },
     { key: "toonflow.windowProject", pick: ["project"], storage: sessionStorage },
   ],

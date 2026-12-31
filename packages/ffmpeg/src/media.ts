@@ -2,7 +2,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "@toonf
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { BrowserFfmpegFactory } from "./browserTypes";
-import { createFfmpeg } from "./runtime";
+import { createFfmpeg, needsFilterScript, stageFilters } from "./runtime";
 import type { FfprobeData } from "./types";
 import { mediaInputOptions, mediaOutputOptions } from "./video";
 
@@ -105,6 +105,7 @@ async function createMediaFiles(directory: string, paths: Paths, signal: AbortSi
           if (!nullOutput) outputs.push(flag);
         } else argv.push(flag);
       }
+      if (needsFilterScript(argv)) await stageFilters(argv, directory, active);
       const child = Bun.spawn(argv, { cwd: result, windowsHide: true, signal: active, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
       command.emit("start", "");
       const lines = child.stderr.pipeThrough(new TextDecoderStream());

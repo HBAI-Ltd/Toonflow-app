@@ -199,7 +199,7 @@ export const worldAssets: SceneAsset[] = [
   make("StiltHouse", "东南亚高脚屋", "建筑", stiltHouse()),
   make("ThaiPavilion", "泰式层叠尖顶亭", "建筑", pavilion("thai")),
   make("MayaTemple", "美洲阶梯神庙", "建筑", [...platform(7.2, 3.8, 6, stone), box("顶端神庙", sand, [0, 4.6, 0], [2.2, 1.6, 2]), box("庙门", darkWood, [0, 4.5, 1.01], [0.7, 1.35, 0.03]), ...Array.from({ length: 14 }, (_, i) => box("中央石阶", sand, [0, (i + 0.5) * 0.27, 3.7 - i * 0.18], [0.95, 0.27, 0.22]))]),
-  make("AndeanHouse", "安第斯石屋", "建筑", [box("粗石墙体", stone, [0, 1.15, 0], [3.2, 2.3, 2.7]), pitchedRoof("草束双坡屋顶", "#b2a071", 3.7, 3.3, 2.5), box("木门", darkWood, [0, 0.92, 1.36], [0.7, 1.84, 0.03]), ...[-1.1, 1.1].map(x => box("石窗", "#6e7565", [x, 1.5, 1.36], [0.45, 0.5, 0.03]))]),
+  make("AndeanHouse", "安第斯石屋", "建筑", [box("粗石墙体", stone, [0, 1.31, 0], [3.2, 2.62, 2.9]), pitchedRoof("草束双坡屋顶", "#b2a071", 3.7, 3.5, 2.68), box("木门", darkWood, [0, 1.1, 1.46], [.88, 2.2, .03]), ...[-1.1, 1.1].map(x => box("石窗", "#6e7565", [x, 1.5, 1.46], [0.45, 0.5, 0.03]))]),
   make("PalmShelter", "海岛棕榈凉棚", "建筑", tent(true)), make("DesertTent", "撒哈拉商旅帐篷", "建筑", tent()),
   make("MoroccanTable", "摩洛哥镶边矮桌", "道具", lowTable(true)), make("Divan", "中东长条坐榻", "道具", lowTable()),
   make("TeaTray", "土耳其铜茶盘", "道具", [round("铜茶盘", brass, [0, 0.03, 0], 0.8, 0.06), ...vessel("铜茶壶", brass, 0.36, 0.12).map(p => ({ ...p, position: { ...p.position, y: p.position.y + 0.06 } })), ...[-0.24, 0.24].map(x => round("小茶杯", teal, [x, 0.12, 0.12], 0.12, 0.14))]),

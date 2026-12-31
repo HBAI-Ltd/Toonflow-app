@@ -1,7 +1,8 @@
 import { t } from "@toonflow/server/i18n";
+import { selectMacSaveFile } from "@toonflow/server/desktop/macFileDialog";
 import { execFile } from "node:child_process";
 import { writeAtomic } from "@toonflow/file";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { PATHS } from "electrobun/main";
 
@@ -18,16 +19,63 @@ function cleanupExpiredTokens() {
   for (const [token, entry] of pendingSaves) if (entry.expiresAt <= now) pendingSaves.delete(token);
 }
 
-const macDialog = `
-on run argv
-  try
-    return POSIX path of (choose file name with prompt (item 2 of argv) default name (item 1 of argv))
-  on error errorMessage number errorNumber
-    if errorNumber is -128 then return ""
-    error errorMessage number errorNumber
-  end try
-end run
+// 与 saveFileDialog.cs 使用相同的窗口行为和路径记录，文件名只作为数据传入。
+const windowsDialog = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$owner = [System.Windows.Forms.Form]::new()
+$dialog = [System.Windows.Forms.SaveFileDialog]::new()
+try {
+  $owner.ShowInTaskbar = $false
+  $owner.TopMost = $true
+  $owner.Opacity = 0
+  $owner.StartPosition = 'CenterScreen'
+  $owner.Show()
+  $owner.Activate()
+  $dialog.Title = '另存为'
+  $dialog.FileName = $env:toonflowSaveFileName
+  $dialog.DefaultExt = [IO.Path]::GetExtension($dialog.FileName).TrimStart('.')
+  $dialog.OverwritePrompt = $true
+  $dialog.CheckPathExists = $true
+  $selected = if ($dialog.ShowDialog($owner) -eq 'OK') { $dialog.FileName } else { '' }
+  [Console]::WriteLine([Environment]::NewLine + 'toonflowSaveFile:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($selected)))
+} finally {
+  $dialog.Dispose()
+  $owner.Dispose()
+}
 `;
+
+async function openWindowsDialog(fileName: string) {
+  const options = { cwd: dirname(process.execPath), windowsHide: true, encoding: "utf8" } as const;
+  try {
+    return await execFileAsync(join(PATHS.RESOURCES_FOLDER, "app/saveFileDialog.exe"), [fileName], options);
+  } catch (error) {
+    // 仅在助手未能启动时使用系统窗口，避免用户取消或窗口报错后再次弹窗。
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+  try {
+    return await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-STA", "-Command", windowsDialog], {
+      ...options, env: { ...process.env, toonflowSaveFileName: fileName },
+    });
+  } catch (cause) {
+    throw new Error(t`无法打开 Windows 另存为窗口，请重新安装 Toonflow 后重试`, { cause });
+  }
+}
+
+async function selectSavePath(fileName: string) {
+  if (process.platform === "darwin") return selectMacSaveFile(fileName);
+  if (process.platform === "win32") {
+    const { stdout } = await openWindowsDialog(fileName);
+    // Windows Shell 扩展可能夹带输出，只读取辅助进程的路径记录。
+    const results = [...stdout.matchAll(/^toonflowSaveFile:([A-Za-z0-9+/]*={0,2})\r?$/gm)];
+    if (results.length !== 1) throw new Error(t`另存为窗口返回了无效的文件路径`);
+    return Buffer.from(results[0]![1]!, "base64").toString("utf8");
+  }
+  const { stdout } = await execFileAsync("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title", t`另存为`, "--filename", fileName], { encoding: "utf8" });
+  return stdout.replace(/\r?\n$/, "");
+}
 
 export async function selectSaveFile(fileName: string): Promise<string | null> {
   if (!fileName.trim() || fileName === "." || fileName === ".." || /[<>:"/\\|?*\u0000-\u001f\u007f-\u009f]/.test(fileName)) {
@@ -37,18 +85,7 @@ export async function selectSaveFile(fileName: string): Promise<string | null> {
   if (!["win32", "darwin", "linux"].includes(process.platform)) throw new Error(t`当前系统不支持桌面另存为`);
   dialogOpen = true;
   try {
-    const { stdout } = process.platform === "win32"
-      ? await execFileAsync(join(PATHS.RESOURCES_FOLDER, "app/saveFileDialog.exe"), [fileName], {
-        windowsHide: true,
-        encoding: "utf8",
-      })
-      : process.platform === "darwin"
-        ? await execFileAsync("/usr/bin/osascript", ["-e", macDialog, "--", fileName, t`另存为`], { encoding: "utf8" })
-        : await execFileAsync("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title", t`另存为`, "--filename", fileName], { encoding: "utf8" });
-    // Windows Shell 扩展可能夹带输出，只读取辅助进程的路径记录。
-    const results = process.platform === "win32" ? [...stdout.matchAll(/^toonflowSaveFile:([A-Za-z0-9+/]*={0,2})\r?$/gm)] : null;
-    if (results && results.length !== 1) throw new Error(t`另存为窗口返回了无效的文件路径`);
-    const selected = results ? Buffer.from(results[0]![1]!, "base64").toString("utf8") : stdout.replace(/\r?\n$/, "");
+    const selected = await selectSavePath(fileName);
     if (!selected) return null;
     if (!isAbsolute(selected) || /[\u0000-\u001f\u007f-\u009f]/.test(selected)) throw new Error(t`另存为窗口返回了无效的文件路径`);
     cleanupExpiredTokens();

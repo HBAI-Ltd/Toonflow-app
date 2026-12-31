@@ -4,6 +4,7 @@ import { parse } from "@babel/parser";
 import type { Node } from "@babel/types";
 import { parse as parseSfc } from "@vue/compiler-sfc";
 import { collectMessages } from "./transform";
+import { hostPanelFiles } from "./vite";
 import { findWorkspaceDependencies } from "./plugin";
 import { escapeMessageText } from "./index";
 
@@ -27,8 +28,8 @@ async function scan(directory: string, tenantRoot?: string) {
     if (tenantRoot && item.name === "multiTenantConfig.ts") continue;
     if (item.isDirectory()) { if (!["node_modules", "installer", "locales", "dist", "i18n"].includes(item.name)) await scan(path, tenantRoot); continue; }
     if (!/\.(ts|vue)$/.test(item.name) || /(?:\.d\.ts$|(?:providerPrompt|systemPrompt)\.)/i.test(item.name) || /packages[\\/]ffmpeg[\\/]src[\\/]browser\.ts$/.test(path)) continue;
-    // 工具自身的文案由工具维护，不纳入宿主字典。
-    if (/apps[\\/]server[\\/]src[\\/](?:agent[\\/](?:tools[\\/](?!index\.ts$)|bridge[\\/]question\.ts$)|routes[\\/]browser[\\/])/.test(path)) continue;
+    // 工具自身的文案由工具维护。内置自动化的计划模式错误由宿主的 toolErrorMessage 翻译。
+    if (/apps[\\/]server[\\/]src[\\/](?:agent[\\/](?:tools[\\/](?!(?:index|automation)\.ts$)|bridge[\\/]question\.ts$)|routes[\\/]browser[\\/])/.test(path)) continue;
     const source = await readFile(path, "utf8");
     if (/(?:apps[\\/]web|packages[\\/](?:multiTenant[\\/](?:adminWeb|userWeb)|multiTenantScaffold[\\/](?:admin|member)|providers[\\/]ui|titleBar[\\/]src|modelIcons[\\/]src))/.test(path)) {
       for (const message of collectMessages(source, path)) add(message, path);
@@ -91,7 +92,13 @@ if (pluginDirectory) {
     const source = await readFile(resolve(directory, "i18n/zhCn.json"), "utf8").catch(() => "{}");
     for (const message of Object.keys(JSON.parse(source))) catalog.delete(message);
   }
-} else for (const path of ["apps/web/src", "apps/server/src", "apps/desktop/src", "apps/mobile/src", "packages/mcp/src", "packages/ffmpeg/src", "packages/multiTenant", "packages/multiTenantScaffold", "packages/providers/ui", "packages/titleBar/src", "packages/modelIcons/src"]) await scan(resolve(root, path));
+} else {
+  for (const path of ["apps/web/src", "apps/server/src", "apps/desktop/src", "apps/mobile/src", "packages/mcp/src", "packages/ffmpeg/src", "packages/multiTenant", "packages/multiTenantScaffold", "packages/providers/ui", "packages/titleBar/src", "packages/modelIcons/src"]) await scan(resolve(root, path));
+  for (const file of hostPanelFiles) {
+    const path = resolve(root, file);
+    for (const message of collectMessages(await readFile(path, "utf8"), path)) add(message, path);
+  }
+}
 const messages = Object.fromEntries([...catalog].sort(([left], [right]) => left.localeCompare(right, "zh-CN")).map(([message]) => [message, message]));
 const localesDirectory = pluginDirectory ? resolve(pluginDirectory, "i18n") : resolve(import.meta.dirname, "locales");
 await mkdir(localesDirectory, { recursive: true });

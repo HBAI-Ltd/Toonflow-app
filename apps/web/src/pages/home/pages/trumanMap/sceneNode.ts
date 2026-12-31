@@ -2,7 +2,9 @@ import axios from "axios";
 import { onMounted, onUnmounted, shallowRef } from "vue";
 import { ElMessage } from "element-plus";
 
-type SceneNode = { name: string; revision: string; projectKind?: string; enabled?: boolean };
+export const projectPath = "白模预演.json";
+
+type SceneNode = { name: string; revision: string; projectKind?: string; enabled?: boolean; slotOnly?: boolean };
 
 export function useSceneNode(saveBeforeChange: () => Promise<void> | undefined) {
   const current = shallowRef<SceneNode>();
@@ -15,7 +17,7 @@ export function useSceneNode(saveBeforeChange: () => Promise<void> | undefined) 
     if (!stopped) {
       try {
         const { data } = await axios.get<{ data: SceneNode[] }>("/api/nodes/get", { headers: { "x-toonflow-workspace": "1" } });
-        const active = data.data.filter(node => node.enabled !== false);
+        const active = data.data.filter(node => node.enabled !== false && !node.slotOnly);
         // 较早的白模预演版本没有 projectKind，打开前仍须检查组件的 nodeProject 声明。
         next = active.find(node => node.projectKind === "scene") ?? active.find(node => !node.projectKind && node.name === "trumanMap");
       } catch { return; }

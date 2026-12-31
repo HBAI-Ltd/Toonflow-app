@@ -11,7 +11,7 @@
       :inert="entry.key !== activeKey"
       :runtimeKey="entry.key"
       :initialCanvasId="entry.fileName"
-      :preferredCanvasId="preferredCanvasId"
+      :preferredCanvasId="preferredCanvasId || activity.preferred"
       :active="active && entry.key === activeKey"
       :settingsVisible="settingsVisible"
       :activateCanvas="activateCanvas"
@@ -29,6 +29,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
 import { waitForControlValue } from "@/lib/mcpControl";
 import { connectCollab } from "@/lib/collab";
+import { pageStreamDenied } from "@/lib/pageEvents";
 import canvasPanel from "./index.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useWorkspaceProject } from "@/stores/workspace";
@@ -40,6 +41,7 @@ import { createCanvasMention, mentionNodeOutputs, mentionOutputValue, queryMenti
 import type { NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { copyCanvasFiles, findRemainingCanvas, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
 import { renameWithCanvasLocks } from "./canvasLocks";
+import { provideCanvasActivity } from "./useCanvasActivity";
 
 // preferredCanvasId：首个实例优先打开的画布（丢弃修改后重新载入时回到原来的画布），其余实例都指定了文件，不用它。
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean; preferredCanvasId?: string }>(), { active: true, settingsVisible: false });
@@ -61,6 +63,7 @@ const canvasReady = computed(() => activeInstance.value?.canvasReady ?? false);
 const canvasListReady = computed(() => activeInstance.value?.canvasListReady ?? false);
 const lifetime = new AbortController();
 const project = useWorkspaceProject();
+const activity = provideCanvasActivity(project.value?.directory ?? "", () => props.active ? canvasId.value : "", () => instances.values());
 const pendingUpload = providePluginUpload();
 const canvases = shallowRef<{ id: string; name: string }[]>([]);
 let fileActionBusy = false;
@@ -85,6 +88,9 @@ onScopeDispose(() => lifetime.abort(new Error("工作区已关闭")));
 
 // 宿主按项目目录重建，一个项目一条协同连接；光标与选中节点只取当前显示的画布。
 const collab = project.value?.directory ? connectCollab(project.value.directory) : undefined;
+// 等本项目重新入房及当前画布补读。鉴权失败交给已有的登录失效、项目撤权流程。
+const collabBlocked = computed(() => publicWeb.value && !!collab && !pageStreamDenied.value && !collab.denied.value
+  && (!collab.client.value || activeInstance.value?.restoring));
 const collabPaused = ref(false);
 provide("collabRoom", collab);
 provide("collabPaused", collabPaused);
@@ -415,6 +421,7 @@ async function performFileAction(directory: string, action: "copy" | "rename" | 
           Object.assign(canvas, { id, name: canvasName(id) });
           for (const panel of instances.values()) panel.syncCanvasPath(previous, id);
         }
+        activity.move(path, target);
         for (const entry of entries.value) {
           if (entry.fileName && containsPath(path, entry.fileName)) entry.fileName = `${target}${entry.fileName.slice(path.length)}`;
         }
@@ -426,6 +433,7 @@ async function performFileAction(directory: string, action: "copy" | "rename" | 
         }
         await files.remove(path, true);
         checkDirectory(directory);
+        activity.move(path);
         // 共享列表移除会同步取消匹配实例的保存；只删除所选路径，不连带清理画布的素材。
         canvases.value = canvases.value.filter(canvas => !affected.includes(canvas));
         await nextTick();
@@ -500,7 +508,7 @@ const mentionSource: MentionCanvasSource = {
   },
 };
 
-defineExpose({ canvasId, canvasIds, canvasReady, canvasListReady, assetsVisible, getCanvasContext, resolveCanvasContext, readDocumentNode, readDocumentNodes, focusDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, resolveDocumentNodeFile, performFileAction, flushSave, cancelSave,
+defineExpose({ canvasId, canvasIds, canvasReady, canvasListReady, collabBlocked, assetsVisible, getCanvasContext, resolveCanvasContext, readDocumentNode, readDocumentNodes, focusDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, resolveDocumentNodeFile, performFileAction, flushSave, cancelSave,
   addNodeAtPointer: () => activeInstance.value?.addNodeAtPointer(),
   openNodeSearch: () => activeInstance.value?.openNodeSearch(),
   mentionSource,

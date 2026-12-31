@@ -1,9 +1,32 @@
+import { ElMessageBox } from "element-plus";
 import { tenantProvider } from "@/pages/multiTenant/modules";
+import { translate } from "@toonflow/i18n/vue";
 import { beforeMemberAction } from "./memberActions";
 import client from "./workspaceClient";
 
 // 多租户下项目登记在服务端：项目编号就是文件操作使用的目录参数，页面拿不到也不需要实际路径。这些接口只在多租户模式可用。
 export type WorkspaceProject = { id: string; name: string; createdAt: number; updatedAt: number };
+
+// 与服务端 projectNameSchema 保持一致，新建和改名时都给出具体原因。
+export function projectNameError(name: string) {
+  const value = name.trim();
+  if (!value) return translate("请输入项目名称");
+  if (/[\u0000-\u001f\u007f\\/:*?"<>|]/.test(value) || value.endsWith(".") || value.length > 80) {
+    return translate("项目名称最多 80 个字符，不能包含 \\ / : * ? \" < > |，也不能以点结尾");
+  }
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(value)) {
+    return translate("项目名称不能使用 CON、NUL、COM1、LPT1 这类系统保留的名称");
+  }
+}
+
+export async function promptProjectName(title: string, confirmText: string, current = "") {
+  const { value } = await ElMessageBox.prompt(translate("请输入项目名称"), title, {
+    inputValue: current,
+    inputValidator: value => projectNameError(value ?? "") ?? true,
+    confirmButtonText: confirmText, cancelButtonText: translate("取消"),
+  });
+  return value.trim();
+}
 
 function projectBase() {
   const base = tenantProvider("workspace.projects")?.entry.memberBase;

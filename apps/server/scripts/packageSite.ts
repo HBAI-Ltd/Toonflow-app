@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { dirname, relative, resolve } from "node:path";
 import { chmod, copyFile, mkdir, rm, writeAtomic } from "@toonflow/file";
 import { file } from "@toonflow/file/bun";
-import { appVersion } from "../../../appVersion";
+import { version } from "../../../package.json";
 import runtimeInfo from "../../desktop/runtimeInfo.json";
 import { stageModules } from "./stageModules";
 
@@ -13,6 +13,7 @@ async function sha256(path: string) {
 }
 
 const [folder, ...extra] = process.argv.slice(2);
+const appVersion = process.env.appVersion?.trim() || version;
 if (!folder || extra.length) throw new Error("用法：bun apps/server/scripts/packageSite.ts <发布目录>");
 if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error("发布版本号必须为 X.Y.Z");
 
@@ -53,7 +54,7 @@ try {
   }
   await mkdir(dirname(archive), { recursive: true });
   // 只交付通用模块和运行所需的目录，不读取企业审批、站点数据和其他构建产物。
-  await $`${tar} -czf ${archive} server web mcp nodes tools ext skills -C ${relative(build, staged)} multiTenant ${extras}`.cwd(build);
+  await $`${tar} -czf ${archive} server web mcp nodes tools ext panel skills -C ${relative(build, staged)} multiTenant ${extras}`.cwd(build);
   await writeAtomic(archive + ".sha256", await sha256(archive) + "\n");
   console.log("独立站点已打包", archive);
 } finally {

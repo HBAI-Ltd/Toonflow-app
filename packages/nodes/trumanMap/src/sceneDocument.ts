@@ -2,6 +2,7 @@ import { markMessages } from "@toonflow/i18n/vue";
 import type { ModelDefinition } from "./modelGeometry";
 import type { SceneLife, SceneNavigation } from "./lifeDocument";
 import type { SceneCamera } from "./cameraDocument";
+import type { CloudLayerKey } from "./cloudProfiles";
 export type { SceneCamera } from "./cameraDocument";
 
 export type Vector3Value = { x: number; y: number; z: number };
@@ -88,6 +89,41 @@ export type SceneLighting = {
   exposure: number;
   weatherInfluence: number;
 };
+// ACT: 限制同时参与着色的灯数与阴影贴图开销。若要扩展大型布景，可按视距分配实时灯光预算。
+export const maxSceneLights = 8;
+// ACT: 限制每盏灯的手工关键帧数量，控制快照和撤销记录体积。高频变化由连续灯效生成。
+export const maxLightKeys = 128;
+export type SceneLightKey = {
+  id: string;
+  time: number;
+  position: Vector3Value;
+  target?: Vector3Value;
+  color: string;
+  intensity: number;
+};
+export type LightEffect = {
+  kind: "flicker" | "breathe" | "lightning";
+  period: number;
+  depth: number;
+  start: number;
+  loop: boolean;
+};
+export type SceneLight = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  color: string;
+  intensity: number;
+  effect?: LightEffect;
+  position: Vector3Value;
+  keys?: SceneLightKey[];
+  follow?: { objectId: string; mode: "aim" | "move"; origin: Vector3Value };
+} & (
+  | { kind: "point"; distance: number }
+  | { kind: "spot"; distance: number; angle: number; penumbra: number; target: Vector3Value; shadow: boolean }
+  | { kind: "directional"; target: Vector3Value }
+  | { kind: "area"; target: Vector3Value; width: number; height: number }
+);
 export type SceneTime = {
   date: string;
   hour: number;
@@ -101,7 +137,7 @@ export type SceneTime = {
   starIntensity: number;
   moonPhase?: number;
 };
-export type SceneWeatherLayers = {
+export type SceneWeatherLayers = Partial<Record<CloudLayerKey, number>> & {
   clouds: number;
   rain: number;
   snow: number;
@@ -136,7 +172,8 @@ export type SceneDocument = {
   objects: SceneObject[];
   objectGroups?: SceneObjectGroup[];
   cameras?: SceneCamera[];
-  timeline?: { folders?: TimelineFolder[] };
+  lights?: SceneLight[];
+  timeline?: { folders?: TimelineFolder[]; lightTime?: number };
   view: EditorView;
   gridVisible: boolean;
   display?: { axesVisible?: boolean; shadowsEnabled?: boolean };

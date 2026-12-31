@@ -1,20 +1,28 @@
 <template>
   <article class="adminPage usersPage">
-    <div v-if="section === 'list'" class="pageActions inlineActions">
+    <div v-if="!setupStep && section === 'list'" class="pageActions inlineActions">
       <el-button size="small" type="primary" :icon="IconPlus" :disabled="mutationBusy" @click="openCreate">{{ translate("新增账号") }}</el-button>
     </div>
-    <div class="adminTabs" role="group" :aria-label="translate('用户管理')">
+    <div v-if="!setupStep" class="adminTabs" role="group" :aria-label="translate('用户管理')">
       <button type="button" :aria-pressed="section === 'list'" @click="selectSection('list')">{{ translate("账号列表") }}</button>
       <button id="adminRegistrationTab" type="button" :aria-pressed="section === 'registration'" @click="selectSection('registration')">{{ translate("注册设置") }}</button>
     </div>
-    <section v-show="section === 'registration'" class="settingSection" aria-labelledby="adminRegistrationTab">
-      <el-alert v-if="policyError" :title="policyError" type="error" :closable="false" showIcon />
-      <div class="settingCard">
-        <registrationPolicy :request="request" @error="policyError = $event" @sessionExpired="emit('sessionExpired')" />
+    <section v-show="setupStep || section === 'registration'" class="settingSection" :aria-labelledby="setupStep ? undefined : 'adminRegistrationTab'">
+      <el-alert v-if="!setupStep && policyError" :title="policyError" type="error" :closable="false" showIcon />
+      <div :class="{ settingCard: !inSetupFlow }">
+        <registrationPolicy ref="policy" :request="request" :inSetupFlow="inSetupFlow" :disabled="!!setupStep && (mutationBusy || checkingMembers)" @error="policyError = $event" @sessionExpired="emit('sessionExpired')" />
+        <div v-if="closedForSetup" class="settingRow" :aria-busy="checkingMembers">
+          <div class="settingInfo">
+            <span class="rowTitle">{{ translate("成员账号") }}</span>
+            <p v-if="hasMember" class="description">{{ translate("已有可登录的成员账号。") }}</p>
+          </div>
+          <el-button v-if="memberError" :disabled="mutationBusy || policy?.busy" @click="loadMembers">{{ translate("重新读取") }}</el-button>
+          <el-button v-else :icon="IconPlus" :loading="checkingMembers" :disabled="mutationBusy || policy?.busy" @click="openCreate">{{ translate("新增账号") }}</el-button>
+        </div>
       </div>
     </section>
     <el-alert v-if="section === 'list' && listError" :title="listError" type="error" :closable="false" showIcon />
-    <accountList v-show="section === 'list'" ref="list" @resetFilters="status = 'all'" :request="request" :disabled="mutationBusy" :status="status" :actionsWidth="170" @sessionExpired="emit('sessionExpired')">
+    <accountList v-if="!setupStep" v-show="section === 'list'" ref="list" @resetFilters="status = 'all'" :request="request" :disabled="mutationBusy" :status="status" :actionsWidth="170" @sessionExpired="emit('sessionExpired')">
       <template #empty>
         {{ translate("还没有成员。可直接新增账号，或允许成员自行注册。") }}
         <el-button type="primary" link @click="selectSection('registration')">{{ translate("查看注册设置") }}</el-button>
@@ -84,7 +92,7 @@ import { IconPlus } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElTableColumn, ElTag, type InputInstance } from "element-plus";
 import { useAdminSection } from "@toonflow/multi-tenant-scaffold/admin/routes";
 import accountList from "@toonflow/multi-tenant-scaffold/admin/accountList";
-import type { AdminAccount, AdminRequest, AdminUser } from "@toonflow/multi-tenant-scaffold/admin/types";
+import type { AdminAccount, AdminRequest, AdminSetupStatus, AdminUser } from "@toonflow/multi-tenant-scaffold/admin/types";
 import registrationPolicy from "./registrationPolicy.vue";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
@@ -102,10 +110,11 @@ import "element-plus/es/components/tag/style/css";
 // 用户管理：是否允许注册、新增账号、重置密码、启用或禁用。账号的搜索、分页和“账号”一列用基座的账号列表骨架。
 // 空间上限、余额等按账号做的事不在这一页，在各自模块的页面里。
 type UserStatus = "all" | "enabled" | "disabled";
-const props = defineProps<{ enabled: boolean; saving: boolean; creationUrl: string; request: AdminRequest }>();
+const props = defineProps<{ enabled: boolean; saving: boolean; creationUrl: string; request: AdminRequest; setupStep?: string; inSetupFlow?: boolean }>();
 const emit = defineEmits<{ openCreation: []; sessionExpired: [] }>();
 const list = ref<InstanceType<typeof accountList>>();
 const { section, selectSection } = useAdminSection(["list", "registration"] as const);
+const policy = ref<InstanceType<typeof registrationPolicy>>();
 const policyError = ref("");
 const status = ref<UserStatus>("all");
 const listError = ref("");
@@ -130,6 +139,40 @@ const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
 let mutationRequest: AbortController | undefined;
 let confirmingState = false;
 let disposed = false;
+
+const closedForSetup = computed(() => !!props.setupStep && policy.value?.registrationEnabled === false);
+const hasMember = ref(false);
+const checkingMembers = ref(false);
+const memberError = ref("");
+const setupStatus = computed<AdminSetupStatus>(() => {
+  const busy = !policy.value || policy.value.busy || checkingMembers.value || formSaving.value;
+  const missingMember = !busy && closedForSetup.value && !hasMember.value;
+  const message = policyError.value || (missingMember ? memberError.value || translate("请新增一个成员账号，或允许成员自行注册。") : "");
+  return { busy, dirty: formVisible.value, message };
+});
+defineExpose({ setupStatus });
+
+// 关闭注册时只需确认是否有可登录的成员，不加载整张账号表。
+async function loadMembers() {
+  if (checkingMembers.value || disposed) return;
+  const request = new AbortController();
+  mutationRequest = request;
+  checkingMembers.value = true;
+  memberError.value = "";
+  hasMember.value = false;
+  try {
+    const result = await props.request<{ total: number }>({
+      method: "GET", url: "/api/multiTenant/accounts/list", params: { status: "enabled", pageSize: 1 }, signal: request.signal,
+    });
+    if (!disposed) hasMember.value = result.total > 0;
+  } catch (cause) {
+    if (!disposed) memberError.value = errorMessage(cause, translate("读取用户列表失败"));
+  } finally {
+    if (mutationRequest === request) mutationRequest = undefined;
+    checkingMembers.value = false;
+  }
+}
+watch(closedForSetup, closed => { if (closed) void loadMembers(); });
 
 watch([formUserName, formPassword, passwordConfirm], () => {
   userNameError.value = "";
@@ -210,6 +253,10 @@ async function saveForm() {
     formVisible.value = false;
     formPassword.value = "";
     passwordConfirm.value = "";
+    if (props.setupStep) {
+      hasMember.value = true;
+      return;
+    }
     // 新增后回到第一页、清掉筛选，让新账号出现在列表里；状态筛选变了的话骨架会自己重新读取。
     if (target) await list.value?.reload();
     else if (status.value === "all") await list.value?.reset();

@@ -1,9 +1,10 @@
 <template>
-  <div class="promptInputWrap nodrag nopan nowheel" :class="{ disabled }" :inert="disabled">
-    <el-button class="expandButton" :icon="IconMaximize" text circle title="展开编辑提示词" aria-label="展开编辑提示词" @mousedown.prevent @click.stop="expanded = true" />
+  <div class="promptInputWrap nodrag nopan nowheel" :class="{ disabled, embedded }" :inert="disabled" @focusout="handleBlur">
+    <el-button v-if="!embedded" class="expandButton" :icon="IconMaximize" text circle title="展开编辑提示词" aria-label="展开编辑提示词" @mousedown.prevent @click.stop="expanded = true" />
     <teleport :to="expandedTarget || 'body'" :disabled="!expanded || !expandedTarget">
       <!-- 不绑定动态 class：Vue 更新 className 会抹掉编辑器库自己加的 chat-area-wrap 等类。 -->
-      <div ref="senderElement" class="promptInput nodrag nopan nowheel" @beforeinput="openReferenceMenu" @keydown.capture="handleMentionKey" @click.capture="previewReference" />
+      <div ref="senderElement" class="promptInput nodrag nopan nowheel" @beforeinput="openReferenceMenu" @keydown.capture="handleMentionKey" @click.capture="previewReference"
+        @pointerover="highlightTag($event.target)" @pointerout="highlightTag($event.relatedTarget)" @pointercancel="highlightTag()" @focusout="highlightTag()" />
     </teleport>
   </div>
   <el-dialog v-model="expanded" class="promptEditorDialog" width="80%" alignCenter appendToBody :closeOnClickModal="false" @opened="sender?.focus('mark')" @close="expanded = false" @closed="sender?.focus('mark')">
@@ -64,13 +65,14 @@
     <promptReferenceMenu
       v-if="mentionVisible"
       ref="mentionMenu"
-      :references="references"
+      :references="referenceOptions ?? references"
       :materials="materials ?? []"
       :query="mentionQuery"
       :anchor="mentionAnchor"
       :zIndex="mentionZIndex"
       :busy="selectingReference"
       :hasAssetLibrary="!!selectAsset"
+      @focusout="handleBlur"
       @select="id => chooseReference(() => references.find(item => item.id === id))"
       @selectMaterial="id => chooseReference(() => selectMaterial?.(id))"
       @selectAsset="chooseReference(() => selectAsset?.())"
@@ -79,24 +81,29 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch, watchEffect } from "vue";
 import { ElButton, ElDialog, ElImageViewer, ElMessage, useZIndex } from "element-plus";
 import { IconAbc, IconArrowDown, IconArrowUp, IconAt, IconChevronRight, IconLetterCase, IconMaximize, IconRegex, IconReplace, IconSearch, IconTextDecrease, IconTextIncrease, IconX } from "@tabler/icons-vue";
 import xSender, { type AnyTagProps, type MentionItem } from "x-sender";
 import "x-sender/lib/XSender.css";
-import type { MaterialMention, ReferenceMention } from "../useNodeReferences";
+import { highlightedReferenceKey, restoreReferenceOrderKey, type MaterialMention, type ReferenceMention } from "../useNodeReferences";
 import { getPromptText } from "../promptText";
 import promptReferenceMenu from "./promptReferenceMenu.vue";
 
 type Reference = ReferenceMention;
 const props = defineProps<{
   references: Reference[];
+  referenceOptions?: Reference[];
+  /** 由外层提供展开编辑，输入框填满所在区域。 */
+  embedded?: boolean;
+  ariaLabel?: string;
   materials?: MaterialMention[];
   selectMaterial?: (id: string) => Promise<Reference | undefined>;
   selectAsset?: () => Promise<Reference | undefined>;
   placeholder?: string;
   disabled?: boolean;
 }>();
+const emit = defineEmits<{ blur: [] }>();
 const model = defineModel<AnyTagProps[][]>({ required: true });
 const text = defineModel<string>("text", { default: "" });
 const senderElement = ref<HTMLElement>();
@@ -105,6 +112,7 @@ const expandedTarget = ref<HTMLElement>();
 const headerTarget = ref<HTMLElement>();
 const footerTarget = ref<HTMLElement>();
 const canReference = computed(() => props.references.length > 0 || props.materials !== undefined || !!props.selectAsset);
+const useReferenceMenu = computed(() => props.materials !== undefined || props.referenceOptions !== undefined);
 // 全屏时节点把参考区、操作栏用 teleport 移到这两个位置，未全屏时为空，内容留在节点里。
 defineExpose({
   headerTarget: computed(() => expanded.value ? headerTarget.value : undefined),
@@ -163,6 +171,40 @@ function closeMentionMenu() {
   mentionVisible.value = false;
 }
 
+function handleBlur(event: FocusEvent) {
+  const target = event.relatedTarget;
+  if (target instanceof Node && (senderElement.value?.contains(target) || mentionMenu.value?.contains(target))) return;
+  if (props.embedded && target) closeMentionMenu();
+  if (!selectingReference.value) emit("blur");
+}
+
+// 仅在菜单打开期间跟随正文滚动。菜单自身和旁边的剧本、成片各有独立的滚动区域。
+watch(mentionVisible, (visible, _, cleanup) => {
+  if (!visible || !props.embedded) return;
+  let frame = 0;
+  const reposition = (event: Event) => {
+    const element = senderElement.value;
+    const target = event.target;
+    if (!element || !(target instanceof Node) || (!element.contains(target) && !target.contains(element))) return;
+    // 浏览器聚焦时可能先滚动、再恢复光标，等这一帧的选区稳定后再决定是否收起。
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!mentionVisible.value) return;
+      if (document.activeElement && mentionMenu.value?.contains(document.activeElement)) return closeMentionMenu();
+      updateMentionMenu();
+      const box = element.getBoundingClientRect();
+      const { top, bottom } = mentionAnchor.value;
+      if (bottom <= Math.max(0, box.top) || top >= Math.min(window.innerHeight, box.bottom)) closeMentionMenu();
+    });
+  };
+  document.addEventListener("scroll", reposition, true);
+  cleanup(() => {
+    cancelAnimationFrame(frame);
+    document.removeEventListener("scroll", reposition, true);
+  });
+});
+
 async function dismissMentionMenu() {
   closeMentionMenu();
   await nextTick();
@@ -171,7 +213,8 @@ async function dismissMentionMenu() {
 
 function updateMentionMenu() {
   const instance = sender;
-  if (!instance || props.materials === undefined || selectingReference.value || instance.chatEditor.isComposition) return;
+  if (!instance || !useReferenceMenu.value || selectingReference.value || instance.chatEditor.isComposition) return;
+  if (!props.materials?.length && !props.selectAsset && !(props.referenceOptions ?? props.references).length) return closeMentionMenu();
   if (document.activeElement && mentionMenu.value?.contains(document.activeElement)) return;
   const selection = instance.getSelection();
   const editor = instance.chatElement.richText;
@@ -221,12 +264,36 @@ async function chooseReference(select: () => Reference | undefined | Promise<Ref
   }
 }
 
+// 参考标签由编辑器生成，按来源和端口识别；悬停状态不写入编辑器 HTML 或画布。
+const highlightedReference = inject(highlightedReferenceKey, undefined);
+const highlightEdge = inject<((edgeId: string) => (() => void) | undefined) | undefined>("highlightReferenceEdge", undefined);
+const referenceSelector = ".imageReference[data-reference-id]";
+function tagId(target?: EventTarget | null) {
+  if (target instanceof Element && senderElement.value?.contains(target)) return target.closest<HTMLElement>(referenceSelector)?.dataset.referenceId;
+}
+
+function highlightTag(target?: EventTarget | null) {
+  if (highlightedReference) highlightedReference.value = tagId(target);
+}
+
+if (highlightedReference) watchEffect(cleanup => {
+  const id = highlightedReference.value;
+  if (!id) return;
+  const reference = props.references.find(item => item.id === id);
+  if (!reference || props.disabled) return highlightTag();
+  if (!reference.edgeId || !highlightEdge) return;
+  const release = highlightEdge(reference.edgeId);
+  if (release) cleanup(release);
+  else highlightTag();
+});
+
 function previewReference(event: MouseEvent) {
-  const tag = event.target instanceof Element ? event.target.closest<HTMLElement>(".imageReference[data-reference-id]") : null;
-  const reference = props.references.find(item => item.id === tag?.dataset.referenceId);
+  const id = tagId(event.target);
+  const reference = props.references.find(item => item.id === id);
   if (!reference?.avatar || reference.previewable === false) return;
   event.preventDefault();
   event.stopPropagation();
+  highlightTag();
   sender?.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
   closeMentionMenu();
   previewReferenceId.value = reference.id;
@@ -245,24 +312,34 @@ function referenceHtml(reference: Reference) {
     image.draggable = false;
     tag.append(image);
   }
-  tag.append(document.createTextNode(reference.label || reference.name));
+  const label = reference.label || reference.name;
+  if (props.embedded) {
+    const name = document.createElement("span");
+    name.title = name.textContent = label;
+    tag.append(name);
+  } else tag.append(document.createTextNode(label));
   return tag.outerHTML;
+}
+
+function tagReference(tag: AnyTagProps) {
+  if (tag.type !== "Custom") return;
+  const template = document.createElement("template");
+  template.innerHTML = tag.html;
+  return template.content.querySelector<HTMLElement>(".imageReference[data-reference-id]")?.dataset.referenceId;
 }
 
 function normalizeModel(value: AnyTagProps[][]): AnyTagProps[][] {
   if (!value.length) return [[{ type: "Write", text: "" }]];
   return value.map(line => {
     const tags = line.flatMap((tag): AnyTagProps[] => {
-      if (tag.type === "Write") return tag.text.split(/(\{\{ref \d+\}\})/g).map(text => {
+      if (tag.type === "Write" && !props.embedded) return tag.text.split(/(\{\{ref \d+\}\})/g).map(text => {
         const reference = props.references.find(item => item.value === text);
         return reference
           ? { type: "Custom", html: `<span style="display: inline-block;">${referenceHtml(reference)}</span>` }
           : { type: "Write", text };
       });
       if (tag.type !== "Custom") return [tag];
-      const template = document.createElement("template");
-      template.innerHTML = tag.html;
-      const id = template.content.querySelector<HTMLElement>(".imageReference[data-reference-id]")?.dataset.referenceId;
+      const id = tagReference(tag);
       if (!id) return [tag];
       const reference = props.references.find(item => item.id === id);
       if (!reference) return [];
@@ -295,6 +372,7 @@ function syncModel(value = sender?.getModel() ?? model.value) {
   // 输入法组字时只同步文本，等 compositionend 后再替换参考标签，保留正在编辑的 DOM。
   const next = sender?.chatEditor.isComposition ? value : normalizeModel(value);
   if (sender && JSON.stringify(sender.getModel()) !== JSON.stringify(next)) {
+    highlightTag();
     const instance = sender;
     const editor = instance.chatElement.richText;
     const selection = instance.getSelection();
@@ -359,14 +437,80 @@ watch(model, (value) => {
   if (sender && JSON.stringify(getStoredModel(value)) !== JSON.stringify(getStoredModel(sender.getModel()))) syncModel(value);
 }, { deep: true });
 
-watch(() => props.references, async (options) => {
+const restoringEdge = inject<(id: string) => boolean>("restoringCanvasEdge", () => false);
+const restoreOrder = inject(restoreReferenceOrderKey, undefined);
+type RemovedMark = { line: number; offset: number; id: string; context: string };
+const removedMarks = new Map<string, { marks: RemovedMark[]; order: string[] }>();
+const tagText = (tag: AnyTagProps) => tag.type === "Write" ? tag.text : "\ufffc";
+
+// 只记自动移除的标签。连线重新创建会分配新编号，只有撤销或重做原连线才恢复。
+function rememberMarks(value: AnyTagProps[][], previous: Reference[], removed: Reference[]) {
+  const lost = new Set(removed.map(item => item.id));
+  const marks: RemovedMark[] = [];
+  value.forEach((line, index) => {
+    let context = "";
+    const first = marks.length;
+    for (const tag of line) {
+      const id = tagReference(tag);
+      if (id && lost.has(id)) marks.push({ line: index, offset: context.length, id, context: "" });
+      else context += tagText(tag);
+    }
+    for (let i = first; i < marks.length; i++) marks[i]!.context = context;
+  });
+  const entry = { marks, order: previous.map(item => item.id) };
+  for (const item of removed) if (item.edgeId) {
+    removedMarks.delete(item.edgeId);
+    if (marks.length) removedMarks.set(item.edgeId, entry);
+  }
+  // ACT: 与画布 100 步撤销窗口一致，同一步移除多个引用共用一份记录。
+  while (removedMarks.size > 100) removedMarks.delete(removedMarks.keys().next().value!);
+}
+
+function restoreMarks(value: AnyTagProps[][], marks: RemovedMark[]) {
+  const lines = value.map(line => [...line]);
+  const contexts = lines.map(line => line.map(tagText).join(""));
+  for (const mark of [...marks].reverse()) {
+    const line = lines[mark.line];
+    const current = contexts[mark.line];
+    const reference = props.references.find(item => item.id === mark.id);
+    if (!line || current === undefined || !reference) continue;
+    // 允许后来在原文前后继续输入；定位不唯一时不改写当前行。
+    const start = current.indexOf(mark.context);
+    if (start < 0 || current.lastIndexOf(mark.context) !== start) continue;
+    let offset = start + mark.offset;
+    for (const [index, tag] of line.entries()) {
+      if (tag.type === "Write" && offset <= tag.text.length) {
+        line.splice(index, 1, { type: "Write", text: tag.text.slice(0, offset) },
+          { type: "Custom", html: referenceHtml(reference) }, { type: "Write", text: tag.text.slice(offset) });
+        break;
+      }
+      offset -= tagText(tag).length;
+    }
+  }
+  return lines;
+}
+
+watch(() => props.references, async (options, previous) => {
   const instance = sender;
   if (!instance) return;
+  const removed = previous.filter(item => item.edgeId && !options.some(next => next.id === item.id));
+  if (removed.length) rememberMarks(instance.getModel(), previous, removed);
+  const added = options.filter(item => item.edgeId && restoringEdge(item.edgeId) && !previous.some(old => old.id === item.id));
+  const entries = new Set(added.map(item => removedMarks.get(item.edgeId!)));
+  for (const entry of entries) if (entry) {
+    const remaining = entry.order.filter(id => !added.some(item => item.id === id));
+    if (remaining.length === previous.length && remaining.every((id, index) => id === previous[index]?.id)) restoreOrder?.(entry.order);
+  }
   instance.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
-  if (props.materials === undefined) instance.updateConfig({ mentionConfig: { dialogTitle: "选择参考", callEvery: false, options } });
+  if (!useReferenceMenu.value) instance.updateConfig({ mentionConfig: { dialogTitle: "选择参考", callEvery: false, options } });
   // 等库将本帧的输入 DOM 写回模型后再更新参考，避免用旧文本重建输入框。
   await instance.nextTick();
-  if (sender === instance) syncModel();
+  if (sender !== instance) return;
+  let value = instance.getModel();
+  for (const entry of entries) if (entry) {
+    value = restoreMarks(value, entry.marks.filter(mark => added.some(item => item.id === mark.id)));
+  }
+  syncModel(value);
 }, { deep: true });
 
 watch(senderElement, (element, _previous, onCleanup) => {
@@ -379,19 +523,22 @@ watch(senderElement, (element, _previous, onCleanup) => {
   const instance = new xSender(element, {
     autoFocus: false,
     placeholder: props.placeholder ?? "描述一下生成风格提示词，输入 @ 引用参考",
-    chatStyle: { minHeight: "70px", maxHeight: "180px", fontSize: "14px", lineHeight: "1.6" },
+    chatStyle: props.embedded
+      ? { minHeight: "100%", maxHeight: "100%", fontSize: "0.875rem", lineHeight: "1.7" }
+      : { minHeight: "var(--promptMinHeight, 70px)", maxHeight: "var(--promptMaxHeight, 180px)", fontSize: "14px", lineHeight: "1.6" },
     getPopupContainer: () => popup,
     // ACT: XSender 1.4.6 不支持分组候选渲染，扩展引用菜单由 Vue 管理，标签仍走编辑器公开 API。
-    ...(props.materials === undefined ? { mentionConfig: { dialogTitle: "选择参考", callEvery: false, options: props.references } } : {}),
+    ...(!useReferenceMenu.value ? { mentionConfig: { dialogTitle: "选择参考", callEvery: false, options: props.references } } : {}),
     keyboardSendFun: () => false,
     keyboardWrapFun: event => event.key === "Enter" && !event.isComposing,
   });
   sender = instance;
   // ACT: 弹窗只移动现有编辑器，保留参考标签、光标与撤销记录。
   const stopExpandedWatch = watch([expanded, expandedTarget, fontSize], async ([visible, target, size]) => {
+    highlightTag();
     instance.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
     closeMentionMenu();
-    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "70px", maxHeight: visible ? "100%" : "180px", fontSize: visible ? `${size}px` : "14px" } });
+    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "var(--promptMinHeight, 70px)", maxHeight: visible ? "100%" : "var(--promptMaxHeight, 180px)", fontSize: visible ? `${size}px` : "14px" } });
     if (!visible || !target) return paintMatches();
     await nextTick();
     if (sender !== instance || !expanded.value) return;
@@ -431,9 +578,10 @@ watch(senderElement, (element, _previous, onCleanup) => {
     if (sender === instance && editor.isConnected) await insertNodes(nodes);
   };
   editor.setAttribute("role", "textbox");
-  editor.setAttribute("aria-label", "生成提示词");
+  editor.setAttribute("aria-label", props.ariaLabel ?? "生成提示词");
   editor.setAttribute("aria-multiline", "true");
   instance.bus.on("textPrompt", xSender.EventSet.EVENT_COMMON_CHANGE, () => {
+    highlightTag();
     syncModel();
     updateMentionMenu();
     if (expanded.value && findVisible.value) refreshSearch();
@@ -447,7 +595,20 @@ watch(senderElement, (element, _previous, onCleanup) => {
   editor.addEventListener("copy", copyText);
   editor.addEventListener("cut", copyText);
   const updateMentionCursor = (event: KeyboardEvent | MouseEvent) => {
+    if (highlightedReference && event instanceof KeyboardEvent && !event.isComposing) {
+      // 标签不可编辑，光标经过时停在相邻的文本节点。
+      const { instance: current, offset } = instance.getCurrentNode();
+      const adjacent = current?.type === "Write" && instance.getSelection().isCollapsed
+        ? event.key === "ArrowRight" && (!current.text || !offset) ? current.$el.previousElementSibling
+        : event.key === "ArrowLeft" && offset >= current.text.length ? current.$el.nextElementSibling : null
+        : null;
+      highlightTag(adjacent?.querySelector(referenceSelector));
+    }
     if (event instanceof KeyboardEvent && ["Escape", "Enter", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    if (props.embedded && event instanceof KeyboardEvent && ["PageUp", "PageDown"].includes(event.key)) {
+      if (mentionVisible.value && props.referenceOptions?.some(item => item.category)) return;
+      return closeMentionMenu();
+    }
     void instance.nextTick(() => { if (sender === instance) updateMentionMenu(); });
   };
   editor.addEventListener("keyup", updateMentionCursor);
@@ -470,6 +631,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
   popup.addEventListener("click", selectReference, true);
   document.addEventListener("pointerdown", closeOutside, true);
   onCleanup(() => {
+    highlightTag();
     stopExpandedWatch();
     updateModel(instance.getModel());
     releaseNodeFocus(instance);
@@ -484,7 +646,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
     // ACT: 1.4.6 的 destroy 会删除排队回调仍需用到的字段；先走公开清理事件，库修复后可直接 destroy。
     instance.bus.offKeyEvent("textPrompt");
     instance.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
-    if (props.materials === undefined) instance.updateConfig({ mentionConfig: { dialogTitle: "选择参考", callEvery: false, options: [] } });
+    if (!useReferenceMenu.value) instance.updateConfig({ mentionConfig: { dialogTitle: "选择参考", callEvery: false, options: [] } });
     instance.bus.emit(xSender.EventSet.EVENT_COMMON_DESTROY);
     popup.remove();
   });
@@ -743,7 +905,7 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
 <style scoped lang="scss">
 .promptInputWrap {
   position: relative;
-  margin: 12px 0 16px;
+  margin: var(--promptMargin, 12px 0 16px);
 
   .expandButton {
     position: absolute;
@@ -762,15 +924,44 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
     :deep(.chat-rich-text > [contenteditable]),
     :deep(.chat-placeholder-wrap) { padding-right: 34px; }
   }
+  &.embedded {
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    .promptInput {
+      --chat-rect-padding: 14px;
+      --chat-text: var(--el-text-color-regular);
+      height: 100%;
+      :deep(.chat-rich-text) { overflow-wrap: anywhere; }
+      :deep(.chat-scroll::-webkit-scrollbar-track) { background: transparent; box-shadow: none; }
+      :deep(.chat-scroll::-webkit-scrollbar-thumb) {
+        border-radius: var(--ui-radius-small);
+        background: var(--el-border-color); box-shadow: none;
+      }
+      :deep(.chat-scroll::-webkit-scrollbar-thumb:hover) { background: var(--el-border-color-darker); }
+      :deep(.chat-rich-text > [contenteditable]),
+      :deep(.chat-placeholder-wrap) { padding-right: 0; }
+      :deep(.imageReference) {
+        max-width: min(23em, calc(100% - 6px));
+        padding-inline: .45em;
+        border-radius: var(--ui-radius-small);
+        background: var(--el-color-primary-light-9);
+        color: var(--el-color-primary-dark-2);
+        span { overflow: hidden; text-overflow: ellipsis; }
+      }
+    }
+    &.disabled { opacity: 1; }
+  }
 }
 
 :global(.promptEditorDialog) {
   display: flex;
   flex-direction: column;
-  height: 80vh;
+  height: 80%;
+  overflow-y: auto;
 }
 
-:global(.promptEditorDialog .el-dialog__body) { flex: 1; min-height: 0; }
+:global(.promptEditorDialog .el-dialog__body) { flex: 1; min-height: 160px; }
 
 .iconButton {
   display: inline-flex;
@@ -805,15 +996,19 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
 }
 
 .dialogHeader {
+  container-type: inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
 
   .headerTools {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    margin-left: auto;
+    max-width: 100%;
+    margin-inline-start: auto;
 
     .fontZoom {
       display: flex;
@@ -843,6 +1038,8 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
       height: 16px;
       margin: 0 8px;
       background: var(--el-border-color);
+
+      @container (max-width: 300px) { display: none; }
     }
   }
 }
@@ -857,6 +1054,7 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
   .expandedFooter:not(:empty) { margin-top: 12px; }
 
   .editorArea {
+    container-type: inline-size;
     position: relative;
     display: flex;
     flex: 1;
@@ -962,6 +1160,16 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
         &:disabled { opacity: 0.5; cursor: default; }
       }
     }
+
+    @container (max-width: 400px) {
+      position: static;
+      width: 100%;
+      max-width: none;
+
+      .findRows { grid-template-columns: minmax(0, 1fr); }
+      .rowActions { flex-wrap: wrap; justify-content: flex-end; }
+      .rowActions .matchCount { margin-inline-end: auto; }
+    }
   }
 
   .promptExpandedTarget {
@@ -985,6 +1193,13 @@ watch([searchText, matchCase, wholeWord, useRegex, findVisible], () => {
     &.replaceOpen .promptInput {
       :deep(.chat-rich-text),
       :deep(.chat-placeholder-wrap) { padding-top: 84px; }
+    }
+
+    @container (max-width: 400px) {
+      &.findOpen .promptInput {
+        :deep(.chat-rich-text),
+        :deep(.chat-placeholder-wrap) { padding-top: var(--chat-rect-padding); }
+      }
     }
   }
 }

@@ -12,53 +12,14 @@
 import { computed, ref, watch } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { IconX } from "@tabler/icons-vue";
+import { useFitCanvasView } from "../useCanvasView";
 
-const { nodes, dimensions, vueFlowRef, fitView } = useVueFlow();
+const props = defineProps<{ allOutside: boolean }>();
+const { nodes, dimensions } = useVueFlow();
+const fitView = useFitCanvasView();
 const dismissed = ref(false);
-const allOutside = ref(false);
 const hasPendingNode = computed(() => nodes.value.some(node => !node.hidden && (node.dragging || !node.dimensions.width || !node.dimensions.height)));
-const viewportEmpty = computed(() => allOutside.value && dimensions.value.width > 0 && dimensions.value.height > 0 && !hasPendingNode.value);
-
-watch(vueFlowRef, (surface, _, cleanup) => {
-  const layer = surface?.querySelector(".vue-flow__nodes");
-  if (!surface || !layer) return;
-  const visible = new Set<Element>();
-  function update() {
-    allOutside.value = !!layer?.childElementCount && !visible.size;
-  }
-  const intersections = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (entry.target.parentElement === layer && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0) visible.add(entry.target);
-      else visible.delete(entry.target);
-    }
-    update();
-  }, { root: surface, threshold: Number.EPSILON });
-  function observe(element: Element) {
-    // 首次相交结果在下一帧返回，挂载期间先不显示空视口提示。
-    visible.add(element);
-    intersections.observe(element);
-  }
-  const changes = new MutationObserver(records => {
-    for (const record of records) {
-      for (const node of record.removedNodes) {
-        if (!(node instanceof Element)) continue;
-        intersections.unobserve(node);
-        visible.delete(node);
-      }
-      for (const node of record.addedNodes) {
-        if (node instanceof Element) observe(node);
-      }
-    }
-    update();
-  });
-  for (const element of layer.children) observe(element);
-  changes.observe(layer, { childList: true });
-  cleanup(() => {
-    changes.disconnect();
-    intersections.disconnect();
-    allOutside.value = false;
-  });
-}, { immediate: true, flush: "post" });
+const viewportEmpty = computed(() => props.allOutside && dimensions.value.width > 0 && dimensions.value.height > 0 && !hasPendingNode.value);
 
 watch(viewportEmpty, empty => {
   if (!empty) dismissed.value = false;
@@ -120,13 +81,18 @@ watch(viewportEmpty, empty => {
   }
 }
 
-@container canvasWorkspace (max-width: 1040px) {
-  [data-canvas-layout="default"] .canvasViewportHint { bottom: 104px; }
+@media (any-pointer: coarse) {
+  [data-canvas-layout="default"] .canvasViewportHint { bottom: 70px; }
+}
+
+.stackedControls .canvasViewportHint { bottom: 104px; }
+@media (any-pointer: coarse) {
+  .stackedControls .canvasViewportHint { bottom: 124px; }
 }
 
 @container canvasWorkspace (max-width: 768px) {
   .vue-flow:has(.canvasMiniMap) .canvasViewportHint { bottom: 230px; }
-  [data-canvas-layout="default"] .vue-flow:has(.canvasMiniMap) .canvasViewportHint { bottom: 270px; }
+  .stackedControls .vue-flow:has(.canvasMiniMap) .canvasViewportHint { bottom: 284px; }
 }
 
 @container canvasWorkspace (max-width: 390px) {

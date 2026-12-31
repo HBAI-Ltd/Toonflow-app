@@ -1,0 +1,53 @@
+{
+  "name": "@toonflow2/webHook",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "browser": "./src/browser.ts",
+      "default": "./src/server.ts"
+    },
+    "./file": "./src/fileHook/index.ts",
+    "./features": "./src/features.ts",
+    "./pluginDB": "./src/pluginDB.ts",
+    "./ffmpeg": "./src/ffmpegRuntime.ts",
+    "./i18n": "./src/i18n.ts",
+    "./build": "./src/buildPlugin.ts",
+    "./singlePage": "./src/singlePage.ts",
+    "./start": "./src/start.ts"
+  },
+  "scripts": { "typecheck": "tsc" },
+  "dependencies": {
+    "@babel/parser": "^7.29.8",
+    "@earendil-works/pi-ai": "0.85.1",
+    "@toonflow/contracts": "workspace:*",
+    "@toonflow/ffmpeg": "workspace:*",
+    "@toonflow/file": "workspace:*",
+    "@toonflow/node-audio": "workspace:*",
+    "@toonflow/node-image": "workspace:*",
+    "@toonflow/node-shared": "workspace:*",
+    "@toonflow/node-video": "workspace:*",
+    "@toonflow/panel-scaffold": "workspace:*",
+    "@toonflow/plugin-server": "workspace:*",
+    "axios": "^1.20.0",
+    "buffer": "5.7.1",
+    "fflate": "^0.8.3",
+    "path-to-regexp": "8.4.2",
+    "qs": "6.16.0",
+    "semver": "7.8.0",
+    "typescript": "~6.0.3",
+    "vue": "^3.5.42",
+    "zod": "^4.6.2"
+  },
+  "devDependencies": {
+    "@toonflow/server": "workspace:*",
+    "@types/express": "^5.0.6",
+    "@types/qs": "6.15.1",
+    "@types/semver": "^7.8.0",
+    "mediabunny": "1.66.8",
+    "onnxruntime-web": "1.31.1",
+    "sharp": "0.35.5",
+    "vite": "^8.2.2"
+  }
+}

@@ -1,7 +1,7 @@
 <template>
   <article class="adminPage redeemPage">
     <div class="pageActions inlineActions">
-      <el-button size="small" type="primary" :icon="IconPlus" :disabled="busy" @click="openCreate">{{ translate("生成兑换码") }}</el-button>
+      <el-button size="small" type="primary" :icon="IconPlus" :loading="opening" :disabled="busy" @click="openCreate">{{ translate("生成兑换码") }}</el-button>
     </div>
     <p class="pageDescription">{{ translate("生成兑换码发给成员，成员在账号页兑换后增加余额。") }}</p>
     <section class="settingCard">
@@ -25,14 +25,14 @@
     <div v-loading="loading" class="codeList" :aria-busy="loading">
       <el-table :data="codes" rowKey="id" :emptyText="appliedKeyword || status !== 'all' ? translate('没有符合筛选条件的兑换码') : translate('暂无兑换码')" @selectionChange="changeSelection">
         <el-table-column type="selection" width="48" :selectable="(row: RedeemCode) => row.status === 'unused'" />
-        <el-table-column :label="translate('兑换码')" minWidth="120">
+        <el-table-column :label="translate('兑换码')" minWidth="100">
           <template #default="{ row }"><code class="codeText" dir="ltr">{{ `${row.hint}-…` }}</code></template>
         </el-table-column>
         <el-table-column :label="translate('备注')" minWidth="120">
           <template #default="{ row }"><span class="nameText">{{ row.name }}</span></template>
         </el-table-column>
-        <el-table-column :label="translate('面额')" minWidth="100">
-          <template #default="{ row }"><span class="numberText">{{ `${row.amount} ${billingUnit}` }}</span></template>
+        <el-table-column :label="translate('面额')" minWidth="102">
+          <template #default="{ row }"><span class="amountText">{{ `${row.amount} ${billingUnit}` }}</span></template>
         </el-table-column>
         <el-table-column :label="translate('状态')" width="90">
           <template #default="{ row }"><el-tag :type="row.status === 'unused' ? 'success' : row.status === 'used' ? 'primary' : 'info'" size="small">{{ statusLabel(row.status) }}</el-tag></template>
@@ -40,16 +40,16 @@
         <el-table-column :label="translate('有效期')" minWidth="140">
           <template #default="{ row }"><span class="numberText">{{ row.expiresAt ? formatTime(row.expiresAt) : translate("长期有效") }}</span></template>
         </el-table-column>
-        <el-table-column :label="translate('使用账号')" minWidth="110">
-          <template #default="{ row }"><span class="nameText">{{ row.usedByName || "—" }}</span></template>
-        </el-table-column>
-        <el-table-column :label="translate('使用时间')" minWidth="140">
-          <template #default="{ row }"><span class="numberText">{{ row.usedAt ? formatTime(row.usedAt) : "—" }}</span></template>
+        <el-table-column :label="translate('使用记录')" minWidth="140">
+          <template #default="{ row }">
+            <span class="nameText">{{ row.usedByName || "—" }}</span>
+            <span v-if="row.usedAt" class="usedTime">{{ formatTime(row.usedAt) }}</span>
+          </template>
         </el-table-column>
         <el-table-column :label="translate('创建时间')" minWidth="140">
           <template #default="{ row }"><span class="numberText">{{ formatTime(row.createdAt) }}</span></template>
         </el-table-column>
-        <el-table-column :label="translate('操作')" width="80" align="right" fixed="right">
+        <el-table-column :label="translate('操作')" width="72" align="right" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.status === 'unused'" class="rowAction" link type="danger" :disabled="busy" @click="disable([row.id])">{{ translate("作废") }}</el-button>
           </template>
@@ -69,11 +69,24 @@
         <el-form-item :label="translate('备注')" for="redeemName" required>
           <el-input id="redeemName" v-model="form.name" :maxlength="64" autocomplete="off" />
         </el-form-item>
-        <div class="fieldRow">
-          <el-form-item :label="`${translate('面额')} · ${billingUnit}`" for="redeemAmount" required>
-            <el-input id="redeemAmount" v-model="form.amount" inputmode="decimal" autocomplete="off" :maxlength="20" />
-          </el-form-item>
+        <el-form-item class="amountField" :label="byYuan ? translate('每张金额') : translate('每张面额')" for="redeemAmount" required>
+          <el-input v-if="byYuan" id="redeemAmount" v-model="form.yuan" inputmode="decimal" autocomplete="off" :maxlength="20" aria-describedby="redeemConversion" @input="formError = ''">
+            <template #suffix>{{ translate("元") }}</template>
+          </el-input>
+          <el-input v-else id="redeemAmount" v-model="form.amount" inputmode="decimal" autocomplete="off" :maxlength="20" @input="formError = ''">
+            <template #suffix><span class="unitText">{{ billingUnit }}</span></template>
+          </el-input>
+        </el-form-item>
+        <div id="redeemConversion" class="conversion">
+          <template v-if="unit?.configured">
+            <span>{{ t`1 元 = ${unit.unitsPerYuan} ${unit.unit}` }}</span>
+            <el-button link type="primary" @click="switchAmountMode">{{ byYuan ? t`按${unit.unit}填写` : translate("按人民币填写") }}</el-button>
+          </template>
+          <span v-else>{{ translate("在开通引导中设置兑换比例后，可以直接填人民币金额。") }}</span>
         </div>
+        <p v-if="byYuan && faceValue" class="arrival" aria-live="polite">
+          {{ translate("每张到账") }} <strong>{{ faceValue }} {{ unit?.unit }}</strong>
+        </p>
         <div class="fieldRow">
           <el-form-item :label="translate('数量')" for="redeemCount" required>
             <el-input id="redeemCount" v-model="form.count" inputmode="numeric" autocomplete="off" :maxlength="3" />
@@ -82,7 +95,8 @@
             <el-input id="redeemDays" v-model="form.days" inputmode="numeric" autocomplete="off" :maxlength="4" aria-describedby="redeemDaysHint" />
           </el-form-item>
         </div>
-        <p id="redeemDaysHint" class="fieldHint">{{ translate("每次可生成 1 至 100 个兑换码。有效天数填 0 表示长期有效。") }}</p>
+        <p id="redeemDaysHint" class="fieldHint">{{ translate("一次可生成 1 至 100 张。有效天数填 0 表示长期有效。") }}</p>
+        <p v-if="batchTotal" class="batchTotal" aria-live="polite">{{ batchTotal }}</p>
         <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
       </el-form>
       </div>
@@ -103,11 +117,12 @@
 <script setup lang="ts">
 import { locale, t, translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { IconCopy, IconPlus, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTag, vLoading } from "element-plus";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
-import { billingUnit, redeemCodeCreateSchema, type BillingPage, type RedeemCode, type RedeemCodeBatch, type RedeemCodeList } from "../config";
+import { amount, micros, rechargeCredit, redeemCodeCreateSchema, type BillingPage, type BillingUnitSnapshot, type RedeemCode, type RedeemCodeBatch, type RedeemCodeList } from "../config";
+import { applyBillingUnit, billingUnit } from "../unit";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/dialog/style/css";
@@ -144,8 +159,27 @@ const creating = ref(false);
 const formError = ref("");
 const generated = ref<string[]>([]);
 const copied = ref(false);
-const form = reactive({ name: "", amount: "", count: "10", days: "0" });
-const busy = computed(() => loading.value || disabling.value);
+const needsSaving = computed(() => generated.value.length > 0 && !copied.value);
+const opening = ref(false);
+const unit = ref<BillingUnitSnapshot>();
+const byYuan = ref(false);
+const initialForm = { name: "", amount: "", yuan: "", count: "1", days: "0" };
+const form = reactive({ ...initialForm });
+const faceValue = computed(() => {
+  if (!byYuan.value) return form.amount.trim();
+  return unit.value?.configured ? rechargeCredit(form.yuan.trim(), unit.value.unitsPerYuan) : "";
+});
+const batchTotal = computed(() => {
+  const count = Number(form.count);
+  const value = faceValue.value;
+  if (!/^\d+$/.test(form.count.trim()) || count <= 1 || !redeemCodeCreateSchema.shape.count.safeParse(count).success
+    || !redeemCodeCreateSchema.shape.amount.safeParse(value).success) return "";
+  const total = amount(micros(value) * BigInt(count));
+  if (!byYuan.value) return t`共 ${count} 张，合计 ${total} ${billingUnit.value}`;
+  const yuan = amount(micros(form.yuan.trim()) * BigInt(count));
+  return t`共 ${count} 张，合计 ${yuan} 元，到账 ${total} ${unit.value?.unit}`;
+});
+const busy = computed(() => loading.value || disabling.value || opening.value);
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 }));
@@ -177,8 +211,8 @@ async function load(): Promise<void> {
   listError.value = "";
   try {
     const result = await props.request<BillingPage<RedeemCode>>({
-      method: "GET", url: "/api/multiTenant/billing/redeem/list", signal: request.signal,
-      params: { search: appliedKeyword.value, status: status.value, page: page.value, pageSize: pageSize.value },
+      method: "POST", url: "/api/multiTenant/billing/redeem/list", signal: request.signal,
+      data: { search: appliedKeyword.value, status: status.value, page: page.value, pageSize: pageSize.value },
     });
     if (request.signal.aborted || listRequest !== request) return;
     total.value = result.total;
@@ -258,11 +292,34 @@ async function disable(ids: string[]) {
   }
 }
 
-function openCreate() {
-  generated.value = [];
-  copied.value = false;
+async function readUnit() {
+  const result = await props.request<BillingUnitSnapshot>({ method: "GET", url: "/api/multiTenant/billing/unit/get", signal: controller.signal });
+  controller.signal.throwIfAborted();
+  unit.value = result;
+  applyBillingUnit(result);
+  byYuan.value = result.configured;
+}
+
+async function openCreate() {
+  if (busy.value || creating.value) return;
+  opening.value = true;
+  listError.value = "";
+  try {
+    await readUnit();
+    Object.assign(form, initialForm);
+    generated.value = [];
+    copied.value = false;
+    formError.value = "";
+    dialogVisible.value = true;
+  } catch (cause) {
+    if (!controller.signal.aborted) listError.value = errorMessage(cause, translate("无法读取兑换比例，请重试"));
+  } finally { opening.value = false; }
+}
+
+function switchAmountMode() {
+  if (byYuan.value) form.amount = faceValue.value;
+  byYuan.value = !byYuan.value;
   formError.value = "";
-  dialogVisible.value = true;
 }
 
 async function create() {
@@ -271,8 +328,13 @@ async function create() {
   const days = Number(form.days || "0");
   if (!/^\d+$/.test(form.count.trim()) || count < 1 || count > 100) { formError.value = translate("数量须为 1 到 100 的整数"); return; }
   if (!/^\d*$/.test(form.days.trim()) || days > 3650) { formError.value = translate("有效天数须为 0 到 3650 的整数"); return; }
+  if (byYuan.value && !faceValue.value) {
+    formError.value = translate("请填写大于 0 的人民币金额。换算后的面额最多 6 位小数，不能超过 10 亿。");
+    return;
+  }
   const parsed = redeemCodeCreateSchema.safeParse({
-    name: form.name, amount: form.amount.trim(), count, expiresAt: days ? Date.now() + days * 86400000 : 0,
+    name: form.name, amount: faceValue.value, count, expiresAt: days ? Date.now() + days * 86400000 : 0,
+    conversion: byYuan.value ? { yuan: form.yuan.trim(), expectedRevision: unit.value?.revision } : undefined,
   });
   if (!parsed.success) {
     formError.value = parsed.error.issues.some(issue => issue.path[0] === "name")
@@ -287,33 +349,69 @@ async function create() {
     generated.value = result.codes;
     resetSearch();
   } catch (cause) {
-    if (!controller.signal.aborted) formError.value = errorMessage(cause, translate("操作失败，请重试"));
+    if (controller.signal.aborted) return;
+    if (byYuan.value && (cause as { status?: number })?.status === 409) {
+      try {
+        await readUnit();
+        formError.value = translate("站点设置已更新，本次未生成兑换码。请确认新的到账金额后再生成。");
+      } catch (error) {
+        if (!controller.signal.aborted) formError.value = errorMessage(error, translate("读取新比例失败，请重新打开发码窗口"));
+      }
+    } else formError.value = errorMessage(cause, translate("操作失败，请重试"));
   } finally { creating.value = false; }
 }
 
 async function copyCodes() {
+  const codes = generated.value;
   try {
-    await navigator.clipboard.writeText(generated.value.join("\n"));
+    await navigator.clipboard.writeText(codes.join("\n"));
+    if (generated.value !== codes) return;
     copied.value = true;
     ElMessage.success(translate("已复制"));
-  } catch { ElMessage.error(translate("复制失败，请手动选择并复制")); }
+  } catch {
+    if (generated.value === codes) ElMessage.error(translate("复制失败，请手动选择并复制"));
+  }
 }
 
-// 完整兑换码之后无法再查看：没有复制就关闭时先确认一次。
-async function closeDialog(done: () => void) {
-  if (creating.value) return;
-  if (generated.value.length && !copied.value) {
-    confirming = true;
-    try {
-      await ElMessageBox.confirm(translate("兑换码只显示这一次，确定已经保存？"), translate("关闭"), {
-        type: "warning", confirmButtonText: translate("确认"), cancelButtonText: translate("取消"), closeOnClickModal: false,
-      });
-    } catch { return; }
-    finally { confirming = false; }
+// 服务端只返回一次完整兑换码。离开页面和关闭弹窗都要等生成结束，并确认已经保存。
+async function canLeave() {
+  if (creating.value) {
+    ElMessage.warning(translate("兑换码正在生成，请稍后再离开"));
+    return false;
   }
+  if (!needsSaving.value) return true;
+  if (confirming) return false;
+  confirming = true;
+  try {
+    await ElMessageBox.confirm(translate("兑换码只显示这一次，确定已经保存？"), translate("关闭"), {
+      type: "warning", confirmButtonText: translate("确认"), cancelButtonText: translate("取消"), closeOnClickModal: false,
+    });
+    return true;
+  } catch { return false; }
+  finally { confirming = false; }
+}
+
+async function closeDialog(done: () => void) {
+  if (!await canLeave()) return;
   generated.value = [];
   done();
 }
+
+onBeforeRouteLeave((_to, from) => {
+  if (!from.name || !router.hasRoute(from.name)) return;
+  return canLeave();
+});
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+watch(() => creating.value || needsSaving.value, (protect, _, onCleanup) => {
+  if (!protect) return;
+  window.addEventListener("beforeunload", beforeUnload);
+  onCleanup(() => window.removeEventListener("beforeunload", beforeUnload));
+});
 
 watch(() => route.query.status, value => {
   const next = value === "unused" || value === "used" || value === "disabled" || value === "expired" ? value : "all";
@@ -338,7 +436,8 @@ onBeforeUnmount(() => {
 
     .codeText { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; white-space: nowrap; }
     .nameText { overflow-wrap: anywhere; }
-    .numberText { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .numberText, .amountText { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .usedTime { display: block; font-size: 12px; color: var(--el-text-color-secondary); }
     .rowAction { margin: 0; }
   }
   @media (max-width: 600px) {
@@ -357,8 +456,38 @@ onBeforeUnmount(() => {
     .resultText :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.8; }
   }
   .createForm {
+    .amountField {
+      margin-bottom: 6px;
+      .unitText { max-width: 40vw; overflow-wrap: anywhere; }
+    }
+    .conversion {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 12px;
+      margin-bottom: 16px;
+      color: var(--el-text-color-regular);
+      font-size: 13px;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+      .el-button { white-space: normal; font-size: inherit; }
+    }
+    .arrival {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      margin: 0 0 16px;
+      padding: 10px 14px;
+      border-radius: var(--el-border-radius-base);
+      background: var(--el-fill-color-light);
+      strong { font-size: 17px; color: var(--el-color-primary); overflow-wrap: anywhere; }
+    }
     .fieldRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .fieldHint { margin: -8px 0 16px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
+    .batchTotal { margin: 0 0 12px; color: var(--el-text-color-primary); font-weight: 600; overflow-wrap: anywhere; }
 
     @media (max-width: 600px) { .fieldRow { grid-template-columns: minmax(0, 1fr); } }
   }

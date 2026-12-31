@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadConfigFromFile } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { pluginI18n } from "@toonflow/i18n/plugin";
 import { z } from "zod";
 import { localModelDefinitionsSchema } from "@toonflow/plugin-server/localModels";
 import { defineExt, type ExtDefinition } from "./src/runtime.ts";
@@ -21,6 +22,7 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
   return defineConfig({
     root,
     plugins: [
+      pluginI18n(root, { hostFallback: true }),
       vue(),
       {
         name: "extBundle",
@@ -92,7 +94,7 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
         fileName: () => fileName,
       },
       rolldownOptions: {
-        external: ["vue", "@vue/runtime-core", "@vue/runtime-dom", "element-plus", "@toonflow/i18n/vue", ...Object.keys(tiptapGlobals)],
+        external: ["vue", "@vue/runtime-core", "@vue/runtime-dom", "element-plus", ...Object.keys(tiptapGlobals)],
         output: {
           exports: "default",
           codeSplitting: false,
@@ -102,7 +104,7 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
             "@vue/runtime-core": "toonflowExtHost.vue",
             "@vue/runtime-dom": "toonflowExtHost.vue",
             "element-plus": "toonflowExtHost.elementPlus",
-            "@toonflow/i18n/vue": "toonflowExtHost.i18n",
+            "toonflow:i18n": "toonflowExtHost.i18n",
           },
         },
       },

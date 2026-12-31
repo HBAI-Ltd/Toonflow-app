@@ -313,12 +313,13 @@ defineExpose({ refresh });
 
     .searchForm {
       display: flex;
-      flex: 1;
+      flex: 1 1 18rem;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
       min-width: 0;
 
-      .taskSearch { min-width: 120px; max-width: 300px; }
+      .taskSearch { flex: 1 1 120px; min-width: 0; max-width: 300px; }
       .el-button { margin: 0; }
     }
   }

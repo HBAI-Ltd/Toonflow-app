@@ -1,11 +1,12 @@
 import { IconLayersIntersect } from "@tabler/icons-vue";
+import { markMessages } from "@toonflow/i18n/vue";
 import { packLocalTensor, unpackLocalTensor, type LocalModelTensor } from "@toonflow/nodes-scaffold/nodeModel";
 import type { MediaTool, MediaToolContext } from "@toonflow/node-shared/mediaTools";
 import { readImageBitmap } from "./imageCanvas";
 import { imageTypes } from "./imageSequenceTools";
 
-export const imageAlignmentTool: MediaTool = { id: "alignReference", modelId: "xfeat", group: "修图", label: "对齐两张图片", icon: IconLayersIntersect,
-  sourceMimeTypes: imageTypes, accept: "image/*", attachmentLabel: "选择同一场景的参考图" };
+export const imageAlignmentTool = markMessages<MediaTool>({ id: "alignReference", modelId: "xfeat", group: "修图", label: "对齐两张图片", icon: IconLayersIntersect,
+  sourceMimeTypes: imageTypes, accept: "image/*", attachmentLabel: "选择同一场景的参考图" });
 
 interface Point { x: number; y: number; vector: Float32Array }
 interface Match { a: Point; b: Point }

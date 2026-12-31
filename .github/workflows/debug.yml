@@ -39,6 +39,9 @@ on:
       androidRelease:
         type: boolean
         default: false
+      buildHtml:
+        type: boolean
+        default: false
     secrets:
       MACOS_CERTIFICATE_BASE64:
         description: 包含 Developer ID Application 证书及对应私钥的 P12 Base64
@@ -383,6 +386,17 @@ jobs:
         run: |
           bun run --cwd apps/server build
           bun apps/server/scripts/packageSite.ts "$releaseFolder"
+      - name: 构建在线预览单文件 HTML
+        if: inputs.buildHtml && matrix.target == 'linuxX64'
+        run: bun run build:html
+      - name: 单独归档在线预览 HTML
+        if: inputs.buildHtml && matrix.target == 'linuxX64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: toonflow-html-${{ needs.prepare.outputs.version }}
+          path: build/html/index.html
+          if-no-files-found: error
+          retention-days: 7
       - name: 命名 Android 安装包
         if: matrix.target == 'androidArm64'
         shell: pwsh

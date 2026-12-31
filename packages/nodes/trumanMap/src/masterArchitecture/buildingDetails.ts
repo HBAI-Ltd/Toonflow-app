@@ -50,34 +50,33 @@ function paneOf(value: ModelPart): Pane | undefined {
 }
 
 /** 玻璃窗：沿玻璃四周加窗框，按尺寸补竖挺和横档；窗框前后各探出 7cm，内外两侧都看得见。 */
-export function windowFrames(parts: ModelPart[], style: BuildingStyle, room: number): { parts: ModelPart[]; count: number } {
+export function windowFrames(parts: ModelPart[], style: BuildingStyle): { parts: ModelPart[]; count: number } {
   const panes = parts.map(paneOf).filter((pane): pane is Pane => pane !== undefined).sort((p, q) => q.width * q.height - p.width * p.height);
-  if (!panes.length || room < 2) return { parts: [], count: 0 };
+  if (!panes.length) return { parts: [], count: 0 };
   const b = new Builder().group("frame", "窗框与窗棂", style.frame, { roughness: .55, metalness: style.metal });
   if (style.accent) b.group("accent", "窗楣光带", style.accent.color, { emissive: style.accent.emissive, emissiveIntensity: style.accent.intensity, roughness: .4 });
   let count = 0;
   for (const pane of panes) {
-    if (b.partCount() >= room - 1) break;
     const { width: w, height: h } = pane, c = Math.cos(pane.yaw * DEG), s = Math.sin(pane.yaw * DEG), t = Math.min(.09, Math.max(.05, Math.min(w, h) * .04)), d = .14;
     const put = (key: string, lx: number, ly: number, sx: number, sy: number, sz: number) => b.boxYaw(key, pane.cx + lx * c, pane.cy + ly, pane.cz - lx * s, sx, sy, sz, pane.yaw);
     put("frame", -(w / 2 + t / 2), 0, t, h + 2 * t, d); put("frame", w / 2 + t / 2, 0, t, h + 2 * t, d);
     put("frame", 0, -(h / 2 + t / 2), w, t, d); put(style.accent ? "accent" : "frame", 0, h / 2 + t / 2, w, t, d);
     const nx = Math.max(1, Math.min(6, Math.round(w / 1.5))), ny = Math.max(1, Math.min(5, Math.round(h / 1.6)));
     for (let i = 1; i < nx; i++) put("frame", -w / 2 + w * i / nx, 0, t * .6, h, d * .7);
-    for (let j = 1; j < ny; j++) put("frame", 0, -h / 2 + h * j / ny, w, t * .6, d * .7);
+    for (let j = 1; j < ny; j++) put("frame", 0, -h / 2 + h * j / ny, w, t * .6, d * .63);
     if (nx === 1 && w >= .9) put("frame", 0, 0, t * .6, h, d * .7);
-    if (ny === 1 && h >= 1.1) put("frame", 0, h * .17, w, t * .6, d * .7);
+    if (ny === 1 && h >= 1.1) put("frame", 0, h * .17, w, t * .6, d * .63);
     count++;
   }
-  return { parts: b.parts().slice(0, room), count };
+  return { parts: b.parts(), count };
 }
 
 /** 平屋顶：板边加一圈檐口线，板面四周立一道矮女儿墙；赛博朋克、科幻主题的檐口线带光。 */
-export function flatRoofEdges(parts: ModelPart[], style: BuildingStyle, room: number): ModelPart[] {
+export function flatRoofEdges(parts: ModelPart[], style: BuildingStyle): ModelPart[] {
   const roofs = parts.filter(value => value.shape === "box" && /屋盖|屋顶|平屋/.test(value.name) && !/坡|脊|窗|孔|管|烟|晒台|平台|甲板|花园/.test(value.name) && value.scale.y <= .45 && value.scale.x * value.scale.z >= 12 && Math.min(value.scale.x, value.scale.z) >= 2.2 && yawOf(value) !== undefined);
-  if (!roofs.length || room < 2) return [];
+  if (!roofs.length) return [];
   const b = new Builder();
-  roofs.slice(0, 6).forEach((roof, index) => {
+  roofs.forEach((roof, index) => {
     b.group(`fascia${index}`, "屋顶檐口线", style.accent ? style.accent.color : shade(roof.color, .84), style.accent ? { emissive: style.accent.emissive, emissiveIntensity: style.accent.intensity * .8, roughness: .45 } : { roughness: .85 })
       .group(`lip${index}`, "屋顶女儿墙", shade(roof.color, 1.12), { roughness: .9 });
     const yaw = yawOf(roof)!, sx = roof.scale.x, sy = roof.scale.y, sz = roof.scale.z, cx = roof.position.x, cy = roof.position.y, cz = roof.position.z;
@@ -91,43 +90,41 @@ export function flatRoofEdges(parts: ModelPart[], style: BuildingStyle, room: nu
       put(`lip${index}`, side * (hx - .08), top + .13, 0, .14, .26, sz - .3);
     }
   });
-  return b.parts().slice(0, room);
+  return b.parts();
 }
 
 /** 立柱加柱础与柱头：竖直圆柱（名称带“柱”、高 ≥ 2.2m、径 .25–2.5m）下加方础，上加方头；古典式再加一层垫板和托盘。 */
-export function columnDressing(parts: ModelPart[], theme: string | undefined, room: number): ModelPart[] {
+export function columnDressing(parts: ModelPart[], theme: string | undefined): ModelPart[] {
   const columns = parts.filter(value => value.shape === "cylinder" && /柱/.test(value.name) && !/础|栏|栅|栏柱|旗|灯|烟|管/.test(value.name) && value.scale.y >= 2.2 && value.scale.x >= .25 && value.scale.x <= 2.5 && Math.abs(value.scale.x - value.scale.z) < value.scale.x * .05 && yawOf(value) !== undefined);
-  if (!columns.length || room < 2) return [];
+  if (!columns.length) return [];
   const b = new Builder(), classical = theme === "欧式";
   const colors = new Map<string, string>();
   for (const column of columns) { const key = shade(column.color, 1.1); if (!colors.has(key)) colors.set(key, `c${colors.size}`); }
   for (const [color, key] of colors) b.group(key, "柱础与柱头", color, { roughness: .9 });
-  for (const column of columns.slice(0, 80)) {
-    if (b.partCount() >= room - 1) break;
+  for (const column of columns) {
     const key = colors.get(shade(column.color, 1.1))!, d = column.scale.x, bottom = column.position.y - column.scale.y / 2, top = column.position.y + column.scale.y / 2, x = column.position.x, z = column.position.z;
     b.box(key, x, bottom + .09, z, d * 1.4, .18, d * 1.4);
     b.box(key, x, top - .11, z, d * 1.5, .22, d * 1.5);
     if (classical) { b.box(key, x, bottom + .22, z, d * 1.2, .08, d * 1.2); b.box(key, x, top + .05, z, d * 1.7, .12, d * 1.7); }
   }
-  return b.parts().slice(0, room);
+  return b.parts();
 }
 
 /** 锥顶屋面：沿锥面补放射瓦楞、檐口一圈和顶尖宝珠；只处理直立、正圆、名称像屋顶的圆锥。 */
-export function coneRoofs(parts: ModelPart[], room: number): ModelPart[] {
+export function coneRoofs(parts: ModelPart[]): ModelPart[] {
   const cones = parts.filter(value => value.shape === "cone" && /顶|锥|屋|帐|塔/.test(value.name) && !/柱|栏|烟/.test(value.name) && value.scale.x >= 2 && value.scale.y >= .6 && Math.abs(value.scale.x - value.scale.z) < value.scale.x * .05 && yawOf(value) !== undefined);
   const result: ModelPart[] = [];
-  for (const cone of cones.slice(0, 4)) {
-    if (result.length >= room - 1) break;
+  for (const cone of cones) {
     const soup = new Soup(), R = cone.scale.x / 2, H = cone.scale.y, cx = cone.position.x, cy = cone.position.y, cz = cone.position.z, baseY = cy - H / 2;
-    const count = Math.max(8, Math.min(16, Math.round(R * 3.5)));
+    const count = Math.max(12, Math.min(24, Math.round(R * 4.5)));
     for (let k = 0; k < count; k++) {
       const a = Math.PI * 2 * k / count, path: [number, number, number][] = [0, .35, .7, .95].map(u => [cx + (R * (1 - u) + .04) * Math.cos(a), baseY + H * u, cz + (R * (1 - u) + .04) * Math.sin(a)]);
-      soup.sweep(path, [.055, .05, .042, .03], 4);
+      soup.sweep(path, [.055, .05, .042, .03]);
     }
     const ring: [number, number, number][] = [];
-    for (let k = 0; k <= 20; k++) { const a = Math.PI * 2 * k / 20; ring.push([cx + (R + .03) * Math.cos(a), baseY + .06, cz + (R + .03) * Math.sin(a)]); }
-    soup.sweep(ring, ring.map(() => .08), 4);
-    soup.sphere([cx, baseY + H + .08, cz], Math.min(.4, Math.max(.16, R * .1)), 7, 4);
+    for (let k = 0; k <= 48; k++) { const a = Math.PI * 2 * k / 48; ring.push([cx + (R + .03) * Math.cos(a), baseY + .06, cz + (R + .03) * Math.sin(a)]); }
+    soup.sweep(ring, ring.map(() => .08));
+    soup.sphere([cx, baseY + H + .08, cz], Math.min(.4, Math.max(.16, R * .1)));
     const value = soup.toPart("锥顶瓦楞与檐口", shade(cone.color, 1.14), { roughness: .85 });
     if (value) result.push(value);
   }

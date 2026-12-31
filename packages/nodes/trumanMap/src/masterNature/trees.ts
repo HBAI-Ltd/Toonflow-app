@@ -1,6 +1,8 @@
 import { beam, cap, combineMeshes, design, leaf, lobe, needle, part, petals, radialLeaves, tapered, tube } from "./shared";
 import type { MasterNatureDesign, ModelPart, Triple } from "./shared";
 import { createLeafOrgan } from "./naturalOrgans";
+import { flareRoots } from "../natureDetails";
+import { organicSweep } from "../natureParts";
 
 const bark = "#9b8d70";
 const green = "#94aa7c";
@@ -40,10 +42,10 @@ function ordinaryTree(kind: number): ModelPart[] {
     [[-1.4, 1.8, 0], [1.5, 2, 0], [0, 2.7, -1.3], [0, 2.7, 1.4], [-0.7, 3.5, 0.2], [0.75, 3.5, -0.2]],
     [[-0.85, 2.4, 0.2], [0.8, 2.8, -0.2], [0, 3.4, -0.75], [0, 3.5, 0.7], [0, 4, 0]],
   ];
-  const parts: ModelPart[] = [tapered("木质主干", bark, [[0, 0, 0], [0.07, 1.1, 0], [0, 2.2, 0], [0.1, 3.1, 0]], [0.24, 0.19, 0.13, 0.05])];
+  const parts: ModelPart[] = [organicSweep("木质主干", bark, [[0, 0, 0], [0.04, .42, .025], [0.07, 1.1, 0], [0, 2.2, 0], [0.1, 3.1, 0]], [.324, .224, .19, .13, .05])];
   const style = [0, 2, 14, 9, 13, 13, 3, 3, 8, 8][kind]!;
   plans[kind]!.forEach((p, i) => { parts.push(tapered("主干分出的木质枝", bark, [[0, kind === 4 ? 1.3 : 1.2 + i * 0.15, 0], [p[0] * 0.6, p[1] - 0.35, p[2] * 0.6], p], [0.1, 0.055, 0.02])); foliage(parts, p, style, kind === 9 ? 0.52 : 0.7); });
-  for (let i = 0; i < 4; i++) parts.push(tapered("贴地扩张根颈", bark, [[0, 0.4, 0], [Math.cos(i * Math.PI / 2) * 0.6, 0.03, Math.sin(i * Math.PI / 2) * 0.6]], [0.11, 0.015]));
+  parts.push(flareRoots([0, 0, 0], 1.04, bark));
   const fruitRoot = plans[kind]![0]!;
   if (kind === 0) for (const side of [-1, 1]) parts.push(lobe("悬挂橡实坚果", "#b9a17c", [fruitRoot[0] + side * 0.16, fruitRoot[1] - 0.2, fruitRoot[2]], [0.045, 0.065, 0.045]), cap("橡实壳斗", "#9fa277", [fruitRoot[0] + side * 0.16, fruitRoot[1] - 0.18, fruitRoot[2]], 0.027, 0.02, 0));
   else if (kind === 1) for (let i = 0; i < 3; i++) for (const side of [-1, 1]) parts.push(leaf("枫树双翅果", "#c6c397", [fruitRoot[0] + i * 0.12, fruitRoot[1] - 0.12, fruitRoot[2]], 0.035, 0.14, [145, side * 55, 0]));

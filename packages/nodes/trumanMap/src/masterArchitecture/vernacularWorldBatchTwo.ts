@@ -140,6 +140,15 @@ function wigwamHouse(): ModelPart[] {
       const point = (r: number, s: number): Triple => { const phi = r * (Math.PI / 2 - .07) / 8, theta = s * Math.PI / 8; return [Math.cos(theta) * Math.cos(phi) * 3, .12 + Math.sin(phi) * 2.6, Math.sin(theta) * Math.cos(phi) * 2.55]; };
       pieces.push(slopePanel("彼此搭接的厚树皮覆片", [point(row, sector), point(row, sector + 1), point(row + 1, sector + 1), point(row + 1, sector)], .045, bark));
     }
+    if (sector % 2 === 1) {
+      const meridian = sector * Math.PI / 8;
+      p.push(part("顺拱面压住树皮搭缝的木肋", "tube", wood, [0, .12, 0], [1, 1, 1], [0, 0, 0], {
+        radius: .036, path: Array.from({ length: 9 }, (_, j) => {
+          const angle = j * (Math.PI / 2 - .07) / 8;
+          return { x: 3.01 * Math.cos(angle) * Math.cos(meridian), y: 2.61 * Math.sin(angle), z: 2.56 * Math.cos(angle) * Math.sin(meridian) };
+        }),
+      }));
+    }
     p.push(combineMeshes("保留低门洞与顶烟口的连续树皮围壳", bark, pieces));
   }
   for (let i = 0; i < 4; i++) {
@@ -156,6 +165,10 @@ function tipiLodge(): ModelPart[] {
   const skin = (sector: number, t: number): Triple => { const a = sector * Math.PI / 8, r = 3.3 * (1 - t) + .45 * t; return [Math.cos(a) * r, .12 + 4.68 * t, .55 * t + Math.sin(a) * r]; };
   for (let i = 0; i < 16; i++) {
     const front = i === 11 || i === 12, start = front ? .32 : 0, end = front ? .84 : 1;
+    const lower = i === 12 ? .32 : 0, upper = [11, 12, 13].includes(i) ? .84 : 1;
+    p.push(beam("斜锥帐皮的纵向咬合折缝", dark, skin(i, lower), skin(i, upper), .04));
+    if (front) p.push(beam("入口包边横带", dark, skin(i, start), skin(i + 1, start), .08));
+    else p.push(beam("帐脚环向拉结带", hide, skin(i, .06), skin(i + 1, .06), .087));
     p.push(slopePanel("在前方留下低门及高烟口的斜锥皮片", [skin(i, start), skin(i + 1, start), skin(i + 1, end), skin(i, end)], .025, hide));
   }
   for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; p.push(beam("在高处交叉并伸出帐顶的长支杆", wood, [Math.cos(a) * 3.22, .08, Math.sin(a) * 3.22], [-Math.cos(a) * .22, 5.8, .62 - Math.sin(a) * .22], .07)); }

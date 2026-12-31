@@ -116,6 +116,20 @@ export const ruinBuildingDesigns: ArchitecturePrototype[] = [
     ([[-3, -2.1], [3, -2.1], [-3, 2.1], [0, -2.1], [0, 2.1], [3, 2.1]] as [number, number][]).forEach(([x, z], i) => { if (i === 5) return; b.beam("wood", [x, .3, z], [x + (i === 1 ? .45 : 0), 3.3, z], .26, .26); });
     for (const side of [-1, 1]) b.slope(rng, [[-3.7, 2.7, side * 3.1], [3.7, 2.7, side * 3.1], [3.7, 4.4, 0], [-3.7, 4.4, 0]], { cell: .85, keys: ["tile", "tile", "tileD", "tileM"], gone: p => (p[0] - side * 1.2) ** 2 + (p[2] - side * 1.0) ** 2 < 6.2 || (p[0] < -2.4 && side < 0), hole: .12, rafters: { key: "wood" }, purlin: "wood", jitter: .05 });
     b.beam("wood", [-3.7, 4.3, 0], [.8, 3.9, 0], .2, .22); b.beam("wood", [-3, 3.3, -2.1], [-3, 3.3, 2.1], .22, .24);
+    b.beam("woodD", [0, 3.12, -2.35], [0, 3.12, 2.35], .21, .24);
+    for (const x of [-3, 0]) {
+      b.beam("woodD", [x, 3.18, 0], [x, x ? 4.2 : 4, 0], .16, .16);
+      for (const side of [-1, 1]) {
+        b.beam("wood", [x, 2.48, side * 2.1], [x, 3.15, side * 1.32], .13, .16);
+        b.beam("woodD", [x, 2.6, side * 3.12], [x, x ? 4.23 : 4, 0], .16, .18);
+        b.box("wood", x, 3.02, side * 2.1, .44, .16, .48);
+      }
+    }
+    for (const side of [-1, 1]) {
+      b.beam("woodD", [-3.55, 3.08, side * 2.1], [side > 0 ? .48 : 3.57, 3.08, side * 2.1], .18, .22);
+      b.beam("wood", [-3, 2.35, side * 2.1], [-2.17, 3.08, side * 2.1], .14, .16);
+    }
+    b.beam("woodD", [.4, 3.07, 2.1], [2.1, 2.25, 2.22], .16, .18);
     b.box("stone", 0, .45, 3.1, 8, .9, .5); b.box("stone", 0, .45, 4.7, 8, .9, .5); b.box("rubbleS", 0, .1, 3.9, 8, .2, 1.1);
     pillar(b, "stone", -1, -.2, .3, .7, .85, { sides: 12 }); pillar(b, "stone", -1.2, -.1, .7, 1.05, .8, { sides: 12, lean: [.3, .12] });
     wheel(b, 4.9, 2.3, 3.9, 2.1, 1.0, 2.5);

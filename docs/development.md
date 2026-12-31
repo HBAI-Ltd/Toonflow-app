@@ -2,7 +2,9 @@
 
 [返回 Toonflow 首页](../README.md) · [文档目录](./readme.md) · [贡献指南](../CONTRIBUTING.md) · [开发规范](../AGENTS.md)
 
-本文收录插件开发、源码运行、桌面打包和更新发布的详细说明。首次参与开发，可先阅读贡献指南。
+本文收录插件开发、源码运行、桌面打包和更新发布的详细说明。
+
+**普通 PR 请提交到 `develop` 分支。** 具体步骤见[贡献指南](../CONTRIBUTING.md#提交-pull-request)。安全修复请按[安全政策](../SECURITY.md)提交私密 PR。
 
 ## 🧩 插件与模型扩展
 
@@ -68,7 +70,7 @@ Windows 安装器负责注册协议；macOS 需要将应用放入 `/Applications
 先安装 Git 和项目指定版本的 [Bun](https://bun.sh/)，然后执行：
 
 ```sh
-git clone https://github.com/HBAI-Ltd/Toonflow-app.git
+git clone --branch develop https://github.com/HBAI-Ltd/Toonflow-app.git
 cd Toonflow-app
 bun install
 
@@ -79,7 +81,7 @@ bun run dev:plugins
 bun run dev
 ```
 
-打开 `http://localhost:5173`。独立 Server 默认监听 `3000`，Web 开发服务会代理 API 请求。`dev` 不会自动构建或同步插件，因此首次启动需要上面的 `dev:plugins` 步骤。
+打开 `http://localhost:5273`，若该端口被占用，以 Vite 终端输出为准。独立 Server 默认监听 `3000`，Web 开发服务会代理 API 请求。`dev` 不会自动构建或同步插件，因此首次启动需要上面的 `dev:plugins` 步骤。
 
 ### 常用命令
 
@@ -192,6 +194,8 @@ NSIS 安装包不内置 Bun。安装器会自动打开“必要运行时下载�
 
 桌面应用的 Bun 版本及六个平台的下载摘要由 `apps/desktop/runtimeInfo.json` 锁定。`build.bun.version` 读取该清单，安装器按平台和版本匹配 Hutch 的托管运行时。Hutch 0.30.0 另外使用 Bun 1.4.4 执行自身的构建钩子，因此依赖锁中也会出现这个版本。
 
+桌面端和独立服务的正式构建通过 `scripts/buildBytecode.ts` 预编译一层 Bun 字节码。入口仍是 `index.js`，发布时将同次生成的 `index.js.jsc` 保留在它旁边。更换目标平台、架构或 Bun 版本时请重新构建。开发模式继续直接运行源码。
+
 **macOS**
 
 最低支持 macOS 14。先安装 Xcode Command Line Tools，Intel 与 Apple Silicon 使用同一 SDK 和构建入口。
@@ -254,7 +258,7 @@ DEB 不内置 Bun 二进制。`preinst` 在首次安装、重装或升级的解�
 2. 填写完整标签名，例如 `v2.0.0`，确认标签指向要发布的提交。
 3. 在左侧标签列表右键这个新标签，选择 **推送标签**，目标选择正式仓库 `origin`。只推送本次标签，不勾选“推送所有标签”。
 
-推送标签会一并上传它所引用的提交，无需创建或推送发布分支。GitHub Actions 会自动运行 **Release Toonflow**，构建六种桌面目标与 Android ARM64，全部成功后创建对应 GitHub Release。
+推送标签会一并上传它所引用的提交，无需创建或推送发布分支。GitHub Actions 会自动运行 **Release Toonflow**，构建六种桌面目标、Android ARM64 和一份在线预览 HTML。全部构建成功且预览页上传成功后，工作流才会创建对应的 GitHub Release。
 
 也可在仓库终端执行下面两条命令（将 `2.0.0` 换成本次版本）：
 
@@ -286,6 +290,12 @@ git push --no-follow-tags origin refs/tags/v2.0.0:refs/tags/v2.0.0
 构建固定使用 GitHub Releases 的 `releases/latest/download` 读取上一版清单及完整包，用于生成补丁。GitHub Actions 使用当前工作流仓库（`GITHUB_SERVER_URL` / `GITHUB_REPOSITORY`），本机构建默认使用 `HBAI-Ltd/Toonflow-app`。此地址写入 SDK 的构建配置，不受客户端设置影响；客户端运行时在“设置 → 关于”选择更新源，默认使用官方源 `https://api.toonflow.net/version/desktopUpdates`，也可切换到 GitHub Releases。开发者选项可保存一个自定义更新文件目录地址，保存后会出现在“关于”的更新源下拉框。Release 工作流会上传安装包和更新文件到 GitHub Release，再通过配置的托管接口登记六个桌面目标；使用独立更新服务时按下方命令单独同步。
 
 [Debug 工作流](../.github/workflows/debug.yml) 可单独选择平台或全部平台，产物保留 7 天，不创建 Release。默认只打完整包，勾选 `generatePatch` 可验证增量构建。CI 构建和归档检查不等于已验证真实安装、GUI 启动或 macOS Gatekeeper。
+
+**在线预览**
+
+正式发版时，Linux x64 任务使用本次版本号运行一次 `bun run build:html`，单独归档 `build/html/index.html`。发布任务复用 `TFROUTER_UPLOAD_KEY`，将 `TFROUTER_UPLOAD_PUT_URL` 末尾的 `/uploadTf/upload` 换成 `/uploadTf/uploadHtml`，直接上传 HTML。预览页不作为 GitHub Release 附件，也不走安装包签名流程。
+
+上传失败或未返回有效的 `data.htmlPath` 时，工作流停止发布。上传成功后，工作流将原地址作为顶层 `htmlPath` 与六个桌面目标一起登记。官网入口在稳定版登记成功后才会更新。
 
 **Windows 代码签名**
 

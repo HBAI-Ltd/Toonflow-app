@@ -1,8 +1,10 @@
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import { getSupportedThinkingLevels, type KnownApi, type Model, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { defaultThinkingLevels, thinkingLevels, type ThinkingLevel } from "@/lib/modelReasoning";
+import type { ProviderModelPrice } from "@toonflow/providers/model";
 import conf from "@/utils/conf";
 import { findModelContextLimits } from "@/utils/ai/modelContextLimits";
+import { modelIconSchema } from "@/utils/ai/modelIcon";
 import { cliAdapterIds, type CliAdapterId } from "@/utils/ai/cli/adapters";
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import { z } from "zod";
@@ -35,11 +37,22 @@ export const reasoningEffortsSchema = z.union([
 
 // 模型名后面显示的标签；style 是 CSS 文本，留空时用默认的灰色标签。
 export const modelTagsSchema = z.array(z.object({ text: z.string().trim().min(1).max(40), style: z.string().max(500) })).max(10);
-// 模型图标：云端 HTTP(S) 地址，或 base64 的 data:image 地址（大小受供应商文件 2 MB 上限约束）。
-export const modelIconSchema = z.union([
-  z.url({ protocol: /^https?$/ }).max(2048),
-  z.string().regex(/^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]+={0,2}$/),
-]);
+// 只接受带币种、计价方式和来源时间的模型报价。无效的扩展字段不能影响正常接入。
+const unitAmount = z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/);
+const priceSpec = z.string().min(1).max(128).refine(value => value.trim() === value);
+const quoteFields = { currency: z.string().regex(/^[A-Z]{3}$/), syncedAt: z.number().int().positive().max(8640000000000000) };
+const modelPrice = z.discriminatedUnion("mode", [
+  z.strictObject({ ...quoteFields, mode: z.enum(["perRequest", "perSecond"]), amount: unitAmount }),
+  z.strictObject({ ...quoteFields, mode: z.literal("byResolution"), unit: z.enum(["perRequest", "perSecond"]),
+    rates: z.array(z.strictObject({ resolution: priceSpec, amount: unitAmount }))
+      .min(1).max(30).refine(rows => new Set(rows.map(row => row.resolution)).size === rows.length) }),
+  z.strictObject({ ...quoteFields, mode: z.literal("bySize"), unit: z.literal("perRequest"), referenceImageCost: unitAmount.optional(),
+    rates: z.array(z.strictObject({ size: priceSpec, amount: unitAmount }))
+      .min(1).max(30).refine(rows => new Set(rows.map(row => row.size)).size === rows.length) }),
+  z.strictObject({ ...quoteFields, mode: z.literal("perMillionTokens"), input: unitAmount, output: unitAmount,
+    cacheRead: unitAmount.optional(), cacheWrite: unitAmount.optional() }),
+]) satisfies z.ZodType<ProviderModelPrice>;
+export const modelUpstreamPriceSchema = modelPrice.optional().catch(undefined);
 
 // 同一供应商内按 index 从小到大排，没写 index 的排在后面并保持原顺序。
 export function compareModelIndex(left: { index?: number }, right: { index?: number }) {
@@ -58,6 +71,7 @@ export const providerSchema = z.object({
     contextWindow: z.number().int().positive().optional(),
     maxOutputTokens: z.number().int().positive().optional(),
     reasoningEfforts: reasoningEffortsSchema.optional(),
+    upstreamPrice: modelUpstreamPriceSchema,
     tags: modelTagsSchema.optional(),
     index: z.number().optional(),
     icon: modelIconSchema.optional(),
@@ -139,12 +153,18 @@ export function getModelReasoning(providerId: string, model: z.infer<typeof prov
   return { reasoning, thinkingLevelMap, reasoningLevels, compat };
 }
 
-export function getModelLimits(providerId: string, model: z.infer<typeof providerSchema>["models"][number]) {
+// 定价要能确认每一档的覆盖范围，不能拿推理时的缺省上限当成模型规格。
+export function getDeclaredModelLimits(model: z.infer<typeof providerSchema>["models"][number]) {
   const limits = findModelContextLimits(model.id);
   if (limits) return { contextWindow: limits.contextWindow, maxTokens: limits.maxTokens };
   if (model.contextWindow != null && model.maxOutputTokens != null) {
     return { contextWindow: model.contextWindow, maxTokens: model.maxOutputTokens };
   }
+}
+
+export function getModelLimits(providerId: string, model: z.infer<typeof providerSchema>["models"][number]) {
+  const declared = getDeclaredModelLimits(model);
+  if (declared) return declared;
   const matches = builtinModels.filter(item => item.id === model.id);
   const exact = matches.find(item => item.provider === providerId);
   const candidates = exact ? [exact] : matches;

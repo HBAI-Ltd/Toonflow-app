@@ -10,8 +10,16 @@
     nodeColor="var(--el-fill-color-dark)"
     maskColor="var(--el-mask-color-extra-light)"
     @click="({ position }) => setCenter(position.x, position.y, { zoom: viewport.zoom, duration: 250 })" />
+  <panel class="canvasResultPanel" position="top-right">
+    <el-card v-if="unread.length" class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: 0 }">
+      <el-button class="resultButton" text title="查看下一个更新的节点"
+        :aria-label="`查看下一个更新的节点，还有 ${unread.length} 个新结果`" :disabled="!ready" @click="visitResult">
+        <span class="resultDot" aria-hidden="true" />{{ unread.length }} 个新结果
+      </el-button>
+    </el-card>
+  </panel>
   <panel class="canvasControlsPanel" :position="canvasLayout.centerControls ? 'bottom-center' : 'bottom-left'">
-    <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
+    <el-card ref="controlsCard" class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="canvasControls">
         <template v-for="group in canvasLayout.controls" :key="group">
           <template v-if="group === 'view'">
@@ -66,6 +74,11 @@
             <el-tooltip :showArrow="false" content="适应视图" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
               <el-button class="toolButton" text aria-label="适应视图" @click="fitView({ duration: 250 })">
                 <icon-focus-centered :size="16" />
+              </el-button>
+            </el-tooltip>
+            <el-tooltip v-if="previousView" :showArrow="false" content="返回刚才的视角" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+              <el-button class="toolButton" text aria-label="返回刚才的视角" :disabled="!ready" @click="restoreView">
+                <icon-arrow-back-up :size="16" />
               </el-button>
             </el-tooltip>
           </template>
@@ -124,27 +137,41 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Panel, useVueFlow, type XYPosition } from "@vue-flow/core";
+import { computed, inject, onBeforeUnmount, ref, watch, type ShallowRef } from "vue";
+import { Panel, useVueFlow, type ViewportTransform, type XYPosition } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
-import { IconLayoutDashboard, IconMap, IconMagnet, IconRoute2, IconFocusCentered } from "@tabler/icons-vue";
-import { ElMessage } from "element-plus";
+import { IconArrowBackUp, IconLayoutDashboard, IconMap, IconMagnet, IconRoute2, IconFocusCentered } from "@tabler/icons-vue";
+import { ElMessage, type ElCard } from "element-plus";
 import canvasToolButtons, { type CanvasPointerTool } from "@/pages/workspace/components/canvasToolButtons.vue";
 import extensionTools from "@/pages/workspace/components/extensionTools.vue";
 import { nodeTarget, workspaceTarget } from "@/pages/workspace/tenantTarget";
 import { generalSettings } from "@/stores/settings";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { arrangeCanvas } from "../arrangeCanvas";
+import { selectCanvasNode, useFitCanvasView } from "../useCanvasView";
 
 const props = defineProps<{
   active: boolean;
   ready: boolean;
   canvasId: string;
+  updatedResults: ReadonlyMap<string, () => void>;
   directory: string | undefined;
   batchHistory: (action: () => Promise<void>) => Promise<void>;
 }>();
 const emit = defineEmits<{ search: [] }>();
 const canvasLayout = computed(() => canvasLayouts[generalSettings.value.canvasLayoutMode]);
+const controlsCard = ref<InstanceType<typeof ElCard>>();
+const activeControls = inject<ShallowRef<HTMLElement | undefined>>("canvasControlsCard");
+// 同一工作区会保留多张画布，只有前台画布的默认布局需要与主工具栏一起排版。
+watch(() => props.active && !canvasLayout.value.side && controlsCard.value, (card, _, onCleanup) => {
+  if (!card || !activeControls) return;
+  const element = card.$el as HTMLElement;
+  activeControls.value = element;
+  onCleanup(() => {
+    if (activeControls.value === element) activeControls.value = undefined;
+  });
+}, { flush: "post" });
+
 const selectedTool = defineModel<CanvasPointerTool>("selectedTool", { required: true });
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
@@ -157,7 +184,8 @@ const propertiesTarget = computed(() => {
   const canvas = workspaceTarget(props.directory, props.canvasId);
   if (canvas) return nodeTarget(canvas, flow.getSelectedNodes.value);
 });
-const { viewport, zoomTo, zoomIn, zoomOut, fitView, setCenter, getNodes, updateNode } = flow;
+const { viewport, zoomTo, zoomIn, zoomOut, setCenter, getNodes, updateNode } = flow;
+const fitView = useFitCanvasView();
 const zoomPercent = computed(() => Math.round(viewport.value.zoom * 100));
 const layoutSnapshot = ref<{ id: string; position: XYPosition }[]>();
 const undoPopoverVisible = ref(false);
@@ -174,12 +202,45 @@ const canArrange = computed(() => {
     nodes.every((node) => node.dimensions.width > 0 && node.dimensions.height > 0)
   );
 });
-defineExpose({ arrangeNodes });
+// 只记本画布最近一次主动聚焦前的视口，返回时保持选区和编辑历史。
+const previousView = ref<ViewportTransform>();
+const unread = computed(() => Array.from(props.updatedResults.keys()).filter(id => {
+  const node = flow.findNode(id);
+  return node && !node.hidden;
+}));
+
+async function visitResult() {
+  const id = unread.value[0];
+  const read = id && props.updatedResults.get(id);
+  if (!id || !read || !props.active || !props.ready) return;
+  const node = flow.findNode(id);
+  if (!node || node.hidden || !node.dimensions.width || !node.dimensions.height) return;
+  const before = { ...viewport.value };
+  selectCanvasNode(flow, node);
+  // 连续查看时直接定位，避免过渡被下一次点击或滚轮打断后收不到完成事件。
+  const located = await fitView({ nodes: [id], padding: 0.4, maxZoom: 1.4, duration: 0 });
+  if (!located || !props.active || !props.ready || flow.findNode(id) !== node) return;
+  previousView.value = before;
+  if (props.updatedResults.get(id) === read) read();
+}
+
+function rememberView() {
+  if (props.ready) previousView.value = { ...viewport.value };
+}
+
+function restoreView() {
+  if (!previousView.value || !props.ready) return;
+  void flow.setViewport(previousView.value, { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200 });
+  previousView.value = undefined;
+}
+
+defineExpose({ arrangeNodes, rememberView });
 
 watch(
   () => [props.canvasId, props.directory],
   () => {
     arrangeController?.abort();
+    previousView.value = undefined;
     layoutSnapshot.value = undefined;
     undoPopoverVisible.value = false;
   },
@@ -198,7 +259,7 @@ async function arrangeNodes() {
   arranging.value = true;
   try {
     await props.batchHistory(async () => {
-      const { snapshot, arrangedNodeIds } = await arrangeCanvas(flow, controller.signal);
+      const { snapshot, arrangedNodeIds } = await arrangeCanvas(flow, fitView, controller.signal);
       controller.signal.throwIfAborted();
       if (!arrangedNodeIds.length) return;
       layoutSnapshot.value = snapshot;
@@ -238,15 +299,13 @@ async function undoArrange() {
   .canvasMiniMap.vue-flow__minimap { bottom: 54px; }
 }
 
-[data-canvas-layout="default"] {
-  @container canvasWorkspace (max-width: 1040px) {
-    .canvasControlsPanel.vue-flow__panel { bottom: 42px; }
-    .canvasMiniMap.vue-flow__minimap { bottom: 84px; }
+.stackedControls {
+  .canvasControlsPanel.vue-flow__panel { bottom: 42px; }
+  .canvasMiniMap.vue-flow__minimap { bottom: 84px; }
 
-    @media (any-pointer: coarse) {
-      .canvasControlsPanel.vue-flow__panel { bottom: 54px; }
-      .canvasMiniMap.vue-flow__minimap { bottom: 108px; }
-    }
+  @media (any-pointer: coarse) {
+    .canvasControlsPanel.vue-flow__panel { bottom: 54px; }
+    .canvasMiniMap.vue-flow__minimap { bottom: 108px; }
   }
 }
 
@@ -272,6 +331,26 @@ async function undoArrange() {
 
 @media (any-pointer: coarse) {
   .canvasControlsCard { height: 42px; }
+}
+
+.canvasResultPanel {
+  zoom: var(--uiZoom, 1);
+
+  .resultButton {
+    height: 28px;
+    padding-inline: 12px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    @media (any-pointer: coarse) { height: 40px; }
+
+    .resultDot {
+      width: 7px;
+      height: 7px;
+      margin-inline-end: 6px;
+      border-radius: 50%;
+      background: var(--el-color-danger);
+    }
+  }
 }
 
 .canvasControls {

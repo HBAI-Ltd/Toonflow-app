@@ -4,8 +4,8 @@
   </div>
   <el-form v-else class="settingRow defaultStoragePolicy" :disabled="saving || saved === undefined" @submit.prevent="save">
     <div class="settingInfo">
-      <label class="rowTitle" for="accountPolicyStorageLimit">{{ translate("默认项目空间上限（MB）") }}</label>
-      <p id="accountPolicyStorageLimitHint" class="description">{{ translate("保存后立即应用于所有使用默认上限的账号。填 0 表示不限制。超出上限后无法新建项目、上传文件或发起生成。") }}</p>
+      <label class="rowTitle" for="accountPolicyStorageLimit">{{ translate("默认账号空间上限（MB）") }}</label>
+      <p id="accountPolicyStorageLimitHint" class="description">{{ translate("项目和个人素材库共用账号空间。填 0 表示不限制。保存后立即应用于所有使用默认上限的账号。达到上限后无法新建项目、上传文件或发起生成。") }}</p>
     </div>
     <div class="rowControl">
       <el-input id="accountPolicyStorageLimit" v-model="storageLimit" class="numberInput" @input="emit('error', '')" size="small" inputmode="numeric" :maxlength="7" autocomplete="off" aria-describedby="accountPolicyStorageLimitHint" />
@@ -25,7 +25,7 @@ import "element-plus/es/components/form/style/css";
 import "element-plus/es/components/input/style/css";
 import "element-plus/es/components/message/style/css";
 
-// 空间管理页的默认设置：成员项目空间的默认上限。保存后发 saved，列表里的“空间上限”一列随之重新读取。
+// 保存账号空间的默认上限后发 saved，列表里的“空间上限”一列随之重新读取。
 type DefaultLimit = { storageLimitMb: number };
 const props = defineProps<{ request: AdminRequest }>();
 const emit = defineEmits<{ sessionExpired: []; error: [message: string]; saved: [] }>();

@@ -1,5 +1,5 @@
 <template>
-  <div class="messageInput" :class="{ draggingAttachments, voiceActive }" @dragenter.capture="dragEnterAttachments" @dragover.capture="dragOverAttachments" @dragleave.capture="dragLeaveAttachments" @drop.capture="dropAttachments">
+  <div ref="composer" class="messageInput" data-theme-part="composer" :style="stretch" :class="{ draggingAttachments, voiceActive }" @dragenter.capture="dragEnterAttachments" @dragover.capture="dragOverAttachments" @dragleave.capture="dragLeaveAttachments" @drop.capture="dropAttachments">
     <div v-if="draggingAttachments" class="attachmentDropHint" role="status">
       <icon-paperclip :size="20" aria-hidden="true" />
       <span>松开添加附件</span>
@@ -70,6 +70,7 @@ import mentionContent from "../mentionContent.vue";
 import mentionThumbnail from "../mentionThumbnail.vue";
 import { mentionName, mentionParts, mentionThumbnailProps } from "../mentionText";
 import attachmentList from "../attachmentList.vue";
+import useDragResistance from "../useDragResistance";
 import { createPastedTextFile, readTextAttachment } from "../textAttachments";
 import type { AgentAttachment, AgentMessage } from "../types";
 import contextUsagePopover from "./contextUsage.vue";
@@ -107,7 +108,9 @@ let mentionPosition: { node: ReturnType<xSender["getCurrentNode"]>; remove: numb
 let insertingMentions = false;
 const senderHeight = ref(44);
 const senderMaxHeight = ref(Math.max(44, window.innerHeight / 2));
-let senderResize: { pointerId: number; y: number; height: number } | undefined;
+const composer = ref<HTMLElement>();
+const { stretch, stretchEdge, clearStretch } = useDragResistance(composer);
+let senderResize: { pointerId: number; handle: HTMLElement; y: number; height: number; zoom: number; extraHeight: number } | undefined;
 const contextMenuVisible = ref(false);
 const running = computed(() => props.busy || props.remoteRunning);
 const locked = computed(() => props.disabled || props.submitting || props.stopping || props.deletingId !== undefined || restoringAttachment.value || voiceActive.value);
@@ -116,6 +119,7 @@ const sendTitle = computed(() => running.value ? "排队发送，本轮完成后
 const placeholder = computed(() => {
   if (running.value) return translate("输入文字，Enter 排队，Ctrl/Cmd + Enter 引导…");
   if (props.commandsEnabled && props.planActive) return translate("描述任务以生成计划…");
+  if (publicWeb.value) return voiceSupported ? translate("输入消息，长按语音输入，@ 提及节点输出或素材…") : translate("输入消息，@ 提及节点输出或素材…");
   return voiceSupported ? translate("输入消息，长按语音输入，@ 提及节点输出或全局素材…") : translate("输入消息，@ 提及节点输出或全局素材…");
 });
 const { voiceSupported, voiceState, voiceText, voiceActive, voiceButtonLabel, voiceLevel, armVoiceInput, startVoiceInput, clearVoicePress, cancelVoiceInput } = useVoiceInput({
@@ -145,7 +149,9 @@ watch([locked, () => props.active], ([locked, active]) => {
   else sender?.enable();
 });
 watch(() => props.active, active => {
-  if (!active) contextMenuVisible.value = false;
+  if (active) return;
+  contextMenuVisible.value = false;
+  stopSenderResize();
 }, { flush: "sync" });
 watch(running, value => {
   if (!value) return;
@@ -291,9 +297,16 @@ async function fillPrompt(prompt: string, attachments?: AgentAttachment[]) {
     ElMessage.warning("生成期间仅支持发送文字，当前草稿已保留");
     return false;
   }
-  draftMentions.value = [];
-  if (attachments) draftAttachments.value = [...attachments];
-  await instance.reset({ clearHistory: false, chatNode: [[{ type: "Write", text: prompt }]] });
+  // 示例和面板提示词追加到草稿，首页带入的首条消息（含附件列表）仍单独发送。
+  if (!attachments) {
+    const draft = getDraftContent();
+    instance.focus("last");
+    if (draft !== prompt && !draft.endsWith(`\n${prompt}`)) await instance.setText((draft ? "\n" : "") + prompt);
+  } else {
+    draftMentions.value = [];
+    draftAttachments.value = [...attachments];
+    await instance.reset({ clearHistory: false, chatNode: [[{ type: "Write", text: prompt }]] });
+  }
   if (sender !== instance) return false;
   instance.focus("last");
   return true;
@@ -341,28 +354,59 @@ async function cancelEdit() {
   await restoreEditingDraft();
 }
 
+function measureSender() {
+  const box = sender?.chatElement.rollBox;
+  const input = composer.value;
+  const conversation = input?.parentElement;
+  if (!box || !input || !conversation || !box.clientHeight || !conversation.clientHeight) return;
+  // 只借用消息列表的弹性空间。输入框之外的工具栏、附件、队列等按当前布局实测。
+  let available = conversation.clientHeight;
+  for (const child of conversation.children) {
+    if (!(child instanceof HTMLElement) || child.classList.contains("messageViewport") || !child.offsetHeight) continue;
+    const style = getComputedStyle(child);
+    available -= child.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+  }
+  const limit = Math.floor(Math.min(window.innerHeight / 2, available + box.offsetHeight));
+  senderMaxHeight.value = Math.max(44, limit);
+  box.style.maxHeight = `${senderMaxHeight.value}px`;
+  senderHeight.value = box.clientHeight;
+}
+
 function setSenderHeight(height: number) {
   if (!sender) return;
-  senderMaxHeight.value = Math.max(44, window.innerHeight / 2);
-  senderHeight.value = Math.max(44, Math.min(senderMaxHeight.value, Math.round(height)));
+  const bounded = Math.max(44, Math.min(senderMaxHeight.value, height));
+  senderHeight.value = Math.min(senderMaxHeight.value, Math.round(bounded));
   sender.chatElement.rollBox.style.height = `${senderHeight.value}px`;
+  if (senderResize) stretchEdge("top", height - bounded, senderHeight.value + senderResize.extraHeight, 8);
+  else clearStretch();
 }
 
 function startSenderResize(event: PointerEvent) {
-  if (event.button !== 0 || senderResize || !sender || voiceActive.value) return;
+  if (event.button !== 0 || senderResize || !sender || !composer.value || voiceActive.value) return;
+  const box = sender.chatElement.rollBox;
+  const height = box.clientHeight;
+  if (!height) return;
   event.preventDefault();
-  senderResize = { pointerId: event.pointerId, y: event.clientY, height: sender.chatElement.rollBox.getBoundingClientRect().height };
-  senderHeight.value = senderResize.height;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  clearStretch();
+  const handle = event.currentTarget as HTMLElement;
+  handle.setPointerCapture(event.pointerId);
+  // 对话可嵌入其他面板，用实际显示比例把指针位移换算为输入区的布局高度。
+  const zoom = box.getBoundingClientRect().height / height || 1;
+  senderResize = { pointerId: event.pointerId, handle, y: event.clientY, height, zoom, extraHeight: composer.value.offsetHeight - height };
+  senderHeight.value = height;
 }
 
 function moveSenderResize(event: PointerEvent) {
   if (senderResize?.pointerId !== event.pointerId) return;
-  setSenderHeight(senderResize.height + senderResize.y - event.clientY);
+  setSenderHeight(senderResize.height + (senderResize.y - event.clientY) / senderResize.zoom);
 }
 
-function stopSenderResize(event: PointerEvent) {
-  if (senderResize?.pointerId === event.pointerId) senderResize = undefined;
+function stopSenderResize(event?: PointerEvent) {
+  const current = senderResize;
+  if (event && current?.pointerId !== event.pointerId) return;
+  senderResize = undefined;
+  clearStretch(event?.type === "pointerup");
+  if (current?.handle.hasPointerCapture(current.pointerId)) current.handle.releasePointerCapture(current.pointerId);
 }
 
 async function restoreTextAttachment(index: number) {
@@ -480,6 +524,20 @@ watch(senderElement, (element, _previous, onCleanup) => {
     keyboardWrapFun: event => event.key === "Enter" && event.shiftKey && !event.isComposing && event.keyCode !== 229 && !sender?.chatEditor.isComposition,
   });
   sender = instance;
+  let frame = 0;
+  const measureSoon = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; measureSender(); });
+  };
+  const observer = new ResizeObserver(measureSoon);
+  const conversation = composer.value?.parentElement;
+  if (conversation) {
+    observer.observe(conversation);
+    for (const child of conversation.children) observer.observe(child);
+  }
+  observer.observe(instance.chatElement.rollBox);
+  window.addEventListener("resize", measureSoon);
+  measureSoon();
   if (!props.active || locked.value) instance.disable();
   instance.bus.on("agentConversation", xSender.EventSet.EVENT_COMMON_SEND, () => submitDraft());
   instance.bus.on("agentConversation", xSender.EventSet.EVENT_COMMON_CHANGE, () => {
@@ -532,10 +590,13 @@ watch(senderElement, (element, _previous, onCleanup) => {
   editor.addEventListener("keyup", updateCursor);
   editor.addEventListener("compositionend", updateCursor);
   onCleanup(() => {
+    observer.disconnect();
+    window.removeEventListener("resize", measureSoon);
+    cancelAnimationFrame(frame);
     cancelVoiceInput();
     draftMentionTargets.value = [];
     sender = undefined;
-    senderResize = undefined;
+    stopSenderResize();
     element.removeEventListener("paste", pasteAttachments, true);
     window.removeEventListener("dragend", resetAttachmentDrag, true);
     window.removeEventListener("drop", resetAttachmentDrag, true);
@@ -576,17 +637,17 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
 <style lang="scss">
 .agentConversation {
   .messageInput {
-    --chat-text: var(--el-text-color-primary);
+    --chat-text: var(--themeComposerText, var(--el-text-color-primary));
     --chat-text-placeholder: var(--el-text-color-placeholder);
     --chat-rect-padding: 12px;
     --chat-mention-text: var(--el-color-primary);
     position: relative;
     flex-shrink: 0;
     margin: 0 12px 8px;
-    border: 1px solid var(--el-border-color-light);
-    border-radius: calc(var(--ui-radius) * 2.75);
-    background: var(--el-bg-color);
-    box-shadow: 0 4px 16px rgb(0 0 0 / 8%);
+    border: 1px solid var(--themeComposerBorder, var(--el-border-color-light));
+    border-radius: var(--themeComposerRadius, calc(var(--ui-radius) * 2.75));
+    background: var(--themeComposerBackground, var(--el-bg-color));
+    box-shadow: var(--themeComposerShadow, 0 4px 16px rgb(0 0 0 / 8%));
 
     &:focus-within {
       border-color: var(--el-color-primary-light-5);
@@ -616,8 +677,8 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
         z-index: 12;
         overflow: auto;
         padding: 12px;
-        border-radius: calc(var(--ui-radius) * 2.75);
-        background: var(--el-bg-color);
+        border-radius: var(--themeComposerRadius, calc(var(--ui-radius) * 2.75));
+        background: var(--themeComposerBackground, var(--el-bg-color));
         color: var(--el-text-color-placeholder);
         font-size: 14px;
         line-height: 24px;
@@ -650,7 +711,7 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
           }
         }
 
-        .voiceTranscript { color: var(--el-text-color-primary); }
+        .voiceTranscript { color: var(--chat-text); }
 
         @media (prefers-reduced-motion: reduce) {
           .voiceFeedback .voiceWave > span { transition: none; }
@@ -668,8 +729,8 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
       justify-content: center;
       gap: 4px;
       border-radius: inherit;
-      background: var(--el-bg-color);
-      color: var(--el-text-color-primary);
+      background: var(--themeComposerBackground, var(--el-bg-color));
+      color: var(--chat-text);
       font-size: 14px;
       font-weight: 500;
       pointer-events: none;
@@ -747,6 +808,7 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
 
     .senderActions {
       display: flex;
+      flex-wrap: wrap;
       justify-content: flex-end;
       align-items: center;
       gap: 4px;
@@ -757,8 +819,8 @@ defineExpose({ getDraft, clearDraft, clearCommandText, fillPrompt, fillQueuedMes
       }
 
       .modelPopover {
-        flex: 1;
-        margin-right: auto;
+        flex: 1 1 120px;
+        margin-inline-end: auto;
       }
 
       .planButton {

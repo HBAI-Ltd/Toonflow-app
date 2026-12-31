@@ -4,12 +4,13 @@ import { createSecret, useAccounts } from "@toonflow/multi-tenant-scaffold";
 import { t, translateMessage } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
 import { openBillingStore, paymentScope } from "./tables";
 import type { BillingRecord, BillingStore, PaymentRecord, RechargeOrderRecord, RedeemCodeRecord, Sponsor, WalletRecord } from "./tables";
-import { balanceListSchema, billingChargeListSchema, billingCreditSchema, billingUnit, chargeReserveSchema, chargeSettleSchema, overviewSchema, paymentSaveSchema, paymentTestSchema, rechargeOrderCreateSchema, rechargeOrderListSchema, rechargeSettingsSchema, redeemCodeCreateSchema, redeemCodeDisableSchema, redeemCodeListSchema, redeemSchema } from "./config";
+import { amount, balanceListSchema, billingChargeListSchema, billingCreditSchema, billingUnitSchema, chargeReserveSchema, chargeSettleSchema, defaultBillingUnit, micros, overviewSchema, paymentSaveSchema, paymentTestSchema, rechargeCredit, rechargeOrderCreateSchema, rechargeOrderListSchema, rechargeSettingsSchema, redeemCodeCreateSchema, redeemCodeDisableSchema, redeemCodeListSchema, redeemSchema } from "./config";
+import type { BillingUnitSettings, BillingUnitSnapshot } from "./config";
 import type { BillingTransaction, BillingCharge, BillingChargeList, BillingChargeReceipt, BillingCredit, BillingOverview, BillingPage, BillingReleaseMetadata, BillingSettlement, BillingSnapshot, BillingWallet, ChargeReserve, ChargeSettle, PaymentMethod, PaymentSave, PaymentTest, RechargeOffer, RechargeOrder, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RechargeSnapshot, RechargeStart, RedeemCode, RedeemCodeBatch, RedeemCodeCreate, RedeemCodeList, RedeemReceipt } from "./config";
 import { paymentChannelsSchema, paymentCreatedSchema, paymentPaidSchema, paymentReplySchema, paymentSecretFields, paymentStateSchema } from "./payment";
 import type { PaymentChannel, PaymentDriver, PaymentLookup, PaymentNotice, PaymentPaid, PaymentReply } from "./payment";
 
-export { balanceListSchema, billingCreditSchema, billingUnit } from "./config";
+export { balanceListSchema, billingCreditSchema, billingUnitSchema, defaultBillingUnit } from "./config";
 export { createModelBilling } from "./modelBilling";
 export type { Product, SavePrice } from "./priceConfig";
 export type { BillingCharge, BillingChargeList, BillingChargeReceipt, BillingCredit, BillingOverview, BillingPage, BillingReleaseMetadata, BillingSettlement, BillingSnapshot, BillingTransaction, BillingWallet, ChargeReserve, ChargeSettle, PaymentMethod, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOffer, RechargeOrder, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RechargeSnapshot, RechargeStart, RedeemCode, RedeemCodeBatch, RedeemCodeCreate, RedeemCodeList, RedeemReceipt } from "./config";
@@ -18,17 +19,18 @@ export type { PaymentChannel, PaymentCreated, PaymentDriver, PaymentLookup, Paym
 
 // 账务：每个账号的钱包与流水、按量计费请求的预占／结算／释放、充值设置与订单、支付方式、兑换码。
 // 钱包按金额预占和结算，模型定价及计费生命周期由 modelBilling.ts 管理。表、查询和迁移在 tables.ts。
-// 支付按驱动接入（约定在 payment.ts），没有内置驱动：宿主把安装好的驱动列表交进来，这里只认驱动的下单、收通知、查单三个动作。
+// 内置和外部支付驱动经 paymentDrivers 统一提供，账务逻辑只依赖 payment.ts 的公开约定。
 // 定制时整包替换（例如换一套计费或支付）：保持 createBilling 的参数与返回对象不变即可。
 export type BillingService = ReturnType<typeof createBilling>;
 /** 后台看到的一种支付方式：驱动本身（文字由宿主翻译）与保存过的状态。 */
 export type PaymentEntry = { driver: PaymentDriver; enabled: boolean; revision: number; config: Record<string, unknown>; secrets: string[]; summary: string; channels: PaymentChannel[] };
 
 // 本模块接口的访问规则（路径相对于模块的接口前缀）：支付通知不带登录会话、由驱动验签；本人的余额与充值入口管理员和成员都能读；
-// 下单、查单和兑换只有成员能用（管理员不使用钱包）；其余只有管理员能调用。批量读取余额、测试支付方式是用 POST 的只读请求，不记操作日志。
+// 下单、查单和兑换只有成员能用（管理员不使用钱包）；其余只有管理员能调用。批量读取余额、测试支付方式和后台助手的对话不记操作日志。
 const access = {
   public: ["GET,POST /payment/callback/*"], shared: ["GET /own/balance", "GET /own/recharge/get"],
-  user: ["POST /own/recharge/create", "POST /own/recharge/check", "POST /own/redeem"], unaudited: ["/balances", "/payment/test"],
+  user: ["POST /own/recharge/create", "POST /own/recharge/check", "POST /own/redeem"],
+  unaudited: ["/balances", "/redeem/list", "/payment/test", "/prices/assistant", "/payment/validate"],
 };
 
 const safeMicrosSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -66,9 +68,22 @@ const storedRechargeSchema = z.object({
   enabled: z.boolean(),
   options: rechargeSettingsSchema.shape.options,
   notice: z.string().max(1000),
+  billingUnit: billingUnitSchema.optional(),
 });
-type StoredRecharge = z.infer<typeof storedRechargeSchema>;
-const defaultRecharge: StoredRecharge = { enabled: false, options: [], notice: "" };
+const defaultRecharge: RechargeSettings = { enabled: false, options: [], notice: "" };
+
+// 未设置过比例的站点，只有所有面额都能精确换算到同一个比例时才给出建议，绝不据此改写原面额。
+function unitSnapshot(settings: RechargeSettings, revision: number, saved?: BillingUnitSettings): BillingUnitSnapshot {
+  if (saved) return { ...saved, revision, configured: true, inferred: false };
+  const first = settings.options[0];
+  const fallback = { ...defaultBillingUnit, revision, configured: false, inferred: false };
+  if (!first) return fallback;
+  const rate = micros(first.credit) * 1000000n / micros(first.pay);
+  if (!settings.options.every(option => micros(option.credit) * 1000000n === micros(option.pay) * rate)) return fallback;
+  const unitsPerYuan = amount(rate);
+  return billingUnitSchema.shape.unitsPerYuan.safeParse(unitsPerYuan).success ? { ...fallback, unitsPerYuan, inferred: true } : fallback;
+}
+
 // 一种支付方式保存的配置：密钥项以外的配置、哪些密钥填过，以及密钥的密文（没有密钥时为空）。
 const storedPaymentSchema = z.object({ config: z.record(z.string(), z.unknown()), secrets: z.array(z.string()), secretCipher: z.string() });
 type StoredPayment = z.infer<typeof storedPaymentSchema>;
@@ -79,7 +94,7 @@ const paymentWindow = 60 * 60 * 1000;
 const clockMargin = 60 * 1000;
 // ACT: 驱动是可信的服务端代码，这里只限制等待时间，不能中止它自己发出的请求。
 const driverTimeout = 15000;
-// ACT: 每个账号同时最多保留这么多待支付订单，防止误点或刷单堆积；并发提交可能略超，属于软限制。
+// 同一账号的并发下单在钱包锁内核对待付数和余额上限。
 const pendingOrderLimit = 5;
 const redeemCodeSchema = z.object({
   id: z.uuid(), hint: z.string().min(1).max(8), name: z.string().max(64),
@@ -100,7 +115,8 @@ async function billingWrite<T>(scope: "payment" | "wallet", operation: () => Pro
     try { return await operation(); }
     catch (cause) {
       const code = (cause as { code?: string } | null)?.code;
-      if (code !== "ER_LOCK_DEADLOCK" && !(scope === "payment" && code === "SQLITE_BUSY")) throw cause;
+      if (scope === "payment" && code === "ER_LOCK_WAIT_TIMEOUT") fail("充值订单正在处理，请稍后重试", 503);
+      if (code !== "ER_LOCK_DEADLOCK" && !(scope === "payment" && (code === "SQLITE_BUSY" || code === "ER_LOCK_NOWAIT"))) throw cause;
       if (attempt >= 7) fail(scope === "payment" ? "充值订单正在处理，请稍后重试" : "钱包正在处理其他交易，请稍后重试", 503);
       await new Promise(resolve => setTimeout(resolve, Math.min(200, 10 * 2 ** attempt) + Math.floor(Math.random() * 8)));
     }
@@ -117,21 +133,9 @@ function assertOrderScope(order: RechargeOrderRecord, scope: string) {
   }
 }
 
-function micros(value: string) {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(value)) fail("计费金额无效", 400);
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole!) * 1000000n + BigInt(fraction.padEnd(6, "0"));
-}
-
 function safeMicros(value: bigint) {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) fail("计费金额超出可处理范围", 400);
   return Number(value);
-}
-
-function amount(value: number | bigint) {
-  const units = typeof value === "bigint" ? value : BigInt(value);
-  const fraction = (units % 1000000n).toString().padStart(6, "0").replace(/0+$/, "");
-  return fraction ? `${units / 1000000n}.${fraction}` : (units / 1000000n).toString();
 }
 
 function storedRecord(record: BillingRecord) {
@@ -175,6 +179,8 @@ function orderView(raw: RechargeOrderRecord, userName = ""): RechargeOrder {
   return {
     id: order.id, userId: order.userId, userName,
     pay: amount(order.payMicros), credit: amount(order.creditMicros), driver: order.driver, channel: channelOf(order), status: order.status,
+    reconciling: raw.nextCheckAt !== null && (order.status === "closed" || raw.noticeId !== null),
+    paymentConflict: order.status === "closed" && !!order.details.cancellationProof && raw.noticeId !== null,
     createdAt: order.createdAt, updatedAt: order.updatedAt,
   };
 }
@@ -249,7 +255,7 @@ export function createBilling(dataDirectory: string, options: {
   async function read(userId: string): Promise<BillingSnapshot> {
     z.uuid().parse(userId);
     const db = await getDatabase();
-    const snapshot = await db?.walletSnapshot(userId);
+    const [snapshot, { unit }] = await Promise.all([db?.walletSnapshot(userId), readUnit()]);
     const wallet = snapshot?.wallet && storedWallet({ ...snapshot.wallet, userId: snapshot.wallet.ownerId });
     const records = snapshot?.records.map(storedRecord) ?? [];
     if ((wallet && wallet.userId !== userId) || records.some(record => (record.payerUserId ?? record.userId) !== userId)) {
@@ -257,7 +263,7 @@ export function createBilling(dataDirectory: string, options: {
     }
     const members = await accounts.names(records.filter(record => record.payerUserId).map(record => record.userId));
     return {
-      wallet: walletView(wallet),
+      unit, wallet: walletView(wallet),
       // ACT: 账号页仅展示最近 20 笔；完整账目始终保留在 SQL，不通过裁剪结果清理历史。
       transactions: records.map(record => ({
         ...transactionView(record), ...(record.payerUserId ? { memberId: record.userId, memberName: members.get(record.userId) } : {}),
@@ -279,13 +285,24 @@ export function createBilling(dataDirectory: string, options: {
     if (!db) return;
     if (await db.hasReservations()) fail("还有待结算的模型请求，请先结算或核对预占", 409);
   }
-  async function readStoredRecharge(): Promise<{ settings: StoredRecharge; revision: number }> {
+  async function readStoredRecharge(): Promise<RechargeSnapshot> {
     const db = await getDatabase();
     const stored = db ? await db.getRecharge() : undefined;
-    if (!stored) return { settings: defaultRecharge, revision: 0 };
+    if (!stored) return { settings: defaultRecharge, revision: 0, billingUnit: unitSnapshot(defaultRecharge, 0) };
     const parsed = storedRechargeSchema.safeParse(stored.configuration);
     if (!parsed.success) fail("充值配置无效，请联系管理员", 503);
-    return { settings: parsed.data, revision: stored.revision };
+    const { billingUnit, ...settings } = parsed.data;
+    return { settings, revision: stored.revision, billingUnit: unitSnapshot(settings, stored.revision, billingUnit) };
+  }
+  async function readUnit() {
+    return (await readStoredRecharge()).billingUnit;
+  }
+  // 单位、面额共用同一行和版本号。两个页面分开保存时保留另一页的设置。
+  async function writeRecharge(settings: RechargeSettings, revision: number, billingUnit?: BillingUnitSettings): Promise<RechargeSnapshot> {
+    const db = await requireDatabase();
+    const configuration = billingUnit ? { ...settings, billingUnit } : settings;
+    if (!await db.writeRecharge(configuration, revision)) fail("计费单位或充值设置已更新，请重新加载后再保存", 409);
+    return { settings, revision: revision + 1, billingUnit: unitSnapshot(settings, revision + 1, billingUnit) };
   }
   async function requireOrder(db: BillingStore, orderId: string) {
     z.uuid().parse(orderId);
@@ -293,6 +310,14 @@ export function createBilling(dataDirectory: string, options: {
     if (!order) fail("充值订单不存在", 404);
     orderView(order);
     return order;
+  }
+
+  // 发码前复读订单和凭证。等待验签通知复核或已过期时，只显示订单状态。
+  async function showPayment(db: BillingStore, order: RechargeOrderRecord, payment: NonNullable<RechargeStart["payment"]>): Promise<RechargeStart> {
+    const current = await requireOrder(db, order.id);
+    const payable = current.status === "pending" && !current.noticeId && Date.now() < current.createdAt + paymentWindow
+      && !await db.hasPaymentReceipt(current.id);
+    return { order: orderView(current), payment: payable ? payment : null };
   }
 
   // ---- 支付方式 ----
@@ -315,7 +340,7 @@ export function createBilling(dataDirectory: string, options: {
   async function usablePayment(name: string) {
     const [driver, stored] = await Promise.all([findDriver(name), storedPayments().then(payments => payments.get(name))]);
     if (!driver || !stored) fail("这种支付方式已不可用，请联系管理员", 503);
-    try { return { driver, enabled: stored.enabled, config: await fullConfig(driver, stored) }; }
+    try { return { driver, enabled: stored.enabled, revision: stored.revision, config: await fullConfig(driver, stored) }; }
     catch (cause) {
       console.error(`[支付] ${name} 的配置不能用：${messageOf(cause)}`);
       return fail("这种支付方式的配置已失效，请联系管理员", 503);
@@ -324,12 +349,13 @@ export function createBilling(dataDirectory: string, options: {
   // 驱动声明的付款渠道（按它的配置）；不合约定时报错。
   const channelsOf = (driver: PaymentDriver, config: Record<string, unknown>) => paymentChannelsSchema.parse(driver.channels?.(config));
   // 成员能选的支付方式：已启用的驱动，声明了付款渠道的每个渠道一项。某个驱动的渠道读不出来时只跳过它。
-  async function enabledMethods(): Promise<PaymentMethod[]> {
+  async function enabledMethods(optionsToCheck?: RechargeSettings["options"]): Promise<PaymentMethod[]> {
     const [drivers, payments] = await Promise.all([options.paymentDrivers(), storedPayments()]);
     const methods: PaymentMethod[] = [];
     for (const driver of drivers) {
       const stored = payments.get(driver.name);
       if (!stored?.enabled) continue;
+      if (optionsToCheck) validatePaymentAmounts(driver, optionsToCheck);
       if (!driver.channels) {
         methods.push({ name: driver.name, channel: "", displayName: driver.displayName });
         continue;
@@ -338,6 +364,13 @@ export function createBilling(dataDirectory: string, options: {
       catch (cause) { console.error(`[支付] ${driver.name} 的付款渠道读不出来：${messageOf(cause)}`); }
     }
     return methods;
+  }
+  function validatePaymentAmounts(driver: PaymentDriver, options: RechargeSettings["options"]) {
+    if (!driver.validateAmount) return;
+    for (const option of options) {
+      try { driver.validateAmount(option.pay); }
+      catch (cause) { fail(messageOf(cause) || "支付方式不支持此充值金额", 400); }
+    }
   }
   // 填写的配置合上已保存的密钥（留空表示沿用），交给驱动校验；不合法时返回驱动给的说明。
   async function checkedConfig(driver: PaymentDriver, input: Record<string, unknown>, stored?: StoredPayment) {
@@ -364,28 +397,78 @@ export function createBilling(dataDirectory: string, options: {
       await options.notifyEvent?.(name, { orderId: order.id, userId: order.userId, driver: order.driver, credit: order.credit });
     } catch { console.warn("[支付] 付款事件观察失败", name); }
   }
-  // 支付服务说付了款（通知或查单）：核对驱动与金额后走同一个到账入口。
-  // 已关闭的订单收到付款也照常到账：钱已经收了，关闭只表示不再等这笔款（例如支付服务的最短有效期比本站长，过期后才付）。
-  async function settlePaid(driver: PaymentDriver, config: Record<string, unknown>, paid: PaymentPaid, source: "notice" | "query") {
-    const scope = driverScope(driver, config);
-    const db = await requireDatabase();
-    const order = await billingWrite("payment", () => db.getRechargeOrderByPaymentNo(paid.no));
-    if (!order || order.paymentNo !== paid.no) fail("充值订单不存在", 404);
+  // 验签回调、服务端补单和前后台查单都核对原单。通知仅登记待核的交易号，查单确认后才允许保存凭证。
+  function checkPaid(order: RechargeOrderRecord, driver: PaymentDriver, scope: string, paid: PaymentPaid) {
     orderView(order);
-    if (order.driver !== driver.name) fail("支付方式与订单不一致", 409);
+    if (order.paymentNo !== paid.no || order.driver !== driver.name) fail("支付方式或订单号与订单不一致", 409);
     assertOrderScope(order, scope);
     if (order.payMicros !== safeMicros(micros(paid.amount))) fail("付款金额与订单不一致", 409);
-    // 首次到账由验签通知和渠道查单互证。查单在写库重试区外进行，渠道状态滞后时等待重投或用户查单。
-    if (source === "notice" && order.status !== "paid") {
-      const state = await queryState(driver, config, lookupOf(order)).catch(() => fail("暂时无法核实支付通知，请稍后重试", 502));
-      if (state.status !== "paid") fail("支付服务尚未确认收款，请稍后重试", 503);
-      if (state.externalId !== paid.externalId || micros(state.amount) !== micros(paid.amount)) fail("支付通知与查单结果不一致", 409);
-    }
-    return billingWrite("payment", async () => {
-      await db.saveReceipt(order, paid.externalId, scope, Date.now());
-      if (order.status === "closed") console.warn("[支付] 已关闭的充值订单收到迟到付款，按原订单到账", order.id);
-      return completeRechargeOrder(order.id, paid.externalId);
+    if (order.noticeId !== null && order.noticeId !== paid.externalId) fail("支付通知与查单结果不一致", 409);
+  }
+  async function checkClaimedOrder(db: BillingStore, order: RechargeOrderRecord, closeBy?: string): Promise<RechargeOrder> {
+    const verified = await db.getVerifiedReceipt(order.id);
+    if (verified) return billingWrite("payment", () => completeRechargeOrder(order.id, verified.externalId));
+
+    const { driver, config } = await usablePayment(order.driver);
+    const scope = driverScope(driver, config);
+    assertOrderScope(order, scope);
+    const state = await queryState(driver, config, lookupOf(order)).catch(cause => {
+      console.error("[支付] 查单失败", order.driver, order.id, messageOf(cause));
+      return fail("暂时无法向支付服务确认，请稍后再试", 502);
     });
+    if (state.status === "paid") {
+      checkPaid(order, driver, scope, state);
+      await billingWrite("payment", () => db.saveReceipt(order, state.externalId, scope, Date.now()));
+      if (order.status === "closed") console.warn("[支付] 已关闭的充值订单收到迟到付款，按原订单到账", order.id);
+      return billingWrite("payment", () => completeRechargeOrder(order.id, state.externalId));
+    }
+    if (order.noticeId !== null && state.status !== "cancelled") fail("已收到付款通知，渠道查单结果尚未确认，请稍后核对", 503);
+    // 超时、未扫码、暂时查无订单均不能作为撤销证明。本地关单后仍保留补查，直到渠道确认终态。
+    if (state.status === "cancelled" || closeBy || order.status === "pending" && Date.now() >= order.createdAt + paymentWindow + clockMargin) {
+      await billingWrite("payment", () => db.closeRechargeOrder(order, closeBy ?? "system", Date.now(),
+        state.status === "cancelled" ? state.reference : undefined));
+      if (order.noticeId) console.warn("[支付] 付款通知后渠道确认订单已终结，请核对退款记录", order.id);
+    }
+    return orderView(await requireOrder(db, order.id));
+  }
+
+  // 同一时刻只有当前持有者可以落查单结果；外部调用不占用数据库事务。
+  async function runPaymentCheck(db: BillingStore, id: string, automatic: boolean, closeBy?: string) {
+    const order = await billingWrite("payment", () => db.claimPaymentCheck(id, automatic));
+    if (!order) return;
+    try {
+      orderView(order);
+      return await checkClaimedOrder(db, order, closeBy);
+    } finally {
+      // ACT: 付款通知优先复核。无通知订单首日最多间隔十分钟，其后低频补查。
+      const cap = order.noticeId ? 300000 : Date.now() < order.createdAt + 86400000 ? 600000 : 21600000;
+      const delay = automatic ? Math.min(cap, 10000 * 2 ** order.checkAttempts) : undefined;
+      // 已提交的凭证、渠道终态、新通知或其他实例接管都会使旧令牌失效。
+      await billingWrite("payment", () => db.finishPaymentCheck(order, delay)).catch(() => {
+        console.warn("[支付] 无法更新补查时间，租约到期后接管", order.id);
+      });
+    }
+  }
+
+  async function reconcile(db: BillingStore, order: RechargeOrderRecord, closeBy?: string): Promise<RechargeOrder> {
+    if (order.status === "paid" || !order.driver) return orderView(order);
+    const checked = await runPaymentCheck(db, order.id, false, closeBy);
+    if (checked) return checked;
+    const current = await requireOrder(db, order.id);
+    if (current.status === "paid" || current.nextCheckAt === null) return orderView(current);
+    return fail("订单正在核对，请稍后再查", 503);
+  }
+
+  async function reconcilePayments() {
+    const db = await getDatabase();
+    if (!db) return;
+    const due = await db.duePayments(12);
+    await Promise.all(due.map(async ({ id }) => {
+      try { await runPaymentCheck(db, id, true); }
+      catch (cause) {
+        console.warn("[支付] 订单尚未核清，将自动重试", id, (cause as { status?: number })?.status ?? "数据库或驱动异常");
+      }
+    }));
   }
   // 到账的唯一入口，只由支付通知与查单调用；待支付和已关闭的订单都能到账，同一订单重复到账只会返回已到账的结果。
   async function completeRechargeOrder(orderId: string, externalId: string): Promise<RechargeOrder> {
@@ -401,9 +484,13 @@ export function createBilling(dataDirectory: string, options: {
       });
       if (!completed && (await requireOrder(db, orderId)).status !== "paid") fail("充值订单状态已变化，请刷新后重试", 409);
       // 仅真正将订单与钱包一起提交的实例观察到账。重复通知、并发查单不能再次发出到账事件。
-      if (completed) await notifyPayment("payment.credited", {
-        id: order.id, userId: order.userId, driver: order.driver, credit: amount(order.creditMicros),
-      });
+      if (completed) {
+        const current = await requireOrder(db, order.id);
+        const credited = orderView(current);
+        await notifyPayment("payment.credited", credited);
+        if (current.noticeId) await notifyPayment("payment.callback", credited);
+        return credited;
+      }
     } else if (order.externalId !== externalId) fail("支付交易与已有订单不一致，请核对支付渠道的交易记录", 409);
     return orderView(await requireOrder(db, orderId));
   }
@@ -423,16 +510,24 @@ export function createBilling(dataDirectory: string, options: {
     }
   }
   // 成员下单：金额在下单时固定为当时的面额，之后调整充值设置不影响已提交的订单。created 为假表示这是同一请求标识的重试。
-  async function createOrder(userId: string, input: RechargeOrderCreate) {
+  async function createOrder(userId: string, input: RechargeOrderCreate, notifyBase: string) {
     z.uuid().parse(userId);
     const value = rechargeOrderCreateSchema.parse(input);
-    const { settings } = await readStoredRecharge();
+    const { settings, billingUnit, revision } = await readStoredRecharge();
     if (!settings.enabled) fail("充值暂未开放，请联系管理员", 403);
     const option = settings.options.find(item => item.id === value.optionId);
     if (!option) fail("充值面额已调整，请刷新后重新选择", 409);
     if (!(await enabledMethods()).some(method => method.name === value.method && method.channel === value.channel)) fail("支付方式已调整，请刷新后重新选择", 409);
     const payment = await usablePayment(value.method);
     if (!payment.enabled) fail("支付方式已停用", 409);
+    validatePaymentAmounts(payment.driver, [option]);
+    // 站点地址可能来自反向代理或内网。能在本地判定的失败不应留下待核对的支付订单。
+    const defaultUrl = `${notifyBase}/${payment.driver.name}`;
+    let notifyUrl = defaultUrl;
+    if (payment.driver.resolveNotifyUrl) {
+      try { notifyUrl = z.url({ protocol: /^https?$/ }).parse(payment.driver.resolveNotifyUrl(payment.config, defaultUrl)); }
+      catch { fail("支付通知地址无效，请联系管理员在支付方式中设置站点公网地址", 400); }
+    }
     const scope = driverScope(payment.driver, payment.config);
     const db = await requireDatabase();
     await requireMember(userId);
@@ -440,26 +535,28 @@ export function createBilling(dataDirectory: string, options: {
     const order: RechargeOrderRecord = {
       id: value.requestId, paymentNo: randomBytes(16).toString("hex"), userId,
       payMicros: safeMicros(micros(option.pay)), creditMicros: safeMicros(micros(option.credit)), driver: value.method,
-      status: "pending", externalId: null, details: { optionId: option.id, paymentScope: scope, ...value.channel ? { channel: value.channel } : {} }, createdAt: now, updatedAt: now,
+      nextCheckAt: null, checkToken: null, checkAttempts: 0, noticeId: null, startUntil: 0, startCipher: null,
+      status: "pending", externalId: null, details: { optionId: option.id, unit: billingUnit.unit, paymentScope: scope, ...value.channel ? { channel: value.channel } : {} }, createdAt: now, updatedAt: now,
     };
     const same = (previous: RechargeOrderRecord) => previous.userId === userId && previous.driver === order.driver && channelOf(previous) === value.channel
       && previous.details.optionId === option.id && previous.payMicros === order.payMicros && previous.creditMicros === order.creditMicros;
     let previous = await db.getRechargeOrder(order.id);
     if (!previous) {
-      if (await db.countPendingOrders({ userId, since: now - paymentWindow }) >= pendingOrderLimit) fail("还有未支付的充值订单，请完成支付或稍后再提交", 409);
-      if (await db.createRechargeOrder(order) === "created") return { db, order, payment, created: true };
+      const result = await billingWrite("payment", () => db.createRechargeOrder(order, payment.revision, revision, now - paymentWindow, pendingOrderLimit));
+      if (result === "created") return { db, order, payment, notifyUrl, created: true };
       previous = await db.getRechargeOrder(order.id);
     }
     if (!previous || !same(previous)) fail("请求标识已被其他操作使用", 409);
     orderView(previous);
     assertOrderScope(previous, scope);
-    return { db, order: previous, payment, created: false };
+    return { db, order: previous, payment, notifyUrl, created: false };
   }
   return {
     name: "billing",
     access,
     /** 启动时调用：把本模块的表升级到最新；还没有数据源时什么都不做。 */
     async prepare() { await billingWrite("payment", recoverPayments); },
+    reconcilePayments,
     assertNoReservations,
     async teamUsage(teamId: string, userId?: string) {
       z.uuid().parse(teamId);
@@ -495,14 +592,23 @@ export function createBilling(dataDirectory: string, options: {
         total: result.total, page: value.page, pageSize: value.pageSize,
       };
     },
-    async readRecharge(): Promise<RechargeSnapshot> { return readStoredRecharge(); },
+    readUnit,
+    async saveUnit(input: BillingUnitSettings, expectedRevision: number) {
+      const settings = billingUnitSchema.parse(input);
+      const revision = rechargeRevisionSchema.parse(expectedRevision);
+      const current = await readStoredRecharge();
+      if (current.revision !== revision) fail("计费单位或充值设置已更新，请重新加载后再保存", 409);
+      return (await writeRecharge(current.settings, revision, settings)).billingUnit;
+    },
+    readRecharge: readStoredRecharge,
     async saveRecharge(input: RechargeSettings, expectedRevision: number): Promise<RechargeSnapshot> {
       const settings = rechargeSettingsSchema.parse(input);
       const revision = rechargeRevisionSchema.parse(expectedRevision);
-      const db = await requireDatabase();
-      if (settings.enabled && !(await enabledMethods()).length) fail("开放充值前请先在“支付方式”里启用一种支付方式", 400);
-      if (!await db.writeRecharge(settings, revision)) fail("充值配置已被更新，请重新加载后再保存", 409);
-      return { settings, revision: revision + 1 };
+      const current = await readStoredRecharge();
+      if (current.revision !== revision) fail("计费单位或充值设置已更新，请重新加载后再保存", 409);
+      if (settings.enabled && !(await enabledMethods(settings.options)).length) fail("开放充值前请先在“支付方式”里启用一种支付方式", 400);
+      const { configured, unit, unitsPerYuan } = current.billingUnit;
+      return writeRecharge(settings, revision, configured ? { unit, unitsPerYuan } : undefined);
     },
     // 成员看到的充值入口：未开放时不下发面额、说明与支付方式，本人订单始终可见。
     async readRechargeOffer(userId: string): Promise<RechargeOffer> {
@@ -516,54 +622,56 @@ export function createBilling(dataDirectory: string, options: {
         methods: settings.enabled ? await enabledMethods() : [], orders: orders.map(order => orderView(order)),
       };
     },
-    /**
-     * 成员下单并向支付服务发起付款。notifyBase 加上驱动名称就是这个驱动的通知地址，returnUrl 是付完后回到的页面，payer 是成员浏览器的 IP 与 User-Agent。
-     * 驱动交回的支付服务订单号记在订单上，查单时原样给回。新下的单发起失败时直接关闭（成员没拿到付款方式，不会付这笔款），
-     * 不占待支付名额；重试的单发起失败时保持原样，之前那次发起可能已经给了成员付款方式。订单已经不是待支付时不再发起。
-     */
+    // 多实例共用发起租约与加密结果。同一个请求只展示已经持久化的付款方式，失败时保留原单核实。
     async startRecharge(userId: string, input: RechargeOrderCreate, context: { notifyBase: string; returnUrl: string; payer: { ip: string; userAgent: string } }): Promise<RechargeStart> {
-      const { db, order, payment: source, created } = await createOrder(userId, input);
+      const { db, order, payment: source, notifyUrl, created } = await createOrder(userId, input, context.notifyBase);
       if (order.status !== "pending") return { order: orderView(order), payment: null };
-      if (Date.now() >= order.createdAt + paymentWindow) fail("该订单已过付款期限，请重新下单", 409);
+      const purpose = "paymentStart:" + order.paymentNo;
+      const expiresAt = order.createdAt + paymentWindow;
+      // 成员重开付款页面也要先核对渠道，防止在付款与通知的间隙展示旧码。
+      if (!created) {
+        const checked = await reconcile(db, order);
+        if (checked.status !== "pending") return { order: checked, payment: null };
+        if (Date.now() >= expiresAt) fail("该订单已过付款期限，请先核对原订单", 409);
+        if (order.startCipher) {
+          const cached = paymentCreatedSchema.parse(await secretBox.open(order.startCipher, purpose));
+          return showPayment(db, order, cached);
+        }
+      }
+      const now = Date.now();
+      if (now >= expiresAt) fail("该订单已过付款期限，请先核对原订单", 409);
+      const until = await billingWrite("payment", () => db.claimPaymentStart(order.id, driverTimeout * 2));
+      if (!until) return fail("支付正在发起或核对中，请稍后重试", 503);
       try {
         const { driver, config } = source;
+        // 历史订单没有单位快照。只取标题所需的字符串，不影响支付驱动的其他订单字段。
+        const unit = typeof order.details.unit === "string" ? order.details.unit : defaultBillingUnit.unit;
         const { reference, ...payment } = paymentCreatedSchema.parse(await within(() => driver.create(config, {
-          no: order.paymentNo, amount: amount(order.payMicros), subject: `${amount(order.creditMicros)} ${billingUnit}`, channel: channelOf(order),
+          no: order.paymentNo, amount: amount(order.payMicros), subject: `${amount(order.creditMicros)} ${unit}`, channel: channelOf(order),
           payer: { ip: context.payer.ip.slice(0, 64), userAgent: context.payer.userAgent.slice(0, 512) },
-          notifyUrl: `${context.notifyBase}/${driver.name}`, returnUrl: context.returnUrl, expiresAt: order.createdAt + paymentWindow,
+          notifyUrl, returnUrl: context.returnUrl, expiresAt,
         })));
-        if (reference && order.details.reference === undefined) await db.setRechargeReference(order, reference, Date.now());
-        const current = await requireOrder(db, order.id);
-        if (current.status !== "pending") return { order: orderView(current), payment: null };
-        if (current.details.reference !== reference) throw new Error("支付服务订单号与首次下单不一致");
-        return { order: orderView(current), payment };
+        if (order.details.reference !== undefined && order.details.reference !== reference) throw new Error("支付服务订单号与首次下单不一致");
+        const cipher = await secretBox.seal(payment, purpose);
+        const saved = await billingWrite("payment", () => db.savePaymentStart(order, until, cipher, reference));
+        if (!saved) return { order: orderView(await requireOrder(db, order.id)), payment: null };
+        return showPayment(db, order, payment);
       } catch (cause) {
-        console.error(`[支付] ${order.driver} 发起付款失败（订单 ${order.id}）：${messageOf(cause)}`);
-        if (created) await db.closeRechargeOrder(order.id, { ...order.details, closedBy: "system" }, Date.now());
-        return fail("支付发起失败，请稍后重试或联系管理员", 502);
+        console.error(`[支付] ${order.driver} 发起付款未确认（订单 ${order.id}）：${messageOf(cause)}`);
+        return fail("支付发起结果尚未确认，请先查单或稍后重试", 502);
       }
     },
-    // 成员查单：付款页面开着时定时调用，或在充值记录里点“查单”，通知丢失或本站收不到通知时靠它到账。
-    // 已关闭的订单也查：关闭后才付款、又收不到通知的，查到已付款照常到账。
     async checkRechargeOrder(userId: string, orderId: string): Promise<RechargeOrder> {
       const db = await requireDatabase();
       const order = await requireOrder(db, orderId);
       if (order.userId !== z.uuid().parse(userId)) fail("充值订单不存在", 404);
-      if (order.status !== "paid" && order.driver) {
-        const verified = await db.getVerifiedReceipt(order.id);
-        if (verified) return billingWrite("payment", () => completeRechargeOrder(order.id, verified.externalId));
-        const { driver, config } = await usablePayment(order.driver);
-        assertOrderScope(order, driverScope(driver, config));
-        let state: Awaited<ReturnType<typeof queryState>>;
-        try { state = await queryState(driver, config, lookupOf(order)); }
-        catch (cause) {
-          console.error(`[支付] ${order.driver} 查单失败（订单 ${order.id}）：${messageOf(cause)}`);
-          return fail("暂时无法向支付服务确认，请稍后再试", 502);
-        }
-        if (state.status === "paid") return settlePaid(driver, config, state, "query");
-        if (state.status === "cancelled" && order.status === "closed") await db.recordCancellation(order, state.reference, Date.now());
-      }
-      return orderView(await requireOrder(db, orderId));
+      return reconcile(db, order);
+    },
+    async checkAdminRechargeOrder(orderId: string): Promise<RechargeOrder> {
+      const db = await requireDatabase();
+      const order = await requireOrder(db, orderId);
+      if (!order.driver) fail("该历史订单没有支付驱动，无法向渠道查单", 409);
+      return reconcile(db, order);
     },
     // 支付服务的通知：由驱动验签、解读，付款成功的核对后到账；返回驱动要求的回复。重复通知只到账一次。
     async handlePaymentNotice(driverName: string, notice: PaymentNotice): Promise<PaymentReply> {
@@ -581,9 +689,14 @@ export function createBilling(dataDirectory: string, options: {
         return fail("支付驱动给出的结果无效", 500);
       }
       if (paid?.data) {
-        const order = await settlePaid(driver, config, paid.data, "notice");
-        // 有效付款回调可重投，每次成功处理后都可观察；到账次数以 payment.credited 为准。
-        await notifyPayment("payment.callback", order);
+        const db = await requireDatabase();
+        const order = await db.getRechargeOrderByPaymentNo(paid.data.no);
+        if (!order) fail("充值订单不存在", 404);
+        checkPaid(order, driver, driverScope(driver, config), paid.data);
+        // 只有事务已提交才答复渠道。这里不等待任何外部查单请求或事件观察者。
+        const confirmed = await billingWrite("payment", () => db.queuePaymentNotice(order.id, paid.data!.externalId));
+        if (confirmed === "terminal") console.warn("[支付] 渠道终结后收到付款通知，请核对渠道交易和退款记录", order.id);
+        else if (confirmed) void notifyPayment("payment.callback", orderView(order));
       }
       return reply.data;
     },
@@ -609,12 +722,14 @@ export function createBilling(dataDirectory: string, options: {
       const previous = payments.get(value.driver);
       if ((previous?.revision ?? 0) !== value.expectedRevision) fail("支付方式已被更新，请重新加载后再保存", 409);
       let stored: StoredPayment = previous ? { config: previous.config, secrets: previous.secrets, secretCipher: previous.secretCipher } : { config: {}, secrets: [], secretCipher: "" };
+      let merchantChanged = false;
       if (value.config) {
         const config = await checkedConfig(driver, value.config, previous);
-        if (driver.transactionScope && previous && await db.hasUnreconciledPayments(value.driver)) {
-          const current = await fullConfig(driver, previous).catch(() => undefined);
-          if (current && driverScope(driver, current) !== driverScope(driver, config)) {
-            fail("原商户还有未核清的订单，请保留原支付配置或另设支付方式", 409);
+        if (previous && (driver.transactionScope || driver.reconciliationFields?.length)) {
+          merchantChanged = !!driver.reconciliationFields?.some(field => previous.config[field] !== config[field]);
+          if (!merchantChanged && driver.transactionScope) {
+            const current = await fullConfig(driver, previous).catch(() => undefined);
+            merchantChanged = current ? driverScope(driver, current) !== driverScope(driver, config) : !driver.reconciliationFields?.length;
           }
         }
         const secretFields = paymentSecretFields(driver);
@@ -626,6 +741,10 @@ export function createBilling(dataDirectory: string, options: {
       }
       // 启用前配置必须能用；声明了付款渠道的驱动至少要开放一个渠道，否则成员看不到这种支付方式。
       if (value.enabled) {
+        if (driver.validateAmount) {
+          const { settings } = await readStoredRecharge();
+          if (settings.enabled) validatePaymentAmounts(driver, settings.options);
+        }
         let config: Record<string, unknown>;
         try { config = await fullConfig(driver, stored); }
         catch (cause) { return fail(previous || value.config ? messageOf(cause) || "支付方式配置无效" : "请先填写这种支付方式的配置", 400); }
@@ -638,7 +757,7 @@ export function createBilling(dataDirectory: string, options: {
       }
       if (!value.enabled && previous?.enabled && (await readStoredRecharge()).settings.enabled
         && ![...payments.values()].some(item => item.enabled && item.name !== value.driver)) fail("充值开放时至少要保留一种支付方式，请先关闭充值再停用", 409);
-      if (!await db.writePayment(value.driver, { enabled: value.enabled, configuration: stored }, value.expectedRevision, Date.now())) {
+      if (!await billingWrite("payment", () => db.writePayment(value.driver, { enabled: value.enabled, configuration: stored }, value.expectedRevision, Date.now(), merchantChanged))) {
         fail("支付方式已被更新，请重新加载后再保存", 409);
       }
     },
@@ -676,29 +795,23 @@ export function createBilling(dataDirectory: string, options: {
       if (order.status === "paid") fail("充值订单已到账，不能关闭", 409);
       if (order.status === "pending" && order.driver) {
         if (Date.now() < order.createdAt + paymentWindow + clockMargin) fail(t`订单还在付款有效期内（下单后 ${paymentWindow / 60000} 分钟），到期后才能关闭`, 409);
-        const payment = await usablePayment(order.driver).catch(() => undefined);
-        // ACT: 驱动不在了或配置已失效时没法查单，只能直接关闭；卸载驱动前已要求处理完待支付订单。
-        if (payment) {
-          assertOrderScope(order, driverScope(payment.driver, payment.config));
-          const state = await queryState(payment.driver, payment.config, lookupOf(order)).catch(cause => {
-            console.error(`[支付] ${order.driver} 查单失败（订单 ${order.id}）：${messageOf(cause)}`);
-            return fail("暂时无法向支付服务确认这笔订单，请稍后再试", 502);
-          });
-          if (state.status === "paid") {
-            await settlePaid(payment.driver, payment.config, state, "query");
-            fail("这笔订单已经付款，已自动到账", 409);
-          }
-          if (state.status === "cancelled") order.details.cancellationProof = state.reference;
-        }
+        const checked = await reconcile(db, order, actor);
+        if (checked.status === "paid") fail("这笔订单已经付款，已自动到账", 409);
+        return checked;
       }
-      if (order.status === "pending" && !await db.closeRechargeOrder(order.id, { ...order.details, closedBy: actor }, Date.now())
-        && (await requireOrder(db, orderId)).status !== "closed") fail("充值订单状态已变化，请刷新后重试", 409);
+      if (order.status === "pending" && !await db.closeRechargeOrder(order, actor, Date.now())) fail("充值订单状态已变化，请刷新后重试", 409);
       return orderView(await requireOrder(db, orderId));
     },
     // 生成一批兑换码：数据库只保存哈希与开头一组字符，完整兑换码只在这次返回里出现。
     async createRedeemCodes(input: RedeemCodeCreate, actorId: string): Promise<RedeemCodeBatch> {
       const value = redeemCodeCreateSchema.parse(input);
       const actor = z.uuid().parse(actorId);
+      if (value.conversion) {
+        const unit = await readUnit();
+        if (!unit.configured || unit.revision !== value.conversion.expectedRevision) fail("兑换比例或充值设置已更新，请重新确认面额", 409);
+        const credit = rechargeCredit(value.conversion.yuan, unit.unitsPerYuan);
+        if (!credit || micros(credit) !== micros(value.amount)) fail("每张到账金额与兑换比例不符", 400);
+      }
       const now = Date.now();
       if (value.expiresAt !== 0 && value.expiresAt <= now) fail("有效期必须晚于当前时间", 400);
       const amountMicros = safeMicros(micros(value.amount));
@@ -707,7 +820,7 @@ export function createBilling(dataDirectory: string, options: {
       await db.createRedeemCodes(codes.map(code => ({
         id: randomUUID(), codeHash: codeHash(code), hint: code.slice(0, redeemGroup), name: value.name, amountMicros,
         status: "unused" as const, expiresAt: value.expiresAt, usedBy: null, usedAt: 0, createdBy: actor, createdAt: now, updatedAt: now,
-      })));
+      })), value.conversion?.expectedRevision);
       return { codes: codes.map(code => code.match(new RegExp(`.{${redeemGroup}}`, "g"))!.join("-")) };
     },
     async listRedeemCodes(input: RedeemCodeList): Promise<BillingPage<RedeemCode>> {
@@ -769,10 +882,12 @@ export function createBilling(dataDirectory: string, options: {
       const [pendingOrders, unusedCodes, charges] = await Promise.all([db.countPendingOrders(), db.countUnusedCodes(Date.now()), db.countCharges(start)]);
       return { pendingOrders, unusedCodes, charges: charges.charges, spent: amount(charges.spentMicros) };
     },
-    async getCharge(requestId: string, userId: string): Promise<BillingChargeReceipt> {
+    async getCharge(requestId: string, userId: string): Promise<BillingChargeReceipt & { submissionId?: string }> {
       const record = await ownedRecord(await requireDatabase(), requestId, userId);
       const receipt = record.status === "reserved" ? { status: record.status, amount: amount(record.reservedMicros), capped: false } : settlement(record);
-      return { ...receipt, details: record.details, ...(record.payerUserId ? { payerUserId: record.payerUserId } : {}) };
+      // 提交编号仅供服务端按原任务恢复，不放入对外的账单和钱包快照。
+      return { ...receipt, details: record.details, ...(record.payerUserId ? { payerUserId: record.payerUserId } : {}),
+        ...(record.submissionId ? { submissionId: record.submissionId } : {}) };
     },
     async credit(input: BillingCredit): Promise<BillingSnapshot> {
       const value = billingCreditSchema.parse(input);

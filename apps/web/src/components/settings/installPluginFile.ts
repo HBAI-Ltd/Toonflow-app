@@ -1,7 +1,8 @@
 import { notifyPluginChange } from "@/lib/pluginChanges";
+import type { PluginType } from "@toonflow/contracts/channel";
 import axios from "axios";
 
-export async function installPluginFile(type: "node" | "tool" | "skill" | "agent" | "ext", file: File, force = false) {
+export async function installPluginFile(type: PluginType, file: File, force = false) {
   if (!file.size || file.size > 20 * 1024 * 1024) throw new Error("请选择非空且不超过 20 MB 的插件文件");
   const payload = type === "skill" || type === "agent"
     ? { fileName: file.name, base64: await new Promise<string>((resolve, reject) => {

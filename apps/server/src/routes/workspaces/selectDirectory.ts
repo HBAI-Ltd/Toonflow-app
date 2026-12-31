@@ -11,7 +11,8 @@ const runFile = promisify(execFile);
 
 export default router.post("/", async (req, res) => {
   // 使用云端文件存储时工作目录在存储里，不弹本机的文件夹选择框，由页面在应用里浏览。
-  const native = getRuntimePlatform().nativeDevelopment && u.workspace.isLocalHostRequest(req) && !u.storage.cloudStorageRoot();
+  const platform = getRuntimePlatform();
+  const native = platform.nativeDevelopment && u.workspace.isLocalHostRequest(req) && !u.storage.cloudStorageRoot();
   res.set("Cache-Control", "no-store");
   if (!native) return res.json(success({ native: false, directory: null }));
 
@@ -37,16 +38,14 @@ try {
   if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dialog.SelectedPath) }
 } finally { $dialog.Dispose(); $owner.Dispose() }
 `;
-  const macScript = `try
-  return POSIX path of (choose folder with prompt "选择工作目录")
-on error number -128
-  return ""
-end try`;
   try {
-    const { stdout } = process.platform === "win32"
-      ? await runFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", windowsScript], { windowsHide: true })
-      : await runFile("/usr/bin/osascript", ["-e", macScript]);
-    const selected = stdout.replace(/\r?\n$/, "");
+    let selected: string | null;
+    if (platform.os === "darwin") {
+      selected = await u.desktop.selectMacDirectory();
+    } else {
+      const { stdout } = await runFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", windowsScript], { windowsHide: true });
+      selected = stdout.replace(/\r?\n$/, "");
+    }
     const directory = selected ? await realpath(selected) : null;
     res.json(success({ native: true, directory }));
   } catch {

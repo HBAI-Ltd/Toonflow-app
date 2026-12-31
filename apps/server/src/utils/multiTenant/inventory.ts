@@ -32,6 +32,8 @@ export async function readSetupPrompts(webRoot: string) {
   ).sort((a, b) => a.order - b.order);
   return {
     prompts: entries.filter(entry => "question" in entry),
-    afterLogin: entries.filter(entry => "afterLogin" in entry).map(entry => entry.slot),
+    afterLogin: entries.filter(entry => "afterLogin" in entry).flatMap(({ slot, steps }) =>
+      steps?.map(key => slot + "." + key) ?? [slot]
+    ),
   };
 }

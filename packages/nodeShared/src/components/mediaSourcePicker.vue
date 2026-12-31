@@ -1,7 +1,7 @@
 <template>
   <el-dialog :modelValue="true" :title="title" class="mediaSourceDialog" width="min(680px, calc(100vw - 32px))" alignCenter appendToBody
     :showClose="!disabled" :closeOnClickModal="!disabled" :closeOnPressEscape="!disabled" @close="emit('close')">
-    <mediaToolInputs v-model="selection" inlineGallery largePreview :tool="{ accept, attachmentLabel: '选择要处理的素材' }" :disabled="disabled || reading" />
+    <mediaToolInputs v-model="selection" inlineGallery largePreview :tool="{ accept, attachmentLabel }" :disabled="disabled || reading" />
     <template #footer>
       <el-button :disabled="disabled" @click="emit('close')">取消</el-button>
       <el-button type="primary" :loading="reading || disabled" :disabled="!selection.length" @click="confirm">使用素材</el-button>
@@ -11,6 +11,7 @@
 
 <script setup lang="ts">
 import { onScopeDispose, ref, shallowRef } from "vue";
+import { markMessages } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDialog } from "element-plus";
 import { getAssetOutputs } from "@toonflow/nodes-scaffold/connection";
@@ -21,6 +22,7 @@ import type { MediaToolAttachment } from "../mediaTools";
 import mediaToolInputs from "./mediaToolInputs.vue";
 
 const props = defineProps<{ title: string; accept: string; disabled: boolean }>();
+const attachmentLabel = markMessages("选择要处理的素材");
 const emit = defineEmits<{ select: [file: File]; close: [] }>();
 const { findNode } = useVueFlow();
 const files = useNodeFiles();

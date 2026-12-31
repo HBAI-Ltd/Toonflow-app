@@ -59,9 +59,8 @@ const actions = [
   }
 
   .emptyActions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 200px));
     gap: 8px;
     max-width: 100%;
 
@@ -69,7 +68,7 @@ const actions = [
       display: flex;
       align-items: center;
       gap: 16px;
-      width: 200px;
+      width: 100%;
       max-width: 100%;
       min-height: 56px;
       padding: 6px 8px;
@@ -110,6 +109,22 @@ const actions = [
         background: var(--el-fill-color-darker);
       }
     }
+  }
+
+  @container canvasWorkspace (max-width: 760px) {
+    gap: 16px;
+    padding: 64px 16px 112px;
+    .emptyActions {
+      grid-template-columns: repeat(2, minmax(0, 200px));
+      .emptyAction {
+        gap: 8px;
+        .actionIcon { flex-basis: 30px; height: 32px; border-radius: 9px; }
+      }
+    }
+  }
+
+  @container canvasWorkspace (max-width: 330px) {
+    .emptyActions .emptyAction { justify-content: center; padding: 4px; gap: 4px; }
   }
 }
 </style>

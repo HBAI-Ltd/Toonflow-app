@@ -1,7 +1,7 @@
 import { computed, createApp, defineAsyncComponent, h, shallowRef, type App } from "vue";
 import { ElConfigProvider } from "element-plus";
 import { elementLocales } from "@toonflow/i18n/elementPlus";
-import { locale, translate } from "@toonflow/i18n/vue";
+import { detectLocale, locale, translate } from "@toonflow/i18n/vue";
 import http, { adminPath, sessionExpiredKey, watchFetchResponses } from "@/lib/http";
 import { registerAppearance, resolveUiSettings } from "@/lib/appearance";
 import { registerLanguage } from "@/lib/i18n";
@@ -10,12 +10,12 @@ import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
 import type { Session } from "@/stores/multiTenant";
 import { applySite, brandLogo, brandName, cloudStorage, currentUser, customLogo, memberSession, publicWeb, site } from "@/stores/multiTenant";
 
-function readSession() {
-  return http<Session>({ method: "GET", url: "/api/multiTenant/session", headers: { "Accept-Language": locale.value } });
+function readSession(language = locale.value) {
+  return http<Session>({ method: "GET", url: "/api/multiTenant/session", headers: { "Accept-Language": language } });
 }
 
 export async function initializeMultiTenant(): Promise<{ session: Session; app?: App<Element>; stop?: () => void }> {
-  const session = await readSession();
+  const session = await readSession(detectLocale(navigator.languages));
   let sessionExpired = false;
   try {
     sessionExpired = sessionStorage.getItem(sessionExpiredKey) === "1";
@@ -98,7 +98,7 @@ export async function initializeMultiTenant(): Promise<{ session: Session; app?:
   }
   const app = createApp({ render: () => h(ElConfigProvider, { locale: elementLocales[locale.value] }, renderPage) });
   const ui = computed(() => resolveUiSettings(site.value.defaults?.ui ?? {}));
-  app.onUnmount(registerLanguage(ui));
+  app.onUnmount(await registerLanguage(ui));
   app.onUnmount(registerAppearance(ui));
   return { session, stop, app };
 }

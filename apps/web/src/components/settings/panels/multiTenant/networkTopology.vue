@@ -140,12 +140,10 @@ const hint = computed(() => {
   min-width: 0;
   padding: 18px 16px;
   gap: 10px;
-  border-radius: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--ui-radius-large);
   color: var(--el-text-color-primary);
-  background-color: color-mix(in srgb, var(--el-color-primary) 4%, var(--el-bg-color));
-  background-image: radial-gradient(color-mix(in srgb, var(--el-color-primary) 16%, transparent) 1px, transparent 1px);
-  background-size: 16px 16px;
-  background-position: center;
+  background: radial-gradient(circle, var(--el-border-color) 1px, transparent 1px) center / 16px 16px var(--canvasGridBackground);
   figcaption { font-size: 15px; font-weight: 600; line-height: 1.5; }
   .diagram {
     flex: 1;

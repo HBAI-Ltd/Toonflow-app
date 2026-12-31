@@ -84,6 +84,6 @@ onBeforeRouteLeave(async () => {
 <style scoped lang="scss">
 .workspaceHost {
   position: relative;
-  height: calc(100dvh - var(--titleBarHeight, 0px));
+  height: var(--appContentHeight);
 }
 </style>

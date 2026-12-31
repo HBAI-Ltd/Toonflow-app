@@ -22,7 +22,6 @@
   "修改注册开关": "Thay đổi cổng đăng ký",
   "已关闭自助注册": "Đăng ký tự giúp đã đóng",
   "已开放自助注册": "Đăng ký tự giúp đã mở",
-  "用户": "Người dùng",
   "用户管理": "Quản lý người dùng",
   "用户与团队": "Người dùng và đội ngũ",
   "允许注册": "Cho phép đăng ký",
@@ -34,5 +33,15 @@
   "重置账号密码": "Đổi lại mật khẩu tài khoản",
   "注册设置": "Thiết lập đăng ký",
   "自助注册": "Tự giúp đăng ký",
-  "最近登录": "Đăng nhập gần nhất"
+  "最近登录": "Đăng nhập gần nhất",
+  "成员账号": "Tài khoản thành viên",
+  "成员怎么加入？": "Thành viên tham gia bằng cách nào?",
+  "成员自行注册": "Thành viên tự đăng ký",
+  "管理员添加": "Quản trị viên thêm",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Tài khoản quản trị viên chỉ dùng để quản lý trang web. Bạn và các thành viên trong nhóm cần đăng nhập vào giao diện sáng tạo bằng tài khoản thành viên.",
+  "仅管理员能创建账号": "Chỉ quản trị viên được tạo tài khoản",
+  "请新增一个成员账号，或允许成员自行注册。": "Hãy thêm tài khoản thành viên hoặc cho phép thành viên tự đăng ký.",
+  "已有可登录的成员账号。": "Đã có tài khoản thành viên có thể đăng nhập.",
+  "允许成员自行注册吗？": "Cho phép thành viên tự đăng ký?",
+  "在登录页注册账号": "Đăng ký tài khoản trên trang đăng nhập"
 }

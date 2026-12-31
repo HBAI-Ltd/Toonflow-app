@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Chuyển đổi hoàn thành: {0} bảng được sao chép, tổng cộng {1} dòng đã được kiểm tra. xin vui lòng khởi động lại dịch vụ và sẽ có hiệu lực sau khi khởi động lại; tất cả các hoạt động viết trước khi khởi động lại sẽ bị đình chỉ.",
   "确认只保存连接": "Chỉ lưu kết nối",
   "收起其他驱动": "Đặt các động cơ khác",
-  "系统": "Hệ thống",
-  "系统设置": "Thiết lập hệ thống",
   "先测试连接，确认目标库是否为空。": "Đầu tiên kiểm tra kết nối để xác minh xem thư mục mục tiêu là trống hay không.",
   "卸载数据库驱动": "Tải xuống cơ sở dữ liệu",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "Sau khi chọn điều khiển, kết nối có thể được kiểm tra và sau đó quyết định chỉ thay đổi kết nối hoặc di chuyển dữ liệu hiện có.",

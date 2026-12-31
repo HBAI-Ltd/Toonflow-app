@@ -11,23 +11,50 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 internal static class runtimeDownloader
 {
+    // 启动器补装运行时时没有命令行语言，只读取当前安装副本的选择。
+    private static int installedLanguage()
+    {
+        try
+        {
+            using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry32))
+            using (var key = user.OpenSubKey(runtimeConfig.uninstallKey))
+            {
+                if (key == null) return 0;
+                string root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "../../.."));
+                if (!String.Equals(key.GetValue("toonflowInstallDirectory") as string, root, StringComparison.OrdinalIgnoreCase)) return 0;
+                return key.GetValue("toonflowInstallerLanguage") as int? ?? 0;
+            }
+        }
+        catch (IOException) { return 0; }
+        catch (UnauthorizedAccessException) { return 0; }
+        catch (System.Security.SecurityException) { return 0; }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
-        bool quiet = args.Length == 2 && args[1] == "--quiet";
+        const string languageOption = "--language=";
+        bool quiet = args.Length > 1 && args[args.Length - 1] == "--quiet";
+        int count = args.Length - (quiet ? 1 : 0);
+        ushort language = 0;
+        if (count == 2 && args[1].StartsWith(languageOption, StringComparison.Ordinal)
+            && UInt16.TryParse(args[1].Substring(languageOption.Length), out language))
+            count--;
+        runtimeText.initialize(language == 0 ? installedLanguage() : language);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
         {
-            if ((args.Length != 1 && !quiet) || !Regex.IsMatch(args[0], "^[a-zA-Z]:[\\\\/]")
+            if (count != 1 || !Regex.IsMatch(args[0], "^[a-zA-Z]:[\\\\/]")
                 || args[0].IndexOfAny(new[] { '\r', '\n', '"', '\0' }) >= 0)
-                throw new ArgumentException("需要应用 bin 目录的本机绝对路径。");
+                throw new ArgumentException(runtimeText.invalidPath);
             string directory = Path.GetFullPath(args[0]).TrimEnd('\\', '/');
             if (directory.Length <= 3 || !Directory.Exists(directory))
-                throw new ArgumentException("应用 bin 目录不存在或目标路径无效。");
+                throw new ArgumentException(runtimeText.invalidPath);
             using (var window = new downloadWindow(directory, quiet))
             {
                 if (quiet) return window.runQuiet();
@@ -38,7 +65,8 @@ internal static class runtimeDownloader
         catch (Exception error)
         {
             if (quiet) Console.Error.WriteLine(error.Message);
-            else MessageBox.Show(error.Message, "必要运行时下载", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else MessageBox.Show(error.Message, runtimeText.title, MessageBoxButtons.OK, MessageBoxIcon.Error,
+                MessageBoxDefaultButton.Button1, runtimeText.rtl ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0);
             return 1;
         }
     }
@@ -78,11 +106,13 @@ internal sealed class downloadWindow : Form
     private string candidateFile;
     private string latestTechnical = "";
     private static readonly Color errorColor = Color.FromArgb(196, 43, 28);
-    private const string chooseText = "2. 拷贝到本机后选择或拖入该文件，验证通过后会自动继续。";
     // ACT: 未跟随用户改过位置的“下载”文件夹（需 SHGetKnownFolderPath）；找不到时仍可拖入或手动选择。
     private static readonly string downloadsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-    private const string runtimeDescription = "运行时：Bun " + runtimeConfig.version + " · Windows " + runtimeConfig.architecture + "\r\n完整性校验：SHA-256";
+    private const string runtimeDescription = "Bun " + runtimeConfig.version + " · Windows " + runtimeConfig.architecture + " · SHA-256";
+    private readonly string logDescription;
     private static readonly string archiveName = runtimeConfig.archiveMember.Split('/')[0];
+    private static readonly string expectedFile = archiveName + ".zip (Bun " + runtimeConfig.version + ")";
+    private static string displayFile { get { return displayPath(expectedFile); } }
     private readonly Button cancelButton;
     private volatile bool cancelled;
     private volatile HttpWebRequest activeRequest;
@@ -105,64 +135,70 @@ internal sealed class downloadWindow : Form
         SuspendLayout();
         DoubleBuffered = true;
         ResizeRedraw = true;
-        Text = "必要运行时下载";
-        Font = new Font("Microsoft YaHei UI", 9);
+        Text = runtimeText.title;
+        logDescription = runtimeText.log + ": " + Path.Combine(cacheDirectory, "download.log");
+        Font = SystemFonts.MessageBoxFont;
+        if (runtimeText.rtl)
+        {
+            RightToLeft = RightToLeft.Yes;
+            RightToLeftLayout = true;
+        }
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(640, 266);
+        ClientSize = new Size(640, 294);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        statusLabel = new Label { Left = 24, Top = 24, Width = 592, Height = 28, Text = "正在准备下载必要组件…" };
-        progressBar = new ProgressBar { Left = 24, Top = 76, Width = 592, Height = 22, Minimum = 0, Maximum = 1000, Style = ProgressBarStyle.Continuous, MarqueeAnimationSpeed = 30 };
-        detailLabel = new Label { Left = 24, Top = 112, Width = 592, Height = 42, Text = "需要下载约 " + Math.Ceiling(archiveSize / 1000000.0).ToString("F0") + " MB，完成后会自动继续。" };
-        advancedToggle = new LinkLabel { Left = 24, Top = 166, Width = 110, Height = 28, Text = "下载源配置 ▼",
+        statusLabel = new Label { Left = 24, Top = 20, Width = 592, Height = 48, Text = runtimeText.prepare };
+        progressBar = new ProgressBar { Left = 24, Top = 74, Width = 592, Height = 22, Minimum = 0, Maximum = 1000, Style = ProgressBarStyle.Continuous, MarqueeAnimationSpeed = 30 };
+        detailLabel = new Label { Left = 24, Top = 108, Width = 592, Height = 70, Text = String.Format(runtimeText.size, Math.Ceiling(archiveSize / 1000000.0)) };
+        advancedToggle = new LinkLabel { Left = 24, Top = 186, Width = 284, Height = 38, Text = runtimeText.sources + " ▼",
             LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = SystemColors.HotTrack, TabIndex = 2,
-            AccessibleName = "下载源配置", AccessibleDescription = "已折叠，可展开下载源和网络设置" };
-        offlineToggle = new LinkLabel { Left = 144, Top = 166, Width = 110, Height = 28, Text = "离线安装 ▼",
+            AccessibleName = runtimeText.sources, AccessibleDescription = runtimeText.collapsed };
+        offlineToggle = new LinkLabel { Left = 330, Top = 186, Width = 286, Height = 38, Text = runtimeText.offline + " ▼",
             LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = SystemColors.HotTrack, TabIndex = 3,
-            AccessibleName = "离线安装", AccessibleDescription = "已折叠，可展开离线安装说明并选择本地文件" };
-        advancedPanel = new Panel { Left = 24, Top = 200, Width = 592, Height = 272, Visible = false, TabIndex = 4 };
-        // 离线安装按两步排列，每一步的操作放在同一行：复制地址跟随第 1 步，选择文件跟随第 2 步；导入结果显示在第 2 步下方。
-        var downloadStep = new Label { Left = 0, Top = 0, Width = 500, Height = 24, TextAlign = ContentAlignment.MiddleLeft,
-            Text = "1. 用能上网的电脑下载 " + archiveName + ".zip（Bun " + runtimeConfig.version + "），地址任选其一：" };
-        copyLink = new LinkLabel { Left = 512, Top = 0, Width = 80, Height = 24, Text = "复制地址", TextAlign = ContentAlignment.MiddleRight,
-            LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = SystemColors.HotTrack, TabIndex = 0, AccessibleName = "复制下载地址" };
-        var offlineAddresses = new TextBox { Left = 0, Top = 28, Width = 592, Height = 16 * runtimeConfig.sourceAddresses.Length + 12, Multiline = true, ReadOnly = true,
-            WordWrap = false, Text = String.Join("\r\n", runtimeConfig.sourceAddresses), AccessibleName = "运行时下载地址", TabIndex = 1 };
-        int chooseTop = offlineAddresses.Bottom + 12;
-        chooseStep = new Label { Left = 0, Top = chooseTop, Width = 460, Height = 32, TextAlign = ContentAlignment.MiddleLeft, Text = chooseText };
-        localButton = new Button { Left = 472, Top = chooseTop, Width = 120, Height = 32, Text = "选择文件…", TabIndex = 2,
-            AccessibleDescription = "选择从其他电脑拷贝来的 " + archiveName + ".zip 或 bun.exe，也可以把文件拖到窗口里" };
-        localStatus = new LinkLabel { Left = 0, Top = chooseTop + 38, Width = 592, Height = 36, LinkArea = new LinkArea(0, 0),
+            AccessibleName = runtimeText.offline, AccessibleDescription = runtimeText.collapsed };
+        advancedPanel = new Panel { Left = 24, Top = 228, Width = 592, Height = 272, AutoScroll = true, Visible = false, TabIndex = 4 };
+        // 离线步骤预留多行说明。地址和技术信息中的路径始终从左到右显示。
+        var downloadStep = new Label { Left = 0, Top = 0, Width = 408, Height = 60, TextAlign = ContentAlignment.MiddleLeft,
+            Text = String.Format(runtimeText.downloadStep, displayFile) };
+        copyLink = new LinkLabel { Left = 420, Top = 0, Width = 172, Height = 60, Text = runtimeText.copy, TextAlign = ContentAlignment.MiddleRight,
+            LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = SystemColors.HotTrack, TabIndex = 0, AccessibleName = runtimeText.copy };
+        var offlineAddresses = new TextBox { Left = 0, Top = 64, Width = 592, Height = 18 * runtimeConfig.sourceAddresses.Length + 28, Multiline = true, ReadOnly = true,
+            RightToLeft = RightToLeft.No, ScrollBars = ScrollBars.Both, WordWrap = false, Text = String.Join("\r\n", runtimeConfig.sourceAddresses), AccessibleName = runtimeText.urls, TabIndex = 1 };
+        int chooseTop = offlineAddresses.Bottom + 8;
+        chooseStep = new Label { Left = 0, Top = chooseTop, Width = 408, Height = 64, TextAlign = ContentAlignment.MiddleLeft, Text = runtimeText.chooseStep };
+        localButton = new Button { Left = 420, Top = chooseTop + 10, Width = 172, Height = 44, Text = runtimeText.choose, TabIndex = 2,
+            AccessibleDescription = String.Format(runtimeText.selectFile, displayFile) };
+        localStatus = new LinkLabel { Left = 0, Top = chooseTop + 70, Width = 592, Height = 56, LinkArea = new LinkArea(0, 0), UseMnemonic = false,
             LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = SystemColors.HotTrack, TabIndex = 3 };
-        offlinePanel = new Panel { Left = 24, Top = 200, Width = 592, Height = localStatus.Bottom + 4, Visible = false, TabIndex = 5 };
+        offlinePanel = new Panel { Left = 24, Top = 228, Width = 592, Height = localStatus.Bottom + 4, AutoScroll = true, Visible = false, TabIndex = 5 };
         offlinePanel.Controls.AddRange(new Control[] { downloadStep, copyLink, offlineAddresses, chooseStep, localButton, localStatus });
-        var sourceLabel = new Label { Left = 0, Top = 0, Width = 72, Height = 24, Text = "首选来源", TextAlign = ContentAlignment.MiddleLeft };
-        sourceSelector = new ComboBox { Left = 80, Top = 0, Width = 512, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "下载源", TabIndex = 0 };
+        var sourceLabel = new Label { Left = 0, Top = 0, Width = 186, Height = 36, Text = runtimeText.source };
+        sourceSelector = new ComboBox { Left = 196, Top = 0, Width = 396, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = runtimeText.source, TabIndex = 0 };
         sourceSelector.Items.AddRange(runtimeConfig.sourceNames);
-        sourceSelector.Items.Add("自定义 HTTPS 地址");
+        sourceSelector.Items.Add(runtimeText.custom);
         sourceSelector.SelectedIndex = 0;
-        var proxyLabel = new Label { Left = 0, Top = 40, Width = 72, Height = 24, Text = "首选网络", TextAlign = ContentAlignment.MiddleLeft };
-        proxySelector = new ComboBox { Left = 80, Top = 40, Width = 512, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "首选网络", TabIndex = 1 };
-        proxySelector.Items.AddRange(new object[] { "优先使用系统代理 / PAC", "优先直连" });
+        var proxyLabel = new Label { Left = 0, Top = 40, Width = 186, Height = 36, Text = runtimeText.network };
+        proxySelector = new ComboBox { Left = 196, Top = 40, Width = 396, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = runtimeText.network, TabIndex = 1 };
+        proxySelector.Items.AddRange(new object[] { runtimeText.proxy, runtimeText.direct });
         proxySelector.SelectedIndex = 0;
-        var addressLabel = new Label { Left = 0, Top = 80, Width = 72, Height = 24, Text = "源地址", TextAlign = ContentAlignment.MiddleLeft };
-        sourceAddressBox = new TextBox { Left = 80, Top = 80, Width = 512, Text = runtimeConfig.sourceAddresses[0], ReadOnly = true, AccessibleName = "运行时包 HTTPS 地址", TabIndex = 2 };
-        technicalDetails = new TextBox { Left = 0, Top = 120, Width = 592, Height = 140, Multiline = true, ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical, Text = runtimeDescription + "\r\n日志：" + Path.Combine(cacheDirectory, "download.log"),
-            AccessibleName = "运行时详细信息", TabIndex = 3 };
+        var addressLabel = new Label { Left = 0, Top = 80, Width = 186, Height = 36, Text = runtimeText.url };
+        sourceAddressBox = new TextBox { Left = 196, Top = 80, Width = 396, RightToLeft = RightToLeft.No, Text = runtimeConfig.sourceAddresses[0], ReadOnly = true, AccessibleName = runtimeText.url, TabIndex = 2 };
+        technicalDetails = new TextBox { Left = 0, Top = 120, Width = 592, Height = 140, Multiline = true, ReadOnly = true, RightToLeft = RightToLeft.No,
+            ScrollBars = ScrollBars.Vertical, Text = runtimeDescription + "\r\n" + logDescription,
+            AccessibleName = runtimeText.details, TabIndex = 3 };
         latestTechnical = technicalDetails.Text;
         technicalDetails.LostFocus += delegate { showTechnical(latestTechnical); };
         advancedPanel.Controls.AddRange(new Control[] { sourceLabel, sourceSelector, proxyLabel, proxySelector, addressLabel, sourceAddressBox, technicalDetails });
-        startButton = new Button { Left = 400, Top = 210, Width = 100, Height = 34, Text = "暂停下载", Enabled = false, Anchor = AnchorStyles.Bottom | AnchorStyles.Right, TabIndex = 0 };
-        cancelButton = new Button { Left = 510, Top = 210, Width = 106, Height = 34, Text = "取消", Anchor = AnchorStyles.Bottom | AnchorStyles.Right, TabIndex = 1 };
+        startButton = new Button { Left = 262, Top = 238, Width = 172, Height = 36, Text = runtimeText.pause, Enabled = false, Anchor = AnchorStyles.Bottom | AnchorStyles.Right, TabIndex = 0 };
+        cancelButton = new Button { Left = 444, Top = 238, Width = 172, Height = 36, Text = runtimeText.cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right, TabIndex = 1 };
         Controls.AddRange(new Control[] { statusLabel, progressBar, detailLabel, advancedToggle, offlineToggle, advancedPanel, offlinePanel, startButton, cancelButton });
         advancedToggle.LinkClicked += delegate { togglePanel(advancedPanel); };
         offlineToggle.LinkClicked += delegate { togglePanel(offlinePanel); };
         copyLink.LinkClicked += delegate { copyAddresses(); };
-        copyTimer.Tick += delegate { copyTimer.Stop(); copyLink.Text = "复制地址"; };
+        copyTimer.Tick += delegate { copyTimer.Stop(); copyLink.Text = runtimeText.copy; };
         localStatus.LinkClicked += delegate { if (candidateFile != null) chooseLocalFile(candidateFile); };
         startButton.Click += delegate { if (busy) requestStop(false); else startDownload(); };
         localButton.Click += delegate { chooseLocalFile(); };
@@ -208,22 +244,30 @@ internal sealed class downloadWindow : Form
     {
         SuspendLayout();
         bool expand = !panel.Visible;
-        foreach (var current in new[] { advancedPanel, offlinePanel })
+        var area = Screen.FromControl(this).WorkingArea;
+        int baseHeight = ClientSize.Height - (advancedPanel.Visible ? advancedPanel.Height : offlinePanel.Visible ? offlinePanel.Height : 0);
+        advancedPanel.Visible = false;
+        offlinePanel.Visible = false;
+        if (expand)
         {
-            bool visible = expand && current == panel;
-            if (current.Visible == visible) continue;
-            current.Visible = visible;
-            ClientSize = new Size(ClientSize.Width, ClientSize.Height + (visible ? current.Height : -current.Height));
+            // 小屏幕上只滚动展开区域，暂停和取消始终留在窗口内。
+            panel.AutoScrollPosition = Point.Empty;
+            int contentHeight = panel == advancedPanel ? technicalDetails.Bottom + 12 : localStatus.Bottom + 4;
+            int available = area.Height - (Height - ClientSize.Height) - baseHeight;
+            panel.Height = Math.Min(contentHeight, Math.Max(48, available));
+            panel.Visible = true;
         }
+        ClientSize = new Size(ClientSize.Width, baseHeight + (expand ? panel.Height : 0));
         if (offlinePanel.Visible) findCandidate();
         if (!expand) (panel == advancedPanel ? advancedToggle : offlineToggle).Focus();
         advancedExpanded = advancedPanel.Visible;
         if (advancedExpanded) showTechnical(latestTechnical);
-        advancedToggle.Text = advancedExpanded ? "下载源配置 ▲" : "下载源配置 ▼";
-        advancedToggle.AccessibleDescription = advancedExpanded ? "已展开下载源和网络设置" : "已折叠，可展开下载源和网络设置";
-        offlineToggle.Text = offlinePanel.Visible ? "离线安装 ▲" : "离线安装 ▼";
-        offlineToggle.AccessibleDescription = offlinePanel.Visible ? "已展开离线安装说明" : "已折叠，可展开离线安装说明并选择本地文件";
+        advancedToggle.Text = runtimeText.sources + (advancedExpanded ? " ▲" : " ▼");
+        advancedToggle.AccessibleDescription = advancedExpanded ? runtimeText.expanded : runtimeText.collapsed;
+        offlineToggle.Text = runtimeText.offline + (offlinePanel.Visible ? " ▲" : " ▼");
+        offlineToggle.AccessibleDescription = offlinePanel.Visible ? runtimeText.expanded : runtimeText.collapsed;
         ResumeLayout(true);
+        if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
     }
     private void showTechnical(string text)
     {
@@ -248,8 +292,8 @@ internal sealed class downloadWindow : Form
         if (busy) requestStop(false);
         else
         {
-            statusLabel.Text = "设置已更新。";
-            detailLabel.Text = "点击继续下载以使用新设置。";
+            showStatus(runtimeText.settingsChanged, runtimeText.resumeHint);
+            startButton.Text = runtimeText.resume;
         }
     }
 
@@ -257,20 +301,25 @@ internal sealed class downloadWindow : Form
     {
         try
         {
-            Clipboard.SetText(archiveName + ".zip（Bun " + runtimeConfig.version + "，下载地址任选其一）\r\n" + String.Join("\r\n", runtimeConfig.sourceAddresses));
-            copyLink.Text = "已复制";
+            Clipboard.SetText(expectedFile + "\r\n" + String.Join("\r\n", runtimeConfig.sourceAddresses));
+            copyLink.Text = runtimeText.copied;
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
-            copyLink.Text = "复制失败";
+            copyLink.Text = runtimeText.copyFailed;
         }
         copyTimer.Stop();
         copyTimer.Start();
     }
 
+    private static string displayPath(string path)
+    {
+        return runtimeText.rtl ? "\u200e" + path + "\u200e" : path;
+    }
+
     private void showLocalStatus(string text, Color color, string linkText = null)
     {
-        localStatus.Text = linkText == null ? text : text + "　" + linkText;
+        localStatus.Text = linkText == null ? text : text + "  " + linkText;
         localStatus.LinkArea = linkText == null ? new LinkArea(0, 0) : new LinkArea(localStatus.Text.Length - linkText.Length, linkText.Length);
         localStatus.ForeColor = color;
     }
@@ -306,7 +355,7 @@ internal sealed class downloadWindow : Form
         if (dragActive == active) return;
         dragActive = active;
         if (active && !offlinePanel.Visible) togglePanel(offlinePanel);
-        chooseStep.Text = active ? "2. 松开鼠标即可导入该文件。" : chooseText;
+        chooseStep.Text = active ? runtimeText.drop : runtimeText.chooseStep;
         chooseStep.ForeColor = active ? SystemColors.HotTrack : SystemColors.ControlText;
     }
 
@@ -350,7 +399,7 @@ internal sealed class downloadWindow : Form
                     scanning = false;
                     if (found == null || closing) return;
                     candidateFile = found;
-                    if (!busy && localStatus.Text.Length == 0) showLocalStatus("已找到：" + found, SystemColors.ControlText, "使用此文件");
+                    if (!busy && localStatus.Text.Length == 0) showLocalStatus(String.Format(runtimeText.found, displayPath(found)), SystemColors.ControlText, runtimeText.useFile);
                 });
             }
             catch (InvalidOperationException) { }
@@ -372,8 +421,8 @@ internal sealed class downloadWindow : Form
         {
             using (var dialog = new OpenFileDialog
             {
-                Title = "选择 " + archiveName + ".zip 或 bun.exe（Bun " + runtimeConfig.version + "）",
-                Filter = "Bun 运行时 (" + archiveName + ".zip; bun.exe)|*.zip;*.exe|所有文件 (*.*)|*.*",
+                Title = String.Format(runtimeText.selectFile, displayFile),
+                Filter = "Bun (" + archiveName + ".zip; bun.exe)|*.zip;*.exe|" + runtimeText.allFiles + " (*.*)|*.*",
                 InitialDirectory = candidateFile != null ? Path.GetDirectoryName(candidateFile) : Directory.Exists(downloadsDirectory) ? downloadsDirectory : "",
                 FileName = candidateFile != null ? Path.GetFileName(candidateFile) : archiveName + ".zip",
                 CheckFileExists = true,
@@ -396,8 +445,8 @@ internal sealed class downloadWindow : Form
         if (localFile == null && (!Uri.TryCreate(address, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttps
             || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0))
         {
-            statusLabel.Text = "下载地址有误，请在下载源配置中修改。";
-            showTechnical(runtimeDescription + "\r\n请填写有效的 HTTPS 运行时 ZIP 地址，不能包含用户名、密码或地址片段。");
+            showStatus(runtimeText.invalidUrl, runtimeText.urlHint);
+            showTechnical(runtimeDescription + "\r\n" + runtimeText.urlHint);
             return;
         }
         bool direct = proxySelector.SelectedIndex == 1;
@@ -407,14 +456,14 @@ internal sealed class downloadWindow : Form
         attemptNumber++;
         // 本地文件校验很快且复制不可中断，此时不提供暂停。
         startButton.Enabled = localFile == null;
-        startButton.Text = "暂停下载";
+        startButton.Text = runtimeText.pause;
         localButton.Enabled = localFile == null;
         cancelButton.Enabled = true;
-        statusLabel.Text = localFile == null ? "正在检查已下载的组件…" : "正在验证所选文件…";
-        detailLabel.Text = localFile == null ? "请稍候，完成后会自动继续。" : "验证通过后会自动继续安装，请稍候。";
-        if (localFile != null) showLocalStatus("正在验证 " + Path.GetFileName(localFile) + "，请稍候…", SystemColors.GrayText);
-        showTechnical(runtimeDescription + "\r\n" + (localFile == null ? "首选：" + sourceName + " · " + (direct ? "直连" : "系统代理") : "本地文件：" + localFile)
-            + "\r\n日志：" + Path.Combine(cacheDirectory, "download.log"));
+        statusLabel.Text = localFile == null ? runtimeText.checkCache : runtimeText.verify;
+        detailLabel.Text = runtimeText.wait;
+        if (localFile != null) showLocalStatus(runtimeText.verify + " " + displayPath(Path.GetFileName(localFile)), SystemColors.GrayText);
+        showTechnical(runtimeDescription + "\r\n" + (localFile == null ? runtimeText.source + ": " + sourceName + " · " + (direct ? runtimeText.direct : runtimeText.proxy) : localFile)
+            + "\r\n" + logDescription);
         setProgressMode(true);
         Task.Factory.StartNew(delegate
         {
@@ -434,9 +483,9 @@ internal sealed class downloadWindow : Form
                 }
                 else if (cancelled)
                 {
-                    statusLabel.Text = "下载已暂停。";
-                    detailLabel.Text = "已保留下载进度，点击继续下载即可。";
-                    startButton.Text = "继续下载";
+                    statusLabel.Text = runtimeText.paused;
+                    detailLabel.Text = runtimeText.saved;
+                    startButton.Text = runtimeText.resume;
                     startButton.Enabled = true;
                     if (localFile != null) showLocalStatus("", SystemColors.ControlText);
                     if (pendingLocal != null)
@@ -454,29 +503,29 @@ internal sealed class downloadWindow : Form
                 else if (localFile != null)
                 {
                     exitCode = 1;
-                    statusLabel.Text = "所选文件无法使用，未做任何更改。";
-                    detailLabel.Text = "原因见下方，可以重新拖入或选择文件。";
+                    statusLabel.Text = runtimeText.unusable;
+                    detailLabel.Text = runtimeText.chooseAgain;
                     showLocalStatus(failure is UnauthorizedAccessException
-                        ? "无法读取所选文件或写入组件，请检查文件和安装目录的访问权限。"
+                        ? runtimeText.accessDenied
                         : failure is InvalidDataException || failure is FileNotFoundException ? failure.Message
-                            : "无法导入所选文件：" + failure.Message, errorColor);
-                    showTechnical(runtimeDescription + "\r\n本地文件：" + localFile + "\r\n" + failure.Message);
-                    startButton.Text = "重试下载";
+                            : runtimeText.importFailed, errorColor);
+                    showTechnical(runtimeDescription + "\r\n" + localFile + "\r\n" + failure.Message);
+                    startButton.Text = runtimeText.resume;
                     startButton.Enabled = true;
                 }
                 else
                 {
                     exitCode = 1;
-                    string message = Regex.Replace(failure.Message, @"https?://[^\s""<>]+", "[下载地址]");
+                    string message = Regex.Replace(failure.Message, @"https?://[^\s""<>]+", "[URL]");
                     bool network = failure is WebException || failure is TimeoutException || failure is EndOfStreamException;
-                    statusLabel.Text = failure is WebException ? "无法连接下载服务，所有下载线路均未成功。" : "必要组件准备失败，请重试。";
+                    statusLabel.Text = failure is WebException ? runtimeText.connectFailed : runtimeText.failed;
                     detailLabel.Text = failure is UnauthorizedAccessException
-                        ? "无法写入组件，请检查安装目录的访问权限。"
+                        ? runtimeText.accessDenied
                         : network
-                            ? "请检查网络后重试。如果这台电脑无法上网，可展开下方“离线安装”，或直接把从其他电脑拷贝来的文件拖到此窗口。"
-                            : "可以点击重试，或在下载源配置中查看详细信息。";
-                    showTechnical(runtimeDescription + "\r\n" + message + "\r\n日志：" + Path.Combine(cacheDirectory, "download.log"));
-                    startButton.Text = "重试";
+                            ? runtimeText.offlineHint
+                            : runtimeText.retryHint;
+                    showTechnical(runtimeDescription + "\r\n" + message + "\r\n" + logDescription);
+                    startButton.Text = runtimeText.retry;
                     startButton.Enabled = true;
                     if (network) findCandidate();
                 }
@@ -506,15 +555,15 @@ internal sealed class downloadWindow : Form
             proxySelector.Enabled = false;
             cancelButton.Enabled = false;
         }
-        statusLabel.Text = closing ? "正在取消…" : "正在暂停，请稍候…";
-        detailLabel.Text = "已下载的内容会保留。";
+        statusLabel.Text = closing ? runtimeText.cancelling : runtimeText.pausing;
+        detailLabel.Text = runtimeText.keep;
         HttpWebRequest request = activeRequest;
         if (request != null) request.Abort();
         stopProbes();
     }
     private void throwIfCancelled()
     {
-        if (cancelled) throw new OperationCanceledException("已取消下载。");
+        if (cancelled) throw new OperationCanceledException();
     }
 
     private void updateProgress(string status, string detail, long received, string technicalSource = null)
@@ -526,7 +575,7 @@ internal sealed class downloadWindow : Form
             if (attempt != attemptNumber || closing || cancelled || !busy) return;
             setProgressMode(false);
             showStatus(status, detail);
-            if (technicalSource != null) showTechnical(runtimeDescription + "\r\n" + technicalSource + "\r\n日志：" + Path.Combine(cacheDirectory, "download.log"));
+            if (technicalSource != null) showTechnical(runtimeDescription + "\r\n" + technicalSource + "\r\n" + logDescription);
             int value = (int)Math.Max(0, Math.Min(1000, received * 1000 / archiveSize));
             if (progressBar.Value != value) progressBar.Value = value;
         });
@@ -546,7 +595,7 @@ internal sealed class downloadWindow : Form
             try
             {
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("运行时路径不能经过符号链接或目录联接：" + current);
+                    throw new IOException(runtimeText.noLinks + " " + current);
             }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
@@ -574,7 +623,7 @@ internal sealed class downloadWindow : Form
     {
         ensurePlainPath(cacheDirectory);
         ensurePlainPath(targetDirectory);
-        if (!Directory.Exists(targetDirectory)) throw new DirectoryNotFoundException("应用 bin 目录不存在。");
+        if (!Directory.Exists(targetDirectory)) throw new DirectoryNotFoundException(runtimeText.invalidPath);
         string target = Path.Combine(targetDirectory, "bun.exe");
         if (fileMatches(target, binarySize, binaryDigest)) return;
         Directory.CreateDirectory(cacheDirectory);
@@ -587,7 +636,7 @@ internal sealed class downloadWindow : Form
                 while (!locked)
                 {
                     throwIfCancelled();
-                    if (timer.Elapsed.TotalMinutes >= 30) throw new TimeoutException("等待运行时缓存超时。");
+                    if (timer.Elapsed.TotalMinutes >= 30) throw new TimeoutException(runtimeText.cacheTimeout);
                     try { locked = mutex.WaitOne(500); }
                     catch (AbandonedMutexException) { locked = true; }
                 }
@@ -597,10 +646,10 @@ internal sealed class downloadWindow : Form
                 if (!fileMatches(cachedBinary, binarySize, binaryDigest))
                 {
                     string archivePath = Path.Combine(cacheDirectory, "bun.zip");
-                    if (!fileMatches(archivePath, archiveSize, archiveDigest))
-                        downloadArchive(archivePath, address, direct, sourceName);
+                    bool needsDownload = !fileMatches(archivePath, archiveSize, archiveDigest);
+                    if (needsDownload) downloadArchive(archivePath, address, direct, sourceName);
                     throwIfCancelled();
-                    updateProgress("正在准备必要组件…", "下载已完成，正在准备运行时。", archiveSize);
+                    updateProgress(runtimeText.prepare, needsDownload ? runtimeText.downloaded : runtimeText.wait, archiveSize);
                     extractRuntime(archivePath, cachedBinary);
                 }
                 else log("verified runtime cache hit");
@@ -611,7 +660,7 @@ internal sealed class downloadWindow : Form
                     try
                     {
                         File.Copy(cachedBinary, temporary, false);
-                        if (!fileMatches(temporary, binarySize, binaryDigest)) throw new InvalidDataException("Bun 复制校验失败。");
+                        if (!fileMatches(temporary, binarySize, binaryDigest)) throw new InvalidDataException(runtimeText.badHash);
                         throwIfCancelled();
                         publishFile(temporary, target);
                     }
@@ -621,7 +670,7 @@ internal sealed class downloadWindow : Form
             }
             catch (Exception error)
             {
-                if (locked) log("failed; type=" + error.GetType().Name + "; " + Regex.Replace(error.Message, @"https?://[^\s""<>]+", "[下载地址]"));
+                if (locked) log("failed; type=" + error.GetType().Name + "; " + Regex.Replace(error.Message, @"https?://[^\s""<>]+", "[URL]"));
                 throw;
             }
             finally { if (locked) mutex.ReleaseMutex(); }
@@ -632,7 +681,7 @@ internal sealed class downloadWindow : Form
     private void importLocal(string source)
     {
         var info = new FileInfo(source);
-        if (!info.Exists) throw new FileNotFoundException("找不到所选文件，请重新选择。");
+        if (!info.Exists) throw new FileNotFoundException(runtimeText.missing);
         log("local import start; name=" + info.Name + "; size=" + info.Length);
         bool binary = info.Length == binarySize;
         if (!binary && info.Length != archiveSize) throw new InvalidDataException(localMismatch(info.Name, false));
@@ -658,14 +707,11 @@ internal sealed class downloadWindow : Form
     private static string localMismatch(string fileName, bool sizeMatched)
     {
         string name = Path.GetFileNameWithoutExtension(fileName).ToLowerInvariant();
-        string expected = archiveName + ".zip（Bun " + runtimeConfig.version + "）";
         if (name.StartsWith("bun-") && name.Contains("baseline"))
-            return "所选文件是 baseline 版本，本机需要 " + expected + "，请重新下载。";
+            return String.Format(runtimeText.baseline, displayFile);
         if (name.StartsWith("bun-") && !name.StartsWith(archiveName.ToLowerInvariant()))
-            return "所选文件适用于其他系统或架构，本机需要 " + expected + "，请重新下载。";
-        return sizeMatched
-            ? "所选文件已损坏或被修改，未通过完整性校验，请重新下载 " + expected + "。"
-            : "所选文件不是本机需要的 " + expected + "，可能版本不同，请重新下载。";
+            return String.Format(runtimeText.wrongPlatform, displayFile);
+        return String.Format(sizeMatched ? runtimeText.corrupt : runtimeText.wrongVersion, displayFile);
     }
 
     private sealed class downloadRoute
@@ -690,7 +736,7 @@ internal sealed class downloadWindow : Form
 
     private static string routeLabel(downloadRoute route)
     {
-        return route.name + " / " + (route.direct ? "直连" : "系统代理");
+        return route.name + " / " + (route.direct ? runtimeText.direct : runtimeText.proxy);
     }
 
     private void reportSelection(string technical)
@@ -701,8 +747,8 @@ internal sealed class downloadWindow : Form
         {
             if (attempt != attemptNumber || closing || cancelled || !busy) return;
             setProgressMode(true);
-            showStatus("正在选择合适的下载线路…", "正在检查网络连接，请稍候。");
-            showTechnical(runtimeDescription + "\r\n" + technical + "\r\n日志：" + Path.Combine(cacheDirectory, "download.log"));
+            showStatus(runtimeText.selectRoute, runtimeText.probe);
+            showTechnical(runtimeDescription + "\r\n" + technical + "\r\n" + logDescription);
         });
     }
 
@@ -718,7 +764,7 @@ internal sealed class downloadWindow : Form
             probesStopped = cancelled;
             peakProbeRequests = 0;
         }
-        reportSelection("正在进行短时 HTTPS 连通和速度探测。");
+        reportSelection(runtimeText.probe);
         var workers = new Task[Math.Min(4, routes.Count)];
         log("probe stage start; routes=" + routes.Count + "; concurrency=" + workers.Length + "; budgetMs=6000; sampleTimeoutMs=2000");
         // ACT: 最多4路、总预算6秒；可靠候选就绪后再比较500ms，未测或失败的线路仍保留作下载后备。
@@ -783,8 +829,8 @@ internal sealed class downloadWindow : Form
         throwIfCancelled();
         if (failure != null) throw failure;
         foreach (var result in routes)
-            if (result.probes > 0) results.Add(routeLabel(result) + "：" + result.successes + "/" + result.probes
-                + " 成功，较低有效速度 " + (result.slowestRate / 1000).ToString("F0") + " KB/s");
+            if (result.probes > 0) results.Add(routeLabel(result) + ": " + result.successes + "/" + result.probes
+                + " · " + (result.slowestRate / 1000).ToString("F0") + " KB/s");
         reportSelection(String.Join("\r\n", results));
         routes.Sort(delegate(downloadRoute left, downloadRoute right)
         {
@@ -829,10 +875,10 @@ internal sealed class downloadWindow : Form
         for (int redirect = 0; redirect <= 5; redirect++)
         {
             throwIfCancelled();
-            if (probesStopped) throw new OperationCanceledException("线路探测已结束。");
+            if (probesStopped) throw new OperationCanceledException();
             validateDownloadAddress(uri, route.address);
             int remaining = timeoutMilliseconds - (int)timer.ElapsedMilliseconds;
-            if (remaining <= 0) throw new TimeoutException("线路探测超时。");
+            if (remaining <= 0) throw new TimeoutException();
             var request = (HttpWebRequest)WebRequest.Create(uri);
             request.AllowAutoRedirect = false;
             request.Timeout = remaining;
@@ -842,7 +888,7 @@ internal sealed class downloadWindow : Form
             request.AddRange(0, sampleBytes - 1);
             lock (probeLock)
             {
-                if (cancelled || probesStopped) throw new OperationCanceledException("线路探测已结束。");
+                if (cancelled || probesStopped) throw new OperationCanceledException();
                 probeRequests.Add(request);
                 peakProbeRequests = Math.Max(peakProbeRequests, probeRequests.Count);
             }
@@ -855,7 +901,7 @@ internal sealed class downloadWindow : Form
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
                     {
                         Uri next;
-                        if (!Uri.TryCreate(uri, response.Headers[HttpResponseHeader.Location], out next)) throw new InvalidDataException("探测地址跳转无效。");
+                        if (!Uri.TryCreate(uri, response.Headers[HttpResponseHeader.Location], out next)) throw new InvalidDataException(runtimeText.redirect);
                         uri = next;
                         continue;
                     }
@@ -865,10 +911,10 @@ internal sealed class downloadWindow : Form
                         long from, to, total;
                         if (!range.Success || !Int64.TryParse(range.Groups[1].Value, out from) || !Int64.TryParse(range.Groups[2].Value, out to)
                             || !Int64.TryParse(range.Groups[3].Value, out total) || from != 0 || total != archiveSize || to < sampleBytes - 1 || to >= archiveSize)
-                            throw new InvalidDataException("探测响应范围不匹配。");
+                            throw new InvalidDataException(runtimeText.range);
                     }
                     else if (status != 200 || (response.ContentLength >= 0 && response.ContentLength != archiveSize))
-                        throw new InvalidDataException("探测响应内容不匹配。");
+                        throw new InvalidDataException(runtimeText.badSize);
                     byte[] buffer = new byte[sampleBytes];
                     int received = 0;
                     using (var input = response.GetResponseStream())
@@ -876,25 +922,25 @@ internal sealed class downloadWindow : Form
                         while (received < buffer.Length)
                         {
                             throwIfCancelled();
-                            if (probesStopped) throw new OperationCanceledException("线路探测已结束。");
+                            if (probesStopped) throw new OperationCanceledException();
                             int count;
                             try
                             {
                                 var readOperation = input.BeginRead(buffer, received, buffer.Length - received, null, null);
                                 count = completeProbe(readOperation, input.EndRead, request, timer, timeoutMilliseconds);
                             }
-                            catch (IOException error) { throw new WebException("线路探测读取中断。", error, WebExceptionStatus.ReceiveFailure, null); }
-                            if (count == 0) throw new EndOfStreamException("线路探测内容不完整。");
+                            catch (IOException error) { throw new WebException(runtimeText.interrupted, error, WebExceptionStatus.ReceiveFailure, null); }
+                            if (count == 0) throw new EndOfStreamException(runtimeText.badSize);
                             received += count;
                         }
                         // 不支持Range而返回200也可使用；仅读取这32KiB，不保存、不计入下载进度。
                         if (buffer[0] != 0x50 || buffer[1] != 0x4b || buffer[2] != 3 || buffer[3] != 4)
-                            throw new InvalidDataException("线路探测返回的内容不是运行时ZIP。");
+                            throw new InvalidDataException(runtimeText.badZip);
                         request.Abort();
                     }
                     throwIfCancelled();
-                    if (probesStopped) throw new OperationCanceledException("线路探测已结束。");
-                    if (timer.ElapsedMilliseconds > timeoutMilliseconds) throw new TimeoutException("线路探测超时。");
+                    if (probesStopped) throw new OperationCanceledException();
+                    if (timer.ElapsedMilliseconds > timeoutMilliseconds) throw new TimeoutException();
                     return timer.ElapsedMilliseconds;
                 }
             }
@@ -909,7 +955,7 @@ internal sealed class downloadWindow : Form
                 lock (probeLock) probeRequests.Remove(request);
             }
         }
-        throw new InvalidDataException("线路探测重定向过多。");
+        throw new InvalidDataException(runtimeText.redirect);
     }
 
     private static void validateDownloadAddress(Uri uri, string address)
@@ -918,7 +964,7 @@ internal sealed class downloadWindow : Form
             || (uri.Host != new Uri(address).Host && uri.Host != "github.com" && uri.Host != "release-assets.githubusercontent.com"
                 && uri.Host != "registry.npmmirror.com" && uri.Host != "cdn.npmmirror.com" && uri.Host != "cnpmcore.oss-accelerate.aliyuncs.com"
                 && uri.Host != "downloads.sourceforge.net" && !uri.Host.EndsWith(".dl.sourceforge.net", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("下载源必须使用 HTTPS，跨域跳转仅允许所选源及已知官方或镜像 CDN。自定义源可填写最终 ZIP 地址。");
+            throw new InvalidDataException(runtimeText.redirect);
     }
 
     private void downloadArchive(string archivePath, string preferredAddress, bool preferredDirect, string preferredName)
@@ -971,9 +1017,9 @@ internal sealed class downloadWindow : Form
                     File.Delete(partPath);
                     retained = 0;
                 }
-                updateProgress(failures.Count == 0 ? "正在连接下载服务…" : "正在尝试其他下载线路…",
-                    retained > 0 ? "将从已下载的位置继续。" : "请稍候，下载会自动继续。", retained,
-                    "当前线路：" + routeLabel(route));
+                updateProgress(failures.Count == 0 ? runtimeText.connecting : runtimeText.alternate,
+                    retained > 0 ? runtimeText.resuming : runtimeText.wait, retained,
+                    routeLabel(route));
                 log("route attempt; route=" + routeLabel(route) + "; offset=" + retained);
                 for (int transfer = 0; transfer < 2; transfer++)
                 {
@@ -981,17 +1027,17 @@ internal sealed class downloadWindow : Form
                     long resumeBytes = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
                     downloadZip(partPath, route.address, route.direct, timer);
                     throwIfCancelled();
-                    updateProgress("正在检查下载内容…", "即将完成，请稍候。", archiveSize);
+                    updateProgress(runtimeText.checking, runtimeText.wait, archiveSize);
                     if (!fileMatches(partPath, archiveSize, archiveDigest))
                     {
                         File.Delete(partPath);
-                        updateProgress("正在重新获取必要组件…", "下载内容未通过检查，将重新下载。", 0);
+                        updateProgress(runtimeText.prepare, runtimeText.redownload, 0);
                         if (resumeBytes > 0 && transfer == 0)
                         {
                             log("resumed content checksum mismatch; retrying current route from zero");
                             continue;
                         }
-                        throw new InvalidDataException("下载包 SHA-256 不匹配，已丢弃损坏内容。");
+                        throw new InvalidDataException(runtimeText.badHash);
                     }
                     throwIfCancelled();
                     publishFile(partPath, archivePath);
@@ -1004,13 +1050,13 @@ internal sealed class downloadWindow : Form
                 if (!(error is WebException || error is TimeoutException || error is EndOfStreamException || error is InvalidDataException)) throw;
                 activeRequest = null;
                 lastFailure = error;
-                string message = Regex.Replace(error.Message, @"https?://[^\s""<>]+", "[下载地址]");
-                failures.Add(routeLabel(route) + "：" + message);
+                string message = Regex.Replace(error.Message, @"https?://[^\s""<>]+", "[URL]");
+                failures.Add(routeLabel(route) + ": " + message);
                 log("route failed; route=" + routeLabel(route) + "; type=" + error.GetType().Name + "; " + message);
             }
         }
         throwIfCancelled();
-        throw new WebException("所有下载源与网络模式组合均失败：\r\n" + String.Join("\r\n", failures), lastFailure, WebExceptionStatus.ConnectFailure, null);
+        throw new WebException(runtimeText.connectFailed + "\r\n" + String.Join("\r\n", failures), lastFailure, WebExceptionStatus.ConnectFailure, null);
     }
     private void downloadZip(string partPath, string address, bool direct, Stopwatch timer)
     {
@@ -1024,7 +1070,7 @@ internal sealed class downloadWindow : Form
             throwIfCancelled();
             validateDownloadAddress(uri, address);
             int remaining = (int)Math.Min(Int32.MaxValue, 1800000 - timer.ElapsedMilliseconds);
-            if (remaining <= 0) throw new TimeoutException("本次下载超过 30 分钟，请检查网络后重试。");
+            if (remaining <= 0) throw new TimeoutException(runtimeText.timeout);
             var request = (HttpWebRequest)WebRequest.Create(uri);
             activeRequest = request;
             if (cancelled) { request.Abort(); throwIfCancelled(); }
@@ -1050,7 +1096,7 @@ internal sealed class downloadWindow : Form
                         {
                             log("range rejected; restarting from zero");
                             File.Delete(partPath);
-                            updateProgress("正在重新连接下载服务…", "当前线路无法继续上次下载，正在从头下载。", 0);
+                            updateProgress(runtimeText.connecting, runtimeText.restart, 0);
                             activeRequest = null;
                             downloadZip(partPath, address, direct, timer);
                             return;
@@ -1064,9 +1110,9 @@ internal sealed class downloadWindow : Form
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
                     {
                         string location = response.Headers[HttpResponseHeader.Location];
-                        if (String.IsNullOrEmpty(location)) throw new InvalidDataException("下载源返回了空的重定向地址。");
+                        if (String.IsNullOrEmpty(location)) throw new InvalidDataException(runtimeText.redirect);
                         Uri next;
-                        if (!Uri.TryCreate(uri, location, out next)) throw new InvalidDataException("下载源返回了无效的跳转地址。");
+                        if (!Uri.TryCreate(uri, location, out next)) throw new InvalidDataException(runtimeText.redirect);
                         uri = next;
                         continue;
                     }
@@ -1078,46 +1124,46 @@ internal sealed class downloadWindow : Form
                         if (!range.Success || !Int64.TryParse(range.Groups[1].Value, out from)
                             || !Int64.TryParse(range.Groups[2].Value, out to) || !Int64.TryParse(range.Groups[3].Value, out total)
                             || from != offset || total != archiveSize || to != archiveSize - 1)
-                            throw new InvalidDataException("下载源返回的续传范围不匹配。");
+                            throw new InvalidDataException(runtimeText.range);
                         start = offset;
                     }
-                    else if (status != 200) throw new InvalidDataException("下载源返回 HTTP " + status + "。");
+                    else if (status != 200) throw new InvalidDataException("HTTP " + status);
                     if (response.ContentLength >= 0 && response.ContentLength != archiveSize - start)
-                        throw new InvalidDataException("下载包长度与锁定版本不匹配。");
+                        throw new InvalidDataException(runtimeText.badSize);
                     using (var input = response.GetResponseStream())
                     using (var output = new FileStream(partPath, start > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
                     {
                         byte[] buffer = new byte[81920];
                         long received = start;
-                        updateProgress("正在下载必要组件…", start == 0 && offset > 0
-                            ? "当前线路不支持续传，正在从头下载。" : "下载已连接，请稍候。", start);
+                        updateProgress(runtimeText.downloading, start == 0 && offset > 0
+                            ? runtimeText.restart : runtimeText.wait, start);
                         while (true)
                         {
                             int count;
                             try { count = input.Read(buffer, 0, buffer.Length); }
-                            catch (IOException error) { throw new WebException("下载连接中断，已保留下载进度。", error, WebExceptionStatus.ReceiveFailure, null); }
+                            catch (IOException error) { throw new WebException(runtimeText.interrupted, error, WebExceptionStatus.ReceiveFailure, null); }
                             if (count == 0) break;
                             throwIfCancelled();
                             received += count;
-                            if (received > archiveSize) throw new InvalidDataException("下载内容超过预期大小。");
+                            if (received > archiveSize) throw new InvalidDataException(runtimeText.badSize);
                             output.Write(buffer, 0, count);
                             if (transferTimer.ElapsedMilliseconds - lastProgress >= 200)
                             {
                                 lastProgress = transferTimer.ElapsedMilliseconds;
                                 double speed = (received - start) / Math.Max(0.001, transferTimer.Elapsed.TotalSeconds);
-                                updateProgress("正在下载必要组件…", String.Format("{0:F1} / {1:F1} MB · {2:F0} KB/s",
+                                updateProgress(runtimeText.downloading, String.Format("{0:F1} / {1:F1} MB · {2:F0} KB/s",
                                     received / 1000000.0, archiveSize / 1000000.0, speed / 1000.0), received);
                             }
                         }
                         output.Flush(true);
-                        if (received != archiveSize) throw new EndOfStreamException("下载中断，已保留部分内容，点击重试可续传。");
+                        if (received != archiveSize) throw new EndOfStreamException(runtimeText.interrupted);
                     }
                     log("download complete");
                     return;
                 }
             }
         }
-        throw new InvalidDataException("下载源重定向超过 5 次。");
+        throw new InvalidDataException(runtimeText.redirect);
     }
 
     private void extractRuntime(string archivePath, string destination)
@@ -1131,14 +1177,14 @@ internal sealed class downloadWindow : Form
                 foreach (var entry in archive.Entries)
                 {
                     if (entry.FullName.StartsWith("/") || entry.FullName.Contains("\\") || entry.FullName.Contains(":"))
-                        throw new InvalidDataException("ZIP 中存在异常路径。");
+                        throw new InvalidDataException(runtimeText.badZip);
                     foreach (string part in entry.FullName.Split('/'))
-                        if (part == "..") throw new InvalidDataException("ZIP 中存在越界路径。");
+                        if (part == "..") throw new InvalidDataException(runtimeText.badZip);
                     if (entry.FullName != runtimeConfig.archiveMember) continue;
-                    if (runtime != null || entry.Length != binarySize) throw new InvalidDataException("ZIP 中的 Bun 文件不匹配。");
+                    if (runtime != null || entry.Length != binarySize) throw new InvalidDataException(runtimeText.badZip);
                     runtime = entry;
                 }
-                if (runtime == null) throw new InvalidDataException("ZIP 中没有找到 " + runtimeConfig.archiveMember + "。");
+                if (runtime == null) throw new InvalidDataException(runtimeText.badZip + " " + runtimeConfig.archiveMember);
                 using (var input = runtime.Open())
                 using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
@@ -1149,13 +1195,13 @@ internal sealed class downloadWindow : Form
                     {
                         throwIfCancelled();
                         received += count;
-                        if (received > binarySize) throw new InvalidDataException("解压内容超过预期大小。");
+                        if (received > binarySize) throw new InvalidDataException(runtimeText.badSize);
                         output.Write(buffer, 0, count);
                     }
                     output.Flush(true);
                 }
             }
-            if (!fileMatches(temporary, binarySize, binaryDigest)) throw new InvalidDataException("解压后的 Bun SHA-256 不匹配。");
+            if (!fileMatches(temporary, binarySize, binaryDigest)) throw new InvalidDataException(runtimeText.badHash);
             throwIfCancelled();
             publishFile(temporary, destination);
             log("extracted runtime SHA-256 verified");

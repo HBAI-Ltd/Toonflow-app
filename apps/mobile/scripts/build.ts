@@ -1,16 +1,24 @@
-import { copyFile, cp, existsSync, mkdir, readFile, readdir, realpath, rm, writeAtomic } from "@toonflow/file";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { appVersion } from "../../../appVersion";
+import { copyFile, cp, existsSync, mkdir, readFile, writeAtomic } from "@toonflow/file";
+import { dirname, join, resolve } from "node:path";
+import rootPackage from "../../../package.json";
+import { buildPayload } from "./payload";
 
 const mobileRoot = resolve(import.meta.dir, "..");
 const projectRoot = resolve(mobileRoot, "../..");
-const buildRoot = resolve(mobileRoot, "../../build/mobile");
-const staging = join(buildRoot, "staging");
+const ohos = process.argv.includes("--ohos");
+const buildRoot = resolve(projectRoot, "build", ohos ? "ohos" : "mobile");
+const staging = join(buildRoot, ohos ? "payload" : "staging");
 const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
 const javaRoot = process.env.JAVA_HOME;
 const abis = ["arm64-v8a"];
-const version = appVersion;
+const version = process.env.appVersion?.trim() || rootPackage.version;
 const release = process.env.androidRelease === "1";
+
+if (ohos) {
+  await buildPayload(staging, { platform: "ohos" });
+  console.log(`鸿蒙入口及随包资源已生成到 ${staging}`);
+  process.exit(0);
+}
 
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Android 版本号必须为 X.Y.Z。");
 const [major, minor, patch] = version.split(".").map(Number);
@@ -43,49 +51,8 @@ async function run(command: string[], cwd = staging) {
 }
 
 await run([process.execPath, "run", "build:server"], projectRoot);
-await mkdir(buildRoot, { recursive: true });
-if (existsSync(staging)) {
-  const path = relative(await realpath(buildRoot), await realpath(staging));
-  if (!path || path.startsWith("..") || isAbsolute(path)) throw new Error(`拒绝清理构建目录之外的路径：${staging}`);
-  await rm(staging, { recursive: true });
-}
-const payload = join(staging, "payload");
-await mkdir(payload, { recursive: true });
+const payloadFiles = await buildPayload(staging, { platform: "android" });
 await mkdir(join(staging, "assets"), { recursive: true });
-
-const result = await Bun.build({
-  // ACT: 服务端与 stdio 共用构建依赖，避免在 APK 中重复携带 MCP、Zod 和语言包。
-  entrypoints: [join(mobileRoot, "src/server.ts"), join(projectRoot, "packages/mcp/src/stdio.ts"), join(projectRoot, "packages/ffmpeg/src/ffmpegWorker.ts"), join(projectRoot, "apps/server/src/utils/localModel/onnx/localModelProcess.ts"), join(projectRoot, "packages/tools/sandbox/src/sandboxProcess.ts")],
-  target: "bun", format: "esm", splitting: true, outdir: payload,
-  naming: "[name].js", minify: true, external: ["@silvia-odwyer/photon-node", "@firecrawl/anydoc", "@firecrawl/anydoc-wasm", "just-bash"],
-  define: { "process.env.appVersion": JSON.stringify(version) },
-});
-if (!result.success) throw new AggregateError(result.logs, "构建移动端服务失败");
-for (const directory of ["web", "nodes", "tools", "ext", "skills"]) {
-  await cp(join(projectRoot, "build", directory), join(payload, directory), { recursive: true });
-}
-// ACT: Photon 与 anydoc 按自身目录读取 WASM，沿用 server 的完整 external 包布局。
-// anydoc 原生平台包来自构建机（如 win32-x64），手机上无法加载，只保留包本体与 WASM 回退。
-await cp(join(projectRoot, "build/server/node_modules"), join(payload, "node_modules"), {
-  recursive: true,
-  filter: (source) => !/[\\/]@firecrawl[\\/]anydoc-(?!wasm$|android-arm64$)[^\\/]+$/.test(source),
-});
-const revision = new Bun.CryptoHasher("sha256");
-const payloadFiles: Record<string, Uint8Array | string> = {};
-async function hashPayload(directory: string) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) await hashPayload(path);
-    else {
-      const name = relative(payload, path).replaceAll("\\", "/");
-      payloadFiles[name] = await readFile(path);
-      revision.update(name).update("\0").update(payloadFiles[name]).update("\0");
-    }
-  }
-}
-await hashPayload(payload);
-payloadFiles["revision.txt"] = revision.digest("hex");
 // ACT: payload 打成单个 tar 再用 zstd 19 级压缩，比 APK 逐文件 Deflate 小约三成；
 // 整包约 100 MiB 一次性放在内存里，构建机与手机解压时都按此峰值估算，体积再翻倍时改为流式。
 const payloadArchive = await new Bun.Archive(payloadFiles).bytes();

@@ -4,6 +4,8 @@
     :titleDetail="resolution"
     :processing="task"
     :topVisible="node.selected && !task"
+    :slotDisabled="uploading || exporting || actions?.processing || player?.capturing"
+    @slotBusyChange="slotBusy = $event"
     topWidth="max-content"
     :downloadUrl="!exporting && outputFile ? previewUrl : ''"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
@@ -12,24 +14,23 @@
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
     <template #topActions>
-      <el-button :icon="IconCameraAi" text :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
-      <el-button :icon="IconMusic" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
-      <el-button :icon="IconLayersSubtract" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('separate')">分离音视频</el-button>
-      <el-button :icon="IconScissors" text :disabled="!outputFile || uploading || exporting || actions?.processing" @click.stop="actions?.open('trim')">截取片段</el-button>
-      <el-button :icon="IconMovie" text :loading="actions?.creatingAnalysis" :disabled="!outputFile || uploading || exporting || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createFrameAnalysis()">逐帧拉片</el-button>
+      <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
+      <el-button :icon="IconMusic" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
+      <el-button :icon="IconLayersSubtract" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('separate')">分离音视频</el-button>
+      <el-button :icon="IconScissors" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('trim')">截取片段</el-button>
       <el-button
         :icon="IconReplace"
         :loading="uploading"
-        :disabled="actions?.processing || exporting"
+        :disabled="toolbarDisabled"
         text
         title="替换视频"
         aria-label="替换视频"
         @click.stop="toolMenu?.replaceSource('替换视频')">替换视频</el-button>
-      <mediaToolMenu ref="toolMenu" :tools="actions?.tools ?? []" :source="outputFile" sourceKind="video" :importSource="setVideoFile" :disabled="uploading || exporting || actions?.processing || actions?.creatingAnalysis || player?.capturing" @select="actions?.openTool($event)" />
+      <mediaToolMenu ref="toolMenu" :tools="actions?.tools ?? []" :source="outputFile" sourceKind="video" :importSource="setVideoFile" :disabled="toolbarDisabled || player?.capturing" @select="actions?.openTool($event)" />
     </template>
     <template #topRightActions>
-      <el-dropdown trigger="click" placement="bottom-end" :disabled="actions?.processing || !player?.ready || player?.capturing || uploading || exporting" @command="player?.captureFrame($event)">
-        <el-button :icon="IconPhotoScan" :loading="player?.capturing" :disabled="actions?.processing || !player?.ready || player?.capturing || uploading || exporting" text title="截取视频帧" aria-label="截取视频帧" />
+      <el-dropdown trigger="click" placement="bottom-end" :disabled="toolbarDisabled || !player?.ready || player?.capturing" @command="player?.captureFrame($event)">
+        <el-button :icon="IconPhotoScan" :loading="player?.capturing" :disabled="toolbarDisabled || !player?.ready || player?.capturing" text title="截取视频帧" aria-label="截取视频帧" />
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item command="current" :icon="IconPhotoScan">截取当前帧</el-dropdown-item>
@@ -51,7 +52,7 @@
         :file="previewFile"
         :eager="sizeUnknown"
         :hoverPlaying="hovered && !task" />
-      <input ref="fileInput" class="fileInput" type="file" accept="video/*" aria-label="选择视频" :disabled="uploading || exporting || actions?.processing" @change="uploadVideo" />
+      <input ref="fileInput" class="fileInput" type="file" accept="video/*" aria-label="选择视频" :disabled="toolbarDisabled" @change="uploadVideo" />
       <div v-if="!task && !exporting && !outputs.video" class="emptyActions">
         <el-button
           class="nodrag nopan"
@@ -67,7 +68,7 @@
           class="nodrag nopan"
           :icon="IconLibraryPhoto"
           text
-          :disabled="uploading"
+          :disabled="toolbarDisabled"
           title="从素材库选择视频"
           aria-label="从素材库选择视频"
           @dblclick.stop
@@ -75,14 +76,14 @@
       </div>
     </mediaNodePreview>
   </nodeSkeleton>
-  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="uploading || exporting" />
+  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="uploading || exporting || slotBusy" />
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, provide, ref, watch } from "vue";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
-import { IconVideo, IconUpload, IconLibraryPhoto, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconCameraAi, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
+import { IconVideo, IconUpload, IconLibraryPhoto, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconCameraAi, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
 import { ElButton, ElMessage, ElProgress, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import videoPlayer from "./components/videoPlayer.vue";
@@ -113,6 +114,8 @@ const player = ref<InstanceType<typeof videoPlayer>>();
 const actions = ref<InstanceType<typeof videoActions>>();
 const exportProgress = computed(() => (node.data as typeof node.data & { exportProgress?: number }).exportProgress);
 const exporting = computed(() => typeof exportProgress.value === "number");
+const slotBusy = ref(false);
+const toolbarDisabled = computed(() => uploading.value || exporting.value || slotBusy.value || !!actions.value?.processing);
 
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
 const previewFile = computed(() => outputFile.value ?? preview.value);
@@ -148,7 +151,7 @@ nodeTools.register({
   }),
   async execute({ path, mimeType }, { signal }) {
     signal?.throwIfAborted();
-    if (task.value || uploading.value || exporting.value || actions.value?.processing) throw new Error("视频处理中，请稍后重试");
+    if (task.value || toolbarDisabled.value) throw new Error("视频处理中，请稍后重试");
     uploading.value = true;
     try {
       const content = await files.getWorkspaceFiles().read(path);
@@ -176,7 +179,7 @@ async function selectAsset() {
 
 async function setVideoFile(file: File, canCommit?: () => boolean): Promise<string | void> {
   if (canCommit && !canCommit()) return;
-  if (uploading.value || exporting.value || actions.value?.processing) return;
+  if (toolbarDisabled.value) return;
   const mimeType = getMediaMimeType(file);
   if (!mimeType.startsWith("video/")) return void ElMessage.error("请选择视频文件");
   if (!file.size || file.size > 100 * 1024 * 1024) return void ElMessage.error("视频不能为空且不能超过 100 MB");

@@ -13,7 +13,7 @@ export type SmsParams = { phone: string; verify: { ticket: string; randstr: stri
 export type RegisterParams = { userName: string; phone: string; password: string; verificationCode: string; invitationCode?: string };
 export type ForgotPasswordParams = { phone: string; verificationCode: string; newPassword: string; confirmPassword: string };
 
-export type PluginType = "node" | "tool" | "skill" | "agent" | "ext";
+export type PluginType = "node" | "tool" | "skill" | "agent" | "ext" | "panel";
 export type PluginIdentity = { type: PluginType; identifier: string };
 export type PluginExistence = PluginIdentity & { exists: boolean };
 export type Plugin = {
@@ -185,6 +185,9 @@ export type WalletPaymentStatus = { status: number };
 
 export type ModelType = "text" | "image" | "video" | "audio";
 export type ModelDataParams = { type: ModelType | "all" };
+export type MediaEstimateParams = {
+  type: "image" | "video"; model: string; size?: string; resolution?: string; ratio?: string; duration?: number;
+};
 export type ModelPriceStep = {
   inputMinTokens: number;
   inputMaxTokens: number;
@@ -202,17 +205,43 @@ export type ModelPricePeriod = {
   cacheWrite?: number;
   steps: ModelPriceStep[];
 };
+type PriceScalar = string | number | boolean;
+type PriceSource = "request" | "response" | "auto";
+export type ModelPriceCondition = {
+  field: string; source?: PriceSource; op: string; value?: PriceScalar | PriceScalar[];
+  aggregate?: { field: string; filterField?: string; filterValue?: PriceScalar | PriceScalar[]; round?: "ceil" | "floor" | "round" };
+};
+export type ModelPriceExtra = {
+  field: string; source?: PriceSource; calcMethod: "count" | "count_per_item" | "value";
+  filterField?: string; filterOp?: string; filterValue?: PriceScalar | PriceScalar[];
+  unitPrice: number; freeCount?: number; divisor?: number;
+};
+export type ModelPriceRule = {
+  multiply_by?: string | string[]; multiply_divisor?: number;
+  plans: {
+    price: number; conditions?: ModelPriceCondition[]; extra?: ModelPriceExtra[];
+    multiply_by?: string; multiply_bySource?: "request" | "response";
+  }[];
+  extra?: ModelPriceExtra[];
+};
 export type ModelBilling = {
   type: number;
   tokenUnit?: number;
   inputPrice?: number;
   outputPrice?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
   fixedPrice?: number;
   steps?: ModelPriceStep[];
   periods?: ModelPricePeriod[];
   idleSteps?: ModelPriceStep[];
   idleCacheRead?: number;
   idleCacheWrite?: number;
+  rule?: ModelPriceRule;
+  /** 仅本次管理员询价。按模型声明的规格、不带参考素材向官方询得的人民币预估总价。 */
+  specEstimates?: { spec: string; ratio?: string; duration?: number; total: number }[];
+  /** 复杂规则无法完整解析时仅供展示，不能作为每次费用或自动定价依据。 */
+  basePriceRange?: { min: number; max: number };
   ruleDescription?: string;
 };
 export type ModelData = {
@@ -227,6 +256,7 @@ export type ModelData = {
   priceUnit: string;
   billing: ModelBilling;
 };
+export type ModelPriceData = Pick<ModelData, "name" | "type" | "available" | "currency" | "priceUnit" | "billing"> & { icon?: string };
 
 export type Sponsor = { id: number; name: string; logoUrl: string; readme: string };
 export type HomeAdvertisement = {
@@ -293,6 +323,8 @@ export type ExploreProcess = {
 
 export interface Channel {
   getCaptcha(options?: RequestOptions): Promise<Captcha>;
+  getWebCaptcha(options?: RequestOptions): Promise<Captcha>;
+  loginWeb(params: LoginParams, options?: RequestOptions): Promise<Pick<Login, "token">>;
   sendSmsCode(params: SmsParams, options?: RequestOptions): Promise<number>;
   register(params: RegisterParams, options?: RequestOptions): Promise<{ userCode: string }>;
   login(params: LoginParams, options?: RequestOptions): Promise<Login>;
@@ -320,6 +352,9 @@ export interface Channel {
   createWalletPayment(params: WalletPaymentParams, options: AuthenticatedOptions): Promise<WalletPayment>;
   getWalletPaymentStatus(orderNumber: string, options: AuthenticatedOptions): Promise<WalletPaymentStatus>;
   getModelData(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelData[]>;
+  getModelPrice(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelPriceData[]>;
+  /** 仅按指定规格询价，返回本次预估总额（人民币元），不提交生成任务。 */
+  getMediaEstimate?(params: MediaEstimateParams, options: AuthenticatedOptions): Promise<number | undefined>;
   getProviderSource(options: AuthenticatedOptions): Promise<ProviderSources>;
   getVendors(kind: VendorKind, options?: RequestOptions): Promise<Vendor[]>;
   getVendorSource(id: string, kind: VendorKind, options?: RequestOptions): Promise<VendorSource>;

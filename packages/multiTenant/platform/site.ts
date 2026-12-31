@@ -7,6 +7,7 @@ import { openPlatformStore } from "./tables";
 
 // 只允许提供这些界面和创作偏好的默认值。未设置的字段由客户端沿用产品默认值。
 const color = z.string().regex(/^#[\da-f]{6}$/i);
+const canvasPattern = z.enum(["none", "dots", "lines"]);
 const siteDefaults = z.strictObject({
   ui: z.strictObject({
     theme: z.enum(["light", "dark", "system"]),
@@ -14,13 +15,30 @@ const siteDefaults = z.strictObject({
     language: z.enum(["system", ...supportedLocales.map(locale => locale.code)] as const),
     fontScale: z.number().int().min(85).max(125),
     radius: z.number().int().min(0).max(16),
-    mobileScale: z.number().int().min(50).max(100),
+    desktopScale: z.number().int().min(10).max(300),
+    mobileScale: z.number().int().min(10).max(300),
   }).partial(),
   general: z.strictObject({
     agentNotificationsEnabled: z.boolean(),
     canvasLayoutMode: z.enum(["default", "sideSearch", "centerControls", "zoomFirst", "pointerFirst", "compactTools", "cornerSearch"]),
     canvasCompositingEnabled: z.boolean(),
+    canvasLightBackground: color,
+    canvasLightPattern: canvasPattern,
+    canvasLightPatternColor: color,
+    canvasDarkBackground: color,
+    canvasDarkPattern: canvasPattern,
+    canvasDarkPatternColor: color,
+    canvasEdgeStyle: z.enum(["dashed", "glow"]),
     canvasEdgeAnimationEnabled: z.boolean(),
+    canvasEdgeGlowStyle: z.enum(["smooth", "meteor"]),
+    canvasEdgeGlowColor: color,
+    canvasEdgeGlowSize: z.number().int().min(1).max(16),
+    canvasEdgeTrailLength: z.number().int().min(5).max(80),
+    canvasEdgeFlowSpeed: z.number().int().min(25).max(300),
+    canvasEdgeDensity: z.number().int().min(1).max(6),
+    canvasConnectedNodeHighlightEnabled: z.boolean(),
+    canvasDimUnrelatedEnabled: z.boolean(),
+    canvasDimUnrelatedOpacity: z.number().int().min(0).max(100),
     canvasEdgeColorMode: z.enum(["none", "theme", "custom"]),
     canvasEdgeColor: color,
   }).partial(),

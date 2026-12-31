@@ -1,0 +1,11 @@
+{
+  "采样格式": "Contoh format",
+  "采样率（Hz）": "Kadar sampel (Hz)",
+  "声道": "Saluran",
+  "正在读取…": "Membaca…",
+  "PCM 预览失败": "Pratonton PCM gagal",
+  "单声道": "Mono",
+  "媒体读取失败": "Gagal membaca media",
+  "双声道": "Stereo",
+  "PCM 不包含格式信息，请按文件实际参数设置。多声道数据按交错排列读取。": "PCM tidak mengandungi maklumat format. Tetapkan mengikut parameter sebenar fail. Data berbilang saluran dibaca secara berselang-seli."
+}

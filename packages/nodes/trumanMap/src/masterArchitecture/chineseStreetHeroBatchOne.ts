@@ -22,7 +22,7 @@ type RoofSpec = Omit<RoofKitInput, "width" | "depth">;
 function localRoof(w: number, d: number, input: RoofSpec) {
   const alongX = w >= d;
   const overhang = input.overhang ? (alongX ? [input.overhang[1], input.overhang[0]] : input.overhang) as [number, number] : undefined;
-  return { alongX, input: { ...input, ...(overhang ? { overhang } : {}), width: alongX ? d : w, depth: alongX ? w : d } as RoofKitInput };
+  return { alongX, input: { trimColor: "#78442b", eaveTiles: true, ...input, ...(overhang ? { overhang } : {}), width: alongX ? d : w, depth: alongX ? w : d } as RoofKitInput };
 }
 function roofOver(w: number, d: number, input: RoofSpec, origin: [number, number, number]): ModelPart[] {
   const local = localRoof(w, d, input);
@@ -57,7 +57,11 @@ function shopHouse(cfg: ShopConfig): ModelPart[] {
   b.box("trim", 0, y1 - .2, -D / 2 - .2, W + .5, .32, .42);
   for (const s of [-1, 1]) b.box("trim", s * (W / 2 + .2), y1 - .2, 0, .42, .32, D + .4);
   b.box("door", 0, y1 - .22, -D / 2 - .44, Math.min(2.6, bayW), .52, .1);
-  for (let i = 0; i < bays; i++) lantern(b, -W / 2 + (i + .5) * bayW, y1 - .75, -D / 2 - 1.1);
+  for (let i = 0; i < bays; i++) {
+    const x = -W / 2 + (i + .5) * bayW;
+    b.box("trim", x, y1 - .2, -D / 2 - .72, .09, .105, 1.02);
+    lantern(b, x, y1 - .75, -D / 2 - 1.1);
+  }
 
   // 腰檐：低坡、翼角上翘，兼作二层回廊地面
   const ox = 1.2, oz = 1.3, apron: RoofSpec = { style: "hip", color: palette.tile, overhang: [ox, oz], rise: .5, curve: 1.3, lift: .6, ribs: false };
@@ -108,7 +112,11 @@ function longHall(): ModelPart[] {
   b.box("trim", 0, y1 - .22, D / 2 + .22, W + .6, .4, .5);
   for (const s of [-1, 1]) b.box("trim", s * (W / 2 + .22), y1 - .22, 0, .5, .4, D + .5);
   b.box("door", 0, y1 - .24, -D / 2 - .5, 3.2, .62, .1);
-  for (let i = 0; i < bays; i++) { lantern(b, -W / 2 + (i + .5) * bayW, y1 - .55, -D / 2 - 1.3, .24); }
+  for (let i = 0; i < bays; i++) {
+    const x = -W / 2 + (i + .5) * bayW;
+    b.box("trim", x, y1 - .08, -D / 2 - .82, .11, .13, 1.18);
+    lantern(b, x, y1 - .55, -D / 2 - 1.3, .24, .23);
+  }
   const roof = roofOver(W, D, { style: "gable", color: palette.tile, overhang: [1.0, 1.5], rise: 2.1, curve: 1.6, lift: .5, gableWall: palette.wall }, [0, y1 + .22, 0]);
   return [...b.parts(), ...roof];
 }
@@ -132,6 +140,7 @@ function streetTower(): ModelPart[] {
   b.box("trim", 0, y1 - .22, -W1 / 2 - .22, W1 + .6, .38, .48);
   b.box("trim", 0, y1 - .22, W1 / 2 + .22, W1 + .6, .38, .48);
   for (const s of [-1, 1]) b.box("trim", s * (W1 / 2 + .22), y1 - .22, 0, .48, .38, W1 + .5);
+  b.box("trim", 0, y1 - .29, -W1 / 2 - .78, .1, .12, 1.1);
   lantern(b, 0, y1 - .9, -W1 / 2 - 1.2, .26);
 
   const skirt = (overhang: number): RoofSpec => ({ style: "hip", color: palette.tile, overhang: [overhang, overhang], rise: .55, curve: 1.3, lift: .65, ribs: false });
@@ -203,6 +212,10 @@ function streetLamp(): ModelPart[] {
     part("灯杆顶盖", "cone", palette.tile, [0, 5.28, 0], [.95, .45, .95]),
   ];
   b.box("trim", 0, 4.75, 0, .5, .12, .5);
+  b.box("door", 0, 4.9, 0, .34, .19, .34);
+  b.box("trim", 0, 5.025, 0, .58, .08, .58);
+  b.box("door", 0, .68, 0, .27, .16, .27);
+  b.box("trim", 0, .78, 0, .31, .04, .31);
   lantern(b, 0, 4.95 - .55, 0, .3, 0);
   b.box("trim", 0, 3.7, 0, 1.3, .1, .1);
   for (const x of [-.65, .65]) lantern(b, x, 3.15, 0, .15, .35);

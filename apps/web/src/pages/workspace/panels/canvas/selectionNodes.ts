@@ -1,4 +1,42 @@
-import type { GraphNode } from "@vue-flow/core";
+import type { GraphNode, Node, useVueFlow } from "@vue-flow/core";
+import { mountPendingNodes, useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
+
+// 选区外框与节点之间的画布距离，连线按钮和工具栏共用此基准。
+export const selectionPadding = 12;
+
+// 缩小画布时让选中的分组标题保持约 10px，限制极小缩放下的外扩。
+export function groupTitleScale(zoom: number) {
+  return Math.min(3, Math.max(1, 10 / (12 * zoom)));
+}
+
+// 分组顶部相对选区的位置与视口无关，平移和缩放时复用。
+export function selectionGroupOffset(nodes: GraphNode[]) {
+  if (!nodes.some(node => node.type === "canvasGroup")) return Infinity;
+  let top = Infinity;
+  let groupTop = Infinity;
+  for (const node of nodes) {
+    const y = node.computedPosition.y;
+    top = Math.min(top, y);
+    if (node.type === "canvasGroup") groupTop = Math.min(groupTop, y);
+  }
+  return groupTop - top;
+}
+
+// 协作合并和撤销快照都可能只保留分组的子节点。沿旧父链换算到仍存在的最近祖先。
+export function promoteChild(node: Node, findNode: (id: string) => GraphNode | undefined, kept: (id: string) => boolean) {
+  const position = { ...node.position };
+  let parent = node.parentNode;
+  const visited = new Set([node.id]);
+  while (parent && !kept(parent) && !visited.has(parent)) {
+    const group: GraphNode | undefined = findNode(parent);
+    if (!group) break;
+    visited.add(parent);
+    position.x += group.position.x;
+    position.y += group.position.y;
+    parent = group.parentNode;
+  }
+  return { position, parentNode: parent && !visited.has(parent) && kept(parent) ? parent : undefined, extent: undefined, expandParent: false };
+}
 
 export function getSelectionRoots(selection: GraphNode[], nodes: GraphNode[]) {
   const selected = new Map(selection.map(node => [node.id, node]));
@@ -36,39 +74,104 @@ export function getSelectionTree(selection: GraphNode[], nodes: GraphNode[]) {
   return result;
 }
 
-export function fitGroupBounds(nodes: GraphNode[], groups: Set<GraphNode>) {
+export async function deleteCanvasNodes(flow: ReturnType<typeof useVueFlow>, nodes: GraphNode[], signal: AbortSignal) {
+  const parents = new Map(nodes.map(node => [node.id, node.parentNode]));
+
+  function checkNode(node: GraphNode) {
+    signal.throwIfAborted();
+    if (flow.findNode(node.id) !== node || node.parentNode !== parents.get(node.id)) throw new Error("节点或分组已变化，请重新删除");
+    if (node.deletable === false) throw new Error(`节点不允许删除：${node.id}`);
+  }
+
+  function checkRemoval() {
+    nodes.forEach(checkNode);
+    for (const node of flow.nodes.value) {
+      if (node.parentNode && parents.has(node.parentNode) && !parents.has(node.id)) {
+        throw new Error(`请先删除此节点的子节点：${node.parentNode}`);
+      }
+    }
+    const edges = flow.getConnectedEdges(nodes);
+    const blocked = edges.find(edge => edge.deletable === false);
+    if (blocked) throw new Error(`节点存在不可删除的连接：${parents.has(blocked.source) ? blocked.source : blocked.target}`);
+    return edges;
+  }
+
+  checkRemoval();
+  // 屏幕外的节点分批挂载，按原顺序等待每个节点保存、停止任务，期间不逐个更新画布。
+  const batchSize = 32;
+  let started = performance.now();
+  for (let offset = 0; offset < nodes.length; offset += batchSize) {
+    if (performance.now() - started >= 16) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      started = performance.now();
+    }
+    signal.throwIfAborted();
+    const batch = nodes.slice(offset, offset + batchSize);
+    const mounting = batch.map(node => mountPendingNodes(flow, node.id)).filter(Boolean);
+    if (mounting.length) await Promise.all(mounting);
+    for (const node of batch) {
+      checkNode(node);
+      await useNodeEvent(node.id, flow).emit("delete");
+    }
+  }
+
+  // 回调等待期间可能收到协作修改。提交前整批复核，关联边只收集一次，避免 Vue Flow 为每个节点遍历所有边。
+  const edges = checkRemoval();
+  if (edges.length) flow.removeEdges(edges);
+  flow.removeNodes(nodes, false);
+  return edges;
+}
+
+export function groupContentBounds(children: GraphNode[]) {
+  if (!children.length || children.some(node => !node.dimensions.width || !node.dimensions.height)) return;
+  return {
+    left: Math.min(...children.map(node => node.position.x)) - 24,
+    top: Math.min(...children.map(node => node.position.y)) - 40,
+    right: Math.max(...children.map(node => node.position.x + node.dimensions.width)) + 24,
+    bottom: Math.max(...children.map(node => node.position.y + node.dimensions.height)) + 24,
+  };
+}
+
+export function fitGroupBounds(nodes: GraphNode[], groups: Set<GraphNode>, expandOnly = false) {
   for (const group of getSelectionTree([...groups], nodes).reverse()) {
     if (!groups.has(group)) continue;
     const children = nodes.filter(node => node.parentNode === group.id);
-    if (!children.length || children.some(node => !node.dimensions.width || !node.dimensions.height)) continue;
-    const left = Math.min(...children.map(node => node.position.x)) - 24;
-    const top = Math.min(...children.map(node => node.position.y)) - 40;
-    const width = Math.max(...children.map(node => node.position.x + node.dimensions.width)) - left + 24;
-    const height = Math.max(...children.map(node => node.position.y + node.dimensions.height)) - top + 24;
+    const bounds = groupContentBounds(children);
+    if (!bounds) continue;
+    const style = typeof group.style === "function" ? group.style(group) : group.style;
+    // 首次测量、媒体加载、撤销都可能触发尺寸监听。保留手工留白，仅在子项越界时向外扩展。
+    const existingWidth = Number.parseFloat(String(style?.width)) || group.dimensions.width;
+    const existingHeight = Number.parseFloat(String(style?.height)) || group.dimensions.height;
+    const left = expandOnly ? Math.min(0, bounds.left) : bounds.left;
+    const top = expandOnly ? Math.min(0, bounds.top) : bounds.top;
+    const width = (expandOnly ? Math.max(existingWidth, bounds.right) : bounds.right) - left;
+    const height = (expandOnly ? Math.max(existingHeight, bounds.bottom) : bounds.bottom) - top;
+    if (!left && !top && width === existingWidth && height === existingHeight) continue;
     if (left || top) {
       group.position = { x: group.position.x + left, y: group.position.y + top };
       for (const child of children) child.position = { x: child.position.x - left, y: child.position.y - top };
     }
-    const style = typeof group.style === "function" ? group.style(group) : group.style;
     group.style = { ...style, width: `${width}px`, height: `${height}px` };
     group.dimensions = { width, height };
   }
 }
 
+export function getNodeAncestors(node: GraphNode, byId: ReadonlyMap<string, GraphNode>) {
+  const result: GraphNode[] = [];
+  const visited = new Set([node.id]);
+  let parent = byId.get(node.parentNode ?? "");
+  while (parent && !visited.has(parent.id)) {
+    visited.add(parent.id);
+    result.push(parent);
+    parent = byId.get(parent.parentNode ?? "");
+  }
+  return result;
+}
+
 export function finishGroupDrag(nodes: GraphNode[], draggedNodes: GraphNode[]) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const affected = new Set<GraphNode>();
-  function ancestors(node: GraphNode) {
-    const result: GraphNode[] = [];
-    const visited = new Set([node.id]);
-    let parent = byId.get(node.parentNode ?? "");
-    while (parent && !visited.has(parent.id)) {
-      visited.add(parent.id);
-      result.push(parent);
-      parent = byId.get(parent.parentNode ?? "");
-    }
-    return result;
-  }
+  const ancestors = (node: GraphNode) => getNodeAncestors(node, byId);
   // 所有归属判断使用松手时的矩形，避免先贴合的组吸收原本不相交的节点。
   const rectangles = new Map(nodes.map(node => {
     const parents = ancestors(node);

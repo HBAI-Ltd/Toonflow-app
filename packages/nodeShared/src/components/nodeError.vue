@@ -1,5 +1,6 @@
 <template>
   <div class="nodeErrorContent">
+    <div v-if="sourceModelLabel" class="errorLabel">{{ sourceModelLabel }}</div>
     <div class="errorLabel">错误详情</div>
     <div class="errorDetail" tabindex="0">{{ message }}</div>
     <div v-if="!explanation || explaining" class="explainControls">
@@ -31,10 +32,10 @@
 import { computed, ref, watch } from "vue";
 import { ElButton, ElNotification, ElSelect, ElOption, ElOptionGroup } from "element-plus";
 import { getNodeModelIdentity, getNodeModelKey, useNodeAi, useNodeModelSelection, type NodeAiModel } from "@toonflow/nodes-scaffold/nodeAi";
-import { getNodeProviderLabel, getPlatformName, groupNodeModels } from "../groupNodeModels";
+import { getNodeModelLabel, getPlatformName, groupNodeModels } from "../groupNodeModels";
 import modelLabel from "./modelLabel.vue";
 
-const props = defineProps<{ message: string; context: string; signal: AbortSignal }>();
+const props = defineProps<{ message: string; context: string; sourceModelLabel?: string; signal: AbortSignal }>();
 const ai = useNodeAi({ onModelsChanged: async () => { models.value = await ai.getModels(props.signal); } });
 const explaining = ref(false);
 const explanation = ref("");
@@ -62,7 +63,7 @@ async function explainError() {
       modelValue.value = "";
       return;
     }
-    explanationModelLabel.value = `${getNodeProviderLabel(model)} / ${model.label}`;
+    explanationModelLabel.value = getNodeModelLabel(model);
     const result = await ai.generate({
       ...getNodeModelIdentity(model),
       signal,
@@ -107,6 +108,7 @@ async function explainError() {
       margin-bottom: 4px;
       color: var(--el-text-color-secondary);
       font-size: 12px;
+      overflow-wrap: anywhere;
     }
 
     .errorDetail {

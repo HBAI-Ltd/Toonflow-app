@@ -11,8 +11,18 @@ export type PageStream = { stream: string; collab: boolean };
 export const pageStream = shallowRef<PageStream>();
 /** 连接失败或断开过；重新连上后恢复。 */
 export const pageStreamError = ref(false);
+export const pageStreamDenied = ref(false);
 const listeners = new Map<string, Set<(data: unknown) => void>>();
 let started = false;
+let connection: AbortController | undefined;
+
+/** 上传链路可能先于事件流中断。只结束当前连接，由原循环统一重连。 */
+export function requestPageReconnect() {
+  if (!publicWeb.value || !connection) return;
+  pageStream.value = undefined;
+  pageStreamError.value = true;
+  connection.abort();
+}
 
 /** 收一个频道的消息，返回取消函数；第一次调用时连上事件流，之后随页面常驻。 */
 export function onPageEvent<T>(channel: string, listener: (data: T) => void) {
@@ -20,8 +30,8 @@ export function onPageEvent<T>(channel: string, listener: (data: T) => void) {
   listeners.set(channel, channelListeners);
   const entry = listener as (data: unknown) => void;
   channelListeners.add(entry);
-  // 多租户仅由协作频道开启事件流，其他单机功能不主动连接。
-  if (!publicWeb.value || channel === "collab") start();
+  // 多租户仅由协作和素材库开启事件流，其他单机功能不主动连接。
+  if (!publicWeb.value || channel === "collab" || channel === "assets") start();
   return () => { channelListeners.delete(entry); };
 }
 
@@ -36,18 +46,24 @@ function dispatch(channel: string, data: unknown) {
 }
 
 // 返回 false 表示服务端不开放，不再重试。
-async function listen() {
-  const response = await fetch("/api/events", { headers: { "x-toonflow-workspace": "1", "Accept-Language": locale.value } });
-  if (response.status >= 400 && response.status < 500) return false;
+async function listen(signal: AbortSignal) {
+  const connecting = publicWeb.value ? setTimeout(requestPageReconnect, 15000) : undefined;
+  const response = await fetch("/api/events", { signal, headers: { "x-toonflow-workspace": "1", "Accept-Language": locale.value } })
+    .finally(() => clearTimeout(connecting));
+  if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) return false;
   if (!response.ok || !response.body) throw new Error(`页面事件流连接失败（${response.status}）`);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  // 服务端每 20 秒发送心跳。代理或网络静默中断时浏览器未必触发 offline。
+  let idle: ReturnType<typeof setTimeout> | undefined;
   let pending = "";
   let channel = "";
   let data: string[] = [];
   try {
     while (true) {
+      if (publicWeb.value) idle = setTimeout(requestPageReconnect, 45000);
       const { value, done } = await reader.read();
-      if (done) return true;
+      clearTimeout(idle);
+      if (done || signal.aborted) return true;
       pending += value;
       const lines = pending.split("\n");
       pending = lines.pop() ?? "";
@@ -63,6 +79,7 @@ async function listen() {
       }
     }
   } finally {
+    clearTimeout(idle);
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -71,19 +88,34 @@ async function listen() {
 function start() {
   if (started) return;
   started = true;
+  if (publicWeb.value) {
+    window.addEventListener("offline", requestPageReconnect);
+    window.addEventListener("pageshow", event => { if (event.persisted) requestPageReconnect(); });
+  }
   void (async () => {
     while (true) {
       let retry = true;
+      connection = new AbortController();
       try {
-        retry = await listen();
+        retry = await listen(connection.signal);
       } catch (error) {
-        console.warn("页面事件流已中断", error);
+        if (!connection.signal.aborted) console.warn("页面事件流已中断", error);
       } finally {
+        connection = undefined;
+        pageStreamDenied.value = !retry;
         pageStream.value = undefined;
         pageStreamError.value = true;
       }
       if (!retry) break;
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      await new Promise<void>(resolve => {
+        const resume = () => {
+          clearTimeout(timer);
+          window.removeEventListener("online", resume);
+          resolve();
+        };
+        const timer = setTimeout(resume, 3000);
+        if (publicWeb.value) window.addEventListener("online", resume);
+      });
     }
   })();
 }

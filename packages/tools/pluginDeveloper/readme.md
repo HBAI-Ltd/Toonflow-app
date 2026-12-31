@@ -24,4 +24,6 @@ bun run build:sdk
 
 工具以单个 `.tool.js` 随应用提供。首次 `build` 校验并解开内置 ZIP，之后复用缓存。使用宿主 Zod 的工具、普通 CSS 的 Vue 界面和使用节点骨架、共享组件的节点可直接离线构建。缓存位于工具文件同级的 `pluginResources/pluginDeveloper/`，卸载时一并清理。`guide` 直接读取内置文档。
 
+在工作区开发节点插件时，将节点脚手架的 `slotButtons`、`supportedSlots`、`slotOnly` 写入 `plugin.json`，插件类型为 `"node"`。普通节点从 `src/index.vue` 导出组件，纯按钮插件设置 `"slotOnly": true`，从 `src/index.ts` 默认导出包含 `slotActions` 的对象。宿主允许先安装按钮插件，再安装目标节点。
+
 项目显式使用仅完整 SDK 提供的依赖时，构建才会尝试复用或下载兼容的 1.2.0 完整 SDK。项目语法和路径校验错误直接返回给调用方。

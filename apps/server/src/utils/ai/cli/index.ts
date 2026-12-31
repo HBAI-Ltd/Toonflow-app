@@ -429,7 +429,8 @@ export function streamCli(model: Model<Api>, context: Context, options?: SimpleS
       sessionId = created.sessionId;
       if (cli.signedOut) throw signedOut(adapter);
       // ACT: 只在 CLI 公布了对应档位时设置推理强度；未设置或档位不匹配时沿用 CLI 的默认值。
-      const effort = options?.reasoning && (model.thinkingLevelMap?.[options.reasoning] ?? options.reasoning);
+      const effort = options?.reasoning ? model.thinkingLevelMap?.[options.reasoning] ?? options.reasoning
+        : model.reasoning ? model.thinkingLevelMap?.off : undefined;
       const thought = created.configOptions?.find(item => item.category === "thought_level");
       if (effort && thought && flatChoices(thought.options).some(item => item.value === effort)) {
         await cli.request("session/set_config_option", { sessionId, configId: thought.id, value: effort });

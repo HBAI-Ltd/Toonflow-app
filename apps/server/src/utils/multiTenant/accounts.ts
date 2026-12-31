@@ -28,40 +28,6 @@ function setSession(req: Request, res: Response, result: { user: Identity; token
   return { user: result.user };
 }
 
-// 启动参数 TOONFLOW_ADMIN_USER / TOONFLOW_ADMIN_PASSWORD：尚无管理员时创建首个管理员；已有这个管理员时把密码重置为参数里的值（管理员忘记密码时的找回办法）。
-async function ensureAdmin() {
-  const userName = process.env.TOONFLOW_ADMIN_USER;
-  const password = process.env.TOONFLOW_ADMIN_PASSWORD;
-  // 密码只在启动时使用一次，不留给后续加载的插件和子进程读取。
-  delete process.env.TOONFLOW_ADMIN_USER;
-  delete process.env.TOONFLOW_ADMIN_PASSWORD;
-  const configured = await accessControl(() => accounts.isConfigured());
-  if (!userName || !password) {
-    if (!configured) console.warn("[多租户] 尚未创建管理员：请设置 TOONFLOW_ADMIN_USER 与 TOONFLOW_ADMIN_PASSWORD 后重新启动");
-    return;
-  }
-  try {
-    if (!configured) {
-      await accessControl(() => accounts.setup(userName, password));
-      console.log("[多租户] 已创建管理员账号");
-      return;
-    }
-    // ACT: 已有管理员时同一对参数用来找回密码，以启动参数为准：参数一直留在部署配置里时，界面上改过的管理员密码会在下次启动被改回。
-    const result = await accessControl(() => accounts.resetAdminPassword(userName, password));
-    if (result === "reset") console.log("[多租户] 已按启动参数重置管理员密码，原有登录全部失效");
-    else if (result === "notAdmin") console.warn("[多租户] TOONFLOW_ADMIN_USER 不是已有的管理员账号，未创建也未重置任何账号");
-  } catch (cause) {
-    if (!(cause instanceof z.ZodError)) throw cause;
-    throw new Error("TOONFLOW_ADMIN_USER 须为 1–64 个字符且不含空白，TOONFLOW_ADMIN_PASSWORD 须为 8–128 个字符");
-  }
-}
-
-/** 启动时调用，在各模块之前：升级账号的表，再按启动参数创建首个管理员或重置管理员密码（第一次启动时数据库在这一步才建出来）。 */
-export async function prepareAccounts() {
-  await accounts.prepare();
-  await ensureAdmin();
-}
-
 /** 认出请求的账号；没有登录或会话失效时返回 null。单机模式没有账号。 */
 export async function authenticate(req: Request): Promise<Identity | null> {
   if (!isEnabled()) return null;

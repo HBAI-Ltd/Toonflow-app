@@ -15,10 +15,10 @@ export const runModeSchema = z.enum(["standalone", "multiTenant"]);
 export const driverNameSchema = z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/).refine(name => name !== "local");
 // 云端文件存储、多租户数据库：用哪个驱动，以及这个驱动自己的配置；配置内容由驱动校验。
 export const driverSettingSchema = z.strictObject({ driver: driverNameSchema, config: z.record(z.string(), z.json()) });
-export const setupStepsSchema = z.array(z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}$/)).max(64);
+export const setupStepsSchema = z.array(z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}(?:\.[a-z][a-zA-Z0-9]{0,47})?$/)).max(64);
 export const startupSchema = z.strictObject({
   mode: runModeSchema,
-  // 待登录后继续的模块，以及只在首次启动时交给模块的界面设置。
+  // 待登录后继续的步骤（slot 或 slot.key），以及只在首次启动时交给模块的界面设置。
   setupSteps: setupStepsSchema.optional(),
   setupValues: setupValuesSchema.optional(),
   port: z.number().int().min(1).max(65535).optional(),
