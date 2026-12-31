@@ -335,6 +335,13 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     return price ? { ...price, revision: execution.revision } : null;
   }
 
+  // 按成品时长收费的音频在生成前只知道预占额，报价和任务都从本次计费快照取得标记。
+  async function audioMetering(execution: ModelExecution) {
+    if (execution.route.type !== "audio" || execution.terms === undefined) return {};
+    const needsDuration = await billingAccess(() => requireBilling().needsDuration(execution.terms));
+    return needsDuration ? { needsDuration } : {};
+  }
+
   // 只包住准入和预占，不包住上游执行或结算。公开的事件数据不含模型参数、提示词和上游配置。
   function admit<T>(route: ModelRoute, context: ModelRequestContext, platformFunded: boolean, action: () => Promise<T>) {
     if (!context.actor) fail("请先登录 Toonflow", 401);
@@ -583,7 +590,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       const seal = () => routeAccess(() => routing.sealExecution(JSON.parse(JSON.stringify({ kind: "multiTenantModelExecution", ...execution }))));
       // 平台承担的媒体任务不会预占，在封存快照时准入一次。收费任务留到 reserveSnapshot 时执行。
       const modelRouteCipher = platformFunded && options.runEvent ? await admit(execution.route, contextSchema.parse(context), true, seal) : await seal();
-      return { modelRouteCipher, platformFunded };
+      return { modelRouteCipher, platformFunded, ...await audioMetering(execution) };
     },
     async catalog<K extends ModelType>(types: readonly K[], onEmpty?: (type: K, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void) {
       if (!options.enabled()) fail("多租户模型路由尚未开启", 403);
@@ -606,7 +613,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       if (!options.billing()) return null;
       const result = await routeAccess(() => quote(execution, maximumUsage(execution, request), request, "reserve"));
       if (!result) fail("当前模型暂时无法报价");
-      return result;
+      return { ...result, ...await audioMetering(execution) };
     },
     async reserveSnapshot<K extends ModelType>(type: K, providerId: string, modelId: string, snapshot: string, request: unknown, context: ModelRequestContext) {
       const billing = requireBilling();

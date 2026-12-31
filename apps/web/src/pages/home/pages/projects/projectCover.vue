@@ -1,14 +1,27 @@
 <template>
-  <span ref="element" class="projectCover" :class="{ stacked }" :style="stacked ? folderStyle : undefined" aria-hidden="true">
-    <template v-if="stacked && visible">
+  <span ref="element" class="projectCover" :class="{ stacked, offscreen: stacked && !visible }" aria-hidden="true">
+    <template v-if="stacked && (visible || images.length)">
       <span v-for="(image, index) in sheets" :key="index" class="sheet">
-        <img v-if="image" :src="image.thumbnail || image.url" alt="" draggable="false" decoding="async" :fetchpriority="index ? 'low' : 'auto'" @error="imageFailed(image)" />
+        <img v-if="image" :src="image.url" alt="" draggable="false" decoding="async" :fetchpriority="index ? 'low' : 'auto'" @error="imageFailed(image)" />
       </span>
-      <span class="folderPocket">
-        <svg viewBox="0 0 260 134" preserveAspectRatio="none" fill="none">
-          <path :d="folderPath" stroke="currentColor" stroke-width="1" vector-effect="non-scaling-stroke" />
-        </svg>
-      </span>
+      <svg class="folderBack" viewBox="0 0 260 134" preserveAspectRatio="none">
+        <defs>
+          <linearGradient :id="coverId + 'Back'" x2="1" y2="1">
+            <stop stop-color="var(--folderBack)" />
+            <stop offset="1" stop-color="var(--el-fill-color-light)" />
+          </linearGradient>
+        </defs>
+        <path :d="folderPath" :fill="`url(#${coverId}Back)`" />
+      </svg>
+      <svg class="folderPocket" viewBox="0 0 260 134" preserveAspectRatio="none">
+        <defs>
+          <linearGradient :id="coverId + 'Front'" x2="0" y2="1">
+            <stop stop-color="var(--folderSurface)" stop-opacity="0.82" />
+            <stop offset="0.62" stop-color="var(--folderSurface)" />
+          </linearGradient>
+        </defs>
+        <path :d="folderPath" :fill="`url(#${coverId}Front)`" stroke="currentColor" stroke-width="1" vector-effect="non-scaling-stroke" />
+      </svg>
     </template>
     <img v-else-if="visible && images[0] && !images[0].failed" :src="images[0].url" alt="" draggable="false" decoding="async" @error="images[0].failed = true" />
     <icon-folder v-else-if="!stacked" :size="36" />
@@ -18,22 +31,20 @@
 <script lang="ts">
 import type { Ref } from "vue";
 
-// 遮罩和描边共用轮廓，卡片拉伸时描边始终为 1px。
+// 直接填充前后两片轮廓，避免滚动时为每个文件夹光栅化两层 SVG 遮罩。
 const folderPath = "M0 32Q0 15 17 15H108C128 15 126 0 146 0H243Q260 0 260 17V115Q260 134 241 134H19Q0 134 0 115Z";
-const folderStyle = {
-  "--folderShape": `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 134' preserveAspectRatio='none'%3E%3Cpath d='${folderPath}'/%3E%3C/svg%3E")`,
-};
 
-// 首页与项目页同时挂载，只共享查到的相对路径，各自按可见性获取和释放图片。
+// 首页与项目页同时挂载，只共享查到的相对路径，图片地址由各自的卡片管理。
 type ImagePath = { path: string; thumbnail?: string };
 const knownCovers = new Map<string, ImagePath[]>();
 const covers = new WeakMap<Element, Ref<boolean>>();
+// 项目页在内层滚动容器中，提前约一行读取封面。旧版 WebView 会忽略 scrollMargin。
 const observer = new IntersectionObserver(entries => {
   for (const entry of entries) {
     const visible = covers.get(entry.target);
     if (visible) visible.value = entry.isIntersecting;
   }
-}, { rootMargin: "200px 0px" });
+}, { rootMargin: "200px 0px", scrollMargin: "260px 0px" });
 
 // 每次只查一个目录，长列表中单个项目的深层查找不会一直占住队首。
 const waiting = new Set<() => Promise<void>>();
@@ -52,15 +63,16 @@ function readNext() {
 </script>
 
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, useId, watch } from "vue";
 import { IconFolder } from "@tabler/icons-vue";
 import { isThumbnailName, thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 
 const props = defineProps<{ directory: string; stacked?: boolean }>();
+const coverId = useId();
 const element = ref<HTMLElement>();
 const visible = ref(false);
-type CoverImage = { url: string; thumbnail?: string; failed: boolean };
+type CoverImage = { url: string; original?: string; failed: boolean; release: () => void };
 const images = ref<CoverImage[]>([]);
 const sheetCount = 4;
 const sheets = computed(() => {
@@ -72,11 +84,21 @@ let directories = [""];
 let index = 0;
 let sharedDirectory = "";
 let pending: AbortController | undefined;
-const releases: (() => void)[] = [];
 
-function imageFailed(image: CoverImage) {
-  if (image.thumbnail) image.thumbnail = undefined;
-  else image.failed = true;
+async function imageFailed(image: CoverImage) {
+  if (!image.original) {
+    image.failed = true;
+    return;
+  }
+  const preview = useWorkspaceFiles(props.directory).acquireUrl(image.original);
+  image.original = undefined;
+  image.release();
+  image.release = preview.release;
+  try {
+    image.url = await preview.url;
+  } catch {
+    image.failed = true;
+  }
 }
 
 function observe() {
@@ -96,7 +118,7 @@ function reset() {
   if (knownCovers.get(sharedDirectory) === foundPaths) knownCovers.delete(sharedDirectory);
   sharedDirectory = "";
   foundPaths.length = 0;
-  releases.splice(0).forEach(release => release());
+  images.value.forEach(image => image.release());
   images.value = [];
   directories = [""];
   index = 0;
@@ -116,7 +138,7 @@ onActivated(observe);
 onBeforeUnmount(disconnect);
 onDeactivated(disconnect);
 
-// 卡片可见时保留整叠图片，悬停只改变位置。离屏卸载图片并暂停查找，滚回时复用路径。
+// 文件夹离屏时暂停查找和绘制，保留已加载的 img，避免滚回时重新请求和解码。
 watch([() => props.directory, () => props.stacked], reset);
 watch([visible, () => props.directory, () => props.stacked], schedule);
 
@@ -164,19 +186,26 @@ async function readDirectory() {
   const path = directories[index]!;
   const limit = props.stacked ? sheetCount : 1;
   const hadCover = !!images.value.length;
+  const loaded: CoverImage[] = [];
   try {
     const known = !path && props.stacked ? knownCovers.get(directory) : undefined;
     const paths = known ?? await findImages(files, path, limit - images.value.length, controller.signal);
     if (controller.signal.aborted) return;
-    for (const image of paths) {
-      const preview = files.acquireUrl(image.path);
-      const thumbnail = image.thumbnail ? files.acquireUrl(image.thumbnail) : undefined;
-      releases.push(preview.release);
-      if (thumbnail) releases.push(thumbnail.release);
-      const [url, thumb] = await Promise.all([preview.url, thumbnail?.url]);
+    for (const { path, thumbnail } of paths) {
+      // 单 HTML 版获取地址就会读取文件，缩略图不可用时才读原图。
+      const preview = files.acquireUrl(thumbnail ?? path);
+      const image: CoverImage = { url: "", original: thumbnail ? path : undefined, failed: false, release: preview.release };
+      loaded.push(image);
+      try {
+        image.url = await preview.url;
+      } catch {
+        if (controller.signal.aborted) return;
+        await imageFailed(image);
+      }
       if (controller.signal.aborted) return;
-      images.value.push({ url, thumbnail: thumb, failed: false });
     }
+    // 同目录的封面一次提交，滚走取消时也不会留下半叠图片。
+    if (loaded.length) images.value.push(...loaded.splice(0));
     if (props.stacked && !known) foundPaths.push(...paths);
     if (props.stacked && !hadCover && paths.length) {
       // ACT: 找到首图后最多再查三个目录，避免为了补齐背页遍历整个项目。
@@ -194,6 +223,7 @@ async function readDirectory() {
     }
     index++;
   } finally {
+    loaded.forEach(image => image.release());
     if (pending === controller) {
       pending = undefined;
       if (index >= directories.length || images.value.length === limit) {
@@ -241,19 +271,26 @@ async function readDirectory() {
     aspect-ratio: auto;
     overflow: visible;
     pointer-events: none;
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 9%));
+    isolation: isolate;
 
-    &::before, .folderPocket::before {
+    &.offscreen { content-visibility: hidden; }
+
+    // 阴影单独绘制，避免每张图片加载时对整叠图片再做一次滤镜合成。
+    &:not(:empty)::after {
+      content: "";
       position: absolute;
-      inset: 0;
-      -webkit-mask: var(--folderShape) center / 100% 100% no-repeat;
-      mask: var(--folderShape) center / 100% 100% no-repeat;
+      inset: 12% 0 0;
+      z-index: -1;
+      border-radius: 16px;
+      box-shadow: 0 2px 8px rgb(0 0 0 / 9%);
     }
 
-    &:not(:empty)::before {
-      content: "";
+    .folderBack {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
       transform: scaleX(-1);
-      background: linear-gradient(135deg, var(--folderBack), var(--el-fill-color-light));
     }
 
     .sheet {
@@ -282,27 +319,11 @@ async function readDirectory() {
     .folderPocket {
       position: absolute;
       z-index: 5;
-      inset: 34% 0 0;
+      inset: auto 0.5px 0.5px;
+      width: calc(100% - 1px);
+      height: calc(66% - 1px);
       color: var(--folderBorder, var(--el-border-color-light));
-
-      &::before {
-        content: "";
-        background: var(--folderSurface);
-
-        @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-          background: linear-gradient(to bottom, color-mix(in srgb, var(--folderSurface) 54%, transparent), var(--folderSurface) 62%);
-          -webkit-backdrop-filter: blur(5cqw);
-          backdrop-filter: blur(5cqw);
-        }
-      }
-
-      svg {
-        position: absolute;
-        inset: 0.5px;
-        width: calc(100% - 1px);
-        height: calc(100% - 1px);
-        overflow: visible;
-      }
+      overflow: visible;
     }
   }
 }

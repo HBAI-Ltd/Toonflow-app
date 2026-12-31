@@ -9,6 +9,7 @@
 
 <script setup lang="ts">
 import { computed, onScopeDispose, ref } from "vue";
+import { t } from "@toonflow/i18n/vue";
 import { ElTooltip } from "element-plus";
 import { IconInfoCircle } from "@tabler/icons-vue";
 import { useNodeAi, type NodeMediaPriceRequest } from "@toonflow/nodes-scaffold/nodeAi";
@@ -26,10 +27,10 @@ onScopeDispose(() => { quote.visible.value = false; });
 const infoVisible = ref(false);
 const priceLabel = computed(() => {
   const { supported, loading, error, price } = state.value;
-  if (loading) return "正在查询预估价格";
-  const detail = !supported ? "当前供应商尚未提供预估价格，无法提前计算费用。你仍可发起生成，实际费用以供应商结算为准。"
-    : error || (price ? price.tips : "当前模型或参数组合暂无预估价格。你仍可发起生成，实际费用以供应商结算为准。");
-  return [detail, "提交后，即使停止等待，任务也可能继续生成并扣费。"].filter(Boolean).join("\n");
+  if (loading) return t`正在查询预估价格`;
+  const detail = !supported ? t`当前供应商尚未提供预估价格，无法提前计算费用。你仍可发起生成，实际费用以供应商结算为准。`
+    : error || (price ? price.tips : t`当前模型或参数组合暂无预估价格。你仍可发起生成，实际费用以供应商结算为准。`);
+  return [detail, t`提交后，即使停止等待，任务也可能继续生成并扣费。`].filter(Boolean).join("\n");
 });
 </script>
 

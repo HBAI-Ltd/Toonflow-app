@@ -18,6 +18,7 @@
 </template>
 
 <script setup lang="ts">
+import { t } from "@toonflow/i18n/vue";
 import axios from "axios";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from "vue";
 import { IconCopy, IconSparkles } from "@tabler/icons-vue";
@@ -95,7 +96,7 @@ async function openAgent(preload = false) {
     agentVisible.value = true;
   } catch (error) {
     if (signal.aborted) return;
-    emit("error", axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : "打开生成助手失败");
+    emit("error", axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : t`打开生成助手失败`);
   } finally {
     openingAgent.value = false;
     if (!preload && !agentVisible.value) emit("active", false);

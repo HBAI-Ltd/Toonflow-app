@@ -11,7 +11,8 @@ type titleBarWindow = {
 };
 
 export type windowState = { maximized: boolean; fullScreen: boolean };
-export type titleBarMessage = { type: "windowState" } | { type: "windowControl"; action: "minimize" | "toggleMaximize" | "close" };
+export type titleBarMessage = { type: "windowState" } | { type: "frameDrag"; resizeTop: boolean }
+  | { type: "windowControl"; action: "minimize" | "toggleMaximize" | "close" };
 
 /** 注册窗口状态推送，返回处理页面消息的函数；消息不属于标题栏时返回 false。 */
 export default function registerTitleBar(window: titleBarWindow) {

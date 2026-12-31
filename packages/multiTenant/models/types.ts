@@ -58,6 +58,7 @@ export type ModelFinalization = ModelSettlement | { status: "held" };
 export type ModelBilling = {
   assertNoReservations(): Promise<void>;
   terms(routes: Pick<ModelRoute, "id" | "type">[], purpose?: "enable" | "request"): Promise<Map<string, { value: unknown; label: string }>>;
+  needsDuration(terms: unknown): boolean;
   quote(terms: unknown, usage: ModelUsage, payload: unknown, phase: "reserve" | "settle"): { amount: string; unit: string } | null;
   before(input: { userId: string; requestId: string; requestHash: string; recoverExisting?: boolean;
     verifyPayer?(transaction: unknown): Promise<{ userId: string; projectId: string }>;

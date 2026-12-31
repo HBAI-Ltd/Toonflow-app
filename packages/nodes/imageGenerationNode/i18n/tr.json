@@ -1,9 +1,6 @@
 {
-  "请输入生成提示词": "Üretim için istem girin",
-  "停止生成": "Oluşturmayı durdur",
   "图片读取失败": "Görsel okunamadı",
   "选择模型": "Modeli seçin",
-  "复查任务": "Görevi yeniden kontrol et",
   "节点正在删除": "Düğüm siliniyor",
   "节点正在删除，请稍后修改": "Düğüm siliniyor. Daha sonra değiştirin",
   "节点正在生成或删除，请稍后修改配置": "Düğüm oluşturuluyor veya siliniyor. Yapılandırmayı daha sonra değiştirin",
@@ -28,7 +25,6 @@
   "图片替换失败": "Görsel değiştirilemedi",
   "图片正在生成，请等待完成": "Görsel oluşturuluyor. Lütfen tamamlanmasını bekleyin",
   "图片正在替换，请等待完成": "Görsel değiştiriliyor. Lütfen tamamlanmasını bekleyin",
-  "选择替换图片": "Değiştirilecek görseli seçin",
   "暂无生成图片": "Henüz oluşturulmuş görsel yok",
   "重绘标注读取失败": "Yeniden boyama işaretleri okunamadı"
 }

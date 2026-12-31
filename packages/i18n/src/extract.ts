@@ -28,8 +28,8 @@ async function scan(directory: string, tenantRoot?: string) {
     if (tenantRoot && item.name === "multiTenantConfig.ts") continue;
     if (item.isDirectory()) { if (!["node_modules", "installer", "locales", "dist", "i18n"].includes(item.name)) await scan(path, tenantRoot); continue; }
     if (!/\.(ts|vue)$/.test(item.name) || /(?:\.d\.ts$|(?:providerPrompt|systemPrompt)\.)/i.test(item.name) || /packages[\\/]ffmpeg[\\/]src[\\/]browser\.ts$/.test(path)) continue;
-    // 工具自身的文案由工具维护，不纳入宿主字典。
-    if (/apps[\\/]server[\\/]src[\\/](?:agent[\\/](?:tools[\\/](?!index\.ts$)|bridge[\\/]question\.ts$)|routes[\\/]browser[\\/])/.test(path)) continue;
+    // 工具自身的文案由工具维护。内置自动化的计划模式错误由宿主的 toolErrorMessage 翻译。
+    if (/apps[\\/]server[\\/]src[\\/](?:agent[\\/](?:tools[\\/](?!(?:index|automation)\.ts$)|bridge[\\/]question\.ts$)|routes[\\/]browser[\\/])/.test(path)) continue;
     const source = await readFile(path, "utf8");
     if (/(?:apps[\\/]web|packages[\\/](?:multiTenant[\\/](?:adminWeb|userWeb)|multiTenantScaffold[\\/](?:admin|member)|providers[\\/]ui|titleBar[\\/]src|modelIcons[\\/]src))/.test(path)) {
       for (const message of collectMessages(source, path)) add(message, path);

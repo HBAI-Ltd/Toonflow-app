@@ -7,25 +7,20 @@ export async function showNativeSplash(assetDir: string, iconPath: string, onClo
     // ACT: Win32 窗口与消息循环都归 Worker 所有，主线程加载服务/WebView2 时动画仍能响应。
     const worker = new Worker(join(assetDir, "windowsSplashWorker.js"), { workerData: { assetDir, iconPath } });
     const ready = Promise.withResolvers<void>();
-    const finished = Promise.withResolvers<void>();
     let isReady = false;
     let isClosed = false;
-    let isFinishing = false;
 
     function close() {
       if (isClosed) return;
       isClosed = true;
       worker.postMessage("close");
-      finished.resolve();
     }
 
-    worker.on("message", (message: "ready" | "finished" | "cancelled") => {
+    worker.on("message", (message: "ready" | "cancelled") => {
       if (message === "ready") {
         isReady = true;
         ready.resolve();
-      } else if (message === "finished") {
-        finished.resolve();
-      } else if (!isClosed) {
+      } else if (message === "cancelled" && !isClosed) {
         close();
         onClose();
       }
@@ -40,7 +35,6 @@ export async function showNativeSplash(assetDir: string, iconPath: string, onClo
     });
     worker.on("exit", (code) => {
       ready.reject(new Error(`启动动画线程提前退出：${code}`));
-      finished.resolve();
       isClosed = true;
     });
     // ACT: 首帧未回报时也不能阻止服务启动。让窗口线程自行释放 GDI 和动画资源。
@@ -53,16 +47,7 @@ export async function showNativeSplash(assetDir: string, iconPath: string, onClo
     } finally {
       clearTimeout(timer);
     }
-    return {
-      finish() {
-        if (!isClosed && !isFinishing) {
-          isFinishing = true;
-          worker.postMessage("finish");
-        }
-        return finished.promise;
-      },
-      close,
-    };
+    return { close };
   }
   if (process.platform === "darwin" && (process.arch === "x64" || process.arch === "arm64")) {
     const { showMacSplash } = await import("./macSplash");

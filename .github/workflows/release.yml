@@ -32,6 +32,7 @@ jobs:
       version: ${{ inputs.version || github.ref_name }}
       generatePatch: true
       androidRelease: true
+      buildHtml: true
     secrets:
       MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -47,11 +48,12 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      releaseVersion: ${{ needs.build.outputs.version }}
     steps:
       - name: 校验已有版本标签
         env:
           GH_TOKEN: ${{ github.token }}
-          releaseVersion: ${{ needs.build.outputs.version }}
           buildCommit: ${{ needs.build.outputs.commit }}
         run: |
           node --input-type=module <<'JS'
@@ -80,8 +82,6 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: 生成下载说明
-        env:
-          releaseVersion: ${{ needs.build.outputs.version }}
         run: |
           node --input-type=module <<'JS'
           import { readdirSync, writeFileSync } from "node:fs";
@@ -138,6 +138,52 @@ jobs:
             "",
           ].join("\n"));
           JS
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: 下载在线预览 HTML
+        uses: actions/download-artifact@v8
+        with:
+          name: toonflow-html-${{ needs.build.outputs.version }}
+          path: preview
+      - name: 上传在线预览 HTML
+        id: preview
+        env:
+          uploadKey: ${{ secrets.TFROUTER_UPLOAD_KEY }}
+          uploadPutUrl: ${{ secrets.TFROUTER_UPLOAD_PUT_URL }}
+        run: |
+          bun -e '
+          import { appendFileSync } from "node:fs";
+
+          const version = process.env.releaseVersion ?? "";
+          const authorizeCode = process.env.uploadKey ?? "";
+          if (!/^\d+\.\d+\.\d+$/.test(version) || version.length > 128) throw new Error("在线预览版本号无效");
+          if (!authorizeCode.trim()) throw new Error("请配置 TFROUTER_UPLOAD_KEY Secret");
+          const url = URL.parse((process.env.uploadPutUrl ?? "").trim().replace(/\/$/, ""));
+          if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !url.pathname.endsWith("/uploadTf/upload")) {
+            throw new Error("TFROUTER_UPLOAD_PUT_URL 必须是以 /uploadTf/upload 结尾的 HTTPS 发布接口地址");
+          }
+
+          // Bun 会给 text/html 追加 charset，使用接口允许的另一种文件类型。
+          const file = Bun.file("preview/index.html", { type: "application/octet-stream" });
+          if (!file.size || file.size > 100 * 1024 * 1024) throw new Error("在线预览 HTML 必须非空且不超过 100 MiB");
+          const form = new FormData();
+          form.set("authorizeCode", authorizeCode);
+          form.set("version", version);
+          form.set("file", file, "index.html");
+          const response = await fetch(new URL("uploadHtml", url), {
+            method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(600000),
+          }).catch(() => { throw new Error("在线预览 HTML 上传失败或超时"); });
+          if (response.status !== 200) throw new Error(`在线预览 HTML 上传失败（HTTP ${response.status}）`);
+          const result = await response.json().catch(() => { throw new Error("在线预览上传接口未返回有效 JSON"); });
+          if (result?.code !== 200) throw new Error("在线预览 HTML 上传未成功（要求 code=200）");
+          const htmlPath = result.data?.htmlPath;
+          const page = typeof htmlPath === "string" && URL.parse(htmlPath);
+          if (!page || page.protocol !== "https:" || page.username || page.password || htmlPath.length > 1024 || /[\s?#]/.test(htmlPath)) {
+            throw new Error("在线预览上传响应缺少有效的 htmlPath");
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `htmlPath=${htmlPath}\n`);
+          '
       - name: 发布安装包及更新文件
         uses: softprops/action-gh-release@v3
         with:
@@ -149,13 +195,10 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: artifacts/*
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
       - name: 上传到更新托管网站
         timeout-minutes: 60
         env:
-          releaseVersion: ${{ needs.build.outputs.version }}
+          htmlPath: ${{ steps.preview.outputs.htmlPath }}
           uploadKey: ${{ secrets.TFROUTER_UPLOAD_KEY }}
           uploadPutUrl: ${{ secrets.TFROUTER_UPLOAD_PUT_URL }}
           uploadGetPutUrl: ${{ secrets.TFROUTER_UPLOAD_GET_PUT_URL }}
@@ -165,6 +208,8 @@ jobs:
           import { extname, join } from "node:path";
 
           const version = process.env.releaseVersion ?? "";
+          const htmlPath = process.env.htmlPath;
+          if (!htmlPath) throw new Error("缺少在线预览地址，停止发布");
           const authorizeCode = process.env.uploadKey ?? "";
           const uploadPutUrl = process.env.uploadPutUrl ?? "";
           const uploadGetPutUrl = process.env.uploadGetPutUrl ?? "";
@@ -313,6 +358,6 @@ jobs:
             throw error;
           });
           // ACT: 所有文件上传成功后一次性登记；登记请求不自动重试，避免重复发布。
-          await postJson(uploadPutUrl, { platforms }, "登记更新版本");
+          await postJson(uploadPutUrl, { platforms, htmlPath }, "登记更新版本");
           console.log(`更新托管网站已发布 ${version}，共 ${platforms.length} 个平台版本`);
           '

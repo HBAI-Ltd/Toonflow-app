@@ -1,9 +1,10 @@
 import { $ } from "bun";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "@toonflow/file";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "@toonflow/file";
 import { file, write } from "@toonflow/file/bun";
 import { dirname, join, resolve } from "node:path";
 import desktopConfig from "../../../electrobun.config";
 import signWindows from "./signWindows";
+import { writeInstallerLanguages } from "./installerLanguages";
 
 if (process.platform !== "win32" || !["x64", "arm64"].includes(process.arch)) {
   throw new Error("NSIS 打包需要 Windows x64/arm64 环境。");
@@ -43,47 +44,46 @@ if (!["AssemblyVersion", "AssemblyFileVersion"].every(name => assemblySource.inc
 
 mkdirSync(webViewDir, { recursive: true });
 const stagingDir = mkdtempSync(join(nsisDir, "payload"));
-const tarFile = join(stagingDir, "app.tar");
-const installerTar = join(stagingDir, "installerPayload.tar");
-const updateHelper = join(stagingDir, "updateHelper.exe");
-const runtimeDownloader = join(stagingDir, "runtimeDownloader.exe");
+const cacheDir = join(stagingDir, "self-extraction");
+const tarFile = join(cacheDir, "app.tar");
+const appDir = join(stagingDir, "app");
+const helperDir = join(appDir, "Resources/app");
+const runtimeDownloader = join(helperDir, "runtimeDownloader.exe");
+const languagePicker = join(stagingDir, "languagePicker.exe");
 const stagedOutputFile = join(stagingDir, installerName);
 try {
+  const { installerLanguages, pickerSource } = writeInstallerLanguages(stagingDir, makensis);
+  // 在构建机上用本地编译的更新助手校验路径、成员类型及 UTF-8 文件名，安装时不再中转 TAR。
+  const checksum = await file(join(artifactDir, `stable-win-${process.arch}-checksum.json`)).json();
   const archive = await file(join(artifactDir, manifest.artifact.file)).arrayBuffer();
-  await write(tarFile, Bun.zstdDecompressSync(archive));
-  const { stdout: archiveListing } = await $`tar.exe -tf ${tarFile}`.quiet();
-  // ACT: bsdtar 按系统代码页输出成员名，按 latin1 保留原始字节比较；代码页无法表示的字符会被替换，届时需改为自行解析 TAR 头。
-  const archiveEntries = archiveListing.toString("latin1").split(/\r?\n/).filter(Boolean);
-  const runtimeMember = `${desktopConfig.app.name.replace(/\s/g, "")}/bin/bun.exe`;
-  if (archiveEntries.filter(name => name === runtimeMember).length !== 1) {
+  const tar = Bun.zstdDecompressSync(archive);
+  if (checksum.hash !== manifest.hash || checksum.tarSize !== tar.byteLength
+    || checksum.tarSha256 !== new Bun.CryptoHasher("sha256").update(tar).digest("hex")) {
+    throw new Error("Windows 更新归档校验失败，请重新运行 package:desktop。");
+  }
+  mkdirSync(cacheDir);
+  await write(tarFile, tar);
+  await $`${resolve("build/desktop/protocol/updateHelper.exe")} --extract-install ${stagingDir} ${tarFile} --quiet`;
+  const version = await file(join(appDir, "Resources/version.json")).json();
+  if (version.hash !== manifest.hash || version.version !== manifest.version || version.identifier !== desktopConfig.app.identifier) {
+    throw new Error("应用安装信息与更新归档不一致，请重新运行 package:desktop。");
+  }
+  // 完整更新归档保留 Bun。仅从 NSIS 的独立暂存目录移除这一份，安装时由下载器校验并复用缓存。
+  const bin = join(appDir, "bin");
+  const runtimes = readdirSync(appDir, { recursive: true, encoding: "utf8" }).filter(name => /(?:^|[\\/])bun\.exe$/i.test(name));
+  if (runtimes.length !== 1 || runtimes[0] !== join("bin", "bun.exe")) {
     throw new Error("SDK 更新归档必须包含且仅包含一份目标 Bun，请重新运行 package:desktop。");
   }
-  // 本地模型运行库依赖 VC++ 运行库，由 restoreWindowsRuntime.ts 附带到 bun.exe 同目录。
+  rmSync(join(bin, "bun.exe"));
   const vcRuntimeFiles = ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
-  if (!vcRuntimeFiles.every(name => archiveEntries.includes(`${dirname(runtimeMember)}/${name}`))) {
+  if (!vcRuntimeFiles.every(name => existsSync(join(bin, name)))) {
     throw new Error("更新归档缺少 VC++ 运行库，请安装 Visual Studio C++ 生成工具后重新运行 package:desktop。");
   }
-  // ACT: 旧客户端更新助手只有 120 秒启动预算，更新归档仍保留 Bun；仅 NSIS 排除运行时。
-  // ACT: USTAR 不生成 PAX 编码声明；超出其路径或单文件 8 GiB 上限时直接失败，不回退到 PAX。
-  await $`tar.exe -cf ${installerTar} --format=ustar --options hdrcharset=UTF-8 --exclude ${runtimeMember} ${`@${tarFile}`}`.quiet();
-  // USTAR 头不带编码声明，读取时同样指定 UTF-8，与原 PAX 归档的成员名按同一字符集列出。
-  const { stdout: installerListing } = await $`tar.exe -tf ${installerTar} --options hdrcharset=UTF-8`.quiet();
-  const installerEntries = installerListing.toString("latin1").split(/\r?\n/).filter(Boolean);
-  if (installerEntries.some(name => /(?:^|\/)bun\.exe$/i.test(name))
-    || installerEntries.sort().join("\n") !== archiveEntries.filter(name => name !== runtimeMember).sort().join("\n")) {
-    throw new Error("安装归档成员不一致，必须仅移除 Bun 并保留其他应用文件。");
-  }
-  // ACT: 安装器使用归档中的同一份助手；只读取指定成员的字节，不解压归档路径或链接。
   const helpers = ["startupLauncher.exe", "protocolLauncher.exe", "saveFileDialog.exe", "updateHelper.exe", "runtimeDownloader.exe"];
-  for (const name of helpers) {
-    const member = `${desktopConfig.app.name.replace(/\s/g, "")}/Resources/app/${name}`;
-    const { stdout } = await $`tar.exe -xOf ${tarFile} ${member}`.quiet();
-    await write(join(stagingDir, name), stdout);
-  }
   await $`powershell.exe -NoProfile -NonInteractive -Command ${`
 $ErrorActionPreference = 'Stop'
 Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"
-foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name))).join(", ")})) {
+foreach ($path in @(${helpers.map(name => quotePowerShell(join(helperDir, name))).join(", ")})) {
   $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($path)
   if ($info.ProductVersion -ne ${quotePowerShell(manifest.version)} -or [Version]$info.FileVersion -ne [Version]${quotePowerShell(`${manifest.version}.0`)}) {
     throw "Archived helper version mismatch; rebuild with package:desktop: $path"
@@ -147,7 +147,9 @@ foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name)
     .env(msvcEnv)
     .cwd(stagingDir);
   await $`${csc} /nologo /target:exe ${helperPlatform} /optimize+ /out:${runningChecker} ${assemblyInfo} ${join(installerDir, "checkRunning.cs")}`;
-  await signWindows([webViewChecker, runningChecker]);
+  // 语言选择先于架构提示，使用 AnyCPU 以便不匹配的系统也能读到提示。
+  await $`${csc} /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /win32icon:${appIcon} /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:${languagePicker} ${assemblyInfo} ${pickerSource} ${join(installerDir, "languagePicker.cs")}`;
+  await signWindows([webViewChecker, runningChecker, languagePicker]);
   // ACT: 每次打包刷新微软引导器，验签通过后才替换旧文件，避免长期沿用旧版组件。
   // ACT: 官方短链不可达时，可显式传入它当前重定向的微软 CDN 地址；不关闭 TLS 或复用旧缓存。
   let bootstrapperUrl = new URL(process.env.webView2BootstrapperUrl || "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
@@ -195,9 +197,9 @@ foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name)
   const signingArgs = process.env.windowsSigningThumbprint?.trim()
     ? [`/DwindowsSignCommand="${process.execPath}" "${join(import.meta.dirname, "signWindows.ts")}"`]
     : [];
-  await $`${makensis} /INPUTCHARSET UTF8 ${signingArgs} /DwebView2Dir=${webViewDir} /DrunningChecker=${runningChecker} /DupdateHelper=${updateHelper} /DruntimeDownloader=${runtimeDownloader} /DappIcon=${appIcon} /DappVersion=${
+  await $`${makensis} /INPUTCHARSET UTF8 ${signingArgs} /DinstallerLanguages=${installerLanguages} /DlanguagePicker=${languagePicker} /DruntimeVersion=${desktopConfig.build.bun.version} /DwebView2Dir=${webViewDir} /DrunningChecker=${runningChecker} /DruntimeDownloader=${runtimeDownloader} /DappIcon=${appIcon} /DappVersion=${
     desktopConfig.app.version
-  } /DappArch=${process.arch} /DappIdentifier=${desktopConfig.app.identifier} /DappTar=${installerTar} /DappHash=${manifest.hash} /DoutputFile=${stagedOutputFile} /DinitializeInstallScript=${initializeInstallScript} ${join(installerDir, "installer.nsi")}`;
+  } /DappArch=${process.arch} /DappIdentifier=${desktopConfig.app.identifier} /DappDir=${appDir} /DappHash=${manifest.hash} /DoutputFile=${stagedOutputFile} /DinitializeInstallScript=${initializeInstallScript} ${join(installerDir, "installer.nsi")}`;
   await signWindows([stagedOutputFile]);
   renameSync(stagedOutputFile, outputFile);
   console.log(`NSIS 安装包：${outputFile}`);

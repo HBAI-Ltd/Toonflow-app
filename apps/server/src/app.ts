@@ -14,7 +14,7 @@ import desktopRequest from "@/lib/desktop";
 import { getRuntimePlatform } from "@/lib/platform";
 import initializePlugins from "@/utils/plugins/initialize";
 import { panelNameFromFile } from "@toonflow/panel-scaffold/metadata";
-import { languageRequest, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
+import { languageRequest, runWithLocale, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
 import { useFileCatalogs } from "@toonflow/i18n/node";
 import { canvasPrompt } from "@toonflow/tool-canvas/runtime";
@@ -37,6 +37,7 @@ export async function createApp({
   skillsRoot,
   agentsRoot,
   pluginRevision,
+  onToolsReady,
   resolveModelRunner,
   mode,
   startup: initialStartup,
@@ -51,6 +52,7 @@ export async function createApp({
   skillsRoot?: string;
   agentsRoot?: string;
   pluginRevision?: string;
+  onToolsReady?: () => void;
   resolveModelRunner?: ResolveModelRunner;
   mode?: RunMode;
   startup?: Awaited<ReturnType<typeof readStartup>>;
@@ -89,13 +91,15 @@ export async function createApp({
       });
     }
   }
-  setLocaleFallback(() => normalizeLocale((conf.get("settings", {}).ui as { language?: unknown } | undefined)?.language)
-    ?? detectLocale([Intl.DateTimeFormat().resolvedOptions().locale]));
+  const hostLocale = () => normalizeLocale(conf.get("settings.ui.language"))
+    ?? detectLocale([Intl.DateTimeFormat().resolvedOptions().locale]);
+  setLocaleFallback(hostLocale);
   // 用云端文件存储时插件以存储为准：先从存储取回插件和内置插件的安装标记，再装内置插件，装完再同步一次后加载路由。
   const { pluginSyncTrigger, requestPluginSync, startPluginSync } = await import("@/utils/plugins/sync");
   await requestPluginSync();
   const toolRevisions = dataDirectory && toolsRoot
     ? await (await import("@/utils/plugins/initializeTools")).default(toolsRoot, pluginRevision) : new Map<string, string>();
+  onToolsReady?.();
   if (dataDirectory && nodesRoot) {
     // 独立服务同版本换包时也要同步内置节点。桌面端已经传入构建摘要。
     await initializePlugins(resolve(dataDirectory, "nodes"), nodesRoot, /^[a-z][a-zA-Z0-9]*\.umd\.js$/, pluginRevision, pluginRevision === appVersion);
@@ -120,11 +124,19 @@ export async function createApp({
   app.locals.toolRevisions = toolRevisions;
   app.locals.appVersion = appVersion;
   if (getRuntimePlatform().desktop) {
-    // 关窗时读取当前模式已保存的值。多租户主机只允许从原生菜单修改，网页账号没有这项权限。
+    // 关窗偏好由本机宿主读写当前模式的配置，多租户网页账号没有这项权限。
     app.locals.getDesktopCloseBehavior = () => conf.get("settings.desktopCloseBehavior");
-    if (startup.mode === "multiTenant") {
-      app.locals.setDesktopCloseBehavior = (value: "tray" | "quit" | "ask") => conf.set("settings.desktopCloseBehavior", value);
-    }
+    app.locals.setDesktopCloseBehavior = (value: "tray" | "quit" | "ask") => conf.set("settings.desktopCloseBehavior", value);
+    app.locals.watchDesktopTraySettings = (refresh: () => void) => {
+      // 保存设置的请求可能仍带着旧语言，托盘始终使用本机刚保存的偏好。
+      const update = () => runWithLocale(hostLocale(), refresh);
+      const stopBehavior = conf.onDidChange("settings.desktopCloseBehavior", update);
+      const stopLanguage = conf.onDidChange("settings.ui.language", update);
+      return () => {
+        stopBehavior();
+        stopLanguage();
+      };
+    };
   }
   app.locals.multiTenant = { enabled: startup.mode === "multiTenant", port: startup.port, locked: startup.locked, webRoot };
   if (startup.mode === "multiTenant") {

@@ -52,7 +52,10 @@ export function resolveTheme(theme: string) {
 
 export function registerAppearance(uiSettings: Readonly<Ref<UiSettings>>) {
   const hostWindow = window as Window & {
-    __electrobunSendToHost?: (message: { type: "appearance"; dark: boolean; backgroundColor: string; textColor: string }) => void;
+    __electrobunSendToHost?: (message: {
+      type: "appearance"; dark: boolean; backgroundColor: string; textColor: string;
+      panelColor: string; regularColor: string; borderColor: string; primaryColor: string; radius: number;
+    }) => void;
   };
   const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
   systemDark.value = systemTheme.matches;
@@ -142,11 +145,17 @@ export function registerAppearance(uiSettings: Readonly<Ref<UiSettings>>) {
     root.style.setProperty("--el-color-primary-dark-2", `color-mix(in srgb, ${primaryColor} 80%, ${dark ? "#fff" : "#000"})`);
     if (window === window.top && hostWindow.__electrobunSendToHost) {
       const style = getComputedStyle(root);
+      const color = (name: string) => style.getPropertyValue(name).trim();
       hostWindow.__electrobunSendToHost({
         type: "appearance",
         dark,
-        backgroundColor: style.getPropertyValue("--el-bg-color").trim(),
-        textColor: style.getPropertyValue("--el-text-color-primary").trim(),
+        backgroundColor: color("--el-bg-color"),
+        textColor: color("--el-text-color-primary"),
+        panelColor: color("--themeDialogBackground") || color("--el-bg-color-overlay"),
+        regularColor: color("--themeDialogText") || color("--el-text-color-regular"),
+        borderColor: color("--el-border-color"),
+        primaryColor,
+        radius,
       });
     }
   });

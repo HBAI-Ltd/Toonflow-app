@@ -31,15 +31,15 @@
       <el-button v-else-if="!project" size="small" @click="open">重新加载</el-button>
       <el-button v-else text size="small" @click="error = ''">关闭</el-button>
     </div>
-    <div v-if="project" ref="desk" class="desk" :class="{ editing: view === 'edit', producing: view === 'batch' }">
-      <creationPanel ref="creator" :project="project" :active="active" :run="run" :busy="busy" :saveError="!!saveError"
-        :visible="view !== 'edit'" :frozen="view === 'batch'" @analyze="analyze" @play="pausePreviews" @preview="showReference"
+    <div v-if="project" ref="desk" class="desk" :class="{ producing: view === 'batch' }">
+      <creationPanel ref="creator" :project="project" :run="run" :busy="busy" :saveError="!!saveError"
+        :frozen="view === 'batch'" @analyze="analyze" @preview="showReference"
         @plan="changeView('create')" @stop="stop" @typing="scheduleSave" @flush="flush" @change="persist" @apply="applyPlan" />
       <div v-if="!reviewing" ref="mainArea" class="mainArea" :class="{ focused: view === 'batch' || view === 'movie' }">
         <productionReview v-if="view === 'batch'" :prepared="cached" :project="project" :active="active"
           @close="changeView(previousView)" @edit="editProblem" @start="startProduction" @change="persist" />
         <movieCompare v-else-if="view === 'movie' && project.movies?.length" ref="comparison" :project="project" :busy="busy"
-          :active="active" @play="creator?.pause()" @download="downloadMovie" />
+          :active="active" @download="downloadMovie" />
         <div v-else-if="view === 'create'" class="importStage">
           <div v-if="project.source" class="sourcePreview">
             <header><h2>参考视频</h2>
@@ -48,7 +48,7 @@
               <el-button v-if="shot" text size="small" :disabled="phase === 'plan'" @click="changeView('edit')">编辑镜头<studioIcon name="next" /></el-button>
             </header>
             <div class="reference">
-              <mediaView ref="reference" video :active="active" :path="project.source" label="参考视频" @play="creator?.pause()" />
+              <mediaView ref="reference" video :active="active" :path="project.source" label="参考视频" />
             </div>
             <el-progress v-if="phase === 'analyze'" aria-label="正在拆镜" :percentage="percent" :showText="false" />
           </div>
@@ -75,12 +75,12 @@
             <div class="screens" :class="{ compare: version }">
               <div class="screen">
                 <mediaView v-show="!samplePath" ref="original" video :active="active && !samplePath" :path="project.source" :label="'原片镜头 ' + shot.index"
-                  :start="shot.start + project.sourceVideoOffset" :end="shot.end + project.sourceVideoOffset" @play="target?.pause(); if (!syncing) output?.pause()" />
+                  :start="shot.start + project.sourceVideoOffset" :end="shot.end + project.sourceVideoOffset" @play="!syncing && output?.pause()" />
                 <mediaView v-if="samplePath" :path="samplePath" :label="'镜头 ' + shot.index + ' 采样帧'" />
                 <span class="screenLabel">{{ samplePath ? "采样帧" : "原片" }}</span>
               </div>
               <div v-if="version" :key="version.path" class="screen" @loadedmetadata.capture="readClipLength" @durationchange.capture="readClipLength">
-                <mediaView ref="output" video :active="active" :path="version.path" :label="'生成镜头 ' + shot.index" @play="target?.pause(); if (!syncing) original?.pause()" />
+                <mediaView ref="output" video :active="active" :path="version.path" :label="'生成镜头 ' + shot.index" @play="!syncing && original?.pause()" />
                 <span class="screenLabel">选用片段{{ clipLength ? ' ' + clipLength + ' 秒' : '' }}</span>
               </div>
             </div>
@@ -110,30 +110,14 @@
             </header>
             <div ref="workArea" class="prompt">
               <div class="editBar">
-                <el-segmented v-model="mode" :options="modeOptions" :disabled="locked" aria-label="改编方式" />
-                <div>
-                  <el-button v-if="shot.prompt.trim() && !shot.elements?.length" :disabled="locked || !project.textModel || !!saveError"
-                    text type="primary" title="将已有提示词发送给反推模型拆解元素，保留原文" @click="reverse('prompt')">
-                    <studioIcon name="magic" />拆解元素
-                  </el-button>
-                  <el-button text type="primary" :aria-expanded="showElements" @click="showElements = !showElements">
-                    <studioIcon name="layers" />{{ showElements ? "收起元素" : "编辑元素" }}
-                    <span v-if="shot.elements?.length">（{{ plan.modified ? '已改 ' + plan.modified + ' / ' : '' }}{{ shot.elements.length }}）</span>
-                  </el-button>
-                </div>
-              </div>
-              <p v-if="mode !== 'edit'" class="modeTip">{{ modeHints[mode] }}</p>
-              <div v-if="mode === 'video'" class="targetVideo">
-                <input ref="targetPicker" type="file" accept="video/mp4,.mp4" hidden @change="pickVideo" />
-                <mediaView v-if="shot.targetVideo" ref="target" :path="shot.targetVideo" video :active="active" label="目标视频"
-                  @play="pauseComparison" />
-                <div>
-                  <el-button :disabled="locked" @click="targetPicker?.click()">
-                    <studioIcon name="upload" />{{ shot.targetVideo ? "更换目标视频" : "添加目标视频" }}
-                  </el-button>
-                  <el-button v-if="shot.targetVideo" text :disabled="locked" @click="shot.targetVideo = undefined; persist()">移除</el-button>
-                  <small>可选，完整 MP4（含原有音轨）将作为视频2提供目标人物和场景。</small>
-                </div>
+                <el-button v-if="shot.prompt.trim() && !shot.elements?.length" :disabled="locked || !project.textModel || !!saveError"
+                  text type="primary" title="将已有提示词发送给反推模型拆解元素，保留原文" @click="reverse('prompt')">
+                  <studioIcon name="magic" />拆解元素
+                </el-button>
+                <el-button text type="primary" :aria-expanded="showElements" @click="showElements = !showElements">
+                  <studioIcon name="layers" />{{ showElements ? "收起元素" : "编辑元素" }}
+                  <span v-if="shot.elements?.length">（{{ plan.modified ? '已改 ' + plan.modified + ' / ' : '' }}{{ shot.elements.length }}）</span>
+                </el-button>
               </div>
               <elementEditor v-if="showElements" :shot="shot" :shots="project.shots" :materials="project.brief?.images" :disabled="locked" :active="active"
                 @typing="scheduleSave" @flush="flush" @change="persist" @replace="replaceImage" />
@@ -154,7 +138,7 @@
                   <p>{{ shot.prompt }}</p>
                 </template>
               </details>
-              <span v-if="!shot.pending && plan.reason" class="modeTip">{{ plan.reason }}</span>
+              <span v-if="!shot.pending && plan.reason" class="planHint">{{ plan.reason }}</span>
               <section class="samples">
                 <header>
                   <h2><studioIcon class="sectionIcon" name="film" />采样帧</h2>
@@ -187,7 +171,7 @@
         <section v-if="shot && (view === 'create' || view === 'edit')" class="timeline" aria-label="镜头序列">
           <header>
             <h2><studioIcon name="film" />镜头序列</h2>
-            <span class="count">当前编辑 {{ readyCount }} / {{ project.shots.length }} 已就绪</span>
+            <span class="count">{{ readyCount }} / {{ project.shots.length }} 已就绪</span>
             <progress :value="readyCount" :max="project.shots.length" aria-label="可用镜头进度" />
             <el-button v-if="view === 'edit'" text size="small" :disabled="busy || !remaining.length || !project.textModel || !!saveError"
               :title="project.textModel ? '补齐缺少元素的镜头，保留已有提示词' : '请先选择反推模型'" @click="reverse('missing')">批量反推</el-button>
@@ -222,7 +206,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
-import { ElButton, ElCheckbox, ElInput, ElInputNumber, ElMessage, ElProgress, ElSegmented } from "element-plus";
+import { ElButton, ElCheckbox, ElInput, ElInputNumber, ElMessage, ElProgress } from "element-plus";
 import { usePanel } from "@toonflow/panel-scaffold/runtime";
 import studioIcon from "./studioIcon.vue";
 import mediaView from "./mediaView.vue";
@@ -230,12 +214,12 @@ import elementEditor from "./elementEditor.vue";
 import productionReview from "./productionReview.vue";
 import creationPanel from "./creationPanel.vue";
 import movieCompare from "./movieCompare.vue";
-import { modeHints, modeOptions, type RemakeMode, type ShotElement } from "./elements";
+import type { ShotElement } from "./elements";
 import { generationPlan, isOutdated, needsReverse, type AnalysisCache } from "./generation";
 import { useRemake } from "./useRemake";
 import type { Shot } from "./projects";
 
-const props = defineProps<{ active: boolean; autoAnalyze?: boolean }>();
+const props = defineProps<{ active: boolean }>();
 const { components: { modelPicker }, media } = usePanel();
 const { project, shot, selected, remaining, phase, workingShot, progress, percent, error, saveError, saving, run, queued, produce, downloadMovie,
   open, analyze, chooseModel, scheduleSave, flush, beforeClose, persist, reverse, replaceAsset, generate, stop, selectVersion, detach, download } = useRemake();
@@ -248,8 +232,7 @@ const view = ref<View>("create");
 const previousView = ref<View>("create");
 let cached: AnalysisCache | undefined;
 watch(project, value => {
-  if (props.autoAnalyze && value?.source && !value.shots.length) void analyze();
-  else if (value?.movies?.length) view.value = "movie";
+  if (value?.movies?.length) view.value = "movie";
 }, { once: true });
 
 defineExpose({
@@ -269,8 +252,6 @@ const original = ref<InstanceType<typeof mediaView>>();
 const output = ref<InstanceType<typeof mediaView>>();
 const dragging = ref(false);
 const samplePath = ref("");
-const targetPicker = ref<HTMLInputElement>();
-const target = ref<InstanceType<typeof mediaView>>();
 const plan = computed(() => shot.value && generationPlan(shot.value));
 const showElements = ref(false);
 watch(() => shot.value?.elements, elements => { showElements.value = !!elements?.length; });
@@ -288,14 +269,6 @@ const statuses = computed(() => {
 const readyCount = computed(() => statuses.value.filter(status => status === "已就绪").length);
 const canProduce = computed(() => !!project.value && !project.value.brief?.request.trim()
   && (readyCount.value === project.value.shots.length || project.value.shots.some(item => item.pending || generationPlan(item).adapted)));
-const mode = computed<RemakeMode>({
-  get: () => shot.value?.mode ?? "edit",
-  set(value) {
-    if (!shot.value || locked.value) return;
-    shot.value.mode = value;
-    persist();
-  },
-});
 const busy = computed(() => !!phase.value);
 const locked = computed(() => busy.value || !!shot.value?.pending);
 const version = computed(() => shot.value?.versions.find(item => item.path === shot.value?.selectedPath));
@@ -377,43 +350,35 @@ function replaceImage(file: File, item: ShotElement) {
   if (shot.value) void replaceAsset(shot.value, file, item);
 }
 
-function pickVideo(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (file && shot.value && mode.value === "video") void replaceAsset(shot.value, file);
-}
-
-function pauseComparison() {
+function changeView(next: View) {
+  if (reviewing.value || phase.value === "plan" || (next === "edit" && !shot.value) || (next === "movie" && !project.value?.movies?.length)) return;
   stopSync();
   original.value?.pause();
   output.value?.pause();
-}
-
-function pausePreviews() {
-  pauseComparison();
-  comparison.value?.pause();
   reference.value?.pause();
-  target.value?.pause();
-}
-
-function changeView(next: View) {
-  if (reviewing.value || phase.value === "plan" || (next === "edit" && !shot.value) || (next === "movie" && !project.value?.movies?.length)) return;
-  pausePreviews();
-  creator.value?.pause();
+  comparison.value?.pause();
   flush();
   view.value = next;
   samplePath.value = "";
   void nextTick(() => {
     mainArea.value?.scrollTo({ top: 0 });
     if (next === "create") desk.value?.scrollTo({ top: 0 });
-    if (next !== "create") mainArea.value?.scrollIntoView({ block: "nearest" });
+    else if (next === "edit") revealShot(true);
+    else mainArea.value?.scrollIntoView({ block: "nearest" });
   });
 }
 
+function showPreview() {
+  const area = mainArea.value;
+  const panel = desk.value;
+  if (!area || !panel) return;
+  area.scrollTop = 0;
+  panel.scrollBy({ top: area.getBoundingClientRect().top - panel.getBoundingClientRect().top });
+}
+
 function showReference() {
-  if (view.value === "create") mainArea.value?.scrollIntoView({ block: "nearest" });
-  else changeView("create");
+  if (view.value !== "create") changeView("create");
+  void nextTick(showPreview);
 }
 
 function openProduction() {
@@ -439,8 +404,8 @@ function applyPlan(drafts: Shot[], makeMovie: boolean, analyses: AnalysisCache) 
     return;
   }
   for (const [index, draft] of drafts.entries()) {
-    const { elements, mode, prompt, targetVideo } = draft;
-    Object.assign(targets[index]!, { elements, mode, prompt, targetVideo, useFrames: false });
+    const { elements, prompt } = draft;
+    Object.assign(targets[index]!, { elements, prompt, useFrames: false });
   }
   persist();
   error.value = "";
@@ -468,18 +433,28 @@ function drop(event: DragEvent) {
 function toggleSample(path: string) {
   original.value?.pause();
   samplePath.value = path === samplePath.value ? "" : path;
-  mainArea.value?.scrollTo({ top: 0 });
+  void nextTick(showPreview);
 }
 
-function revealShot() {
+function revealShot(alignPreview = false) {
   const list = shotList.value;
   const item = list?.children[selected.value];
-  if (!list || !item) return;
-  // 只横向定位，避免窄窗口中外层滚动区跳过创作输入。
+  const area = mainArea.value;
+  const panel = desk.value;
+  if (!list || !item || !area || !panel || !list.clientWidth) return;
   const box = list.getBoundingClientRect();
   const rect = item.getBoundingClientRect();
   if (rect.left < box.left) list.scrollBy({ left: rect.left - box.left - 4 });
   else if (rect.right > box.right) list.scrollBy({ left: rect.right - box.right + 4 });
+  if (!alignPreview) return;
+  showPreview();
+  // 单栏时输入框固定在底部。仅在行高超出预览区时补滚，保持当前镜头可见。
+  const input = panel.querySelector(".message")?.getBoundingClientRect();
+  const bounds = panel.getBoundingClientRect();
+  const stacked = input && input.right > box.left && input.left < box.right;
+  const bottom = stacked ? Math.min(input.top, bounds.bottom) : bounds.bottom;
+  const overflow = list.getBoundingClientRect().bottom + 4 - bottom;
+  if (overflow > 0) (stacked ? panel : area).scrollBy({ top: overflow });
 }
 
 // 窗口缩放后，保持当前镜头在序列的可见范围内。
@@ -488,7 +463,7 @@ watch(shotList, (list, _, onCleanup) => {
   let frame: number;
   const observer = new ResizeObserver(() => {
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(revealShot);
+    frame = requestAnimationFrame(() => revealShot(list.contains(document.activeElement)));
   });
   observer.observe(list);
   onCleanup(() => {
@@ -499,19 +474,18 @@ watch(shotList, (list, _, onCleanup) => {
 
 function chooseShot(index: number) {
   if (!project.value?.shots[index]) return;
-  if (view.value !== "edit") changeView("edit");
-  else flush();
-  samplePath.value = "";
   selected.value = index;
+  if (view.value !== "edit") return changeView("edit");
+  flush();
+  samplePath.value = "";
   workArea.value?.scrollTo({ top: 0 });
-  revealShot();
-  mainArea.value?.scrollTo({ top: 0 });
+  void nextTick(() => revealShot(true));
 }
 
 async function editProblem(index: number) {
   chooseShot(index);
   await nextTick();
-  workArea.value?.scrollIntoView({ block: "start" });
+  workArea.value?.closest(".inspector")?.scrollIntoView({ block: "start" });
 }
 
 function setDuration(value: number | null | undefined) {
@@ -528,7 +502,7 @@ function move(event: KeyboardEvent, index: number) {
   const next = delta > 0 ? current.nextElementSibling : current.previousElementSibling;
   if (next instanceof HTMLButtonElement) {
     chooseShot(index + delta);
-    next.focus();
+    next.focus({ preventScroll: true });
   }
 }
 </script>

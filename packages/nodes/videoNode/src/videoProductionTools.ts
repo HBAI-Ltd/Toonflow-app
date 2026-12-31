@@ -56,7 +56,7 @@ export async function runProductionTool(id: string, job: VideoJob) {
     if (!corrected.length) throw new Error("校时后的字幕全部在视频时长之外");
     const path = job.file("calibrated.vtt");
     await job.workspace.write(path, "WEBVTT\n\n" + corrected.join("\n\n") + "\n", true);
-    return [{ path, mimeType: "text/vtt", label: "已对齐的字幕" }];
+    return [{ path, mimeType: "text/vtt", label: markMessages("已对齐的字幕") }];
   }
   if (id === "blendLoop") {
     const k = job.n("seconds"), d = job.duration;

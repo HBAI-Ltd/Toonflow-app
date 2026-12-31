@@ -1,6 +1,6 @@
 <template>
-  <div class="groupNode" :class="{ selected, resizing: !!resize }"
-    :style="{ '--titleScale': selected ? groupTitleScale(flow.viewport.value.zoom) : 1 }">
+  <div class="groupNode" :class="{ selected: highlighted, resizing: !!resize }"
+    :style="{ '--titleScale': highlighted ? groupTitleScale(flow.viewport.value.zoom) : 1 }">
     <input
       v-if="editingLabel && !readOnly"
       ref="labelInput"
@@ -41,14 +41,17 @@
 </template>
 
 <script setup lang="ts">
-import { inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useVueFlow, type GraphNode, type NodeProps } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
 import { moveResizeGrip, resetResizeGrip } from "@toonflow/nodes-scaffold/resizeGrip";
 import { groupContentBounds, groupTitleScale } from "../selectionNodes";
+import { selectionPreviewKey } from "../useSelectionPreview";
 
 const props = withDefaults(defineProps<NodeProps & { readOnly?: boolean }>(), { readOnly: false });
 const flow = useVueFlow();
+const preview = inject(selectionPreviewKey, undefined);
+const highlighted = computed(() => props.selected || preview?.has(props.id));
 const batchHistory = inject<((action: () => Promise<void>) => Promise<void>) | undefined>("batchCanvasHistory", undefined);
 const editingLabel = ref(false);
 const labelDraft = ref("");

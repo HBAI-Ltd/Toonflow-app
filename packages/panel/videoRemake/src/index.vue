@@ -1,19 +1,11 @@
 <template>
   <section class="remakeHome" aria-labelledby="remakeTitle">
-    <div class="startArea">
-      <remakeComposer :brief="initial" :busy="busy" :disabled="!initial.source" submitLabel="开始复刻"
-        @files="attach" @submit="open($event, undefined, 'brief')">
-        <template #hint>{{ initial.images.some(item => !item.name.trim()) ? "请填写每张图片的用途。" : "选择保存目录后自动拆镜，确认方案并核对报价后才会生成视频。" }}</template>
-      </remakeComposer>
-      <section class="library">
-        <h2 id="remakeTitle"><studioIcon name="folder" />我的作品</h2>
-        <div class="projectGrid" :aria-busy="busy">
-          <projectLaunchCard :loading="loading" :disabled="busy" @create="open($event, undefined, 'create')" @choose="open" />
-          <projectCard v-for="project in projects" :key="project.directory" :project="project" :icon="projectIcon"
-            :disabled="busy" :beforeExport="async () => { await readProject(await files.bindDirectory(project.directory)); }"
-            @select="open($event, project)" @remove="forget(project)" />
-        </div>
-      </section>
+    <h2 id="remakeTitle">视频复刻</h2>
+    <div class="projectGrid" :aria-busy="busy">
+      <projectLaunchCard :loading="loading" :disabled="busy" @create="open($event, undefined, 'create')" @choose="open" />
+      <projectCard v-for="project in projects" :key="project.directory" :project="project" :icon="projectIcon"
+        :disabled="busy" :beforeExport="async () => { await readProject(await files.bindDirectory(project.directory)); }"
+        @select="open($event, project)" @remove="forget(project)" />
     </div>
     <el-dialog :modelValue="!!draft" title="新建项目" class="remakeProjectDialog" width="840px" alignCenter appendToBody
       :closeOnClickModal="false" :closeOnPressEscape="!pending" :showClose="!pending" @close="draft = undefined">
@@ -45,45 +37,20 @@
 import { computed, onMounted, onScopeDispose, ref, shallowRef } from "vue";
 import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox } from "element-plus";
 import { usePanel, useProjectLaunch } from "@toonflow/panel-scaffold/runtime";
-import { createProject, forgetProject, maxBriefImages, maxProjectNameLength, projectFile, readProject, readProjects, rememberProject, type NewRemake, type Project } from "./projects";
-import { sourcePath } from "./replacement";
-import remakeComposer from "./remakeComposer.vue";
+import { createProject, forgetProject, maxProjectNameLength, projectFile, readProject, readProjects, rememberProject, type Project } from "./projects";
 import studioIcon from "./studioIcon.vue";
 import projectIcon from "./projectIcon.vue";
 import projectDetail from "./projectDetail.vue";
 
-const { db, files, media, openWorkspace, closeWorkspace, components: { projectLaunchCard, projectCard } } = usePanel();
+const { db, files, openWorkspace, closeWorkspace, components: { projectLaunchCard, projectCard } } = usePanel();
 const projects = shallowRef<Project[]>([]);
 const loading = ref(true);
 const pending = ref(false);
 const { draft, selectProject, bindDraft } = useProjectLaunch(projectFile);
 const busy = computed(() => loading.value || pending.value || !!draft.value);
 const name = ref("");
-const initial = ref<NewRemake>({ mode: "edit", request: "", images: [] });
 const lifetime = new AbortController();
 onScopeDispose(() => lifetime.abort());
-let creatingFromBrief = false;
-
-function attach(kind: "source" | "images" | "video", incoming: File[]) {
-  if (busy.value || !incoming.length) return;
-  const data = initial.value;
-  if (kind !== "images" && incoming.length !== 1) return ElMessage.warning("请一次选择一个视频");
-  if (kind === "source") {
-    try { sourcePath(incoming[0], media.maxSourceBytes); }
-    catch (error) { return ElMessage.warning(error instanceof Error ? error.message : "参考视频无效"); }
-    data.source = incoming[0];
-    return;
-  }
-  if (incoming.some(file => !file.size || file.size > 100 * 1024 * 1024)) return ElMessage.warning("请上传非空且不超过 100 MB 的素材");
-  if (kind === "video") {
-    if (!/\.mp4$/i.test(incoming[0].name)) return ElMessage.warning("请选择 MP4 目标视频");
-    data.targetVideo = incoming[0];
-    return;
-  }
-  if (incoming.length + data.images.length > maxBriefImages) return ElMessage.warning(`最多添加 ${maxBriefImages} 张图片`);
-  if (incoming.some(file => !/\.(jpe?g|png|webp)$/i.test(file.name))) return ElMessage.warning("请选择 JPG、PNG 或 WebP 替换图");
-  data.images.push(...incoming.map(file => ({ file, name: file.name.replace(/\.[^.]*$/, "").slice(0, maxProjectNameLength) })));
-}
 
 async function run(action: () => Promise<void>) {
   if (pending.value) return;
@@ -98,20 +65,13 @@ onMounted(async () => {
   loading.value = false;
 });
 
-function open(trigger: HTMLElement, entry?: Project, action: "select" | "create" | "brief" | "submit" = "select") {
+function open(trigger: HTMLElement, entry?: Project, action: "select" | "create" | "submit" = "select") {
   return run(async () => {
-    if (!draft.value) {
-      creatingFromBrief = action === "brief";
-      name.value = creatingFromBrief ? initial.value.source?.name.replace(/\.[^.]*$/, "").slice(0, maxProjectNameLength) ?? "" : "";
-    }
+    if (!draft.value) name.value = "";
     const creating = action === "submit";
-    const workspace = creating ? await bindDraft(name.value.trim()) : await selectProject(trigger, entry, action !== "select");
+    const workspace = creating ? await bindDraft(name.value.trim()) : await selectProject(trigger, entry, action === "create");
     if (!workspace) return;
-    if (creatingFromBrief && !creating) throw new Error("所选目录已有视频复刻项目，请选择其他目录创建作品");
-    const setup = creatingFromBrief ? initial.value : undefined;
-    const project = creating ? await createProject(workspace, name.value.trim(), setup, {
-      signal: lifetime.signal, maxSourceBytes: media.maxSourceBytes,
-    }) : await readProject(workspace);
+    const project = creating ? await createProject(workspace, name.value.trim(), lifetime.signal) : await readProject(workspace);
     draft.value = undefined;
     if (!entry || entry.name !== project.name || entry.directoryLabel !== project.directoryLabel) {
       try { projects.value = await rememberProject(db, project); }
@@ -120,11 +80,7 @@ function open(trigger: HTMLElement, entry?: Project, action: "select" | "create"
         throw new Error("项目已创建，但未能保存到列表。请通过「打开已有项目」重新选择该项目", { cause });
       }
     }
-    openWorkspace({
-      id: workspace.directory, title: project.name, icon: projectIcon, workspace, component: projectDetail, trigger,
-      props: { autoAnalyze: !!setup?.source },
-    });
-    if (setup) initial.value = { mode: "edit", request: "", images: [] };
+    openWorkspace({ id: workspace.directory, title: project.name, icon: projectIcon, workspace, component: projectDetail, trigger });
   });
 }
 
@@ -141,46 +97,16 @@ function forget(project: Project) {
 
 <style scoped lang="scss">
 .remakeHome {
-  container: remakeHome / inline-size;
-  max-width: 1440px;
+  max-width: 1280px;
   margin-inline: auto;
-  .startArea {
+
+  h2 { margin: 0 0 20px; font-size: 22px; font-weight: 600; line-height: 1.5; }
+
+  .projectGrid {
     display: grid;
-    grid-template-columns: clamp(340px, 36cqi, 424px) minmax(0, 1fr);
-    gap: 24px;
-    align-items: start;
-    .composer, .library {
-      border-radius: var(--ui-radius-large);
-      border: 1px solid var(--el-border-color-lighter);
-      background: var(--el-bg-color);
-      min-height: 0;
-      min-width: 0;
-    }
-    .composer { height: clamp(520px, calc(var(--appContentHeight, 100dvh) - 148px), 730px); }
-    .library { padding: 20px; min-height: clamp(520px, calc(var(--appContentHeight, 100dvh) - 148px), 730px); }
-    h2 {
-      margin: 0 0 18px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 17px;
-      font-weight: 600;
-      line-height: 1.5;
-      color: var(--el-text-color-primary);
-      svg { font-size: 19px; color: var(--el-text-color-secondary); }
-    }
-    .projectGrid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
-      grid-auto-rows: 1fr;
-      gap: 16px;
-    }
-    @container remakeHome (max-width: 740px) {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 16px;
-      .library { min-height: 0; padding: 14px; }
-      .composer { height: auto; }
-    }
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+    grid-auto-rows: 1fr;
+    gap: 20px;
   }
 }
 </style>

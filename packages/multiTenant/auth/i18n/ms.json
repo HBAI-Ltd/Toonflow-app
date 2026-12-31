@@ -22,7 +22,6 @@
   "修改注册开关": "Perubahan pendaftaran",
   "已关闭自助注册": "Pendaftaran Perkhidmatan Diri Ditutup",
   "已开放自助注册": "Pendaftaran Perkhidmatan Diri Terbuka",
-  "用户": "Pengguna",
   "用户管理": "Pengurusan pengguna",
   "用户与团队": "Pengguna dan Pasukan",
   "允许注册": "Benarkan pendaftaran",
@@ -34,5 +33,15 @@
   "重置账号密码": "Mengembalikan kata laluan akaun",
   "注册设置": "Pendaftaran Settings",
   "自助注册": "Pendaftaran Perkhidmatan Diri",
-  "最近登录": "Log masuk terakhir"
+  "最近登录": "Log masuk terakhir",
+  "成员账号": "Nombor akaun ahli",
+  "成员怎么加入？": "Bagaimanakah ahli boleh menyertai pasukan?",
+  "成员自行注册": "Ahli mendaftar sendiri",
+  "管理员添加": "Ditambah oleh pentadbir",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Akaun pentadbir hanya boleh mengurus laman. Anda dan ahli pasukan perlu menggunakan akaun ahli untuk log masuk ke ruang penciptaan.",
+  "仅管理员能创建账号": "Hanya pentadbir boleh mencipta akaun",
+  "请新增一个成员账号，或允许成员自行注册。": "Tambah akaun ahli atau benarkan ahli mendaftar sendiri.",
+  "已有可登录的成员账号。": "Akaun ahli yang boleh digunakan untuk log masuk sudah tersedia.",
+  "允许成员自行注册吗？": "Benarkan ahli mendaftar sendiri?",
+  "在登录页注册账号": "Daftar akaun pada halaman log masuk"
 }

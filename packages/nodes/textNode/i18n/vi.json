@@ -18,7 +18,6 @@
   "切换到原文": "Chuyển sang mã nguồn",
   "请从文件树打开工作区内的链接": "Vui lòng mở liên kết trong không gian làm việc từ cây tệp",
   "请先在设置中添加模型": "Vui lòng thêm mô hình trong cài đặt trước",
-  "取消": "Hủy",
   "生成": "Tạo",
   "生成模型": "Mô hình tạo",
   "文本保存失败": "Lưu văn bản không thành công",
@@ -26,9 +25,7 @@
   "文本内容无效": "Nội dung văn bản không hợp lệ",
   "文本尚未加载": "Văn bản chưa được tải",
   "文本尚未加载，无法保存": "Văn bản chưa được tải, không thể lưu",
-  "文本生成中，请稍后修改": "Văn bản đang được tạo, vui lòng chỉnh sửa sau",
   "文本文件路径无效": "Đường dẫn tệp văn bản không hợp lệ",
-  "文本文件已被其他编辑器修改，请重新加载节点": "Tệp văn bản đã bị trình chỉnh sửa khác thay đổi, vui lòng tải lại nút",
   "文本正在生成，请完成后再刷新节点": "Văn bản đang được tạo, vui lòng hoàn tất trước khi làm mới nút",
   "文件路径必须位于工作区内": "Đường dẫn tệp phải nằm trong không gian làm việc",
   "文件路径超出工作区": "Đường dẫn tệp nằm ngoài không gian làm việc",
@@ -47,5 +44,13 @@
   "Markdown 编辑工具": "Công cụ chỉnh sửa Markdown",
   "Markdown 预览失败": "Không thể xem trước Markdown",
   "编辑字幕": "Chỉnh sửa phụ đề",
-  "编辑字幕原文": "Chỉnh sửa văn bản gốc của phụ đề"
+  "编辑字幕原文": "Chỉnh sửa văn bản gốc của phụ đề",
+  "文档内容已变化，请重新读取后编辑": "Nội dung tài liệu đã thay đổi, vui lòng đọc lại và chỉnh sửa.",
+  "画布中的正文与磁盘内容不同，未覆盖磁盘。请先复制当前正文，再重新读取磁盘": "Nội dung trên bảng vẽ khác với nội dung trên đĩa nên tệp trên đĩa không bị ghi đè. Hãy sao chép nội dung hiện tại trước rồi đọc lại từ đĩa",
+  "浏览器无法暂存生成编号，刷新后请在节点目录中查看生成结果": "Trình duyệt không lưu tạm được mã tác vụ tạo. Sau khi làm mới, hãy xem kết quả trong thư mục nút",
+  "未能确认生成结果，已保留原文。可在项目中核对 {0}": "Không xác nhận được kết quả tạo nên đã giữ văn bản gốc. Có thể kiểm tra {0} trong dự án",
+  "正文尚未保存，请稍后重试": "Nội dung chưa được lưu. Hãy thử lại sau",
+  "正文已变化，生成结果已单独保存在 {0}": "Nội dung đã thay đổi. Kết quả tạo được lưu riêng tại {0}",
+  "正在生成或输入文本，请稍后修改": "Đang tạo hoặc nhập văn bản. Hãy chỉnh sửa sau",
+  "重试保存": "Thử lưu lại"
 }

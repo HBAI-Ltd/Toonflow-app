@@ -7,7 +7,7 @@ import { choice, durationField, fitSize, imageAttachment, numeric, prepareJob, t
 const repeat = numeric("count", "播放次数", 2, 2, 100);
 const length = numeric("seconds", "片段时长（秒）", 5, 0.1, 86400, 0.1);
 const seconds = numeric("seconds", "过渡时长（秒）", 0.5, 0.05, 120, 0.05);
-const direction = choice("mode", "方向", markMessages({ both: "淡入与淡出", in: "淡入", out: "淡出" }));
+const direction = markMessages(choice("mode", "方向", { both: "淡入与淡出", in: "淡入", out: "淡出" }));
 
 export const timelineTools = markMessages([
   tool("剪辑", "merge-video", "拼接视频", [], { ...videoAttachment, multiple: true, attachmentLabel: "按播放顺序添加视频" }),

@@ -185,6 +185,9 @@ export type WalletPaymentStatus = { status: number };
 
 export type ModelType = "text" | "image" | "video" | "audio";
 export type ModelDataParams = { type: ModelType | "all" };
+export type MediaEstimateParams = {
+  type: "image" | "video"; model: string; size?: string; resolution?: string; ratio?: string; duration?: number;
+};
 export type ModelPriceStep = {
   inputMinTokens: number;
   inputMaxTokens: number;
@@ -235,6 +238,8 @@ export type ModelBilling = {
   idleCacheRead?: number;
   idleCacheWrite?: number;
   rule?: ModelPriceRule;
+  /** 仅本次管理员询价。按模型声明的规格、不带参考素材向官方询得的人民币预估总价。 */
+  specEstimates?: { spec: string; ratio?: string; duration?: number; total: number }[];
   /** 复杂规则无法完整解析时仅供展示，不能作为每次费用或自动定价依据。 */
   basePriceRange?: { min: number; max: number };
   ruleDescription?: string;
@@ -348,6 +353,8 @@ export interface Channel {
   getWalletPaymentStatus(orderNumber: string, options: AuthenticatedOptions): Promise<WalletPaymentStatus>;
   getModelData(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelData[]>;
   getModelPrice(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelPriceData[]>;
+  /** 仅按指定规格询价，返回本次预估总额（人民币元），不提交生成任务。 */
+  getMediaEstimate?(params: MediaEstimateParams, options: AuthenticatedOptions): Promise<number | undefined>;
   getProviderSource(options: AuthenticatedOptions): Promise<ProviderSources>;
   getVendors(kind: VendorKind, options?: RequestOptions): Promise<Vendor[]>;
   getVendorSource(id: string, kind: VendorKind, options?: RequestOptions): Promise<VendorSource>;

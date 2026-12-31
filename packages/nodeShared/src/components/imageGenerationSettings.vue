@@ -1,10 +1,11 @@
 <template>
-  <mediaSizePicker v-model:size="size" v-model:ratio="ratio" label="图片" suffix="1张" :sizes="sizes" :ratios="ratios" :disabled="disabled" :adjustment="adjustment">
+  <mediaSizePicker v-model:size="size" v-model:ratio="ratio" label="图片" :suffix="translate('1张')" :sizes="sizes" :ratios="ratios" :disabled="disabled" :adjustment="adjustment">
     <modelForm v-model="other" :rules="model?.rules" :disabled="disabled" />
   </mediaSizePicker>
 </template>
 
 <script setup lang="ts">
+import { translate } from "@toonflow/i18n/vue";
 import type { NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import mediaSizePicker from "./mediaSizePicker.vue";
 import modelForm from "./modelForm.vue";

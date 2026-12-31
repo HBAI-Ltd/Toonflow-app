@@ -1,7 +1,5 @@
 {
   "0 表示不限制": "0 menunjukkan tiada sekatan",
-  "保存后立即应用于所有使用默认上限的账号。填 0 表示不限制。超出上限后无法新建项目、上传文件或发起生成。": "Selepas simpan, ia akan digunakan dengan serta-merta kepada semua akaun menggunakan had lalai.Tambah dalam 0 untuk tiada had.Anda tidak boleh mencipta projek baru, memuat naik fail, atau memulakan generasi selepas had dilebihi.",
-  "不含回收站里的项目；用量每 30 秒统计一次。": "Item dalam bin kitar semula dikecualikan; penggunaan dikira setiap 30 saat.",
   "不限制": "Tiada batasan",
   "撤销修改": "Pembatalan Perubahan",
   "单独上限（MB）": "Bilik Bilik ( MB )",
@@ -20,13 +18,11 @@
   "默认空间上限已更新": "Batas ruang lalai telah dikemas kini",
   "默认配额": "Kadar yang dikehendaki",
   "默认上限": "Peringkat atas defisit",
-  "默认项目空间上限（MB）": "Projek lalai had ruang ( MB )",
   "上限": "Tertinggi had",
   "设置个人空间上限": "Menetapkan sempadan ruang peribadi",
   "设置默认空间上限": "Menetapkan had ruang lalai",
   "设置默认上限": "Menetapkan had atas default",
   "使用默认": "Penggunaan default",
-  "项目空间": "Projek ruang",
   "项目与空间": "Projek dan ruang",
   "已恢复默认上限": "Kembali ke bumbung default",
   "已用": "digunakan",
@@ -36,5 +32,8 @@
   "账号空间": "ruang akaun",
   "账号空间上限已更新": "Batas ruang akaun dikemaskini",
   "重新读取默认上限": "Menyelesaikan had atas default",
-  "重新读取上限": "Menyelesaikan had atas"
+  "重新读取上限": "Menyelesaikan had atas",
+  "默认账号空间上限（MB）": "Had ruang akaun lalai (MB)",
+  "项目和个人素材库共用账号空间。填 0 表示不限制。保存后立即应用于所有使用默认上限的账号。达到上限后无法新建项目、上传文件或发起生成。": "Projek dan perpustakaan bahan peribadi berkongsi ruang akaun. Masukkan 0 untuk tiada had. Selepas disimpan, perubahan terus digunakan pada semua akaun yang menggunakan had lalai. Apabila had dicapai, anda tidak boleh mencipta projek, memuat naik fail atau memulakan penjanaan.",
+  "用量包含本人项目和个人素材库，不含回收站里的项目。": "Penggunaan merangkumi projek sendiri dan perpustakaan bahan peribadi, tidak termasuk projek dalam tong kitar semula."
 }

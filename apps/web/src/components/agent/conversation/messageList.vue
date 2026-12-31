@@ -69,17 +69,21 @@
               </div>
             </template>
           </chat-item>
-          <div v-if="editingId === item.id" class="editingActions">
-            <el-button text size="small" :disabled="busy || deletingId !== undefined || voiceActive" @click="emit('cancelEdit')"><icon-x :size="14" />取消</el-button>
-            <span class="editingHint">正在下方编辑</span>
+          <div v-if="!item.streaming" class="messageActions">
+            <template v-if="editingId === item.id">
+              <el-button text size="small" :disabled="busy || deletingId !== undefined || voiceActive" @click="emit('cancelEdit')"><icon-x :size="14" />取消</el-button>
+              <span class="editingHint">正在下方编辑</span>
+            </template>
+            <template v-else>
+              <el-button v-if="item.content" class="messageAction" text circle aria-label="复制消息" title="复制消息" @click="emit('copy', mentionPlainText(item.content, item.mentions))"><icon-copy :size="14" /></el-button>
+              <template v-if="item.role === 'user'">
+                <el-button class="messageAction" text circle :disabled="locked || remoteRunning" aria-label="编辑消息" title="编辑消息" @click="emit('edit', item)"><icon-pencil :size="14" /></el-button>
+              </template>
+              <el-button v-if="item.error && !item.report && !item.agentMessage" class="messageAction" text circle :disabled="locked || remoteRunning || editingId !== undefined" aria-label="重新回答" title="重新回答" @click="emit('retry', item)"><icon-refresh :size="14" /></el-button>
+              <el-button v-if="!item.report && !item.agentMessage" class="messageAction" text circle :loading="branchingId === item.id" :disabled="locked || remoteRunning || !(item.entryId || item.replyTo)" aria-label="从此消息创建分支" title="从此消息创建分支" @click="emit('branch', item)"><icon-arrow-fork v-if="branchingId !== item.id" :size="14" style="transform: rotate(90deg)" aria-hidden="true" /></el-button>
+              <el-button v-if="!item.report && !item.agentMessage" class="messageAction" text circle :loading="deletingId === item.id" :disabled="locked || remoteRunning" aria-label="删除消息" title="删除消息" @click="emit('delete', item)"><icon-trash v-if="deletingId !== item.id" :size="14" /></el-button>
+            </template>
           </div>
-          <messageActions v-else-if="item.content || !item.report && !item.agentMessage" :active="active && !item.streaming" :userMessage="item.role === 'user'">
-            <el-button v-if="item.content" text circle aria-label="复制消息" title="复制消息" @click="emit('copy', mentionPlainText(item.content, item.mentions))"><icon-copy :size="14" /></el-button>
-            <el-button v-if="item.role === 'user'" text circle :disabled="locked || remoteRunning" aria-label="编辑消息" title="编辑消息" @click="emit('edit', item)"><icon-pencil :size="14" /></el-button>
-            <el-button v-if="item.error && !item.report && !item.agentMessage" text circle :disabled="locked || remoteRunning || editingId !== undefined" aria-label="重新回答" title="重新回答" @click="emit('retry', item)"><icon-refresh :size="14" /></el-button>
-            <el-button v-if="!item.report && !item.agentMessage" text circle :loading="branchingId === item.id" :disabled="locked || remoteRunning || !(item.entryId || item.replyTo)" aria-label="从此消息创建分支" title="从此消息创建分支" @click="emit('branch', item)"><icon-arrow-fork v-if="branchingId !== item.id" :size="14" style="transform: rotate(90deg)" aria-hidden="true" /></el-button>
-            <el-button v-if="!item.report && !item.agentMessage" text circle :loading="deletingId === item.id" :disabled="locked || remoteRunning" aria-label="删除消息" title="删除消息" @click="emit('delete', item)"><icon-trash v-if="deletingId !== item.id" :size="14" /></el-button>
-          </messageActions>
           <browserPanel v-if="browserMessages.tools.has(item.id)" class="browserPreview" :tools="browserMessages.tools.get(item.id)!" :directory="directory" :active="active" :live="item.id === browserMessages.liveMessageId" />
         </div>
       </div>
@@ -103,7 +107,6 @@ import type { AgentToolCall } from "@toonflow/contracts/agent/types";
 import chatItem from "@tdesign-vue-next/chat/es/chat-item";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
 import messageMarkdown from "@/components/messageMarkdown.vue";
-import messageActions from "./messageActions.vue";
 import { brandName } from "@/stores/multiTenant";
 import attachmentList from "../attachmentList.vue";
 import mentionContent from "../mentionContent.vue";
@@ -386,63 +389,55 @@ const welcomeSuggestions = [
       position: absolute;
       top: 0;
       left: 0;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-start;
       width: 100%;
       box-sizing: border-box;
-      padding: 0 12px 16px;
+      padding: 0 12px 12px;
 
       &[aria-current="true"]:focus {
         outline: none;
         .messageContent { border-inline-start: 2px solid var(--el-color-primary); padding-inline-start: 8px; }
       }
 
-      > .t-chat__inner {
-        flex: 1;
-        min-width: 0;
+      @media (hover: hover) {
+        &:not(:hover):not(:has(:focus-visible)) {
+          .messageActions {
+            opacity: 0;
+            pointer-events: none;
+          }
+        }
       }
 
       .messageActions {
-        align-self: flex-end;
-        flex: none;
-        margin-inline: 4px -8px;
-      }
-
-      @media (hover: hover) {
-        &:not(:hover):not(:focus-within) .messageActions:not(.touchScreen):not(:has([aria-expanded="true"])) {
-          opacity: 0;
-          pointer-events: none;
-        }
-      }
-
-      .browserPreview { flex-basis: 100%; min-width: 0; margin-top: 6px; }
-
-      &.userMessage {
-        flex-direction: row-reverse;
-
-        > .t-chat__inner {
-          flex: none;
-          max-width: 80%;
-        }
-
-        .messageActions {
-          flex: 1;
-          margin-inline: 0;
-          justify-content: flex-start;
-        }
-      }
-
-      &.editingMessage > .t-chat__inner {
-        width: 100%;
-        max-width: 100%;
-      }
-
-      .editingActions {
         display: flex;
         align-items: center;
         gap: 4px;
         margin-top: 4px;
+
+        .el-button {
+          margin: 0;
+
+          .tabler-icon {
+            flex-shrink: 0;
+          }
+        }
+
+        .messageAction {
+          width: 24px;
+          height: 24px;
+          padding: 0;
+          color: var(--el-text-color-secondary);
+        }
+      }
+
+      .browserPreview { margin-top: 6px; }
+
+      &.userMessage .messageActions {
+        justify-content: flex-end;
+      }
+
+      &.editingMessage .t-chat__inner.user .t-chat__content .t-chat__detail {
+        width: 100%;
+        max-width: 100%;
       }
 
       &.editingMessage .messageContent {
@@ -470,7 +465,7 @@ const welcomeSuggestions = [
 
       &.user .t-chat__content .t-chat__detail {
         width: auto;
-        max-width: 100%;
+        max-width: 80%;
         background: transparent;
       }
     }
@@ -496,9 +491,9 @@ const welcomeSuggestions = [
       &[data-theme-part="userMessage"] {
         --messageText: var(--themeUserMessageText, var(--el-text-color-primary));
         padding: 6px 10px;
-        background: var(--themeUserMessageBackground, color-mix(in srgb, var(--el-color-primary) 16%, var(--el-bg-color)));
+        background: var(--themeUserMessageBackground, color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color)));
         border-radius: var(--themeUserMessageRadius, calc(var(--ui-radius) * 1.25));
-        outline: 1px solid var(--themeUserMessageBorder, color-mix(in srgb, var(--el-color-primary) 24%, transparent));
+        outline: 1px solid var(--themeUserMessageBorder);
         outline-offset: -1px;
         box-shadow: var(--themeUserMessageShadow, none);
       }

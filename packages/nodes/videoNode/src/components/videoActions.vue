@@ -76,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import { t } from "@toonflow/i18n/vue";
 import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import videoFilmstrip from "./videoFilmstrip.vue";
 import videoPlayer from "./videoPlayer.vue";
@@ -133,17 +134,17 @@ const rangeHint = computed(() => {
   const frames = selectedFrames.value;
   const fps = timing.value?.fps;
   if (frames && fps && Math.abs(frames / fps - (end.value - start.value)) >= 0.005) {
-    return `选区包含 ${frames} 帧，画面时长约 ${(frames / fps).toFixed(2)} 秒。原视频会保留。`;
+    return t`选区包含 ${frames} 帧，画面时长约 ${(frames / fps).toFixed(2)} 秒。原视频会保留。`;
   }
-  return "截取后生成新视频节点，原视频会保留。";
+  return t`截取后生成新视频节点，原视频会保留。`;
 });
 const rangeError = computed(() => {
   if (timingError.value) return timingError.value;
-  if (!timing.value || !duration.value) return "正在读取视频信息…";
+  if (!timing.value || !duration.value) return t`正在读取视频信息…`;
   if (!Number.isFinite(start.value) || !Number.isFinite(end.value) || start.value < 0 || end.value <= start.value || end.value > duration.value) {
-    return "请选择有效的起止时间。";
+    return t`请选择有效的起止时间。`;
   }
-  return selectedFrames.value === 0 ? "当前选区没有视频帧，请扩大截取范围。" : "";
+  return selectedFrames.value === 0 ? t`当前选区没有视频帧，请扩大截取范围。` : "";
 });
 const validRange = computed(() => !rangeError.value);
 let controller: AbortController | undefined;

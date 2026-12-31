@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { getQuoteTotal } from "@toonflow/providers";
 import { t, translateMessage } from "@/lib/i18n";
 import { fetchedModelIconSchema } from "../ai/modelIcon";
-import type { ModelPriceData } from "./types";
+import type { MediaEstimateParams, ModelPriceData } from "./types";
 import type {
   AuthenticatedOptions, Captcha, Channel, CreateSubAccountParams, ExploreDetail, ExplorePage, ExploreParams, ExploreProcess, ExploreProject,
   ExploreSubmission, ExploreUploadSignature, ExploreUploadSignatureParams, ForgotPasswordParams, HomeAdvertisement, HomeAdvertisements, Login, LoginParams, ModelData, ModelDataParams, Plugin, PluginExistence, PluginIdentity, PluginsParams, PluginType, PluginUploadSignature, PluginUploadSignatureParams, PointsConsumption,
@@ -50,10 +51,22 @@ const quoteItem = z.object({
 });
 // 只接受可按原值还原的十进制单价。空串、null、布尔值不能转换成零价。
 const quoteDecimal = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
-const quoteAmount = z.union([modelPrice, z.string().trim().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/)
+const amountPattern = /^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/;
+const quoteAmount = z.union([modelPrice, z.string().trim().regex(amountPattern)
   .refine(value => quoteDecimal.format(Number(value)) === value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""))
   .transform(Number)]);
 const optionalAmount = quoteAmount.nullish().transform(value => value ?? undefined);
+const estimateSpec = z.string().min(1).max(128).refine(value => value === value.trim());
+const estimateRequest = z.strictObject({
+  type: z.enum(["image", "video"]), model: estimateSpec, ratio: estimateSpec.optional(),
+  size: estimateSpec.optional(), resolution: estimateSpec.optional(), duration: z.number().positive().max(3600).optional(),
+}).refine(value => value.type === "image" ? value.duration === undefined && value.resolution === undefined : value.size === undefined);
+// getQuoteTotal 也能识别积分和外币，先限定报价明确标注了人民币，避免把美元等误当成人民币。
+const estimateResponse = z.object({
+  price: z.string().trim().max(128).regex(/^(?:(?:约为?|大约|预计|预估|合计|总计|≈|~)\s*)?(?:(?:[¥￥]|CNY|RMB)\s*[\d.,]+|[\d.,]+\s*(?:元|人民币|CNY|RMB))$/i).optional(),
+  tips: z.string().max(2048).optional(), amount: quoteAmount.optional(),
+  unit: z.string().trim().regex(/^(?:元|人民币元?|CNY|RMB|[¥￥])$/i).optional(),
+});
 const cachePrices = { cacheRead: optionalAmount, cacheWrite: optionalAmount };
 const tokenPrices = z.object({ inputPrice: quoteAmount, outputPrice: quoteAmount, ...cachePrices });
 const fixedPrices = z.object({ fixedPrice: quoteAmount });
@@ -92,12 +105,14 @@ const quoteCondition = z.strictObject({
   }).optional(),
 }).refine(condition => condition.op === "exists" || condition.value !== undefined);
 const quoteExtras = z.array(z.strictObject({
-  field: quoteField, source: quoteSource.optional(), calcMethod: z.enum(["count", "count_per_item", "value"]).default("count"),
+  field: quoteField, source: quoteSource.optional(), calcMethod: z.enum(["count", "count_per_item", "value"]).optional(),
   filterField: quoteField.optional(), filterOp: quoteOperator.optional(), filterValue: quoteValue.optional(),
   unitPrice: quoteAmount, freeCount: modelPrice.optional(), divisor: z.number().positive().optional(),
 }).refine(extra => extra.calcMethod === "count_per_item"
   ? !!extra.filterField && !!extra.filterOp && (extra.filterOp === "exists" || extra.filterValue !== undefined)
-  : extra.filterField === undefined && extra.filterOp === undefined && extra.filterValue === undefined))
+  : extra.filterOp === undefined && extra.filterValue === undefined && (extra.filterField === undefined
+    || extra.calcMethod === "count" && extra.field === "images" && extra.source === "request" && extra.filterField === "type"))
+  .transform(extra => ({ ...extra, calcMethod: extra.calcMethod ?? "count" as const })))
   .nullish().transform(value => value ?? undefined);
 const quoteMetadata = { model: z.string().nullish(), description: z.string().nullish() };
 const quotePlan = z.strictObject({
@@ -666,6 +681,21 @@ export class Toonflow implements Channel {
       });
     }
     return prices;
+  }
+
+  async getMediaEstimate(params: MediaEstimateParams, options: AuthenticatedOptions): Promise<number | undefined> {
+    const data = estimateRequest.safeParse(params).data;
+    if (!data) return;
+    const result = await this.request<unknown>({
+      ...authenticated(options), method: "POST", path: "/v1/price", data, cache: "no-store",
+    });
+    const quote = estimateResponse.safeParse(result).data;
+    if (!quote || quote.amount !== undefined && !quote.unit) return;
+    const value = quote.price ?? quote.amount;
+    if (value === undefined) return;
+    const total = getQuoteTotal(value, quote.tips);
+    if (!total || !amountPattern.test(quoteDecimal.format(total)) || quote.amount !== undefined && quote.amount !== total) return;
+    return total;
   }
 
   async getModelData(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelData[]> {

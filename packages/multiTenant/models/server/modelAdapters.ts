@@ -8,6 +8,7 @@ import { getChannel, type ModelPriceData } from "@toonflow/multi-tenant-scaffold
 import { mediaModelsSchema, parseAccountProviderSources, validateMediaProviderSource } from "@toonflow/multi-tenant-scaffold/host/utils/media/provider";
 import { imageRatioSchema } from "@toonflow/multi-tenant-scaffold/host/utils/media/schemas";
 import { readMediaMetadata } from "./providerAdapters";
+import { supplementEstimates } from "./mediaEstimates";
 
 const mediaTypeSchema = z.enum(["image", "video", "audio"]);
 const cloudLanguageSchema = providerSchema.extend({ token: z.string().trim().min(1).max(16384).optional() })
@@ -103,6 +104,8 @@ export async function refreshCloudPrices(cloud: Cloud, signal: AbortSignal) {
   }
   if (signal.aborted) fail("请求已取消", 499);
   const prices = applyCloudPrices(cloud, catalog);
+  if (cloud.mediaToken) await supplementEstimates(cloud.mediaModels, prices.officialQuotes, cloud.mediaToken, signal);
+  if (signal.aborted) fail("请求已取消", 499);
   return { cloud: cloudDataSchema.parse(cloud), status: "success" as const, ...prices };
 }
 

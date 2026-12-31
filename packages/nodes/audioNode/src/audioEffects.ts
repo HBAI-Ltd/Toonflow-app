@@ -13,8 +13,8 @@ export const audioGroups = markMessages({ timeline: "音频剪辑", voice: "人�
 const { timeline, voice, repair, mix, tone } = audioGroups;
 export const clipTool: MediaTool = { id: "audioClip", label: "剪辑音频", group: timeline,
   fields: [{ type: "text", key: "segments", label: "保留片段", value: "" }] };
-export const splitTool: MediaTool = { id: "audioSplit", label: "拆分音频", group: timeline,
-  fields: [{ type: "text", key: "cuts", label: "切点", value: "[]" }] };
+export const splitTool = markMessages<MediaTool>({ id: "audioSplit", label: "拆分音频", group: timeline,
+  fields: [{ type: "text", key: "cuts", label: "切点", value: "[]" }] });
 export const speedTool: MediaTool = { id: "audioSpeed", label: "调整播放速度", group: timeline,
   fields: [control("speed", "播放速度（倍）", 1.25, 0.1, 4, 0.05)] };
 export const audioEffects = markMessages<MediaTool[]>([

@@ -1,7 +1,6 @@
 {
   "· 原音轨": "· Rãnh âm thanh gốc",
   "{0} 个镜头": "{0} cảnh quay",
-  "{0} 秒": "{0} giây",
   "按镜头边界切割视频片段": "Cắt video thành các đoạn theo ranh giới cảnh quay",
   "保留完整原声，包含人声、音乐和环境声": "Giữ toàn bộ âm thanh gốc, bao gồm giọng nói, nhạc và âm thanh môi trường",
   "本地分析": "Phân tích cục bộ",
@@ -12,9 +11,7 @@
   "查看镜头 S{0}": "Xem cảnh quay S{0}",
   "当前格式无法预览，仍可尝试本地处理": "Không thể xem trước định dạng hiện tại, vẫn có thể thử xử lý cục bộ",
   "等待上游视频": "Đang chờ video đầu vào",
-  "第 {0} 个关键帧生成失败": "Không thể tạo khung hình chính thứ {0}",
   "第 {0} 个镜头的 AI 参考画面生成失败": "Không thể tạo khung hình tham khảo AI cho cảnh quay thứ {0}",
-  "第 {0} 个视频片段生成失败": "Không thể tạo đoạn video thứ {0}",
   "分镜采样信息无效，请重新执行本地分析": "Thông tin lấy mẫu cảnh quay không hợp lệ, vui lòng phân tích cục bộ lại",
   "分镜检测需要完整的 RGB24 帧": "Phát hiện cảnh quay cần các khung hình RGB24 đầy đủ",
   "分镜检测已经结束": "Quá trình phát hiện cảnh quay đã kết thúc",
@@ -55,7 +52,6 @@
   "每个镜头提取一张关键帧": "Trích xuất một khung hình chính cho mỗi cảnh quay",
   "请勾选关键帧或视频片段后重新分析": "Chọn khung hình chính hoặc đoạn video rồi phân tích lại.",
   "请填写有效的画面变化幅度和最短镜头时长": "Vui lòng nhập ngưỡng chuyển cảnh và thời lượng cảnh quay tối thiểu hợp lệ",
-  "请先启用{0}节点插件": "Vui lòng bật plugin nút {0} trước",
   "请先选择有效工作区并完成本地分析": "Vui lòng chọn không gian làm việc hợp lệ và hoàn tất phân tích cục bộ trước",
   "请先选择支持图片输入的 AI 模型": "Vui lòng chọn mô hình AI hỗ trợ đầu vào hình ảnh trước",
   "请先在设置中添加模型": "Vui lòng thêm mô hình trong cài đặt trước",
@@ -105,5 +101,14 @@
   "AI 分析报告已生成": "Báo cáo phân tích bằng AI đã sẵn sàng",
   "AI 辅助": "AI hỗ trợ",
   "AI 每次最多分析 200 个镜头，请先将长视频分段；本地分析结果已保留": "Phân tích có AI hỗ trợ tối đa 200 cảnh quay mỗi lần. Hãy chia video dài trước; kết quả phân tích cục bộ đã được giữ",
-  "AI 未返回有效 JSON，请重新进行 AI 分析": "AI không trả về JSON hợp lệ, vui lòng thực hiện lại phân tích có AI hỗ trợ"
+  "AI 未返回有效 JSON，请重新进行 AI 分析": "AI không trả về JSON hợp lệ, vui lòng thực hiện lại phân tích có AI hỗ trợ",
+  "逐帧拉片": "Phân tích từng khung hình",
+  "参考视频时间范围无效": "Khoảng thời gian video tham chiếu không hợp lệ",
+  "分镜缺少采样时间": "Cảnh quay thiếu thời điểm lấy mẫu",
+  "分镜缺少可用画面": "Cảnh quay thiếu khung hình khả dụng",
+  "关键帧生成失败": "Không tạo được khung hình chính",
+  "截取后的参考视频超过 100 MB": "Video tham chiếu sau khi cắt vượt quá 100 MB",
+  "没有读取到视频画面": "Không đọc được khung hình video",
+  "视频片段生成失败": "Không tạo được đoạn video",
+  "未能截取有效的镜头参考视频": "Không cắt được video tham chiếu hợp lệ cho cảnh quay"
 }

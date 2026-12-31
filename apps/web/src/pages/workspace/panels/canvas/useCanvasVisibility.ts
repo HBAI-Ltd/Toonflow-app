@@ -100,5 +100,5 @@ export function useCanvasVisibility(flow: ReturnType<typeof useVueFlow>, active:
       allNodesOutside.value = false;
     });
   }, { immediate: true, flush: "post" });
-  return { allNodesOutside, visibleGlowEdges };
+  return { allNodesOutside, visibleGlowEdges, dim };
 }

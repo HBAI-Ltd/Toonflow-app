@@ -10,7 +10,7 @@ type Scale = (yuan: string) => string;
 
 const decimal = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
 // 先把科学计数法还原成十进制。超出换算精度的报价不截断，也不按零元处理。
-function units(value: number) {
+export function quoteUnits(value: number) {
   if (!Number.isFinite(value) || value < 0) return;
   const text = decimal.format(value);
   if (!/^\d{1,16}(?:\.\d{1,12})?$/.test(text)) return;
@@ -18,12 +18,16 @@ function units(value: number) {
   return BigInt(whole + fraction.padEnd(12, "0"));
 }
 
+export function quoteDecimal(value: bigint) {
+  const raw = value.toString().padStart(13, "0");
+  return (raw.slice(0, -12) + "." + raw.slice(-12)).replace(/\.?0+$/, "");
+}
+
 function scaled(value: number, scale: Scale, divisor = 1) {
-  const price = units(value);
-  const base = units(divisor);
+  const price = quoteUnits(value);
+  const base = quoteUnits(divisor);
   if (price === undefined || !base || price * 1000000000000n % base) return "";
-  const raw = (price * 1000000000000n / base).toString().padStart(13, "0");
-  return scale((raw.slice(0, -12) + "." + raw.slice(-12)).replace(/\.?0+$/, ""));
+  return scale(quoteDecimal(price * 1000000000000n / base));
 }
 
 // 本站只按输入总量（含缓存）选档。同一输入区间下的输出分档须连续、无重叠并且完全同价。
@@ -88,11 +92,19 @@ function textPrice(item: SetupProduct, quote: Quote, scale: Scale): PricePlan | 
 }
 
 function conditions(item: SetupProduct, condition: Condition): PriceRuleCondition[] | undefined {
-  const { field, op, value } = condition;
+  const { op, value } = condition;
+  const field = item.type === "image" && condition.field === "resolution" ? "size" : condition.field;
   // 自动来源优先看响应，不能假设它与请求一致。仅接受网关能核实的同名标量。
   if (condition.aggregate || condition.source !== "request" || value === undefined) return;
   const values = Array.isArray(value) ? value : [value];
   if (!values.length || values.some(v => typeof v !== typeof values[0])) return;
+  if (item.type === "image" && condition.field === "resolution") {
+    // 图像网关以 size 传递档位。只认模型声明中完全相同的尺寸，不从像素或宽高比猜测档位。
+    if (op !== "in" && op !== "eq") return;
+    const sizes = item.imageSizes?.filter(size => values.includes(size));
+    if (!sizes?.length) return;
+    return [sizes.length === 1 ? { field, op: "eq", value: sizes[0]! } : { field, op: "in", value: sizes }];
+  }
   if (field === "duration" || field === "resolution" || field === "generateAudio") {
     if (item.type !== "video" || field === "duration" && (!item.videoSpecs?.length || item.videoSpecs.some(row => !row.duration.length))) return;
     const kind = field === "duration" ? "number" : field === "generateAudio" ? "boolean" : "string";
@@ -114,8 +126,24 @@ function multiplier(rule: Rule, plan: Plan) {
   return { field: Array.isArray(fields) ? fields[0] : fields, divisor: rule.multiply_divisor ?? 1 };
 }
 
+// 只有“成品时长 × 单价，未知时长暂按固定金额”这一完整组合能自动换算音频售价。
+function audioDurationPrice(rule: Rule, scale: Scale): ModelPrice | undefined {
+  const [rate, hold] = rule.plans;
+  if (rule.plans.length !== 2 || !rate || !hold || rule.multiply_by !== undefined || (rule.multiply_divisor ?? 1) !== 1
+    || rate.extra?.length || hold.extra?.length || rate.price <= 0 || hold.price <= 0
+    || rate.multiply_by !== "duration" || rate.multiply_bySource !== "response" || rate.conditions?.length !== 1
+    || hold.multiply_by !== undefined || hold.conditions?.length) return;
+  const condition = rate.conditions[0]!;
+  if (condition.aggregate || condition.field !== "duration" || condition.source !== "response"
+    || condition.op !== "gt" || condition.value !== 0) return;
+  const amount = scaled(rate.price, scale);
+  const reservation = scaled(hold.price, scale);
+  if (amount && reservation) return { mode: "perSecond", amount, reservation };
+}
+
 function mediaPrice(item: SetupProduct, rule: Rule, scale: Scale): ModelPrice | undefined {
   if (rule.extra?.length) return;
+  if (item.type === "audio" && rule.plans.some(plan => plan.multiply_bySource === "response")) return audioDurationPrice(rule, scale);
   // 无乘数的无条件方案必定命中，其后的方案不会生效。全都同价时无需在本站重建条件。
   const end = rule.multiply_by ? -1 : rule.plans.findIndex(plan => !plan.conditions?.length && !plan.multiply_by);
   const applicable = end < 0 ? rule.plans : rule.plans.slice(0, end + 1);
@@ -220,6 +248,10 @@ export function officialQuoteLabel(item: SetupProduct): string {
   }
   const rule = quote?.rule;
   if (rule?.plans.length) {
+    if (item.type === "audio") {
+      const rate = rule.plans.find(plan => plan.multiply_bySource === "response" && plan.multiply_by === "duration");
+      if (rate) return t`按成品时长结算 · ${decimal.format(rate.price)} 元/秒`;
+    }
     const extras = [...(rule.extra ?? []), ...rule.plans.flatMap(plan => plan.extra ?? [])];
     const label = t`基础价 ${range(rule.plans.map(plan => plan.price))} ${ruleUnit(rule)}`;
     if (!extras.length) return label;
@@ -239,6 +271,9 @@ export function manualPriceReason(item: SetupProduct) {
   }
   if (quote.type === 2 && !item.videoSpecs?.some(row => row.duration.length)) {
     return translate("无法核对计费时长，请手动设置售价。");
+  }
+  if (item.type === "audio" && quote.rule?.plans.some(p => p.multiply_bySource === "response" && p.multiply_by === "duration")) {
+    return translate("无法自动确定每秒售价和单次上限，请手动设置。");
   }
   if (quote.type === 3 || quote.type === 5) {
     if (!item.contextWindow || !item.maxOutputTokens) return translate("缺少模型的 Token 上限，无法确认报价是否覆盖所有用量。");

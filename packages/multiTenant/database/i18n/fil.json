@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Migration na mag-aalis: duplicated {0} Total sheets {1} Ano, checked. Please restart the service for effect; ang lahat ng mga operasyon ng pagsusuri ay mag-suspensed hanggang sa reboot.",
   "确认只保存连接": "I-confirm that only sa mga koneksyon",
   "收起其他驱动": "Ang mga drive ay mag-destroy",
-  "系统": "Mga sistema",
-  "系统设置": "Mga Settings ng System",
   "先测试连接，确认目标库是否为空。": "Tapos na ang link upang makakakuha ng pag-aaral na ang target library ay walang.",
   "卸载数据库驱动": "Pag-install ang database driver",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "Sa pag-select ng drive, ang connection ay maaaring mag-tested bago makakuha ng pag-switch lamang ang connection o migrate ang mga data na may mga ito.",

@@ -6,6 +6,9 @@ export function trimPrice(price: ModelPrice): ModelPrice {
   if (price.mode === "perMillionTokens") return rates(price);
   if (price.mode === "tieredTokens") return { ...price, tiers: price.tiers.map(rates) };
   if (price.mode === "rule") return { ...price, plans: price.plans.map(plan => ({ ...plan, amount: trimAmount(plan.amount) })), fallback: price.fallback === null ? null : trimAmount(price.fallback) };
+  if (price.mode === "perSecond" && price.reservation !== undefined) {
+    return { ...price, amount: trimAmount(price.amount), reservation: trimAmount(price.reservation) };
+  }
   return { ...price, amount: trimAmount(price.amount) };
 }
 

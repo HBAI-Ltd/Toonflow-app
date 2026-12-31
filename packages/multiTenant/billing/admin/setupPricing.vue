@@ -67,7 +67,10 @@
           <button v-for="type in categories" :key="type" type="button" :aria-pressed="filter === type"
             :disabled="locked || !entries.some(row => row.type === type)" @click="filter = type">{{ category(type) }}</button>
         </div>
-        <el-button v-if="groupTypes.length" text :icon="IconAdjustmentsHorizontal" :disabled="locked" @click="openGroup">{{ translate("同类模型一起改") }}</el-button>
+        <el-button text type="primary" :icon="allSelected ? IconDeselect : IconSelectAll" :disabled="locked || !selectable.length" @click="toggleAll">
+          {{ allSelected ? (filter ? translate("取消本类全选") : translate("取消全选")) : (filter ? translate("全选本类") : translate("全选")) }}
+        </el-button>
+        <el-button v-if="groupTypes.length" class="groupEdit" text :icon="IconAdjustmentsHorizontal" :disabled="locked" @click="openGroup">{{ translate("同类模型一起改") }}</el-button>
       </div>
       <section v-if="groupOpen" class="softPanel groupPrice">
         <el-select v-model="groupType" :aria-label="translate('统一调价的模型类型')" @change="resetGroup">
@@ -103,11 +106,12 @@
                 <span class="priceTitle">
                   <span v-if="!row.item.enabled">{{ translate("路由已停用") }}</span>
                   <span v-else-if="!row.card" class="setPrice">{{ translate("设置成员售价") }}</span>
-                  <span v-else>{{ row.card.basis }}</span>
+                  <span v-else>{{ row.card.basis }}<template v-if="row.usesBase"> · {{ translate("建议售价") }}</template></span>
                   <icon-pencil v-if="row.item.enabled" :size="15" aria-hidden="true" />
                 </span>
                 <template v-if="row.item.enabled">
-                  <span v-if="row.card?.fields" class="specFields" :class="{ longSpec: row.card.fields.some(field => field.label.length > 6) }">
+                  <span v-if="row.card?.fields" class="specFields" :class="{ longSpec: row.card.fields.some(field =>
+                    field.label.length > 6 || field.amount.length > 8 || field.yuan.length > 8) }">
                     <span v-for="field in row.card.fields" :key="field.label" class="specField">
                       <span class="specName">{{ field.label }}</span>
                       <b>{{ field.amount }}</b>
@@ -144,13 +148,14 @@
             :now="now" :percent="percent" :defaultPlan="defaultPlan(row.item)" @cancel="editing = ''" @save="saveEdit" />
         </template>
       </div>
-      <p v-if="usesInputRate" class="notice">{{ translate("未报价的缓存读写按输入价收费，可点模型价格修改。") }}</p>
+      <p v-if="usesInputRate && (!filter || filter === 'text')" class="notice">{{ translate("未报价的缓存读写按输入价收费，可点模型价格修改。") }}</p>
       <div v-if="!editing && !groupOpen" class="publishBar">
         <div class="notice" role="status">
           <span>{{ t`已选 ${picked.length} 个模型` }}</span>
           <el-button v-if="missing.length && !badPercent" link type="warning" :disabled="busy" @click="fillMissing">
             {{ t`请先为 ${missing.length} 个模型设置价格` }} <icon-chevron-right :size="15" />
           </el-button>
+          <span v-if="showEstimateNotice">{{ translate("成员按站点售价付费。盈亏仅供参考，实际成本以对应供应商的账单为准。") }}</span>
         </div>
         <nav class="flowActions">
           <el-button text :disabled="busy" @click="setStage(1)">{{ translate("上一步") }}</el-button>
@@ -177,14 +182,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, watch } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
-import { IconAdjustmentsHorizontal, IconChevronRight, IconCircleCheckFilled, IconCoins, IconGift, IconMinus, IconPencil, IconPlus, IconSparkles, IconWallet } from "@tabler/icons-vue";
+import { IconAdjustmentsHorizontal, IconChevronRight, IconCircleCheckFilled, IconCoins, IconDeselect, IconGift, IconMinus, IconPencil, IconPlus, IconSelectAll, IconSparkles, IconWallet } from "@tabler/icons-vue";
 import { modelIcon } from "@toonflow/model-icons";
 import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElSkeleton } from "element-plus";
 import type { AdminRequest, SetupCatalog } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { amount, billingUnitSchema, micros, type BillingUnitSettings, type BillingUnitSnapshot } from "../config";
 import { batchPriceSchema, savePriceSchema, supportsVideoSpec, type BatchPrice, type PricePlan, type ProductPrice, type ProductType } from "../priceConfig";
 import { applyBillingUnit, billingUnit, unitsPerYuan } from "../unit";
-import { blankRate, canMarkUp, cardPrice, categories, category, markedPrice, missingCache, quoteLabel, resolutionPrice, validPercent, type Adjustment, type Entry, type Sale } from "./setupRates";
+import { baseRates } from "./baseRates";
+import { blankRate, canMarkUp, cardPrice, categories, category, freeRate, markedPrice, missingCache, quoteLabel, resolutionPrice, validPercent, type Adjustment, type Entry, type Sale } from "./setupRates";
 import setupGain from "./setupGain.vue";
 import { trimPricePlan } from "./trimPrice";
 import setupAssistant from "./setupAssistant.vue";
@@ -274,7 +280,9 @@ async function load() {
     }
     snapshot.value = unit;
     applyBillingUnit(unit);
-    entries.value = props.input.products.map(item => ({ ...item, saved: known.get(item.id) }));
+    entries.value = props.input.products.map(item => ({
+      ...item, saved: known.get(item.id), base: baseRates(item),
+    }));
     for (const row of entries.value) {
       if (!selection.value.has(row.id)) selection.value.set(row.id, row.selected);
     }
@@ -325,13 +333,18 @@ function sale(item: Entry): Sale {
   const price = keep ? item.saved?.price : change?.mode === "markup" ? markedPrice(item, unitsPerYuan.value, change.percent)
     : change && change.mode !== "default" ? change.plan : defaultPlan(item);
   const actual = change ? { ...item, label: change.route.label } : item;
-  return { item: actual, selected, pinned: !!keep || !!change && change.mode !== "default", price };
+  const usesBase = !!item.base && !!price && !keep && (change?.mode === "markup"
+    || payer.value === "member" && (!change || change.mode === "default"));
+  return { item: actual, selected, pinned: !!keep || !!change && change.mode !== "default", price, usesBase };
 }
 const rows = computed(() => entries.value.map(sale));
 const visible = computed(() => rows.value.filter(row => !filter.value || row.item.type === filter.value)
   .map(row => ({ ...row, card: row.price && cardPrice(row.item, row.price, now.value, billingUnit.value) })));
+const selectable = computed(() => visible.value.filter(row => row.item.enabled));
+const allSelected = computed(() => selectable.value.length > 0 && selectable.value.every(row => row.selected));
 const picked = computed(() => rows.value.filter(r => r.selected));
 const missing = computed(() => picked.value.filter(r => !r.price));
+const showEstimateNotice = computed(() => picked.value.some(({ price }) => price && !freeRate(price)));
 const pinned = computed(() => picked.value.filter(r => r.pinned).length);
 const adjustable = computed(() => picked.value.length > pinned.value);
 const hasQuote = computed(() => picked.value.some(r => !r.pinned && canMarkUp(r.item, unitsPerYuan.value)));
@@ -344,6 +357,10 @@ function nudge(delta: number) {
   percent.value = String(Number(Math.max(-90, Math.min(900, base + delta)).toFixed(4)));
 }
 function toggle(id: string) { selection.value.set(id, !selection.value.get(id)); }
+function toggleAll() {
+  const selected = !allSelected.value;
+  for (const { item } of selectable.value) selection.value.set(item.id, selected);
+}
 async function edit(id: string) {
   editing.value = id;
   await nextTick();
@@ -565,9 +582,11 @@ onBeforeUnmount(() => controller.abort());
   .publishBar {
     position: sticky; bottom: 0; z-index: 2; padding: 12px 0; background: var(--el-bg-color);
     border-top: 1px solid var(--el-border-color-lighter);
-    .notice { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center; }
+    // 覆盖 Hello 滚动容器下方的 8px 内边距，并留出缩放时卡片边线的取整误差。
+    &::after { content: ""; position: absolute; inset: 0 -2px -9px; z-index: -1; background: inherit; }
+    .notice { display: flex; gap: 6px 12px; flex-wrap: wrap; justify-content: center; align-items: center; line-height: 1.5; }
     .flowActions { margin-top: 10px; }
-    @media (max-height: 600px) { position: static; }
+    @media (max-height: 600px) { position: static; &::after { content: none; } }
   }
   .links, .selectionBar {
     display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap;
@@ -575,6 +594,8 @@ onBeforeUnmount(() => controller.abort());
   }
   .notice { color: var(--el-text-color-regular); text-align: center; font-size: 13px; }
   .selectionBar {
+    justify-content: flex-start;
+    .groupEdit { margin-inline-start: auto; }
     .categories {
       background: var(--el-fill-color-light); padding: 4px; border-radius: 10px; display: flex; flex-wrap: wrap; gap: 3px;
       button {
@@ -583,8 +604,7 @@ onBeforeUnmount(() => controller.abort());
         &:disabled { opacity: .58; }
       }
     }
-    @container setupFlow (max-width: 610px) {
-      justify-content: flex-end;
+    @container setupFlow (max-width: 720px) {
       .categories { width: 100%; button { flex: 1 0 auto; font-size: 12px; padding-inline: 3px; min-height: 40px; } }
     }
   }
@@ -628,14 +648,16 @@ onBeforeUnmount(() => controller.abort());
               .gainText, .costHint { text-align: end; font-size: 12px; }
             }
             @mixin stackedPrice {
-              grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+              grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
               .specField {
+                & + .specField { border-top: 1px solid var(--el-border-color-lighter); padding-top: 6px; }
+                b, .equivalent { text-align: end; }
                 .equivalent { grid-column: 2; grid-row: 2; }
-                .gainText, .costHint { grid-column: 3; grid-row: 1 / 3; align-self: center; }
+                .gainText, .costHint { grid-column: 1; grid-row: 2; text-align: start; }
               }
             }
-            @container (max-width: 229px) { @include stackedPrice; }
-            @container (max-width: 300px) { &.longSpec { @include stackedPrice; } }
+            @container (max-width: 235px) { @include stackedPrice; }
+            &.longSpec { @include stackedPrice; }
           }
           .periodTitle {
             display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px;

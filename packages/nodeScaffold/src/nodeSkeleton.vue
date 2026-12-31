@@ -165,7 +165,10 @@
             <slot v-else />
           </template>
         </div>
-        <slot v-if="processingText" name="processingMask" :text="processingText" />
+        <transition v-if="$slots.processingMask || $slots.statusMask" appear v-bind="maskTransition">
+          <slot v-if="processingText" name="processingMask" :text="processingText" />
+          <slot v-else-if="!processing && !loading && (previewReady || documentTarget)" name="statusMask" />
+        </transition>
       </div>
       <div
         v-for="group in handleGroups"
@@ -243,6 +246,7 @@ import { getAssetOutputs, validateConnection } from "./connection";
 import { moveResizeGrip, resetResizeGrip } from "./resizeGrip";
 import { useNodeEvent } from "./nodeEvent";
 import { useOffscreen } from "./useOffscreen";
+import { useMaskTransition } from "./maskTransition";
 import { useNodeSlots } from "./nodeSlots";
 import nodeSlotButtons from "./nodeSlotButtons";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
@@ -570,6 +574,8 @@ function zoomCanvas(event: WheelEvent) {
 const offscreen = useOffscreen(node, skeletonElement, () => !!(node.selected || node.dragging || topVisible.value || bottomVisible.value || documentTarget.value));
 provide("nodeVisible", offscreen.visible);
 provide("nodeInViewport", offscreen.inView);
+const canvasActive = inject<ShallowRef<boolean> | undefined>("canvasActive", undefined);
+const maskTransition = useMaskTransition(() => !!documentTarget.value || (canvasActive?.value !== false && offscreen.inView.value));
 const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
 const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
@@ -591,14 +597,13 @@ function slotStyle(above: boolean, size: string | number) {
   const center = x + (node.computedPosition.x + node.dimensions.width / 2) * zoom;
   const origin = y + node.computedPosition.y * zoom;
   const end = origin + node.dimensions.height * zoom;
-  const narrow = width < 660;
   // 小窗为单行提示词、模型和生成操作保留空间。极矮时仍允许在卡片内滚动。
   const maxHeight = above ? Math.floor(height * 0.26) : Math.max(Math.floor(height * 0.56), Math.min(114, height - 50), 76);
   // 一行按钮 32px，内边距与边框共 14px。空间有限时优先保留整行，剩下的内容在工具条内滚动。
   const toolbarHeight = 14 + Math.max(1, Math.floor((maxHeight - 14) / 32)) * 32;
   const dx = `clamp(${left - center}px, -50%, calc(${right - center}px - 100%))`;
-  const dy = above ? `max(${top - origin}px, calc(-100% - 12px))`
-    : narrow ? `calc(${bottom - end}px - 100%)` : `min(12px, calc(${bottom - end}px - 100%))`;
+  // 只左右避让，垂直空间不足时让槽位随节点移出视口，避免遮挡节点。
+  const dy = above ? "calc(-100% - 12px)" : "12px";
   // 节点平移出视口后允许浮层一起移走，不把屏幕外的编辑器留在其他节点上方。
   const outside = end < 0 || origin > dimensions.value.height || center < -node.dimensions.width * zoom / 2 ||
     center > dimensions.value.width + node.dimensions.width * zoom / 2;
@@ -610,7 +615,7 @@ function slotStyle(above: boolean, size: string | number) {
     top: above ? "0" : "100%",
     bottom: "auto",
     transformOrigin: "0 0",
-    transform: `scale(${1 / zoom}) translate(${outside ? "-50%" : dx}, ${outside ? above ? "calc(-100% - 12px)" : "12px" : dy})`,
+    transform: `scale(${1 / zoom}) translate(${outside ? "-50%" : dx}, ${dy})`,
     overflow: "auto",
   };
 }

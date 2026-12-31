@@ -46,7 +46,7 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
   async function requireDuration(purpose: "enable" | "request") {
     if (await options.canProbeDuration()) return;
     if (purpose === "enable") fail("无法启用按秒计费。请在每台服务主机或容器中安装匹配系统和架构的 ffprobe，确认服务进程能执行 ffprobe -version 后重试。仅启用 FFmpeg 插件不会安装程序。", 400);
-    fail("本站暂时无法读取视频时长，本次请求尚未提交。请联系管理员恢复 ffprobe 后重试。", 400);
+    fail("本站暂时无法读取媒体时长，本次请求尚未提交。请联系管理员恢复 ffprobe 后重试。", 400);
   }
   async function database() { return await openBillingStore(dataDirectory) ?? fail("账务数据源不可用", 503); }
   async function prices(routes: Route[]): Promise<Map<string, { price: PricePlan; revision: number }>> {
@@ -76,6 +76,9 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
   return {
     assertNoReservations: wallet.assertNoReservations,
     getCharge: wallet.getCharge,
+    needsDuration(terms: unknown) {
+      return needsDuration(readTerms(terms).price);
+    },
     async list(): Promise<ProductPrice[]> {
       const products = await options.products();
       const current = await prices(products);
@@ -152,7 +155,7 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
           if (!details.success) fail("计费记录无效，请联系管理员", 503);
           const actual = calculateModelPrice(details.data.salePrice, evidence.usage, "settle");
           if (!actual && needsDuration(details.data.salePrice)) {
-            fail("视频结果已保留，暂时无法读取实际时长，费用待核实。请联系管理员检查 ffprobe 和视频文件，恢复后点击“复查任务”，无需重新生成。", 400);
+            fail("生成结果已保留，暂时无法读取实际时长，费用待核实。请联系管理员检查 ffprobe 和媒体文件，恢复后点击“复查任务”，无需重新生成。", 400);
           }
           if (!actual) fail("无法确定本次请求的实际计费用量", 400);
           return wallet.settle(chargeId, userId, { amount: actual.amount, usage: evidence.usage }, submissionId);

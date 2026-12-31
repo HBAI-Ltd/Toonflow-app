@@ -113,7 +113,6 @@ function pause() {
 function play() {
   if (!duration.value || !props.active || playing.value) return;
   if (position.value >= duration.value || videos.every(video => video.ended)) seek(0);
-  emit("play");
   playing.value = true;
   resume();
 }
@@ -141,10 +140,7 @@ function seek(time: number) {
 function started(index: number, event: Event) {
   const video = event.target as HTMLVideoElement;
   if (playing.value || video.paused || !props.active) return;
-  if (!duration.value) {
-    emit("play");
-    return;
-  }
+  if (!duration.value) return;
   seek(video.currentTime - offset(index));
   play();
 }

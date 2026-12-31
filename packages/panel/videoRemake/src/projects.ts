@@ -1,7 +1,6 @@
 import type { PanelContext, PanelDirectory, PanelFiles, PanelModelChoice } from "@toonflow/panel-scaffold/runtime";
 import type { ShotInput, VideoTask, VideoVersion } from "./generation";
-import { imagePath, modeLabels, validElements, type RemakeMode, type ShotElement } from "./elements";
-import { replacementPath, sourcePath } from "./replacement";
+import { imagePath, validElements, type ShotElement } from "./elements";
 
 type Database = PanelContext["db"];
 export type Project = { name: string; directory: string; directoryLabel: string };
@@ -11,10 +10,7 @@ export type Shot = ShotInput & {
   prompt: string;
   instruction?: string;
   useFrames?: boolean;
-  mode?: RemakeMode;
   elements?: ShotElement[];
-  referenceClip?: string;
-  targetVideo?: string;
   targetDuration?: number;
   pending?: VideoTask;
   retry?: boolean;
@@ -26,16 +22,7 @@ export type RemakeBrief = {
   request: string;
   scope?: string[];
   scopeBefore?: { ids: string[]; samples: number; requests: number };
-  mode: RemakeMode;
   images: { name: string; path: string }[];
-  targetVideo?: string;
-};
-export type NewRemake = {
-  source?: File;
-  request: string;
-  mode: RemakeMode;
-  images: { name: string; file: File }[];
-  targetVideo?: File;
 };
 export const maxBriefImages = 12;
 export const maxBriefLength = 4000;
@@ -52,7 +39,7 @@ export type Manifest = {
   height: number;
   shots: Shot[];
   brief?: RemakeBrief;
-  history?: { request: string; mode: RemakeMode; shots: number[] }[];
+  history?: { request: string; shots: number[] }[];
   movies?: Movie[];
   textModel?: PanelModelChoice;
   videoModel?: PanelModelChoice;
@@ -140,11 +127,10 @@ function validSamples(shot: Shot) {
     && samples.some(sample => sample.path === shot.image);
 }
 
-function validVideoAsset(path: unknown, folder: "clips" | "replacements" | "exports") {
-  if (path === undefined) return true;
+function validMoviePath(path: unknown) {
   if (typeof path !== "string") return false;
   const name = path.split("/")[2]?.slice(0, -4);
-  return uuid.test(name) && path === `assets/${folder}/${name}.mp4`;
+  return uuid.test(name) && path === `assets/exports/${name}.mp4`;
 }
 
 function validScope(ids: unknown): ids is string[] {
@@ -163,12 +149,10 @@ function validateManifest(data: Manifest) {
     || brief.scopeBefore !== undefined && (!brief.scopeBefore || !validScope(brief.scopeBefore.ids)
       || !Number.isSafeInteger(brief.scopeBefore.samples) || brief.scopeBefore.samples < 0
       || !Number.isSafeInteger(brief.scopeBefore.requests) || brief.scopeBefore.requests < 0)
-    || typeof brief.mode !== "string" || !Object.hasOwn(modeLabels, brief.mode)
     || !Array.isArray(brief.images) || brief.images.length > maxBriefImages
     || !brief.images.every(item => item && typeof item.name === "string" && item.name.length <= maxProjectNameLength
       && typeof item.path === "string" && imagePath.test(item.path))
-    || new Set(brief.images.map(item => item.path)).size !== brief.images.length
-    || !validVideoAsset(brief.targetVideo, "replacements"))) {
+    || new Set(brief.images.map(item => item.path)).size !== brief.images.length)) {
     throw new Error("整片改编要求或素材无效");
   }
   if (data.source !== "") {
@@ -178,7 +162,6 @@ function validateManifest(data: Manifest) {
   if (data.movies !== undefined && (!Array.isArray(data.movies) || !data.shots.length)) throw new Error("成片记录无效");
   if (data.history !== undefined && (!Array.isArray(data.history) || !data.history.every(item =>
     item && validText(item.request) && item.request.length <= maxBriefLength
-    && typeof item.mode === "string" && Object.hasOwn(modeLabels, item.mode)
     && Array.isArray(item.shots) && item.shots.length && item.shots.length <= data.shots.length
     && item.shots.every(index => Number.isSafeInteger(index) && index >= 1 && index <= data.shots.length)
     && new Set(item.shots).size === item.shots.length))) {
@@ -199,12 +182,10 @@ function validateManifest(data: Manifest) {
       || (shot.targetDuration !== undefined && (!Number.isSafeInteger(shot.targetDuration) || shot.targetDuration < 1 || shot.targetDuration > 3600))) {
       throw new Error(`第 ${index + 1} 个分镜的时间、参考帧或提示词无效`);
     }
-    if ((shot.mode !== undefined && (typeof shot.mode !== "string" || !Object.hasOwn(modeLabels, shot.mode)))
-      || (shot.elements !== undefined && !validElements(shot.elements))
+    if ((shot.elements !== undefined && !validElements(shot.elements))
       || (shot.instruction !== undefined && (typeof shot.instruction !== "string" || shot.instruction.length > 100000))
-      || (shot.useFrames !== undefined && typeof shot.useFrames !== "boolean")
-      || !validVideoAsset(shot.referenceClip, "clips") || !validVideoAsset(shot.targetVideo, "replacements")) {
-      throw new Error(`第 ${index + 1} 个分镜的元素或迁移素材无效`);
+      || (shot.useFrames !== undefined && typeof shot.useFrames !== "boolean")) {
+      throw new Error(`第 ${index + 1} 个分镜的元素或生成设置无效`);
     }
     if ((shot.retry !== undefined && typeof shot.retry !== "boolean")
       || (shot.regenerate !== undefined && typeof shot.regenerate !== "boolean")
@@ -217,7 +198,7 @@ function validateManifest(data: Manifest) {
     previousEnd = shot.end;
   }
   for (const movie of data.movies ?? []) {
-    if (!movie?.path || !validVideoAsset(movie.path, "exports") || !Array.isArray(movie.clips)
+    if (!validMoviePath(movie?.path) || !Array.isArray(movie.clips)
       || movie.clips.length !== data.shots.length
       || !movie.clips.every((path, i) => data.shots[i].versions.some(version => version.path === path))) {
       throw new Error("成片文件或镜头版本记录无效");
@@ -229,36 +210,7 @@ function projectEntry(workspace: PanelDirectory, name: string): Project {
   return { name, directory: workspace.directory, directoryLabel: workspace.directoryLabel };
 }
 
-async function prepareInitial(manifest: Manifest, initial: NewRemake, signal: AbortSignal, maxSourceBytes?: number) {
-  const { source, request, mode, images, targetVideo } = initial;
-  if (typeof request !== "string" || request.length > maxBriefLength || typeof mode !== "string" || !Object.hasOwn(modeLabels, mode)) {
-    throw new Error("整片改编要求或改编方式无效");
-  }
-  if (!Array.isArray(images) || images.length > maxBriefImages) throw new Error(`每份改编方案最多添加 ${maxBriefImages} 张图片`);
-  const assets: { path: string; file: File }[] = [];
-  if (source !== undefined) {
-    manifest.source = sourcePath(source, maxSourceBytes);
-    assets.push({ path: manifest.source, file: source });
-  }
-  const brief: RemakeBrief = { mode, request, images: [] };
-  for (const image of images) {
-    if (!validText(image?.name) || !validName(image.name.trim())) throw new Error(`请填写图片用途，最多 ${maxProjectNameLength} 个字符且不能换行`);
-    const { file, name } = image;
-    const path = await replacementPath(file, false, signal);
-    assets.push({ path, file });
-    brief.images.push({ path, name: name.trim() });
-  }
-  if (targetVideo !== undefined) {
-    brief.targetVideo = await replacementPath(targetVideo, true, signal);
-    assets.push({ path: brief.targetVideo, file: targetVideo });
-  }
-  manifest.brief = brief;
-  return assets;
-}
-
-export async function createProject(workspace: PanelDirectory, name: string, initial?: NewRemake,
-  options?: { signal: AbortSignal; maxSourceBytes?: number }): Promise<Project> {
-  const signal = options?.signal ?? new AbortController().signal;
+export async function createProject(workspace: PanelDirectory, name: string, signal: AbortSignal): Promise<Project> {
   signal.throwIfAborted();
   if (!validText(name)) throw new Error("请填写项目名称");
   const title = name.trim();
@@ -270,14 +222,11 @@ export async function createProject(workspace: PanelDirectory, name: string, ini
   if (entries.some(entry => entry.name.toLowerCase() === "assets" && entry.type === "file")) {
     throw new Error("目录中已有名为 assets 的文件，无法存放视频素材");
   }
-  const manifest: Manifest = { toonflowVideoRemake: true, version: 1, name: title, source: "", sourceVideoOffset: 0, duration: 0, width: 0, height: 0, shots: [] };
-  // 所有素材验证通过后再依次写入。清单最后独占创建，失败时不删除任何已写入的素材。
-  const assets = initial ? await prepareInitial(manifest, initial, signal, options?.maxSourceBytes) : [];
+  const manifest: Manifest = {
+    toonflowVideoRemake: true, version: 1, name: title, source: "", sourceVideoOffset: 0, duration: 0, width: 0, height: 0,
+    shots: [], brief: { request: "", images: [] },
+  };
   validateManifest(manifest);
-  for (const { path, file } of assets) {
-    signal.throwIfAborted();
-    await workspace.files.write(path, file, true, signal);
-  }
   signal.throwIfAborted();
   await workspace.files.writeJson(projectFile, manifest, true);
   return projectEntry(workspace, title);

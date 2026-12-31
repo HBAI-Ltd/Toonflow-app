@@ -22,7 +22,7 @@ export type PlatformExecution<Upstream = unknown, Route = PlatformRoute> = {
   route: Route; revision: number; targets: { target: PlatformTarget; upstream: Upstream }[]; terms?: unknown;
 };
 export type PlatformAttempt<Upstream = unknown, Route = PlatformRoute> = { route: Route; revision: number; target: PlatformTarget; upstream: Upstream };
-/** 一次请求的用量：文本按 Token，图片与音频按次，视频另可按秒。 */
+/** 一次请求的用量：文本按 Token，媒体按次，音视频另可按秒。 */
 export type PlatformUsage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; requests?: number; seconds?: number };
 /** 一次请求的结果证据：有可信用量才结算；明确没提交、或失败且没交付才释放；说不清的保留预占。 */
 export type PlatformOutcome =
@@ -61,9 +61,9 @@ export type PlatformModels<Route extends PlatformRoute = PlatformRoute> = {
   textCatalog(onEmpty?: EmptyModelReporter): Promise<PlatformTextModel[]>;
   mediaCatalog(onEmpty?: EmptyModelReporter): Promise<(PublicModel & { type: Exclude<ModelKind, "text"> })[]>;
   quote(execution: PlatformExecution<unknown, Route>, usage: PlatformUsage, request?: unknown): { amount: string; unit: string; revision: number } | null;
-  quoteRequest(type: ModelKind, providerId: string, modelId: string, request: unknown): Promise<{ amount: string; unit: string; revision: number } | null>;
+  quoteRequest(type: ModelKind, providerId: string, modelId: string, request: unknown): Promise<{ amount: string; unit: string; revision: number; needsDuration?: boolean } | null>;
   /** 把这次请求可用的路由与目标封存成密文，随任务保存，之后只按它恢复。 */
-  capture(type: ModelKind, providerId: string, modelId: string, request: unknown, context?: PlatformRequestContext): Promise<{ modelRouteCipher: string; platformFunded: boolean }>;
+  capture(type: ModelKind, providerId: string, modelId: string, request: unknown, context?: PlatformRequestContext): Promise<{ modelRouteCipher: string; platformFunded: boolean; needsDuration?: boolean }>;
   /** 按封存的快照预占费用，返回计费记录的编号。 */
   reserveSnapshot(type: ModelKind, providerId: string, modelId: string, snapshot: string, request: unknown, context: PlatformRequestContext): Promise<string>;
   /** 按结果证据结算、释放或保留预占；没有计费记录时返回 undefined。 */

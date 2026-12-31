@@ -257,7 +257,13 @@ export async function getMediaPrice(directory: string | undefined, mediaType: "i
     const models = platformModels();
     const quote = await models.quoteRequest(mediaType, request.providerId, request.modelId, request);
     if (!quote) return null;
-    return { ...quote, price: `${quote.amount} ${quote.unit}`, tips: translateMessage("平台售价，按实际用量结算"), totalAmount: getQuoteTotal(quote.amount) };
+    const byDuration = mediaType === "audio" && quote.needsDuration;
+    const price = `${quote.amount} ${quote.unit}`;
+    return {
+      ...quote, price: byDuration ? translateMessage("预占 {0}", { 0: price }) : price,
+      tips: translateMessage(byDuration ? "按成品音频时长结算，最多收取预占金额。" : "平台售价，按实际用量结算"),
+      totalAmount: getQuoteTotal(quote.amount),
+    };
   }
   const { provider } = await configuredProvider(request, mediaType, signal, directory);
   if (!provider.getPrice) return null;

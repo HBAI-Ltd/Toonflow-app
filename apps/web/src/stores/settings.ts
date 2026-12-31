@@ -129,6 +129,7 @@ export function resolveGeneralSettings(general: Record<string, unknown>) {
     assetFoldersExpanded: general.assetFoldersExpanded === true,
     canvasLayoutMode: resolveCanvasLayout(general.canvasLayoutMode),
     canvasCompositingEnabled: general.canvasCompositingEnabled === true,
+    canvasWebglEdgesEnabled: general.canvasWebglEdgesEnabled !== false,
     canvasLightBackground: colorSetting(general.canvasLightBackground, defaultCanvasColors.canvasLightBackground),
     canvasLightPattern: resolveCanvasPattern(general.canvasLightPattern),
     canvasLightPatternColor: colorSetting(general.canvasLightPatternColor, defaultCanvasColors.canvasLightPatternColor),

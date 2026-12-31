@@ -84,40 +84,40 @@
   }
 
   .desk {
+    container: desk / size;
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: clamp(352px, 31cqi, 450px) minmax(0, 1fr);
+    grid-template-columns: clamp(308px, 28cqi, 430px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     > :deep(.composer) { border-inline-end: 1px solid var(--panelLine); overflow: auto; }
-    &.editing { grid-template-columns: minmax(0, 1fr); }
-    @container studio (max-width: 880px) {
-      &:not(.editing) {
-        display: flex;
-        flex-direction: column;
-        overflow-y: auto;
-        > :deep(.composer) {
-          flex: none;
-          border-inline-end: none;
-          border-bottom: 1px solid var(--panelLine);
-          .materials { max-height: 45vh; }
-        }
-        > :deep(.review), .mainArea { flex: none; height: clamp(480px, 76vh, 720px); }
-        .mainArea.focused { height: clamp(560px, 85vh, 820px); }
-        &.producing {
-          > :deep(.composer) { display: none; }
-          .mainArea.focused {
-            height: auto;
-            > :deep(.production) {
-              flex: none;
-              .list { flex: none; overflow: visible; }
-            }
+    @container studio (max-width: 650px) {
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      --previewHeight: clamp(210px, 100cqb - 336px, 490px);
+      > :deep(.composer) { display: contents; }
+      > :deep(.review), .mainArea { flex: none; }
+      > :deep(.review) { height: clamp(480px, 76vh, 720px); }
+      .mainArea {
+        overflow: visible;
+        .importStage { flex: none; height: var(--previewHeight); }
+        &.focused { height: clamp(560px, 85vh, 820px); overflow: auto; }
+      }
+      &.producing {
+        > :deep(.composer) { display: none; }
+        .mainArea.focused {
+          height: auto;
+          > :deep(.production) {
+            flex: none;
+            .list { flex: none; overflow: visible; }
           }
         }
       }
     }
   }
   .mainArea {
+    container: workbench / inline-size;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -187,7 +187,7 @@
 
     .editingArea {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) clamp(390px, 34cqi, 520px);
+      grid-template-columns: minmax(0, 1fr) clamp(342px, 37cqi, 460px);
       flex: 1;
       min-height: 0;
       > * { min-width: 0; min-height: 0; }
@@ -211,7 +211,7 @@
         .changed { color: var(--el-color-warning); font-size: 12px; }
         .screens {
           flex: 1;
-          min-height: 130px;
+          min-height: 120px;
           display: grid;
           grid-template-columns: minmax(0, 1fr);
           gap: 10px;
@@ -245,7 +245,7 @@
           margin-top: 10px;
           max-height: 25%;
           overflow: auto;
-          .choices { display: flex; gap: 6px; overflow: auto; padding: 2px 0; }
+          .choices { display: flex; gap: 6px; overflow: auto; padding: 2px 0; max-width: 40%; }
           details {
             min-width: 0;
             color: var(--el-text-color-secondary);
@@ -288,26 +288,13 @@
             justify-content: space-between;
             gap: 6px;
             flex-wrap: wrap;
-            .el-segmented {
-              max-width: 100%;
-              --el-segmented-item-selected-color: var(--el-text-color-primary);
-              --el-segmented-item-selected-bg-color: var(--el-fill-color-darker);
-              --el-segmented-bg-color: var(--el-fill-color-lighter);
-              border: 1px solid var(--panelLine);
-              font-size: 13px;
-            }
             .el-button { padding-inline: 6px; }
           }
-          .modeTip, .targetVideo small {
+          .planHint {
             margin: 0;
             color: var(--el-text-color-secondary);
             font-size: 13px;
             line-height: 1.5;
-          }
-          .targetVideo {
-            display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
-            .mediaView { width: min(100%, 280px); aspect-ratio: 16 / 9; }
-            small { display: block; margin-top: 6px; }
           }
           .promptLabel {
             display: flex;
@@ -476,17 +463,25 @@
         }
       }
     }
-    @container studio (max-width: 920px) {
-      overflow-y: auto;
+    @container workbench (max-width: 835px) {
       .editingArea {
         display: contents;
         .stage {
           order: 1;
-          padding-inline: 10px;
+          padding: 0 10px 8px;
           flex: none;
-          .stageHeader { padding: 8px 0; gap: 5px 8px; }
-          .screens { flex: none; height: clamp(220px, 44cqi, 396px); }
-          .versions { max-height: 160px; }
+          // 预览和版本行共享同一块高度，切换有无生成结果的镜头时序列保持原位。
+          height: clamp(240px, 100cqb - clamp(54px, 9vh, 96px) - 140px, 560px);
+          .stageHeader { flex: none; min-height: 42px; padding: 6px 0; gap: 5px 8px; }
+          .versions {
+            margin-top: 6px;
+            gap: 4px 8px;
+            details {
+              flex: 1;
+              &:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+              &[open] { order: 1; flex-basis: 100%; }
+            }
+          }
         }
         .inspector {
           order: 3;
@@ -499,12 +494,27 @@
       }
       .timeline { order: 2; padding-inline: 10px; header progress { display: none; } }
     }
-    @container studio (max-width: 510px) {
-      .editingArea .stage .screens.compare { grid-template-columns: minmax(0, 1fr); height: clamp(380px, 105cqi, 520px); }
+    @container workbench (max-width: 510px) {
       .timeline {
         header { gap: 5px; nav { padding-inline-start: 0; } h2 svg { display: none; } }
         .shotList .shotItem { flex-basis: 98px; }
       }
+    }
+    @container studio (max-width: 650px) {
+      .editingArea .stage { height: var(--previewHeight); }
+      .timeline {
+        padding-bottom: 6px;
+        header { min-height: 36px; }
+        .shotList .shotItem {
+          .mediaView { height: 48px; }
+          .state { min-height: 23px; }
+          .length { bottom: 27px; }
+        }
+      }
+    }
+    @container workbench (max-width: 420px) {
+      .editingArea .stage .stageHeader > span:nth-of-type(2) { display: none; }
+      .timeline header .count { display: none; }
     }
   }
 }

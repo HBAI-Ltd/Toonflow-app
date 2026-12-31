@@ -18,6 +18,9 @@
     :bottomWidth="660"
     :mediaAspect="displayFile ? imageAspect : 0">
     <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" /></template>
+    <template #statusMask>
+      <generationFailure v-if="previewFailure" :message="previewFailure" @close="generationState.dismissFailure" />
+    </template>
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
     <template #topActions>
       <imageEditMenu :disabled="toolsDisabled || toolDialog?.busy || !outputFile || !previewUrl || editor?.preparingPreview || !!editor?.previewError" @select="startEditor" />
@@ -34,6 +37,7 @@
       <el-button :icon="IconPencil" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="标记" aria-label="标记" @click.stop="startEditor('mark')" />
     </template>
     <mediaNodePreview :src="previewUrl || inpaintGuideUrl" :inert="running || !!previewFailure"
+      :retrieveDisabled="toolsDisabled || toolDialog?.busy || !!editor?.mode || lightingVisible || multiAngleVisible || panorama?.visible"
       class="imageContent nopan" @size="rememberSize">
       <imageEditor
         v-if="previewUrl"
@@ -53,7 +57,6 @@
         <icon-photo-ai :size="48" stroke="1.25" aria-hidden="true" />
       </div>
     </mediaNodePreview>
-    <generationFailure v-if="previewFailure && !uploading" :message="previewFailure" @close="generationState.dismissFailure" />
     <template v-if="editor?.mode !== 'mark'" #bottom>
       <div v-if="lightingVisible" ref="lightingTarget" />
       <div v-else-if="multiAngleVisible" ref="multiAngleTarget" />
