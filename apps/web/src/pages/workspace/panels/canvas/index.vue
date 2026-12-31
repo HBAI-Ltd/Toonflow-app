@@ -2007,6 +2007,7 @@ type NodePointerPress =
   | {
       kind: "selection";
       pointerId: number;
+      overlay: Element;
       startX: number;
       startY: number;
       moved: boolean;
@@ -2014,7 +2015,7 @@ type NodePointerPress =
     };
 type PendingNodeClick =
   | { kind: "node"; nodeId: string; select: boolean; event: MouseEvent; timer: number }
-  | { kind: "selection"; event: MouseEvent; timer: number };
+  | { kind: "selection"; overlay: Element; event: MouseEvent; timer: number };
 let nodePress: NodePointerPress | undefined;
 let pendingNodeClick: PendingNodeClick | undefined;
 function clearPendingNodeClick() {
@@ -2057,7 +2058,7 @@ function applyPendingNodeClick() {
   clearPendingNodeClick();
   if (!props.active || props.settingsVisible || handMode.value || flow.userSelectionActive.value) return;
   if (pending.kind === "selection") {
-    if (!flow.nodesSelectionActive.value || flow.multiSelectionActive.value) return;
+    if (!flow.nodesSelectionActive.value || flow.multiSelectionActive.value || !pending.overlay.isConnected) return;
     selectFromSelectionOverlay(pending.event);
     return;
   }
@@ -2100,10 +2101,13 @@ function clearNodePress(event?: Event) {
     const mode = updateCanvasSelection(event);
     if (event.pointerType === "mouse" && press.moved && !press.dragged) {
       if (press.kind === "selection") {
-        if (!clickDragged && !flow.multiSelectionActive.value) {
+        if (!flow.multiSelectionActive.value
+          && press.overlay.isConnected
+          && press.overlay.contains(document.elementFromPoint(event.clientX, event.clientY))) {
           clearPendingNodeClick();
           pendingNodeClick = {
             kind: "selection",
+            overlay: press.overlay,
             event,
             timer: window.setTimeout(applyPendingNodeClick, 0),
           };
@@ -2139,12 +2143,14 @@ function startCanvasSelection(event: PointerEvent) {
   preservePaneClick = false;
   if (event.target.closest(nodeControlSelector)) return;
   const mode = updateCanvasSelection(event);
-  if (event.target.closest(".vue-flow__nodesselection-rect")) {
+  const selectionOverlay = event.target.closest(".vue-flow__nodesselection-rect");
+  if (selectionOverlay) {
     if (props.active && !props.settingsVisible && !handMode.value && !flow.multiSelectionActive.value
       && event.pointerType === "mouse") {
       nodePress = {
         kind: "selection",
         pointerId: event.pointerId,
+        overlay: selectionOverlay,
         startX: event.clientX,
         startY: event.clientY,
         moved: false,
