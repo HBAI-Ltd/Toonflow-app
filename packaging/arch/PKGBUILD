@@ -1,0 +1,58 @@
+# Maintainer: HBAI-Ltd <ltlctools@outlook.com>
+# 依据仓库内的 Debian 打包脚本 apps/desktop/scripts/packageLinux.ts 改写，
+# 复用同一份 Electrobun 完整归档 stable-linux-<arch>-toonflow.tar.zst。
+pkgname=toonflow
+pkgver=2.1.0
+pkgrel=1
+pkgdesc="AI 短剧漫剧工具：小说转剧本，AI 生成图片与视频的一体化创作工作台"
+arch=('x86_64' 'aarch64')
+url="https://github.com/HBAI-Ltd/Toonflow-app"
+license=('MIT')
+# DEB 声明的依赖在 Arch 上的对应包名：
+# libgtk-3-0t64 -> gtk3；libwebkit2gtk-4.1-0 -> webkit2gtk-4.1；
+# libayatana-appindicator3-1 -> libayatana-appindicator；librsvg2-2 -> librsvg；
+# libpipewire-0.3-0 -> libpipewire；gstreamer1.0-plugins-good -> gst-plugins-good；
+# gstreamer1.0-libav -> gst-libav；util-linux 提供 flock，xdg-utils 提供 xdg-user-dir。
+depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'librsvg' 'gst-plugins-good'
+  'gst-libav' 'libpipewire' 'zenity' 'ffmpeg' 'util-linux' 'xdg-utils')
+makedepends=()
+# ACT: 与 DEB 一致，程序装在 /opt 下由包管理器统一升级；用户数据留在 ~/.local/share/toonflow。
+_pkgdir="/opt/toonflow"
+
+source_x86_64=("https://github.com/HBAI-Ltd/Toonflow-app/releases/download/v${pkgver}/stable-linux-x64-toonflow.tar.zst")
+sha256sums_x86_64=('05682e063d703a2b32c73621cf5d9b039edd52517ab08de2ff05f89ed3fc7907')
+source_aarch64=("https://github.com/HBAI-Ltd/Toonflow-app/releases/download/v${pkgver}/stable-linux-arm64-toonflow.tar.zst")
+sha256sums_aarch64=('78465db5b04a897864f55944e9c4552ae6707a1bddb7d2be1873efc64174c336')
+
+package() {
+  # makepkg 已把归档解压到 $srcdir/toonflow。
+  install -dm755 "${pkgdir}${_pkgdir}"
+  cp -a "${srcdir}/toonflow/." "${pkgdir}${_pkgdir}/"
+  # ACT: 归档内的可执行文件保留原权限，pkg 打包时需显式保证可执行位。
+  chmod 755 "${pkgdir}${_pkgdir}/bin/"*
+  install -Dm644 "${pkgdir}${_pkgdir}/Resources/appIcon.png" \
+    "${pkgdir}/usr/share/icons/hicolor/256x256/apps/toonflow.png"
+  # ACT: 归档内的 desktop 文件用相对路径 Exec=launcher，安装后不在 PATH，需改为绝对路径。
+  install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/toonflow.desktop" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Toonflow
+Comment=AI 短剧漫剧创作工作台
+Exec=/usr/bin/toonflow %u
+Icon=toonflow
+Terminal=false
+StartupNotify=true
+StartupWMClass=toonflow
+Categories=AudioVideo;Graphics;
+MimeType=x-scheme-handler/toonflow;
+EOF
+  # ACT: 与 DEB 一致，经项目自己的 linuxLauncher.js 启动：它负责单实例锁、
+  # 数据目录定位，以及 Wayland + NVIDIA 专有驱动下的 WebKit 共享内存渲染规避，
+  # 直接调用 SDK 的 bin/launcher 会跳过这些处理并出现白屏。
+  install -Dm755 /dev/stdin "${pkgdir}/usr/bin/toonflow" <<EOF
+#!/bin/sh
+export TOONFLOW_INSTALL_METHOD=pacman
+exec /opt/toonflow/bin/bun /opt/toonflow/Resources/app/linuxLauncher.js "\$@"
+EOF
+}
