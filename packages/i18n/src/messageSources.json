@@ -19796,6 +19796,9 @@
   "MCP URL 不允许包含账号或密码": [
     "packages/mcp/src/stdio.ts"
   ],
+  "工具调用结果未知，请先核实操作是否已执行再重试": [
+    "packages/mcp/src/stdio.ts"
+  ],
   "目标服务未提供 MCP 工具": [
     "packages/mcp/src/stdio.ts"
   ],
