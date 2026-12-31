@@ -16,6 +16,44 @@ function parseUrl(value: string, base?: URL) {
   return url;
 }
 
+// 依次列出 meta 声明的编码：charset 属性，或 http-equiv 为 Content-Type 时 content 中的编码。
+function* metaCharsets(head: string) {
+  for (const [, source] of head.matchAll(/<meta(?=[\s/])((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi)) {
+    const attributes = new Map<string, string>();
+    for (const [, name, double, single, bare] of source.replace(/\/$/, "").matchAll(/([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)) {
+      const key = name.toLowerCase();
+      if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? "").trim());
+    }
+    const charset = attributes.get("charset");
+    if (charset) yield charset;
+    else if (attributes.get("http-equiv")?.toLowerCase() === "content-type") {
+      const declared = /charset\s*=\s*["']?([^\s;"']+)/i.exec(attributes.get("content") ?? "")?.[1];
+      if (declared) yield declared;
+    }
+  }
+}
+
+// 响应头未声明编码时，HTML 先按 UTF-8 严格解码，失败后再采用页面开头 meta 声明的第一个有效编码。
+function decodeBody(bytes: Uint8Array, contentType: string, html: boolean, truncated: boolean) {
+  const charsets = [/charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] ?? ""].filter(Boolean);
+  if (!charsets.length && html) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated });
+    } catch {
+      const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096)).replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+      charsets.push(...metaCharsets(head));
+    }
+  }
+  for (const charset of charsets) {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      // 编码名无效或不受支持，继续尝试下一个声明。
+    }
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function fetchText(value: string, signal: AbortSignal) {
   let url = parseUrl(value);
   for (let redirects = 0; ; redirects++) {
@@ -39,16 +77,10 @@ async function fetchText(value: string, signal: AbortSignal) {
       await response.body?.cancel();
       throw new Error(`不支持读取此网页内容类型：${mime}，仅支持 HTML、文本和 JSON 等文字内容`);
     }
-    let decoder: TextDecoder;
-    try {
-      decoder = new TextDecoder(/charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] ?? "utf-8");
-    } catch {
-      decoder = new TextDecoder();
-    }
     const maxBytes = 2 * 1024 * 1024;
     const reader = response.body?.getReader();
     let bytes = 0;
-    let content = "";
+    const chunks: Uint8Array[] = [];
     let truncated = false;
     try {
       while (reader) {
@@ -56,19 +88,20 @@ async function fetchText(value: string, signal: AbortSignal) {
         const chunk = await reader.read();
         if (chunk.done) break;
         const remaining = maxBytes - bytes;
-        content += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
+        chunks.push(chunk.value.subarray(0, remaining));
         bytes += chunk.value.byteLength;
         if (bytes > maxBytes) {
           truncated = true;
           break;
         }
       }
-      content += decoder.decode();
     } finally {
       await reader?.cancel().catch(() => {});
       reader?.releaseLock();
     }
-    return { url: url.href, statusCode: response.status, content, html: mime === "text/html" || mime === "application/xhtml+xml", truncated };
+    const html = mime === "text/html" || mime === "application/xhtml+xml";
+    const content = decodeBody(Buffer.concat(chunks), contentType, html, truncated);
+    return { url: url.href, statusCode: response.status, content, html, truncated };
   }
 }
 
