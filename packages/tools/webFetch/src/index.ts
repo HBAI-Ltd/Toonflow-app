@@ -16,22 +16,42 @@ function parseUrl(value: string, base?: URL) {
   return url;
 }
 
-// 响应头未声明编码时，HTML 先按 UTF-8 严格解码，失败后再采用页面开头 meta 声明的编码。
+// 依次列出 meta 声明的编码：charset 属性，或 http-equiv 为 Content-Type 时 content 中的编码。
+function* metaCharsets(head: string) {
+  for (const [, source] of head.matchAll(/<meta(?=[\s/])((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi)) {
+    const attributes = new Map<string, string>();
+    for (const [, name, double, single, bare] of source.replace(/\/$/, "").matchAll(/([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)) {
+      const key = name.toLowerCase();
+      if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? "").trim());
+    }
+    const charset = attributes.get("charset");
+    if (charset) yield charset;
+    else if (attributes.get("http-equiv")?.toLowerCase() === "content-type") {
+      const declared = /charset\s*=\s*["']?([^\s;"']+)/i.exec(attributes.get("content") ?? "")?.[1];
+      if (declared) yield declared;
+    }
+  }
+}
+
+// 响应头未声明编码时，HTML 先按 UTF-8 严格解码，失败后再采用页面开头 meta 声明的第一个有效编码。
 function decodeBody(bytes: Uint8Array, contentType: string, html: boolean, truncated: boolean) {
-  let charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1];
-  if (!charset && html) {
+  const charsets = [/charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] ?? ""].filter(Boolean);
+  if (!charsets.length && html) {
     try {
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated });
     } catch {
       const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096)).replace(/<!--[\s\S]*?(?:-->|$)/g, "");
-      charset = /<meta\b[^>]*?[\s;"']charset\s*=\s*["']?([^\s;"'/>]+)/i.exec(head)?.[1];
+      charsets.push(...metaCharsets(head));
     }
   }
-  try {
-    return new TextDecoder(charset).decode(bytes);
-  } catch {
-    return new TextDecoder().decode(bytes);
+  for (const charset of charsets) {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      // 编码名无效或不受支持，继续尝试下一个声明。
+    }
   }
+  return new TextDecoder().decode(bytes);
 }
 
 async function fetchText(value: string, signal: AbortSignal) {
