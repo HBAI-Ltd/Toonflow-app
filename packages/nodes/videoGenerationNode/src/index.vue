@@ -20,7 +20,7 @@
     <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" :stage="!!data.retake" /></template>
     <template #titleActions>
       <el-button v-if="logPath" :icon="IconInfoCircle" text title="视频详细信息" aria-label="视频详细信息" @click.stop="openGenerationInfo" />
-      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" />
+      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" :previewSourceVersion="outputPreviewVersion" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
@@ -175,7 +175,8 @@
   <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file" :src="infoSrc"
     :detached="pinnedSlot !== activeSlot"
     :playerDuration="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDuration : undefined"
-    :playerDurationPreview="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDurationPreview : undefined" />
+    :playerDurationPreview="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDurationPreview : undefined"
+    :previewSourceVersion="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputPreviewVersion : ''" />
 </template>
 
 <script setup lang="ts">
@@ -903,6 +904,7 @@ const displayUrl = computed(() => previewMode.value === "result" ? previewUrl.va
 const displayFile = computed(() => previewMode.value === "result" && outputFile.value ? outputFile.value : sourceFile.value);
 const outputDuration = computed(() => player.value?.sourceSrc() === previewUrl.value && player.value.duration > 0 ? player.value.duration : undefined);
 const outputDurationPreview = computed(() => outputDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
+const outputPreviewVersion = computed(() => player.value?.sourceSrc() === previewUrl.value ? player.value.previewSourceVersion : "");
 // 节点记住正在显示的视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
 const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(displayFile);
 watch(videoAspect, async () => {

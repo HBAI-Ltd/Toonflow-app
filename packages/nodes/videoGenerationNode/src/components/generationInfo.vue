@@ -36,7 +36,7 @@
       </template>
       <section class="infoSection">
         <h3 v-if="log">文件信息</h3>
-        <mediaFileInfo mediaType="video" :file="file" :src="src" :detached="detached" :playerDuration="durationInfo?.value" :playerDurationPreview="durationInfo?.preview" />
+        <mediaFileInfo mediaType="video" :file="file" :src="src" :detached="detached" :playerDuration="durationInfo?.value" :playerDurationPreview="durationInfo?.preview" :previewSourceVersion="previewVersion" />
       </section>
       <template v-if="log">
         <section class="infoSection">
@@ -85,7 +85,7 @@ import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaFileInfo from "@toonflow/node-shared/mediaFileInfo";
 import { formatDuration, generationLogSchema, type GenerationLog, type GenerationLogEntry } from "../generationLog";
 
-const props = defineProps<{ path: string; file: NodeMediaValue; src: string; detached?: boolean; playerDuration?: number; playerDurationPreview?: boolean }>();
+const props = defineProps<{ path: string; file: NodeMediaValue; src: string; detached?: boolean; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
 const visible = defineModel<boolean>({ required: true });
 const files = useNodeFiles();
 const durationInfo = computed<{ value: number; preview: boolean } | undefined>(previous => {
@@ -96,6 +96,7 @@ const durationInfo = computed<{ value: number; preview: boolean } | undefined>(p
   }
   return previous;
 });
+const previewVersion = computed<string>(previous => props.previewSourceVersion || previous || "");
 const log = shallowRef<GenerationLog>();
 const loading = ref(false);
 const loadError = ref("");

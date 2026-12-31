@@ -15,7 +15,7 @@
     :mediaAspect="previewFile ? imageAspect : 0">
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
     <template #titleActions>
-      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" />
+      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" :previewSourceVersion="editor?.previewSourceVersion" />
     </template>
     <template #topActions>
       <el-button v-if="comparison" :icon="IconColumns2" text @click.stop="compareVisible = true">对比原图</el-button>

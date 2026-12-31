@@ -79,7 +79,7 @@ import imageTransformDialog, { type ImageTransform } from "./imageTransformDialo
 // file 是 src 对应的工作区文件，用于读取与缩放相称的缩略图；不传时始终显示原图。eager 表示节点还不知道这张图的尺寸，需要读取原图得到。
 const props = defineProps<{ src: string; file?: NodeMediaValue; eager?: boolean; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
 const emit = defineEmits<{ error: [error: Error] }>();
-const { src: previewSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "image");
+const { src: previewSrc, sourceVersion: previewSourceVersion, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "image");
 const previewFailure = computed(() => props.imageFormat && previewError.value ? `无法处理这张 ${props.imageFormat} 图片：${previewError.value}。可先转为 PNG 或 JPEG 再导入。` : previewError.value);
 watch(previewError, message => { if (message) emit("error", new Error(previewFailure.value)); });
 const { node } = useNode();
@@ -559,7 +559,7 @@ async function createInpaint(input: InpaintDraftInput, signal: AbortSignal) {
   }
 }
 
-defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPreview, previewError });
+defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, previewSourceVersion, preparingPreview, previewError });
 </script>
 
 <style scoped lang="scss">

@@ -20,7 +20,7 @@
     <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" /></template>
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
     <template #titleActions>
-      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" />
+      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" :previewSourceVersion="editor?.previewSourceVersion" />
     </template>
     <template #topActions>
       <imageEditMenu :disabled="toolsDisabled || toolDialog?.busy || !outputFile || !previewUrl || editor?.preparingPreview || !!editor?.previewError" @select="startEditor" />

@@ -98,7 +98,7 @@ const duration = ref(0);
 let metadataRead = false;
 const capturing = ref(false);
 const captureMenuVisible = ref(false);
-const { src: playbackSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => src, "video");
+const { src: playbackSrc, sourceVersion: previewSourceVersion, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => src, "video");
 // ACT: 只读预览挂载时不连接节点和工作区；从只读切换到编辑模式时重新挂载播放器。
 const node = readOnly ? undefined : useNode().node;
 const collab = node ? useNodeCollab() : undefined;
@@ -273,7 +273,7 @@ function readFullscreen() {
 watch(fullscreenPlayer, player => (player?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }));
 
 // getCurrentTime 直接读取视频元素，供外部逐帧跟随进度；currentTime 只在 timeupdate 时更新，间隔较粗。
-defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), sourceSrc: () => src, previewSrc: playbackSrc, duration, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
+defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), sourceSrc: () => src, previewSrc: playbackSrc, previewSourceVersion, duration, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
 
 function constrainSeek() {
   const source = video.value;

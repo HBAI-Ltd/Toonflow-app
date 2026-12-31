@@ -2,15 +2,22 @@ import { onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from "vue"
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 
 export type MediaPreviewKind = "video" | "audio" | "image";
-const previews = new Map<string, { users: number; controller: AbortController; url: Promise<string> }>();
+type PreviewResult = { url: string; sourceVersion: string };
+const previews = new Map<string, { users: number; controller: AbortController; result: Promise<PreviewResult> }>();
 
-export async function createMediaPreview(source: string, kind: MediaPreviewKind, signal: AbortSignal) {
+export function mediaVersionFromHeaders(headers: Headers) {
+  // 同一秒内可能用等长文件覆盖，单凭长度或修改时间不能复用预览。
+  return headers.get("etag")?.trim() ?? "";
+}
+
+async function fetchMediaPreview(source: string, kind: MediaPreviewKind, signal: AbortSignal) {
   const original = await nodeFetch(source, { signal });
   if (!original.ok) {
     // 原文件直接来自文件接口：文件不存在、登录失效等原因以服务端的说明为准。
     const details = await original.json().catch(() => null) as { message?: string } | null;
     throw new Error(details?.message || "无法读取原文件以生成兼容预览");
   }
+  const sourceVersion = source.startsWith("blob:") ? source : mediaVersionFromHeaders(original.headers);
   const maxBytes = 100 * 1024 * 1024;
   const sizeError = "兼容预览仅支持 100 MB 以内的非空媒体文件";
   if (Number(original.headers.get("content-length")) > maxBytes) {
@@ -49,7 +56,11 @@ export async function createMediaPreview(source: string, kind: MediaPreviewKind,
   const preview = new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") ?? "" });
   signal.throwIfAborted();
   if (!preview.size) throw new Error("生成的兼容预览为空");
-  return preview;
+  return { blob: preview, sourceVersion };
+}
+
+export async function createMediaPreview(source: string, kind: MediaPreviewKind, signal: AbortSignal) {
+  return (await fetchMediaPreview(source, kind, signal)).blob;
 }
 
 function acquirePreview(source: string, kind: MediaPreviewKind) {
@@ -57,21 +68,28 @@ function acquirePreview(source: string, kind: MediaPreviewKind) {
   let entry = previews.get(key);
   if (!entry) {
     const controller = new AbortController();
-    entry = { users: 0, controller, url: createMediaPreview(source, kind, controller.signal).then(blob => URL.createObjectURL(blob)) };
+    entry = {
+      users: 0,
+      controller,
+      result: fetchMediaPreview(source, kind, controller.signal).then(({ blob, sourceVersion }) => ({
+        url: URL.createObjectURL(blob),
+        sourceVersion,
+      })),
+    };
     previews.set(key, entry);
   }
   const current = entry;
   current.users++;
   let released = false;
   return {
-    url: current.url,
+    result: current.result,
     release() {
       if (released) return;
       released = true;
       if (--current.users) return;
       if (previews.get(key) === current) previews.delete(key);
       current.controller.abort();
-      void current.url.then(url => URL.revokeObjectURL(url), () => {});
+      void current.result.then(({ url }) => URL.revokeObjectURL(url), () => {});
     },
   };
 }
@@ -79,12 +97,14 @@ function acquirePreview(source: string, kind: MediaPreviewKind) {
 /** 原文件始终用于输出和下载；这里只替换展示 URL，不读写工作区。 */
 export function useMediaPreview(source: MaybeRefOrGetter<string | undefined>, kind: MaybeRefOrGetter<MediaPreviewKind>) {
   const src = ref("");
+  const sourceVersion = ref("");
   const preparing = ref(false);
   const error = ref("");
   let attempted = false;
   let preview: ReturnType<typeof acquirePreview> | undefined;
   watch([() => toValue(source), () => toValue(kind)], ([value], _previous, onCleanup) => {
     src.value = value || "";
+    sourceVersion.value = "";
     error.value = "";
     preparing.value = false;
     attempted = false;
@@ -107,8 +127,10 @@ export function useMediaPreview(source: MaybeRefOrGetter<string | undefined>, ki
     attempted = true;
     preparing.value = true;
     const current = preview = acquirePreview(toValue(source)!, toValue(kind));
-    void current.url.then(url => {
-      if (preview === current) src.value = url;
+    void current.result.then(({ url, sourceVersion: version }) => {
+      if (preview !== current) return;
+      sourceVersion.value = version;
+      src.value = url;
     }).catch(cause => {
       if (preview !== current) return;
       error.value = cause instanceof Error ? cause.message : "生成兼容预览失败";
@@ -131,5 +153,5 @@ export function useMediaPreview(source: MaybeRefOrGetter<string | undefined>, ki
     return true;
   }
 
-  return { src, preparing, error, handleError, handleLoaded };
+  return { src, sourceVersion, preparing, error, handleError, handleLoaded };
 }
