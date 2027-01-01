@@ -2905,7 +2905,7 @@ const { webglCanvas, showWebgl, webglEdgeLabels } = useWebglEdges(flow, {
     border-color: var(--canvasEdgeColor);
   }
 
-  :deep(.vue-flow__node[data-dim-unrelated]:not(.selected, [data-selection-preview], .dragging, [data-edge-preview], [data-reference-source], :has(.connectedNodeActive))),
+  :deep(.vue-flow__node[data-dim-unrelated]:not(.selected:not([data-selection-preview="remove"]), [data-selection-preview="add"], .dragging, [data-edge-preview], [data-reference-source], :has(.connectedNodeActive))),
   :deep(.vue-flow__edge[data-dim-unrelated]:not(.edgeNodeActive)) {
     opacity: var(--canvasDimUnrelatedOpacity);
   }
@@ -2929,8 +2929,12 @@ const { webglCanvas, showWebgl, webglEdgeLabels } = useWebglEdges(flow, {
     transition-property: border-color;
   }
 
+  :deep(.vue-flow__node[data-selection-preview="remove"] .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard.selected) {
+    border-color: var(--el-border-color-light);
+  }
+
   // 框选中和松手后共用卡片的圆角、双层描边和标题色。拖线预览只设置卡片自身的 selected。
-  :deep(.vue-flow__node:is(.selected, [data-selection-preview]) .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard) {
+  :deep(.vue-flow__node:is(.selected:not([data-selection-preview="remove"]), [data-selection-preview="add"]) .nodeSkeleton:not(.documentNode) > .cardContainer > .contentCard) {
     border-color: var(--el-bg-color);
     --selectionShadow: 0 0 0 0.5px var(--el-bg-color),
       0 0 0 calc(0.5px + var(--selectionWidth)) var(--canvasCardSelected, var(--el-color-primary));
@@ -2941,8 +2945,8 @@ const { webglCanvas, showWebgl, webglEdgeLabels } = useWebglEdges(flow, {
     outline: none;
   }
 
-  :deep(.vue-flow__node:is(.selected, [data-selection-preview]) .nodeSkeleton > .titleBar > .titleIcon),
-  :deep(.vue-flow__node:is(.selected, [data-selection-preview]) .nodeSkeleton > .titleBar > .labelText) {
+  :deep(.vue-flow__node:is(.selected:not([data-selection-preview="remove"]), [data-selection-preview="add"]) .nodeSkeleton > .titleBar > .titleIcon),
+  :deep(.vue-flow__node:is(.selected:not([data-selection-preview="remove"]), [data-selection-preview="add"]) .nodeSkeleton > .titleBar > .labelText) {
     color: color-mix(in srgb, var(--canvasCardSelected, var(--el-color-primary)) 65%, var(--el-text-color-primary));
     font-weight: 500;
   }
