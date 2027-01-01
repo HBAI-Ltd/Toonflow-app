@@ -38,6 +38,7 @@
       :only-render-visible-elements="false"
       :applyDefault="false"
       :nodes-draggable="true"
+      :nodeDragThreshold="dragThreshold"
       :nodeTypes="flowNodeTypes"
       :snap-to-grid="snapEnabled"
       :snap-grid="[16, 16]"
@@ -1114,8 +1115,9 @@ function movePointer(event: PointerEvent) {
   if (collab.room) collabCursor.value = screenToFlowCoordinate(pointerPosition);
 }
 
+const dragThreshold = 5;
 // 拖完松手立即原地再按，系统按双击计次，再次松手会派发 dblclick，误触发节点聚焦、改名输入框和空白处节点菜单，
-// 后续按下落进输入框变成拖选文字。本轮连击中任一次按下后移动超过 4px 即视为拖动，在根节点捕获阶段拦下这次 dblclick。
+// 后续按下落进输入框变成拖选文字。本轮连击中任一次按下后移动超过拖动阈值即视为拖动，在根节点捕获阶段拦下这次 dblclick。
 // 连击序号只在 mousedown 上；移动用 pointermove，d3 拖动期间会在 window 捕获阶段截停 mousemove。
 let clickOrigin: XYPosition | undefined;
 let clickDragged = false;
@@ -1123,7 +1125,7 @@ function trackClick(event: MouseEvent) {
   if (event.type === "mousedown") {
     if (event.detail <= 1) clickDragged = false;
     clickOrigin = { x: event.clientX, y: event.clientY };
-  } else if (event.buttons && clickOrigin && Math.hypot(event.clientX - clickOrigin.x, event.clientY - clickOrigin.y) > 4) clickDragged = true;
+  } else if (event.buttons && clickOrigin && Math.hypot(event.clientX - clickOrigin.x, event.clientY - clickOrigin.y) > dragThreshold) clickDragged = true;
 }
 
 function openNodeMenu(event: MouseEvent) {
@@ -1990,7 +1992,7 @@ function updateCanvasSelection(event: MouseEvent | KeyboardEvent) {
 let boxSelection: { ids: Set<string>; toggle: boolean; hadFrame: boolean } | undefined;
 let preservePaneClick = false;
 // 节点与选区覆盖层按下时记录初态：
-// 1. 按下未选节点后（无论修饰键先按还是后按），移动前临时关闭 multiSelectionActive，让 Vue Flow 的 startDrag 只拖动该节点。
+// 1. 按下未选节点后（无论修饰键先按还是后按），超过屏幕拖动阈值时临时关闭 multiSelectionActive，让 Vue Flow 的 startDrag 只拖动该节点。
 // 2. 鼠标多选态或选区覆盖层轻移（含移回起点）但未触发 Vue Flow 真实拖动时，d3-drag 会拦截原生 click；
 //    若抬起后既未触发真实拖动也未收到正常 click，则分别补选节点或走与覆盖层单击一致的单选路径；常规节点点击与触屏沿用原有路径。
 type NodePointerPress =
@@ -2086,7 +2088,10 @@ function handleNodePointerMove(event: PointerEvent) {
     return;
   }
   if (event.clientX !== nodePress.startX || event.clientY !== nodePress.startY) nodePress.moved = true;
-  if (nodePress.kind === "node" && !nodePress.wasSelected && !nodePress.dragged) flow.multiSelectionActive.value = false;
+  if (nodePress.kind === "node" && !nodePress.wasSelected && !nodePress.dragged
+    && Math.hypot(event.clientX - nodePress.startX, event.clientY - nodePress.startY) > dragThreshold) {
+    flow.multiSelectionActive.value = false;
+  }
 }
 function clearNodePress(event?: Event) {
   if (!nodePress) return;
@@ -2333,6 +2338,7 @@ function updateCanvasKeys(event: KeyboardEvent) {
     flow.removeSelectedElements();
     if (action === "selectAll") flow.addSelectedNodes(persistentNodes.value.filter(node => !node.hidden && node.selectable !== false));
     flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+    if (action === "selectAll") restoreSingleNodeToolbar(new MouseEvent("click", event));
   } else if (action === "delete") void deleteSelectedNodes();
   else if (action === "copy") void copySelectedNodes();
   else if (action === "paste") void pasteNodeAtCenter();

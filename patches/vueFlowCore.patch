@@ -173,9 +173,10 @@ index c8213e0..ad7f65b 100644
      if (!dragStarted) {
 -      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
 -      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
-+      const x = pointerPos.x - (lastPos.x ?? 0);
-+      const y = pointerPos.y - (lastPos.y ?? 0);
-       const distance2 = Math.sqrt(x * x + y * y);
+-      const distance2 = Math.sqrt(x * x + y * y);
++      const point = getEventPosition(event.sourceEvent, containerBounds);
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      // 点击容差以屏幕像素计算，独立于画布缩放和网格吸附。
        if (distance2 > nodeDragThreshold.value) {
          startDrag(event, nodeEl);
        }
@@ -190,12 +191,14 @@ index c8213e0..ad7f65b 100644
      let isClick = false;
      if (!dragStarted && !dragging.value && !multiSelectionActive.value) {
        const evt = event.sourceEvent;
-       const pointerPos = getPointerPosition(evt);
+-      const pointerPos = getPointerPosition(evt);
 -      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
 -      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
-+      const x = pointerPos.x - (lastPos.x ?? 0);
-+      const y = pointerPos.y - (lastPos.y ?? 0);
-       const distance2 = Math.sqrt(x * x + y * y);
+-      const distance2 = Math.sqrt(x * x + y * y);
++      const point = getEventPosition(evt, containerBounds);
++      const x = point.x - mousePosition.x;
++      const y = point.y - mousePosition.y;
++      const distance2 = Math.hypot(x, y);
        if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
          onClick == null ? void 0 : onClick(evt);
          isClick = true;
@@ -895,9 +898,10 @@ index 96b8e8d..c14ebe6 100644
      if (!dragStarted) {
 -      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
 -      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
-+      const x = pointerPos.x - (lastPos.x ?? 0);
-+      const y = pointerPos.y - (lastPos.y ?? 0);
-       const distance2 = Math.sqrt(x * x + y * y);
+-      const distance2 = Math.sqrt(x * x + y * y);
++      const point = getEventPosition(event.sourceEvent, containerBounds);
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      // 点击容差以屏幕像素计算，独立于画布缩放和网格吸附。
        if (distance2 > nodeDragThreshold.value) {
          startDrag(event, nodeEl);
        }
@@ -912,12 +916,14 @@ index 96b8e8d..c14ebe6 100644
      let isClick = false;
      if (!dragStarted && !dragging.value && !multiSelectionActive.value) {
        const evt = event.sourceEvent;
-       const pointerPos = getPointerPosition(evt);
+-      const pointerPos = getPointerPosition(evt);
 -      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
 -      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
-+      const x = pointerPos.x - (lastPos.x ?? 0);
-+      const y = pointerPos.y - (lastPos.y ?? 0);
-       const distance2 = Math.sqrt(x * x + y * y);
+-      const distance2 = Math.sqrt(x * x + y * y);
++      const point = getEventPosition(evt, containerBounds);
++      const x = point.x - mousePosition.x;
++      const y = point.y - mousePosition.y;
++      const distance2 = Math.hypot(x, y);
        if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
          onClick == null ? void 0 : onClick(evt);
          isClick = true;
