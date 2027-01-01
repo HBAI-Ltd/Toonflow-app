@@ -167,7 +167,29 @@ index c8213e0..ad7f65b 100644
      if (node.parentNode && !parentNode) {
        triggerError(new VueFlowError(ErrorCode.NODE_MISSING_PARENT, node.id, node.parentNode));
      }
-@@ -5017,30 +5018,30 @@ function useDrag(params) {
+@@ -4997,50 +4998,50 @@ function useDrag(params) {
+       onStart({ event: event.sourceEvent, node: currentNode, nodes });
+     }
+   };
++  let mouseMoved = false; // d3 会拦截鼠标移回起点后的原生点击。
+   const eventStart = (event, nodeEl) => {
+     var _a;
+     if (event.sourceEvent.type === "touchmove" && event.sourceEvent.touches.length > 1) {
+       return;
+     }
+     nodePositionsChanged = false;
++    mouseMoved = false;
+     if (nodeDragThreshold.value === 0) {
+       startDrag(event, nodeEl);
+     }
+     lastPos = getPointerPosition(event.sourceEvent);
+     containerBounds = ((_a = vueFlowRef.value) == null ? void 0 : _a.getBoundingClientRect()) || null;
+     mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+   };
+   const eventDrag = (event, nodeEl) => {
+     const pointerPos = getPointerPosition(event.sourceEvent);
+     if (!autoPanStarted && dragStarted && autoPanOnNodeDrag.value) {
+       autoPanStarted = true;
        autoPan();
      }
      if (!dragStarted) {
@@ -176,7 +198,7 @@ index c8213e0..ad7f65b 100644
 -      const distance2 = Math.sqrt(x * x + y * y);
 +      const point = getEventPosition(event.sourceEvent, containerBounds);
 +      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
-+      // 点击容差以屏幕像素计算，独立于画布缩放和网格吸附。
++      if (event.sourceEvent.type === "mousemove" && distance2 > 0) mouseMoved = true;
        if (distance2 > nodeDragThreshold.value) {
          startDrag(event, nodeEl);
        }
@@ -195,11 +217,10 @@ index c8213e0..ad7f65b 100644
 -      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
 -      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
 -      const distance2 = Math.sqrt(x * x + y * y);
+-      if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
 +      const point = getEventPosition(evt, containerBounds);
-+      const x = point.x - mousePosition.x;
-+      const y = point.y - mousePosition.y;
-+      const distance2 = Math.hypot(x, y);
-       if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      if ((mouseMoved || distance2 !== 0) && distance2 <= nodeDragThreshold.value) {
          onClick == null ? void 0 : onClick(evt);
          isClick = true;
        }
@@ -892,7 +913,29 @@ index 96b8e8d..c14ebe6 100644
      if (node.parentNode && !parentNode) {
        triggerError(new VueFlowError(ErrorCode.NODE_MISSING_PARENT, node.id, node.parentNode));
      }
-@@ -5015,30 +5016,30 @@ function useDrag(params) {
+@@ -4995,50 +4996,50 @@ function useDrag(params) {
+       onStart({ event: event.sourceEvent, node: currentNode, nodes });
+     }
+   };
++  let mouseMoved = false; // d3 会拦截鼠标移回起点后的原生点击。
+   const eventStart = (event, nodeEl) => {
+     var _a;
+     if (event.sourceEvent.type === "touchmove" && event.sourceEvent.touches.length > 1) {
+       return;
+     }
+     nodePositionsChanged = false;
++    mouseMoved = false;
+     if (nodeDragThreshold.value === 0) {
+       startDrag(event, nodeEl);
+     }
+     lastPos = getPointerPosition(event.sourceEvent);
+     containerBounds = ((_a = vueFlowRef.value) == null ? void 0 : _a.getBoundingClientRect()) || null;
+     mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+   };
+   const eventDrag = (event, nodeEl) => {
+     const pointerPos = getPointerPosition(event.sourceEvent);
+     if (!autoPanStarted && dragStarted && autoPanOnNodeDrag.value) {
+       autoPanStarted = true;
        autoPan();
      }
      if (!dragStarted) {
@@ -901,7 +944,7 @@ index 96b8e8d..c14ebe6 100644
 -      const distance2 = Math.sqrt(x * x + y * y);
 +      const point = getEventPosition(event.sourceEvent, containerBounds);
 +      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
-+      // 点击容差以屏幕像素计算，独立于画布缩放和网格吸附。
++      if (event.sourceEvent.type === "mousemove" && distance2 > 0) mouseMoved = true;
        if (distance2 > nodeDragThreshold.value) {
          startDrag(event, nodeEl);
        }
@@ -920,11 +963,10 @@ index 96b8e8d..c14ebe6 100644
 -      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
 -      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
 -      const distance2 = Math.sqrt(x * x + y * y);
+-      if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
 +      const point = getEventPosition(evt, containerBounds);
-+      const x = point.x - mousePosition.x;
-+      const y = point.y - mousePosition.y;
-+      const distance2 = Math.hypot(x, y);
-       if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      if ((mouseMoved || distance2 !== 0) && distance2 <= nodeDragThreshold.value) {
          onClick == null ? void 0 : onClick(evt);
          isClick = true;
        }
