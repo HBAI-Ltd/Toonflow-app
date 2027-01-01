@@ -2084,7 +2084,24 @@ function bindNodePressListeners() {
   window.addEventListener("pointercancel", clearNodePress, true);
   window.addEventListener("blur", clearNodePress);
 }
-// 单独操作组内节点时取消祖先分组，避免复制或删除时连带未选中的同组节点。
+// 点中组标题时只高亮组本身，但复制和删除包含整组。单独操作其成员前先展开实际选区。
+function expandSelectedGroup(node: GraphNode) {
+  if (!node.parentNode || node.selected) return;
+  const parents = getNodeAncestors(node, flow.nodeLookup.value);
+  const group = parents.reverse().find(parent => parent.selected);
+  if (!group) return;
+  for (const member of getSelectionTree([group], flow.nodes.value)) {
+    if (member.selectable !== false && !member.hidden) member.selected = true;
+  }
+}
+
+function initialBoxSelection() {
+  const selected = flow.getSelectedNodes.value;
+  const members = selected.some(node => node.type === "canvasGroup") ? getSelectionTree(selected, flow.nodes.value) : selected;
+  return new Set(members.filter(node => node.selectable !== false && !node.hidden).map(node => node.id));
+}
+
+// 单独操作组内节点时取消未完整选中的祖先分组。
 function deselectNodeAncestors(node: GraphNode) {
   for (const ancestor of getNodeAncestors(node, flow.nodeLookup.value)) {
     if (!ancestor.selected) continue;
@@ -2121,6 +2138,7 @@ function applyPendingNodeClick() {
   }
   const node = flow.findNode(pending.nodeId);
   if (!node || node.selectable === false) return;
+  expandSelectedGroup(node);
   if (node.selected !== pending.select) node.selected = pending.select;
   deselectNodeAncestors(node);
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
@@ -2231,7 +2249,7 @@ function startCanvasSelection(event: PointerEvent) {
       kind: "node",
       pointerId: event.pointerId,
       nodeId: node.id,
-      wasSelected: !!node.selected,
+      wasSelected: !!node.selected || (!!node.parentNode && getNodeAncestors(node, flow.nodeLookup.value).some(parent => parent.selected)),
       startX: event.clientX,
       startY: event.clientY,
       moved: false,
@@ -2240,7 +2258,7 @@ function startCanvasSelection(event: PointerEvent) {
     bindNodePressListeners();
   }
   boxSelection = mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)
-    ? { ids: new Set(flow.getSelectedNodes.value.map(node => node.id)), toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
+    ? { ids: initialBoxSelection(), toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
     : undefined;
   preservePaneClick = !!boxSelection;
 }
@@ -2257,12 +2275,9 @@ function mergeBoxSelection(hits?: Set<string>) {
       } else hits.add(id);
     }
   }
-  // 框碰到分组中的部分子项时，外层分组也会命中。保留明确选中的子项，避免操作整组。
+  // 框碰到组留白也会命中组。只要有成员未选中，就排除该组及其祖先，含整层都没碰到的子组。
   const groups = new Set<string>();
-  for (const id of hits) {
-    const parent = flow.findNode(id)?.parentNode;
-    if (parent && hits.has(parent)) groups.add(parent);
-  }
+  for (const id of hits) if (flow.findNode(id)?.type === "canvasGroup") groups.add(id);
   if (groups.size) {
     for (const node of flow.nodes.value) {
       if (!node.parentNode || !groups.has(node.parentNode) || hits.has(node.id)) continue;
@@ -2315,6 +2330,11 @@ function handleCanvasClick(event: MouseEvent) {
     return;
   }
   const mode = updateCanvasSelection(event);
+  if (flow.multiSelectionActive.value) {
+    const id = event.target.closest<HTMLElement>(".vue-flow__node")?.dataset.id;
+    const node = id && flow.findNode(id);
+    if (node) expandSelectedGroup(node);
+  }
   if (mode === "append" && event.target.closest(".vue-flow__node.selected")) flow.multiSelectionActive.value = false;
   if ((mode || preservePaneClick) && event.target.classList.contains("vue-flow__pane")) {
     preservePaneClick = false;
