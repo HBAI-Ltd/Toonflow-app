@@ -132,6 +132,12 @@ function isSameTrustedVersion(before: HeadSnapshot, after: HeadSnapshot) {
   return !!beforeVersion && beforeVersion === afterVersion;
 }
 
+// 对无版本存储只排除可观察到的替换。兼容预览还必须与实际内容摘要一致。
+function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot) {
+  return before.ok && after.ok && !trustedHeaderVersion(before) && !trustedHeaderVersion(after)
+    && before.size !== null && before.size === after.size && before.modified === after.modified;
+}
+
 async function readFileDigest(src: string, signal: AbortSignal) {
   try {
     const url = new URL(src, document.baseURI);
@@ -292,7 +298,15 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     }
     if (signal.aborted) return;
     if (!version && !snapshot && !movie) {
-      commitResult(before.size, null, null, "");
+      const dimensions = props.mediaType === "image" && before.size && before.size > maxContentVerifyBytes
+        ? await getWorkspaceFiles().imageSize?.(path, true).catch(() => null) : null;
+      const after = dimensions ? await readHead(src, signal) : before;
+      if (signal.aborted) return;
+      if (dimensions && !unchangedProperties(before, after)) {
+        cachedHead = after;
+        continue;
+      }
+      commitResult(after.size, dimensions ?? null, null, "", after);
       return;
     }
     const blob = movie ?? snapshot?.blob;
@@ -318,15 +332,34 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     }
     // 无强版本时，尺寸和时长来自同一份内容或同一个完整索引。大小也由本次响应确认。
     // 前后检查仅用于发现读取期间的变化，不能据此复用上次的结果或匹配兼容预览。
-    if ((snapshot || movie) && after.ok && !trustedHeaderVersion(after) && before.modified === after.modified
-      && before.size === after.size && (!snapshot || snapshot.blob.size === after.size)) {
-      commitResult(after.size, measured.dimensions, measured.duration, snapshot?.version ?? "");
+    if ((snapshot || movie) && unchangedProperties(before, after) && (!snapshot || snapshot.blob.size === after.size)) {
+      commitResult(after.size, measured.dimensions, measured.duration, snapshot?.version ?? "", after);
       return;
     }
     if (after.ok) cachedHead = after;
   }
   if (!signal.aborted) commitResult(cachedHead?.size ?? null, null, null, "");
 }, { immediate: true });
+
+// 只跟随弹窗打开后、从本次实测时长开始的原片校正。旧播放器的初值不能覆盖新文件的结果。
+watch(() => props.playerDuration, async (value, previous, onCleanup) => {
+  if (!value || !Number.isFinite(value) || value <= 0 || !previous || previous !== probedDuration.value
+    || props.detached || props.playerDurationPreview || props.src.startsWith("blob:")) return;
+  const head = committedHead.value;
+  const file = browserSnapshot.value;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  if (file) {
+    // 授权目录中的文件被改写后，旧 File 的内容读取会失败。
+    const readable = await file.slice(0, 1).arrayBuffer().catch(() => null);
+    if (!readable || browserSnapshot.value !== file) return;
+  } else {
+    if (!head || !trustedHeaderVersion(head)) return;
+    const current = await readHead(props.src, controller.signal);
+    if (committedHead.value !== head || !isSameTrustedVersion(head, current)) return;
+  }
+  if (!controller.signal.aborted && !props.detached && !props.playerDurationPreview) probedDuration.value = value;
+});
 
 // 兼容预览和原片探测可按任意顺序完成，两者就绪后统一核对转码使用的实际内容。
 watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedDimensions, probedDuration], async ([expected, head, file], _previous, onCleanup) => {
@@ -345,11 +378,12 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
     } catch { /* 文件在读取时已被替换，保留原片探测结果。 */ }
     return;
   }
-  if (!head || !trustedHeaderVersion(head) || head.size === null || head.size > maxDigestBytes) return;
+  if (!head || head.size === null || head.size > maxDigestBytes) return;
   const digest = await readFileDigest(src, controller.signal);
   if (controller.signal.aborted || !digest) return;
   const after = await readHead(src, controller.signal);
-  if (controller.signal.aborted || committedHead.value !== head || !isSameTrustedVersion(head, after)) return;
+  if (controller.signal.aborted || committedHead.value !== head) return;
+  if (!isSameTrustedVersion(head, after) && !unchangedProperties(head, after)) return;
   snapshotVersion.value = digest;
 });
 

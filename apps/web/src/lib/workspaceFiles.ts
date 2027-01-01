@@ -101,8 +101,8 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // 图片的像素尺寸由服务端从文件头读出，页面不用为了排版和显示分辨率下载原图。
-  async function imageSize(path: string) {
-    const { data } = await client.get<{ data: { width: number; height: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true } });
+  async function imageSize(path: string, headerOnly = false) {
+    const { data } = await client.get<{ data: { width: number; height: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true, mediaProbe: headerOnly || undefined } });
     return data.data;
   }
 

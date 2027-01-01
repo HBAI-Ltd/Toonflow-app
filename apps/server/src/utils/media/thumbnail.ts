@@ -1,4 +1,4 @@
-import { createReadStream, lstat, readFile } from "@toonflow/file";
+import { createReadStream, isStoragePath, lstat, openStorageResponse, readFile } from "@toonflow/file";
 import { basename } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { isThumbnailName, thumbnailKind, thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
@@ -40,11 +40,26 @@ function changedAt(info: { mtimeMs: number; ctimeMs: number }) {
   return Math.max(info.mtimeMs, info.ctimeMs);
 }
 
+// 仅探测远程大图时，存储若忽略 Range，立即取消，避免回退成整份下载。
+async function readPrefix(path: string, headerOnly: boolean) {
+  const length = 64 * 1024;
+  if (!headerOnly || !isStoragePath(path)) return buffer(createReadStream(path, { start: 0, end: length - 1 }));
+  const response = await openStorageResponse(path, { start: 0, end: length }, AbortSignal.timeout(15000));
+  if (response?.status !== 206 || !response.headers.get("content-range")?.startsWith("bytes 0-65535/")
+    || Number(response.headers.get("content-length")) !== length) {
+    await response?.body?.cancel();
+    return;
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 // 尺寸和格式写在文件头里：先只读开头一段，文件头特别长（内嵌预览图、色彩配置）读不出来时再读整份；不是能解码的位图时返回 undefined。
 // 超过 Bun 默认的像素上限（约 2.68 亿，与 Sharp 相同，防止伪造尺寸的图片撑爆内存）同样读不出。
-async function readHeader(path: string) {
+async function readHeader(path: string, headerOnly = false) {
   for (const head of [true, false]) {
-    const bytes = head ? await buffer(createReadStream(path, { start: 0, end: 65535 })) : await readFile(path);
+    if (!head && headerOnly) return;
+    const bytes = head ? await readPrefix(path, headerOnly) : await readFile(path);
+    if (!bytes) return;
     try {
       return await new Bun.Image(bytes).metadata();
     } catch (error) {
@@ -69,8 +84,8 @@ async function createThumbnail(source: string, size: number) {
 }
 
 /** 图片的像素尺寸（已按拍摄方向），页面据此排版和显示分辨率，不必读取原图；不是能解码的位图时返回 undefined。 */
-export async function readImageSize(path: string) {
-  const header = await readHeader(path);
+export async function readImageSize(path: string, headerOnly = false) {
+  const header = await readHeader(path, headerOnly);
   return header && { width: header.width, height: header.height };
 }
 

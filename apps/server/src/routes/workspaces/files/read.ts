@@ -30,7 +30,7 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
   }
   // 只要图片的像素尺寸：画布节点据此排版和显示分辨率，不必把原图读到页面里。
   if (req.query.imageSize === "true") {
-    const size = await u.mediaThumbnail.readImageSize(path);
+    const size = await u.mediaThumbnail.readImageSize(path, req.query.mediaProbe === "true");
     if (!size) throw Object.assign(new Error("无法读取这张图片的尺寸"), { status: 415 });
     res.set("Cache-Control", "no-store").json(success(size));
     return;
