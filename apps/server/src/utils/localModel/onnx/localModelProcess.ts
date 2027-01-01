@@ -133,7 +133,8 @@ async function createSession({ request, runtimePath, modelPath, sha256 }: Proces
         const bytes = Buffer.from(input.data, "base64");
         if (bytes.length) {
           if (input.type === "bool" && bytes.some(v => v > 1)) throw new Error("布尔张量的元素只能为 0 或 1");
-          bytes.copy(toBuffer(result(ort.tensorData, value), 0, bytes.length));
+          // copy 的第三个参数是源起点：写成 bytes.copy(target, 0, bytes.length) 会从末尾开始复制 0 字节，输入张量全是 0。
+          bytes.copy(toBuffer(result(ort.tensorData, value), 0, bytes.length), 0, 0, bytes.length);
         }
         inputValues[index] = BigInt(value);
       }
