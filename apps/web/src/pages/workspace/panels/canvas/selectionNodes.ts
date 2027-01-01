@@ -53,6 +53,16 @@ export function getSelectionRoots(selection: GraphNode[], nodes: GraphNode[]) {
   });
 }
 
+// 组操作会递归处理所有成员。只要有一个成员缺席，就不能保留该组及其祖先，
+// 否则复制或删除会把隐藏、不可选或已反选的节点重新带进来。
+export function pruneIncompleteGroups(ids: Set<string>, nodes: GraphNode[], lookup: ReadonlyMap<string, GraphNode>) {
+  if (!ids.size) return;
+  for (const node of nodes) {
+    if (!node.parentNode || !ids.has(node.parentNode) || ids.has(node.id)) continue;
+    for (const group of getNodeAncestors(node, lookup)) ids.delete(group.id);
+  }
+}
+
 export function getSelectionTree(selection: GraphNode[], nodes: GraphNode[]) {
   const children = new Map<string, GraphNode[]>();
   for (const node of nodes) {

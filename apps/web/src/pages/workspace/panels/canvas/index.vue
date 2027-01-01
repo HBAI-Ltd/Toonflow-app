@@ -263,7 +263,7 @@ import nodeSearch from "./components/nodeSearch.vue";
 import collabOverlay from "./components/collabOverlay.vue";
 import alignmentGuides from "./components/alignmentGuides.vue";
 import { useSelectionPreview } from "./useSelectionPreview";
-import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree, groupTitleScale, selectionGroupOffset, selectionPadding } from "./selectionNodes";
+import { finishGroupDrag, fitGroupBounds, getNodeAncestors, getSelectionTree, pruneIncompleteGroups, groupTitleScale, selectionGroupOffset, selectionPadding } from "./selectionNodes";
 import { freeColumnPosition, imageNodeSize } from "./imageMerge";
 import { savedMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
@@ -2069,10 +2069,32 @@ type NodePointerPress =
       dragged: boolean;
     };
 type PendingNodeClick =
-  | { kind: "node"; nodeId: string; select: boolean; event: MouseEvent; timer: number }
-  | { kind: "selection"; overlay: Element; event: MouseEvent; timer: number };
+  | { kind: "node"; nodeId: string; select: boolean; event: PointerEvent; timer: number }
+  | { kind: "selection"; overlay: Element; event: PointerEvent; timer: number };
 let nodePress: NodePointerPress | undefined;
 let pendingNodeClick: PendingNodeClick | undefined;
+// ACT: 触屏和笔补选后按指针编号去重，最多保留 8 次。旧 WebView 只发 MouseEvent 时，
+// 只能匹配下次按下前 1 秒内同位置的点击。宿主统一支持 PointerEvent 后可移除坐标判断。
+const handledPointers = new Set<number>();
+let lastFallback: { id: number; x: number; y: number; time: number } | undefined;
+function rememberPointer(event: PointerEvent) {
+  if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+  if (handledPointers.size >= 8) handledPointers.delete(handledPointers.values().next().value!);
+  handledPointers.add(event.pointerId);
+  lastFallback = { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() };
+}
+function consumeDelayedClick(event: MouseEvent) {
+  if (event instanceof PointerEvent && event.pointerType) {
+    if (event.pointerType !== "touch" && event.pointerType !== "pen") return false;
+    if (lastFallback?.id === event.pointerId) lastFallback = undefined;
+    return handledPointers.delete(event.pointerId);
+  }
+  if (!event.detail || !lastFallback || performance.now() - lastFallback.time > 1000
+    || Math.hypot(event.clientX - lastFallback.x, event.clientY - lastFallback.y) > dragThreshold) return false;
+  handledPointers.delete(lastFallback.id);
+  lastFallback = undefined;
+  return true;
+}
 function clearPendingNodeClick() {
   if (!pendingNodeClick) return;
   window.clearTimeout(pendingNodeClick.timer);
@@ -2084,25 +2106,33 @@ function bindNodePressListeners() {
   window.addEventListener("pointercancel", clearNodePress, true);
   window.addEventListener("blur", clearNodePress);
 }
-// 点中组标题时只高亮组本身，但复制和删除包含整组。单独操作其成员前先展开实际选区。
-function expandSelectedGroup(node: GraphNode) {
-  if (!node.parentNode || node.selected) return;
-  const parents = getNodeAncestors(node, flow.nodeLookup.value);
-  const group = parents.reverse().find(parent => parent.selected);
-  if (!group) return;
-  for (const member of getSelectionTree([group], flow.nodes.value)) {
-    if (member.selectable !== false && !member.hidden) member.selected = true;
-  }
+function selectableMembers(selection: GraphNode[]) {
+  const nodes = flow.nodes.value;
+  const members = selection.some(node => node.type === "canvasGroup") ? getSelectionTree(selection, nodes) : selection;
+  const ids = new Set(members.filter(node => !node.hidden && node.selectable !== false && mediaResults.isPersistent(node)).map(node => node.id));
+  pruneIncompleteGroups(ids, nodes, flow.nodeLookup.value);
+  return { members, ids };
 }
 
-function initialBoxSelection() {
-  const selected = flow.getSelectedNodes.value;
-  const members = selected.some(node => node.type === "canvasGroup") ? getSelectionTree(selected, flow.nodes.value) : selected;
-  return new Set(members.filter(node => node.selectable !== false && !node.hidden).map(node => node.id));
+// 单击组标题时只高亮组本身。即使目标成员已单独高亮，其他成员也可能仍由组代表。
+function expandSelectedGroup(node: GraphNode) {
+  if (!node.parentNode) return;
+  const group = getNodeAncestors(node, flow.nodeLookup.value).reverse().find(parent => parent.selected);
+  if (!group) return;
+  selectGroupMembers(group);
+}
+
+// 组标题只能代表完整选区。含不可选成员时改为高亮可操作的成员，避免复制、删除带上其余节点。
+function selectGroupMembers(group: GraphNode, keepCompleteGroup = false) {
+  const { members, ids } = selectableMembers([group]);
+  if (keepCompleteGroup && ids.has(group.id)) return;
+  for (const member of members) member.selected = ids.has(member.id);
 }
 
 // 单独操作组内节点时取消未完整选中的祖先分组。
-function deselectNodeAncestors(node: GraphNode) {
+function reconcileGroupSelection(node: GraphNode) {
+  if (node.selected && node.type === "canvasGroup") selectGroupMembers(node, true);
+  if (node.selected && !flow.multiSelectionActive.value) return;
   for (const ancestor of getNodeAncestors(node, flow.nodeLookup.value)) {
     if (!ancestor.selected) continue;
     if (node.selected && !flow.nodes.value.some(child => child.parentNode === ancestor.id && !child.selected)) continue;
@@ -2133,14 +2163,16 @@ function applyPendingNodeClick() {
   if (!props.active || props.settingsVisible || handMode.value || flow.userSelectionActive.value) return;
   if (pending.kind === "selection") {
     if (!flow.nodesSelectionActive.value || flow.multiSelectionActive.value || !pending.overlay.isConnected) return;
+    rememberPointer(pending.event);
     selectFromSelectionOverlay(pending.event);
     return;
   }
   const node = flow.findNode(pending.nodeId);
   if (!node || node.selectable === false) return;
+  rememberPointer(pending.event);
   expandSelectedGroup(node);
   if (node.selected !== pending.select) node.selected = pending.select;
-  deselectNodeAncestors(node);
+  reconcileGroupSelection(node);
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
   restoreSingleNodeToolbar(pending.event);
 }
@@ -2178,7 +2210,7 @@ function clearNodePress(event?: Event) {
   if (event instanceof PointerEvent && event.type === "pointerup") {
     const mode = updateCanvasSelection(event);
     if (press.moved && !press.dragged) {
-      // 触屏的兼容点击可能晚于 pointerup 到达；原生点击和 Vue Flow 的点击都会取消补偿。
+      // 触屏先等 350 毫秒让浏览器派发兼容点击。若宿主能报告点击已取消，可直接补选。
       const delay = event.pointerType === "touch" ? 350 : 0;
       if (press.kind === "selection") {
         if (!flow.multiSelectionActive.value
@@ -2221,6 +2253,8 @@ function startCanvasSelection(event: PointerEvent) {
   }
   if (event.button !== 0 || !(event.target instanceof Element)) return;
   applyPendingNodeClick();
+  handledPointers.delete(event.pointerId);
+  lastFallback = undefined;
   clearNodePress();
   preservePaneClick = false;
   if (event.target.closest(nodeControlSelector)) return;
@@ -2258,7 +2292,7 @@ function startCanvasSelection(event: PointerEvent) {
     bindNodePressListeners();
   }
   boxSelection = mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)
-    ? { ids: initialBoxSelection(), toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
+    ? { ids: selectableMembers(flow.getSelectedNodes.value).ids, toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
     : undefined;
   preservePaneClick = !!boxSelection;
 }
@@ -2266,26 +2300,17 @@ function startCanvasSelection(event: PointerEvent) {
 // 预览与松手时共用同一个初始选区。按下空白处时只查询是否应保留选区。
 function mergeBoxSelection(hits?: Set<string>) {
   if (!hits) return !!boxSelection;
-  const excluded = new Set<string>();
+  // 先独立判断本次选框，旧选区中的成员不能让只擦过留白的组成为命中项。
+  const nodes = flow.nodes.value;
+  const lookup = flow.nodeLookup.value;
+  pruneIncompleteGroups(hits, nodes, lookup);
   if (boxSelection) {
     for (const id of boxSelection.ids) {
-      if (boxSelection.toggle && hits.delete(id)) {
-        const node = flow.findNode(id);
-        if (node?.parentNode) for (const parent of getNodeAncestors(node, flow.nodeLookup.value)) excluded.add(parent.id);
-      } else hits.add(id);
+      if (boxSelection.toggle && hits.delete(id)) continue;
+      hits.add(id);
     }
+    pruneIncompleteGroups(hits, nodes, lookup);
   }
-  // 框碰到组留白也会命中组。只要有成员未选中，就排除该组及其祖先，含整层都没碰到的子组。
-  const groups = new Set<string>();
-  for (const id of hits) if (flow.findNode(id)?.type === "canvasGroup") groups.add(id);
-  if (groups.size) {
-    for (const node of flow.nodes.value) {
-      if (!node.parentNode || !groups.has(node.parentNode) || hits.has(node.id)) continue;
-      for (const parent of getNodeAncestors(node, flow.nodeLookup.value)) excluded.add(parent.id);
-      groups.delete(node.parentNode);
-    }
-  }
-  for (const id of excluded) hits.delete(id);
   return !!boxSelection;
 }
 provide("mergeBoxSelection", mergeBoxSelection);
@@ -2303,7 +2328,7 @@ flow.onNodeClick(({ event, node }) => {
   clearPendingNodeClick();
   if (node.selectable === false) return;
   if (!(event instanceof MouseEvent)) {
-    if (!node.selected || flow.multiSelectionActive.value) deselectNodeAncestors(node);
+    reconcileGroupSelection(node);
     flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
     if (!node.selected) restoreSingleNodeToolbar(event, node.id);
     return;
@@ -2314,7 +2339,7 @@ flow.onNodeClick(({ event, node }) => {
   if (!controlClick) {
     if (mode === "append" && !node.selected) flow.addSelectedNodes([node]);
     if (!clickDragged && !flow.multiSelectionActive.value && flow.getSelectedNodes.value.length > 1) flow.addSelectedNodes([node]);
-    if (!node.selected || flow.multiSelectionActive.value) deselectNodeAncestors(node);
+    reconcileGroupSelection(node);
   }
   // 编辑区点击也会经过 Vue Flow 的节点处理，需恢复多选外框和工具栏。
   flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
@@ -2322,6 +2347,11 @@ flow.onNodeClick(({ event, node }) => {
 });
 
 function handleCanvasClick(event: MouseEvent) {
+  if (consumeDelayedClick(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   clearPendingNodeClick();
   if (!(event.target instanceof Element)) return;
   // 让编辑器收到原始点击，同时避免 Vue Flow 把文字选择解释为节点反选。
@@ -2426,7 +2456,10 @@ function updateCanvasKeys(event: KeyboardEvent) {
   if (action === "selectAll" || action === "clearSelection") {
     if (flow.connectionStartHandle.value || flow.userSelectionRect.value || flow.nodes.value.some(node => node.dragging)) return;
     flow.removeSelectedElements();
-    if (action === "selectAll") flow.addSelectedNodes(persistentNodes.value.filter(node => !node.hidden && node.selectable !== false));
+    if (action === "selectAll") {
+      const { ids } = selectableMembers(persistentNodes.value);
+      flow.addSelectedNodes(persistentNodes.value.filter(node => ids.has(node.id)));
+    }
     flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
     if (action === "selectAll") restoreSingleNodeToolbar(new MouseEvent("click", event));
   } else if (action === "delete") void deleteSelectedNodes();
@@ -2444,6 +2477,8 @@ function updateCanvasKeys(event: KeyboardEvent) {
 }
 
 function resetCanvasKeys() {
+  handledPointers.clear();
+  lastFallback = undefined;
   clearNodePress();
   clearPendingNodeClick();
   boxSelection = undefined;
