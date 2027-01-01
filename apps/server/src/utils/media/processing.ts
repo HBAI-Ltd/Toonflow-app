@@ -167,7 +167,8 @@ async function render(files: MediaFiles, root: string, input: MediaRequest, prog
   return single();
 }
 
-export async function processWorkspaceMedia(req: Request, root: string, input: MediaRequest, progress: Progress, signal: AbortSignal) {
+// 返回单个结果对象或批量结果列表，显式声明避免与 processMedia 的循环引用把类型推成 unknown。
+export async function processWorkspaceMedia(req: Request, root: string, input: MediaRequest, progress: Progress, signal: AbortSignal): Promise<object | void> {
   if (!validateDestination(input)) throw Object.assign(new Error("媒体处理输出路径或参数无效"), { status: 400 });
   if (input.output) await assertStorageAvailable(req);
   const release = await acquireMediaSlot(signal);

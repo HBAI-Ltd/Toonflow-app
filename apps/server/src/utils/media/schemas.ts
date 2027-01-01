@@ -52,6 +52,8 @@ export const audioGenerationSchema = z.strictObject({
   outputDirectory: sharedFields.outputDirectory,
   images: sharedFields.images,
   audios: z.array(audioReference).max(64).optional(),
+  // 声音克隆 / 配音支持带参考视频（供应商从中取音轨）。
+  videos: z.array(videoReference).max(64).optional(),
   voice: z.string().trim().min(1).max(256).optional(),
   speed: z.number().finite().positive().optional(),
   volume: z.number().finite().optional(),

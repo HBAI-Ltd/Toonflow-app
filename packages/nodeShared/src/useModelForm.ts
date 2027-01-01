@@ -114,7 +114,8 @@ export function useImageModelForm(data: Ref<{ model: string; other: Record<strin
       (Number.parseFloat(left) || Infinity) - (Number.parseFloat(right) || Infinity)
     )[0]!;
     if (!ratioOptions.value.includes(data.value.ratio)) data.value.ratio = ratioOptions.value.includes("16:9") ? "16:9" : ratioOptions.value[0]!;
-  }, { flush: "sync" });
+    // 加载即校正，避免带上一个模型留下的非法尺寸/比例。
+  }, { flush: "sync", immediate: true });
   return { sizeOptions, ratioOptions };
 }
 
