@@ -1,8 +1,8 @@
-import { createReadStream, lstat, readFile } from "@toonflow/file";
+import { lstat, readFile } from "@toonflow/file";
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { mediaMimeTypes, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
-import { sendFile } from "@/utils/fileHttp";
+import { readMediaDigest, sendFile } from "@/utils/fileHttp";
 import { Router } from "express";
 import { z } from "zod";
 import u from "@/utils";
@@ -16,48 +16,15 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
   let { path } = resolved;
   const file = await lstat(path);
   if (!file.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
-  // 供兼容预览及无可信版本存储核对原文件内容，流式计算摘要并限制实际读取字节数，客户端断开时立即中止。
   if (req.query.digest) {
-    const chunks: Buffer[] | undefined = req.query.digest === "content" ? [] : undefined;
-    const maxDigestBytes = (chunks ? 10 : 100) * 1024 * 1024;
-    if (file.size > maxDigestBytes) throw Object.assign(new Error("文件过大，无法校验内容摘要"), { status: 413 });
-    const hash = createHash("sha256");
-    const stream = createReadStream(path);
-    let aborted = req.aborted || res.destroyed;
-    const cancel = () => {
-      aborted = true;
-      stream.destroy();
-    };
-    req.once("aborted", cancel);
-    res.once("close", cancel);
-    if (aborted) cancel();
-    let total = 0;
-    try {
-      for await (const chunk of stream) {
-        if (aborted) return;
-        total += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
-        if (total > maxDigestBytes) {
-          stream.destroy();
-          throw Object.assign(new Error("文件过大，无法校验内容摘要"), { status: 413 });
-        }
-        hash.update(chunk);
-        if (chunks) chunks.push(Buffer.from(chunk));
-      }
-    } catch (error) {
-      if (aborted || req.aborted || res.destroyed) return;
-      throw error;
-    } finally {
-      req.off("aborted", cancel);
-      res.off("close", cancel);
-      stream.destroy();
-    }
-    if (aborted || req.aborted || res.destroyed) return;
-    const digest = hash.digest("hex");
+    const result = await readMediaDigest(res, path, file.size, req.query.digest === "content");
+    if (!result) return;
+    const { digest, bytes } = result;
     res.set("Cache-Control", "no-store");
-    if (chunks) {
+    if (bytes) {
       // 摘要和返回内容来自同一次读取，供缺少版本标记的存储探测媒体信息。
       res.set({ "X-Toonflow-Source-Digest": digest, "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" })
-        .type("application/octet-stream").send(Buffer.concat(chunks, total));
+        .type("application/octet-stream").send(bytes);
     } else res.json(success({ digest }));
     return;
   }

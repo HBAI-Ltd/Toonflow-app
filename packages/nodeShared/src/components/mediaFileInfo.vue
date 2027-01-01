@@ -7,7 +7,7 @@
     <div v-if="resolutionLabel"><dt>分辨率</dt><dd>{{ resolutionLabel }}</dd></div>
     <div><dt>宽高比</dt><dd>{{ metadata ? `${aspectRatio(metadata.width, metadata.height)}${previewSuffix}` : readState(metadata) }}</dd></div>
     <div v-if="mediaType === 'image'">
-      <dt>总像素</dt><dd>{{ metadata ? `${(metadata.width * metadata.height).toLocaleString('zh-CN')} 像素${previewSuffix}` : readState(metadata) }}</dd>
+      <dt>总像素</dt><dd>{{ metadata ? `${(metadata.width * metadata.height).toLocaleString(locale)} 像素${previewSuffix}` : readState(metadata) }}</dd>
     </div>
     <div v-else>
       <dt>时长</dt><dd>{{ duration == null ? readState(duration) : `${Number(duration.value.toFixed(2))} 秒${duration.preview ? '（兼容预览）' : ''}` }}</dd>
@@ -17,6 +17,7 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
+import { locale, t, translate } from "@toonflow/i18n/vue";
 import { useNode } from "@vue-flow/core";
 import { useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
@@ -55,20 +56,24 @@ const metadata = computed<{ width: number; height: number; preview?: boolean } |
   return probedDimensions.value;
 });
 const duration = computed<{ value: number; preview?: boolean } | null | undefined>(() => {
+  // 单文件版的 Blob 地址唯一标识节点正在播放的内容，可直接跟随播放器校正时长。
+  if (props.src.startsWith("blob:") && !props.playerDurationPreview && props.playerDuration && props.playerDuration > 0 && Number.isFinite(props.playerDuration)) {
+    return { value: props.playerDuration, preview: false };
+  }
   if (probedDuration.value != null) return { value: probedDuration.value, preview: false };
   if (probedDuration.value === null && previewMatched.value && props.playerDurationPreview && props.playerDuration && props.playerDuration > 0 && Number.isFinite(props.playerDuration)) {
     return { value: props.playerDuration, preview: true };
   }
   return probedDuration.value;
 });
-const previewSuffix = computed(() => metadata.value?.preview ? "（兼容预览）" : "");
+const previewSuffix = computed(() => metadata.value?.preview ? translate("（兼容预览）") : "");
 const fileName = computed(() => props.file.url.split(/[\\/]/).at(-1) ?? "");
 // 扩展名与文件名末尾一起换行。
 const suffix = computed(() => fileName.value.match(/.{1,6}\.[a-z\d]{1,8}$/iu)?.[0] ?? "");
 const format = computed(() => {
   const extension = fileName.value.match(/\.([a-z\d]+)$/i)?.[1]?.toLowerCase();
   const mime = getMediaMimeType({ name: fileName.value, type: props.file.mimeType });
-  return (extension && mediaMimeTypes[extension] === mime ? extension : mime?.split("/")[1])?.toUpperCase() || "无法读取";
+  return (extension && mediaMimeTypes[extension] === mime ? extension : mime?.split("/")[1])?.toUpperCase() || translate("无法读取");
 });
 const resolutionTiers: Record<string, string> = {
   "426x240": "240p", "640x360": "360p", "854x480": "480p", "1280x720": "720p", "1920x1080": "1080p",
@@ -191,6 +196,10 @@ function probeVideo(probeSrc: string, signal: AbortSignal, indexOnly = false) {
       if (video.videoWidth && video.videoHeight) dimensions = { width: video.videoWidth, height: video.videoHeight };
       if (Number.isFinite(video.duration) && video.duration > 0) durationValue = video.duration;
       if (indexOnly && metadataLoaded && !durationValue) { finish(); return; }
+      // 录制的 WebM 可能没有头部时长。只在独立的详情探测器上定位到末尾，等待 durationchange。
+      if (event.type === "loadedmetadata" && !durationValue && /\.webm$/i.test(props.file.url)) {
+        video.currentTime = Number.MAX_SAFE_INTEGER;
+      }
       if (durationValue && (dimensions || (metadataLoaded && (!video.videoWidth || !video.videoHeight)))) finish();
     }
 
@@ -332,7 +341,7 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
       const bytes = await file.arrayBuffer();
       if (controller.signal.aborted) return;
       const digest = await crypto.subtle.digest("SHA-256", bytes);
-      if (!controller.signal.aborted) snapshotVersion.value = "sha256:" + new Uint8Array(digest).toHex();
+      if (!controller.signal.aborted) snapshotVersion.value = "sha256:" + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
     } catch { /* 文件在读取时已被替换，保留原片探测结果。 */ }
     return;
   }
@@ -372,7 +381,7 @@ async function decodeImage(src: string, signal: AbortSignal) {
 }
 
 function readState(value: unknown) {
-  return value === undefined ? "读取中…" : "无法读取";
+  return value === undefined ? translate("读取中…") : translate("无法读取");
 }
 
 const commonRatios = [[1, 1], [5, 4], [4, 3], [3, 2], [16, 10], [16, 9], [2, 1], [21, 9], [3, 1], [32, 9], [4, 1]] as const;
@@ -387,7 +396,7 @@ function aspectRatio(width: number, height: number) {
     const horizontal = portrait ? short : long;
     const vertical = portrait ? long : short;
     const difference = Math.abs(width * vertical - height * horizontal);
-    if (exact !== `${horizontal}:${vertical}` && difference <= height * horizontal * 0.005) return `${exact}（约 ${horizontal}:${vertical}）`;
+    if (exact !== `${horizontal}:${vertical}` && difference <= height * horizontal * 0.005) return t`${exact}（约 ${horizontal}:${vertical}）`;
   }
   return exact;
 }
@@ -395,7 +404,7 @@ function aspectRatio(width: number, height: number) {
 function formatSize(bytes: number) {
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(2)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(2)} KB`;
-  return `${bytes} 字节`;
+  return t`${bytes} 字节`;
 }
 </script>
 

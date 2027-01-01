@@ -1,6 +1,6 @@
 <template>
   <el-button :icon="IconInfoCircle" text title="详细信息" aria-label="详细信息" @click.stop="openDetails" />
-  <el-dialog ref="dialog" v-model="visible" :title="`${mediaType === 'image' ? '图片' : '视频'}详细信息`" :transition="dialogTransition" width="min(420px, calc(100vw - 32px))" alignCenter draggable appendToBody destroyOnClose>
+  <el-dialog v-if="opened" ref="dialog" v-model="visible" :title="`${mediaType === 'image' ? '图片' : '视频'}详细信息`" :transition="dialogTransition" width="min(420px, calc(100vw - 32px))" alignCenter draggable appendToBody destroyOnClose>
     <div class="nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
       <mediaFileInfo v-if="visible" v-bind="$props" />
     </div>
@@ -16,11 +16,13 @@ import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaFileInfo from "./mediaFileInfo.vue";
 
 defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
+const opened = ref(false);
 const visible = ref(false);
 const dialog = ref<InstanceType<typeof ElDialog>>();
 const dialogTransition = { name: "mediaDetailsFade" };
 
 function openDetails() {
+  opened.value = true;
   dialog.value?.resetPosition();
   visible.value = true;
 }

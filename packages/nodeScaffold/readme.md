@@ -470,6 +470,8 @@ const bytes = await workspaceFiles.read(path);
 
 `getWorkspaceFiles()` 返回宿主的完整文件方法：`list`、`read`、`readText`、`readJson`、`write`、`writeJson`、`rename`、`remove`、`mkdir`。每次调用绑定当时的工作目录，多步操作复用同一个返回值；`uploadFile` 内部也只取得一次，避免上传中切换项目导致文件写到另一目录。文件类型和大小校验由具体节点负责。`uploadFile`（`uploadNodeFile`）不预先建目录，`assets/<nodeId>` 由宿主的仅新建写入在空间检查通过后、落盘前创建：被 `413` 或其他检查拒绝时不留空目录，落盘本身失败（磁盘写满等）或上传成功后节点被取消时，目录可能留下，宿主不回滚删除；插件自己写新文件（`write(path, content, true)`）同样不用先建上级目录，覆盖写入仍要求上级目录已存在。
 
+静态站点宿主通过可选的 `mediaSnapshot(path, signal)` 返回当前文件的 `File` 快照。媒体详情用同一份快照读取大小和解码尺寸、时长。单文件 HTML 版复用节点已持有的 Blob 地址。
+
 画布通过 Vue `provide("workspaceFiles", factory)` 提供宿主文件能力，脚手架负责注入，不打包 Axios 或 Pinia。宿主通过可选的 `acquireUrl(path, mimeType)` 共享相同工作区文件的读取与 Blob URL，返回 `{ url: Promise<string>, release() }`；最后一个使用者释放后撤销 URL，文件写入、改名或删除后使缓存失效。画布 JSON 只持久化相对路径与 MIME 类型。
 
 `files.useFileUrl(media, onError)` 在 `setup` 中接收 `{ url, mimeType }` 的 ref、computed 或 getter，返回可绑定到图片、音视频 `src` 的 URL ref。它在节点首次靠近视口后读取文件，忽略过期请求，并在替换或卸载时释放资源引用；旧宿主未提供 `acquireUrl` 时仍使用普通读取。错误交给 `onError` 处理。图片节点只需 `const previewUrl = files.useFileUrl(image, error => showError(error, "图片读取失败"))`。

@@ -1,7 +1,48 @@
 import type { Response } from "express";
+import { createHash } from "node:crypto";
 import { extname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createReadStream, isStoragePath, openStorageResponse, stat, storageEtag, withFileAccess } from "@toonflow/file";
+
+// 供兼容预览及无可信版本存储核对原文件内容，流式计算摘要并限制实际读取字节数，客户端断开时立即中止。
+export async function readMediaDigest(res: Response, path: string, size: number, includeContent: boolean) {
+  const req = res.req;
+  const chunks: Buffer[] | undefined = includeContent ? [] : undefined;
+  const maxDigestBytes = (chunks ? 10 : 100) * 1024 * 1024;
+  if (size > maxDigestBytes) throw Object.assign(new Error("文件过大，无法校验内容摘要"), { status: 413 });
+  const hash = createHash("sha256");
+  const stream = createReadStream(path);
+  let aborted = req.aborted || res.destroyed;
+  const cancel = () => {
+    aborted = true;
+    stream.destroy();
+  };
+  req.once("aborted", cancel);
+  res.once("close", cancel);
+  if (aborted) cancel();
+  let total = 0;
+  try {
+    for await (const chunk of stream) {
+      if (aborted) return;
+      total += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
+      if (total > maxDigestBytes) {
+        stream.destroy();
+        throw Object.assign(new Error("文件过大，无法校验内容摘要"), { status: 413 });
+      }
+      hash.update(chunk);
+      if (chunks) chunks.push(Buffer.from(chunk));
+    }
+  } catch (error) {
+    if (aborted || req.aborted || res.destroyed) return;
+    throw error;
+  } finally {
+    req.off("aborted", cancel);
+    res.off("close", cancel);
+    stream.destroy();
+  }
+  if (aborted || req.aborted || res.destroyed) return;
+  return { digest: hash.digest("hex"), bytes: chunks && Buffer.concat(chunks, total) };
+}
 
 // 只保留存储原生强 ETag；弱 ETag（W/"..."）和非法头值不作为强版本标记。
 function strongEtag(value?: string) {
