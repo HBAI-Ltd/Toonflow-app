@@ -22,16 +22,23 @@ async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: 
   }
 }
 
+type MediaOptions = { mediaVersion?: string; mediaProbe?: boolean };
+
 // 文件存储里的文件没有本机路径，不能交给 res.sendFile：这里自己处理协商缓存和范围请求，按需从存储读取一段。
-async function sendStoredFile(res: Response, path: string) {
+async function sendStoredFile(res: Response, path: string, { mediaVersion, mediaProbe }: MediaOptions) {
   const req = res.req;
   const info = await stat(path);
   if (!info.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   res.type(extname(path) || "application/octet-stream");
   const etag = strongEtag(storageEtag(info));
-  const expected = req.query.mediaVersion;
-  if (expected && expected !== etag) { res.status(412).end(); return; }
+  if (mediaVersion && mediaVersion !== etag) { res.status(412).end(); return; }
   res.set("Accept-Ranges", "bytes");
+  // 缓存命中时没有正文，直接用存储的当前标签复核。未命中则只向客户端发送实际 GET 的标签。
+  if (etag && req.get("If-None-Match")) {
+    res.set("ETag", etag);
+    if (req.fresh) { res.status(304).end(); return; }
+    res.removeHeader("ETag");
+  }
   const ranges = req.range(info.size, { combine: true });
   if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${info.size}`).end(); return; }
   const range = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
@@ -41,13 +48,13 @@ async function sendStoredFile(res: Response, path: string) {
   const cancel = () => controller.abort();
   res.once("close", cancel);
   try {
-    // 只有 HEAD 可以直接使用 stat 的标签。GET 必须核对实际返回的那份内容，包括浏览器发出的每个视频分段请求。
+    // 每个返回正文的请求都核对实际版本，包括浏览器的视频分段请求。
     const head = req.method === "HEAD";
     const response = head ? undefined : await openStorageResponse(path, range && { start: range.start, end: range.end + 1 }, controller.signal);
     const actual = head ? etag : strongEtag(response?.headers.get("etag") ?? undefined);
     const actualLength = response?.headers.get("content-length");
     const partial = response?.status === 206;
-    if ((response && info.size && !response.body) || (expected && expected !== actual) || (partial && response.headers.get("content-range") !== contentRange)
+    if ((response && info.size && !response.body) || (mediaVersion && mediaVersion !== actual) || (partial && response.headers.get("content-range") !== contentRange)
       || (actualLength != null && Number(actualLength) !== (partial ? length : info.size))) {
       await response?.body?.cancel();
       res.status(412).end();
@@ -59,7 +66,7 @@ async function sendStoredFile(res: Response, path: string) {
     } else res.set("Cache-Control", "no-store");
     const modified = head ? new Date(info.mtimeMs).toUTCString() : response?.headers.get("last-modified");
     if (modified) res.set("Last-Modified", modified);
-    if (range && response && !partial && req.query.mediaProbe === "true") {
+    if (range && response && !partial && mediaProbe) {
       // 不支持分段的存储不能为了读取文件尾而下载完整视频。
       await response.body?.cancel();
       res.status(416).end();
@@ -77,11 +84,12 @@ async function sendStoredFile(res: Response, path: string) {
   }
 }
 
-export async function sendFile(res: Response, path: string, options: Parameters<Response["sendFile"]>[1] = {}, callback?: (error?: Error) => void) {
-  const stored = resolve(options.root ?? "", path);
+export async function sendFile(res: Response, path: string, options: Parameters<Response["sendFile"]>[1] & MediaOptions = {}, callback?: (error?: Error) => void) {
+  const { mediaVersion, mediaProbe, ...fileOptions } = options;
+  const stored = resolve(fileOptions.root ?? "", path);
   if (isStoragePath(stored)) {
     let storedFailure: Error | undefined;
-    try { await sendStoredFile(res, stored); }
+    try { await sendStoredFile(res, stored, { mediaVersion, mediaProbe }); }
     catch (error) { storedFailure = error instanceof Error ? error : new Error(String(error)); }
     // 浏览器中途断开（拖动视频进度时很常见）不算失败。
     if (res.req.aborted || res.destroyed) return;
@@ -103,7 +111,7 @@ export async function sendFile(res: Response, path: string, options: Parameters<
       const localInfo = await stat(stored, { bigint: true }).catch(() => undefined);
       if (!req.aborted && !res.destroyed && !res.headersSent && localInfo?.isFile()) {
         const version = `local:${localInfo.dev.toString(16)}-${localInfo.ino.toString(16)}-${localInfo.size.toString(16)}-${localInfo.mtimeNs.toString(16)}-${localInfo.ctimeNs.toString(16)}`;
-        if (req.query.mediaVersion && req.query.mediaVersion !== version) { res.status(412).end(); return; }
+        if (mediaVersion && mediaVersion !== version) { res.status(412).end(); return; }
         res.set("X-Toonflow-File-Version", version);
       }
       await new Promise<void>((done, reject) => {
@@ -117,7 +125,7 @@ export async function sendFile(res: Response, path: string, options: Parameters<
         res.once("finish", finish);
         res.once("close", finish);
         try {
-          res.sendFile(path, options, error => {
+          res.sendFile(path, fileOptions, error => {
             if (error) complete(error);
             else if (res.writableFinished || res.destroyed) complete();
           });

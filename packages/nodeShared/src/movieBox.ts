@@ -32,7 +32,9 @@ export async function readMovieBox(src: string, size: number, signal: AbortSigna
     }
     const header = new DataView(bytes.buffer, offset - start);
     let length = header.getUint32(0);
-    if (length === 1) {
+    // 顶层块长度为零表示一直延伸到文件末尾。
+    if (length === 0) length = size - offset;
+    else if (length === 1) {
       if (header.byteLength < 16) return;
       length = Number(header.getBigUint64(8));
       if (length < 16) return;

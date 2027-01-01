@@ -258,6 +258,7 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
   }
 
   let cachedHead: HeadSnapshot | undefined;
+  let retriedSameVersion = false;
   for (let attempt = 0; attempt < maxProbeAttempts; attempt++) {
     const before = cachedHead ?? await readHead(src, signal);
     cachedHead = undefined;
@@ -268,7 +269,7 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     let movie: Uint8Array<ArrayBuffer> | undefined;
     const version = trustedHeaderVersion(before);
     const source = version ? withVersion(src, version) : src;
-    if (!before.localVersion && before.size && before.size > maxContentVerifyBytes
+    if (!version && before.size !== null && before.size > maxContentVerifyBytes
       && props.mediaType === "video" && /\.(mp4|m4v|mov)$/i.test(path)) {
       movie = await readMovieBox(source, before.size, signal).catch(() => undefined);
     } else if (!version && before.size !== null && before.size <= maxContentVerifyBytes) {
@@ -292,14 +293,15 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     if (signal.aborted) return;
     if (isSameTrustedVersion(before, after)) {
       // 两次 HEAD 之间若发生 A → B → A，锁定版本的 GET 会被拒绝。重新读取一次已恢复的原片。
-      if (before.strongVersion && !measured.dimensions && !measured.duration && attempt === 0) {
+      if (before.strongVersion && !measured.dimensions && !measured.duration && !retriedSameVersion && attempt + 1 < maxProbeAttempts) {
+        retriedSameVersion = true;
         cachedHead = after;
         continue;
       }
       commitResult(after.size, measured.dimensions, measured.duration, after.strongVersion, after);
       return;
     }
-    if (movie && !version && after.ok && after.size && before.size === after.size) {
+    if (movie && after.ok && after.size && before.size === after.size) {
       const current = await readMovieBox(src, after.size, signal).catch(() => undefined);
       if (signal.aborted) return;
       if (current && current.length === movie.length && movie.every((byte, index) => current[index] === byte)) {

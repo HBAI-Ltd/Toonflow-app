@@ -105,5 +105,9 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
     res.json(success({ text, encoding, identity, revision: createHash("sha256").update(bytes).digest("hex") }));
     return;
   }
-  await sendFile(res, path, { dotfiles: "allow" }, err => { if (err) next(err); });
+  await sendFile(res, path, {
+    dotfiles: "allow",
+    mediaVersion: req.query.mediaVersion as string | undefined,
+    mediaProbe: req.query.mediaProbe === "true",
+  }, err => { if (err) next(err); });
 });
