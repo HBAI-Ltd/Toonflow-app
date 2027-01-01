@@ -1,4 +1,4 @@
-import { createReadStream, isStoragePath, lstat, openStorageResponse, readFile } from "@toonflow/file";
+import { createReadStream, lstat, readFile, readFilePrefix } from "@toonflow/file";
 import { basename } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { isThumbnailName, thumbnailKind, thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
@@ -40,17 +40,10 @@ function changedAt(info: { mtimeMs: number; ctimeMs: number }) {
   return Math.max(info.mtimeMs, info.ctimeMs);
 }
 
-// 仅探测远程大图时，存储若忽略 Range，立即取消，避免回退成整份下载。
-async function readPrefix(path: string, headerOnly: boolean) {
+function readPrefix(path: string, headerOnly: boolean) {
   const length = 64 * 1024;
-  if (!headerOnly || !isStoragePath(path)) return buffer(createReadStream(path, { start: 0, end: length - 1 }));
-  const response = await openStorageResponse(path, { start: 0, end: length }, AbortSignal.timeout(15000));
-  if (response?.status !== 206 || !response.headers.get("content-range")?.startsWith("bytes 0-65535/")
-    || Number(response.headers.get("content-length")) !== length) {
-    await response?.body?.cancel();
-    return;
-  }
-  return new Uint8Array(await response.arrayBuffer());
+  if (headerOnly) return readFilePrefix(path, length);
+  return buffer(createReadStream(path, { start: 0, end: length - 1 }));
 }
 
 // 尺寸和格式写在文件头里：先只读开头一段，文件头特别长（内嵌预览图、色彩配置）读不出来时再读整份；不是能解码的位图时返回 undefined。

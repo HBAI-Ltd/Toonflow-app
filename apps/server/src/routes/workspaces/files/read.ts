@@ -2,7 +2,6 @@ import { lstat, readFile } from "@toonflow/file";
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { mediaMimeTypes, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
-import { readMediaDigest, sendFile } from "@/utils/fileHttp";
 import { Router } from "express";
 import { z } from "zod";
 import u from "@/utils";
@@ -17,7 +16,7 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
   const file = await lstat(path);
   if (!file.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   if (req.query.digest) {
-    const result = await readMediaDigest(res, path, file.size, req.query.digest === "content");
+    const result = await u.fileHttp.readMediaDigest(res, path, file.size, req.query.digest === "content");
     if (!result) return;
     const { digest, bytes } = result;
     res.set("Cache-Control", "no-store");
@@ -72,7 +71,7 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
     res.json(success({ text, encoding, identity, revision: createHash("sha256").update(bytes).digest("hex") }));
     return;
   }
-  await sendFile(res, path, {
+  await u.fileHttp.sendFile(res, path, {
     dotfiles: "allow",
     mediaVersion: req.query.mediaVersion as string | undefined,
     mediaProbe: req.query.mediaProbe === "true",

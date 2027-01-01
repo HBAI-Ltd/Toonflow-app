@@ -19,8 +19,6 @@ async function readRange(url: URL, size: number, start: number, length: number, 
 
 export async function readMovieBox(src: string, size: number, signal: AbortSignal) {
   const url = new URL(src, document.baseURI);
-  if (url.pathname !== "/api/workspaces/files/read") return;
-  url.searchParams.set("mediaProbe", "true");
   let fileType: Uint8Array<ArrayBuffer> | undefined;
   let start = 0;
   let offset = 0;

@@ -476,6 +476,8 @@ const bytes = await workspaceFiles.read(path);
 
 `files.useFileUrl(media, onError)` 在 `setup` 中接收 `{ url, mimeType }` 的 ref、computed 或 getter，返回可绑定到图片、音视频 `src` 的 URL ref。它在节点首次靠近视口后读取文件，忽略过期请求，并在替换或卸载时释放资源引用；旧宿主未提供 `acquireUrl` 时仍使用普通读取。错误交给 `onError` 处理。图片节点只需 `const previewUrl = files.useFileUrl(image, error => showError(error, "图片读取失败"))`。
 
+媒体详情可通过宿主的 `mediaSnapshot(path, signal)` 读取浏览器文件快照，或用 `mediaReadUrl(path, options)` 取得指定版本、摘要或分段探测的地址。`imageSize(path, true, signal)` 只读文件头。
+
 画布上的媒体按需读取：宿主可选提供 `thumbnailUrl(path, size)`，返回最长边不超过 `size` 的缩略图地址（视频为封面帧），缩略图由宿主保存在原文件所在目录；可选提供 `imageSize(path)`，返回图片的像素尺寸。`useZoomLevel()` 返回 `{ level, nearby, zooming }`：`level` 是画布停下来时的缩放（已乘设备像素比），`nearby` 是那时视口附近的节点数，`zooming` 表示画布正在缩放；同一画布的所有节点（包括不同插件的）共用一个监听，视口停下约 0.2 秒后才更新（设备像素比变了也一样，例如窗口拖到另一块屏幕、改了系统或浏览器的缩放），连续放大缩小的过程中节点不换缩略图、不读文件，由已有的画面拉伸显示。节点骨架通过 `provide("nodeVisible")` 告诉节点内容自己是否在视口附近，缩放过程中这个值同样不变，停下后和 `level` 一起更新。显示图片、视频的节点用 `@toonflow/node-shared/mediaThumbnail`：`useMediaThumbnail(file)` 按节点在屏幕上的大小取刚好够用的一档缩略图，放大到最大一档也不够时仍用最大一档；视口附近的节点很多时整体少用高档位（几百张高档位的图同时显示会超出浏览器的图片解码缓存，画面会停住），视口外的节点不换档；返回的 `coarse` 表示现在用的这一档不够清晰；`useMediaSize(file)` 把媒体的像素尺寸记在 `node.data.mediaSize`（随画布保存），节点一挂载就按最终大小排版并显示分辨率，图片的尺寸向宿主查询，视频的尺寸在第一次加载后由 `mediaNodePreview` 的 `size` 事件报告给 `remember`。原图和视频本身只在需要时读取：节点在视口附近且没有缩略图可用（读不到、宿主不提供）、缩略图不够清晰而指针移到了这个节点上、选中、编辑、指针移到视频上或挂到文档时，不再需要就放掉；缩略图不够清晰时不为视口里的每个节点都读一份原文件；只为读尺寸、截封面而加载视频要经 `acquireMediaLoad()` 排队，同时最多两个；视频用完就放掉、回到封面，用户亲手播放、暂停、定位或全屏过的才保留，指针悬停自动播放的不算。节点里可滚动的内容在画布上平时不要可滚动：像素比达到 1.5 时浏览器给每个可滚动区域单独建合成层，同屏的可滚动区域一多，平移缩放每帧光安排图层就要几十毫秒。文本节点的做法：正文预览只在指针停在节点上、选中或节点里有焦点时 `overflow: auto`，其余时候 `overflow: hidden`，并用 `scrollbar-gutter: stable` 预留滚动条的位置，切换时排版不变。
 
 在节点 `setup` 中使用工具集读取指定 target：

@@ -23,7 +23,7 @@
     </template>
     <template #titleActions>
       <el-button v-if="logPath" :icon="IconInfoCircle" text title="视频详细信息" aria-label="视频详细信息" @click.stop="openGenerationInfo" />
-      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" :previewSourceVersion="outputPreviewVersion" />
+      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerVersion="player?.originalVersion" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" :previewSourceVersion="outputPreviewVersion" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
@@ -177,6 +177,7 @@
   <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading || slotBusy" />
   <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file" :src="infoSrc"
     :detached="pinnedSlot !== activeSlot"
+    :playerVersion="player?.originalVersion"
     :playerDuration="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDuration : undefined"
     :playerDurationPreview="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDurationPreview : undefined"
     :previewSourceVersion="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputPreviewVersion : ''" />

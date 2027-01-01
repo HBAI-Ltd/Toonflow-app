@@ -23,10 +23,10 @@ import { useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runt
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import { acquireMediaLoad, savedMediaSize } from "../mediaThumbnail";
 import { readMovieBox } from "../movieBox";
-import { mediaVersionFromHeaders } from "../mediaPreview";
+import { isSameTrustedVersion, parseContentLength, readHead, sameBrowserFile, trustedHeaderVersion, typedMediaFile, type HeadSnapshot } from "../mediaSource";
 import { getMediaMimeType, mediaMimeTypes } from "../mediaTypes";
 
-const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; detached?: boolean; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
+const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; detached?: boolean; playerVersion?: string | File; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
 const { node } = useNode();
 const { getWorkspaceFiles } = useNodeFiles();
 const size = ref<number | null>();
@@ -85,52 +85,11 @@ const resolutionLabel = computed(() => {
   return resolutionTiers[`${Math.max(width, height)}x${Math.min(width, height)}`];
 });
 
-type HeadSnapshot = { ok: boolean; size: number | null; strongVersion: string; localVersion: string; modified: string | null };
 const maxProbeAttempts = 3;
 const maxDigestBytes = 100 * 1024 * 1024;
 const maxContentVerifyBytes = 10 * 1024 * 1024;
-const localVersionPattern = /^local:[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+$/i;
 const browserSnapshot = shallowRef<File>();
 const committedHead = shallowRef<HeadSnapshot>();
-
-function withVersion(src: string, version: string) {
-  const url = new URL(src, document.baseURI);
-  if (url.pathname === "/api/workspaces/files/read") url.searchParams.set("mediaVersion", version);
-  return url.href;
-}
-
-function parseContentLength(headers: Headers) {
-  const length = headers.get("content-length");
-  const bytes = Number(length);
-  return length?.trim() && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
-}
-
-async function readHead(src: string, signal: AbortSignal): Promise<HeadSnapshot> {
-  try {
-    const response = await nodeFetch(src, { method: "HEAD", cache: "no-store", signal });
-    const size = response.ok ? parseContentLength(response.headers) : null;
-    const strongVersion = response.ok ? mediaVersionFromHeaders(response.headers) : "";
-    const rawLocal = response.ok ? (response.headers.get("x-toonflow-file-version")?.trim() ?? "") : "";
-    const localVersion = localVersionPattern.test(rawLocal) ? rawLocal : "";
-    await response.body?.cancel();
-    return { ok: response.ok, size, strongVersion, localVersion, modified: response.headers.get("last-modified") };
-  } catch {
-    return { ok: false, size: null, strongVersion: "", localVersion: "", modified: null };
-  }
-}
-
-function trustedHeaderVersion(head: HeadSnapshot) {
-  return head.strongVersion || head.localVersion;
-}
-
-// 弱 ETag 与秒级修改时间在等长同秒覆盖下会碰撞，不作为版本一致的充分条件；只认可强 ETag 或本机精确变化标记。
-function isSameTrustedVersion(before: HeadSnapshot, after: HeadSnapshot) {
-  if (!before.ok || !after.ok) return false;
-  if (before.size === null || after.size === null || before.size !== after.size) return false;
-  const beforeVersion = trustedHeaderVersion(before);
-  const afterVersion = trustedHeaderVersion(after);
-  return !!beforeVersion && beforeVersion === afterVersion;
-}
 
 // 对无版本存储只排除可观察到的替换。兼容预览还必须与实际内容摘要一致。
 function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot) {
@@ -138,13 +97,12 @@ function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot) {
     && before.size !== null && before.size === after.size && before.modified === after.modified;
 }
 
-async function readFileDigest(src: string, signal: AbortSignal) {
+async function readFileDigest(path: string, signal: AbortSignal) {
   try {
-    const url = new URL(src, document.baseURI);
-    if (url.pathname !== "/api/workspaces/files/read") return "";
-    url.searchParams.set("digest", "true");
-    const response = await nodeFetch(url.href, { cache: "no-store", signal });
-    if (!response.ok) return "";
+    const url = getWorkspaceFiles().mediaReadUrl?.(path, { digest: "true" });
+    if (!url) return "";
+    const response = await nodeFetch(url, { cache: "no-store", signal });
+    if (!response.ok) { await response.body?.cancel(); return ""; }
     const payload = await response.json().catch(() => null) as { data?: { digest?: string } } | null;
     const digest = payload?.data?.digest?.trim() ?? "";
     return /^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "";
@@ -154,12 +112,11 @@ async function readFileDigest(src: string, signal: AbortSignal) {
 }
 
 // 没有可靠版本号时只探测这次读取的字节，避免路径在两次检查之间被换走又恢复。
-async function readSnapshot(src: string, signal: AbortSignal) {
+async function readSnapshot(path: string, signal: AbortSignal) {
   try {
-    const url = new URL(src, document.baseURI);
-    if (url.pathname !== "/api/workspaces/files/read") return;
-    url.searchParams.set("digest", "content");
-    const response = await nodeFetch(url.href, { cache: "no-store", signal });
+    const url = getWorkspaceFiles().mediaReadUrl?.(path, { digest: "content" });
+    if (!url) return;
+    const response = await nodeFetch(url, { cache: "no-store", signal });
     const digest = response.headers.get("x-toonflow-source-digest") ?? "";
     if (!response.ok || !/^[a-f0-9]{64}$/i.test(digest)) {
       await response.body?.cancel();
@@ -235,7 +192,20 @@ function commitResult(nextSize: number | null, nextDimensions: { width: number; 
 watch([() => props.file.url, () => props.src], async ([path, src], _previous, onCleanup) => {
   const controller = new AbortController();
   const { signal } = controller;
-  onCleanup(() => controller.abort());
+  // ACT: 网络读取、排队和解码合计最多等 30 秒，慢存储可关闭后重新打开。
+  const timer = setTimeout(() => {
+    controller.abort();
+    commitResult(null, null, null, "");
+  }, 30000);
+  onCleanup(() => { clearTimeout(timer); controller.abort(); });
+  try {
+    await probeFile(path, src, signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}, { immediate: true });
+
+async function probeFile(path: string, src: string, signal: AbortSignal) {
 
   committedHead.value = undefined;
   browserSnapshot.value = undefined;
@@ -264,8 +234,7 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
         const file = await mediaSnapshot!(path, signal);
         if (signal.aborted) return;
         browserSnapshot.value = file;
-        const mime = getMediaMimeType({ name: file.name, type: props.file.mimeType });
-        objectUrl = URL.createObjectURL(file.type || !mime ? file : file.slice(0, file.size, mime));
+        objectUrl = URL.createObjectURL(typedMediaFile(file, props.file.mimeType));
         blobSize = file.size;
       }
       const result = await measure(objectUrl ?? src, signal);
@@ -278,6 +247,7 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     return;
   }
 
+  const files = getWorkspaceFiles();
   let cachedHead: HeadSnapshot | undefined;
   let retriedSameVersion = false;
   for (let attempt = 0; attempt < maxProbeAttempts; attempt++) {
@@ -289,17 +259,19 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     let snapshot: Awaited<ReturnType<typeof readSnapshot>>;
     let movie: Blob | undefined;
     const version = trustedHeaderVersion(before);
-    const source = version ? withVersion(src, version) : src;
+    const source = version ? files.mediaReadUrl?.(path, { version }) ?? src : src;
     if (!version && before.size !== null && before.size > maxContentVerifyBytes
       && props.mediaType === "video" && /\.(mp4|m4v|mov)$/i.test(path)) {
-      movie = await readMovieBox(source, before.size, signal).catch(() => undefined);
+      const probeUrl = files.mediaReadUrl?.(path, { probe: true });
+      if (probeUrl) movie = await readMovieBox(probeUrl, before.size, signal).catch(() => undefined);
     } else if (!version && before.size !== null && before.size <= maxContentVerifyBytes) {
-      snapshot = await readSnapshot(src, signal);
+      snapshot = await readSnapshot(path, signal);
     }
     if (signal.aborted) return;
     if (!version && !snapshot && !movie) {
       const dimensions = props.mediaType === "image" && before.size && before.size > maxContentVerifyBytes
-        ? await getWorkspaceFiles().imageSize?.(path, true).catch(() => null) : null;
+        ? await files.imageSize?.(path, true, signal).catch(() => null) : null;
+      if (signal.aborted) return;
       const after = dimensions ? await readHead(src, signal) : before;
       if (signal.aborted) return;
       if (dimensions && !unchangedProperties(before, after)) {
@@ -339,26 +311,22 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     if (after.ok) cachedHead = after;
   }
   if (!signal.aborted) commitResult(cachedHead?.size ?? null, null, null, "");
-}, { immediate: true });
+}
 
-// 只跟随弹窗打开后、从本次实测时长开始的原片校正。旧播放器的初值不能覆盖新文件的结果。
-watch(() => props.playerDuration, async (value, previous, onCleanup) => {
-  if (!value || !Number.isFinite(value) || value <= 0 || !previous || previous !== probedDuration.value
-    || props.detached || props.playerDurationPreview || props.src.startsWith("blob:")) return;
-  const head = committedHead.value;
-  const file = browserSnapshot.value;
+// 时长变化与文件探测可以任意顺序到达。核对的是实际播放版本和详情版本，
+// 不依赖相邻两次时长的数值，也不让已取消的校正覆盖更新的值。
+watch([() => props.playerVersion, () => props.playerDuration, () => props.playerDurationPreview,
+  () => props.detached, committedHead, browserSnapshot, probedDuration],
+async ([version, value, preview, detached, head, file, measured], _previous, onCleanup) => {
+  if (!version || !value || !Number.isFinite(value) || value <= 0 || preview || detached || measured === undefined || measured === value) return;
+  if (typeof version === "string") {
+    if (head && trustedHeaderVersion(head) === version) probedDuration.value = value;
+    return;
+  }
+  if (!file) return;
   const controller = new AbortController();
   onCleanup(() => controller.abort());
-  if (file) {
-    // 授权目录中的文件被改写后，旧 File 的内容读取会失败。
-    const readable = await file.slice(0, 1).arrayBuffer().catch(() => null);
-    if (!readable || browserSnapshot.value !== file) return;
-  } else {
-    if (!head || !trustedHeaderVersion(head)) return;
-    const current = await readHead(props.src, controller.signal);
-    if (committedHead.value !== head || !isSameTrustedVersion(head, current)) return;
-  }
-  if (!controller.signal.aborted && !props.detached && !props.playerDurationPreview) probedDuration.value = value;
+  if (await sameBrowserFile(version, file, controller.signal) && !controller.signal.aborted) probedDuration.value = value;
 });
 
 // 兼容预览和原片探测可按任意顺序完成，两者就绪后统一核对转码使用的实际内容。
@@ -379,7 +347,7 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
     return;
   }
   if (!head || head.size === null || head.size > maxDigestBytes) return;
-  const digest = await readFileDigest(src, controller.signal);
+  const digest = await readFileDigest(props.file.url, controller.signal);
   if (controller.signal.aborted || !digest) return;
   const after = await readHead(src, controller.signal);
   if (controller.signal.aborted || committedHead.value !== head) return;
@@ -390,7 +358,7 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
 async function measure(src: string, signal: AbortSignal, localPath?: string) {
   if (props.mediaType === "video") return probeVideo(src, signal);
   // 仅本机文件先用宿主读文件头。挂载存储和浏览器快照直接解码已锁定版本的原图。
-  const size = localPath ? await getWorkspaceFiles().imageSize?.(localPath).catch(() => null) : null;
+  const size = localPath ? await getWorkspaceFiles().imageSize?.(localPath, false, signal).catch(() => null) : null;
   if (size && size.width > 0 && size.height > 0) return { dimensions: size, duration: null };
   return { dimensions: await decodeImage(src, signal), duration: null };
 }

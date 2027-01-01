@@ -4,7 +4,7 @@ import stubborn from "stubborn-fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { acquireFileAccess, withFileAccess, withSyncFileAccess } from "./access.ts";
-import { assertLocal, isStoragePath, remote, remoteCopyFile, remoteCp, remoteRename } from "./storage.ts";
+import { assertLocal, isStoragePath, openStorageResponse, remote, remoteCopyFile, remoteCp, remoteRename } from "./storage.ts";
 
 export { withFileAccess } from "./access.ts";
 export { isAtomicTemporary } from "./atomicTemporary.ts";
@@ -200,6 +200,41 @@ export function createReadStream(path: native.PathLike, options?: BufferEncoding
   if (stored) return stored.createReadStream(options as Parameters<typeof stored.createReadStream>[0]);
   return createPathStream(path, options, "r", native.createReadStream);
 }
+
+/** 只读文件开头。HTTP 存储忽略范围时立即取消，避免退回整份下载。 */
+export async function readFilePrefix(path: string, length: number) {
+  if (!Number.isSafeInteger(length) || length <= 0) throw new RangeError("Invalid prefix length");
+  const response = await openStorageResponse(path, { start: 0, end: length }, AbortSignal.timeout(15000));
+  if (!response) {
+    const stream = createReadStream(path, { start: 0, end: length - 1 });
+    const bytes = await readBounded(stream, length);
+    if (bytes && bytes.length < length && bytes.length !== (await stat(path)).size) return;
+    return bytes;
+  }
+  const range = /^bytes 0-(\d+)\/(\d+|\*)$/i.exec(response.headers.get("content-range") ?? "");
+  const expected = range && range[2] !== "*" ? Math.min(length, Number(range[2])) : length;
+  const declared = response.headers.get("content-length");
+  if (response.status !== 206 || !response.body || !range || expected < 1 || Number(range[1]) + 1 !== expected
+    || (declared !== null && Number(declared) !== expected)) {
+    await response.body?.cancel();
+    return;
+  }
+  const bytes = await readBounded(response.body, expected);
+  if (bytes?.length === expected) return bytes;
+}
+
+// 分块传输可以省略长度，按请求范围限制内存，超过上限立即停止读取。
+async function readBounded(stream: AsyncIterable<Uint8Array>, limit: number) {
+  const bytes = new Uint8Array(limit);
+  let offset = 0;
+  for await (const part of stream) {
+    if (part.length > limit - offset) return;
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes.subarray(0, offset);
+}
+
 export function createWriteStream(path: native.PathLike, options?: BufferEncoding | PathStreamOptions<native.WriteStreamOptions>) {
   // ACT: 文件存储暂不支持流式写入，需要时用后端的分片上传实现。
   assertLocal("open", path);

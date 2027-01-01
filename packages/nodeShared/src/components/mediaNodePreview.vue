@@ -45,6 +45,10 @@ function readSize(event: Event) {
     : [media.videoWidth, media.videoHeight];
   if (!width || !height) return;
   // 兼容预览（如 FFmpeg 补边转码后的视频）地址与原文件不同，标记为预览尺寸以免覆盖原文件元数据。
+  if (media instanceof HTMLVideoElement && media.dataset.originalSrc === props.src) {
+    emit("size", width, height, false);
+    return;
+  }
   let preview = false;
   try {
     preview = media.currentSrc !== new URL(props.src, document.baseURI).href;

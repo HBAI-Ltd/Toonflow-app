@@ -14,6 +14,7 @@ import * as mediaPreview from "@/utils/media/preview";
 import { processWorkspaceMedia } from "@/utils/media/processing";
 import { editWorkspaceVideo } from "@/utils/media/video";
 import * as mediaThumbnail from "@/utils/media/thumbnail";
+import * as fileHttp from "@/utils/fileHttp";
 import * as ffmpeg from "@/utils/ffmpeg";
 import * as localModels from "@/utils/localModel";
 import * as localModelInference from "@/utils/localModel/inference";
@@ -74,6 +75,7 @@ export default {
   editWorkspaceVideo,
   processWorkspaceMedia,
   mediaThumbnail,
+  fileHttp,
   ffmpeg,
   localModels,
   localModelInference,

@@ -81,8 +81,16 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   // 图片、音视频元素直接读取文件接口，地址只由目录与相对路径决定，没有需要回收或会失效的对象；保留租约形态供调用方沿用。
   // 媒体文件由浏览器缓存并每次向服务端确认。画布缩小时只读缩略图，原图和视频到放大、选中或编辑时才读取。
+  function mediaReadUrl(path: string, options: { version?: string; digest?: "true" | "content"; probe?: boolean } = {}) {
+    const params = new URLSearchParams({ directory: getDirectory(), path });
+    if (options.version) params.set("mediaVersion", options.version);
+    if (options.digest) params.set("digest", options.digest);
+    if (options.probe) params.set("mediaProbe", "true");
+    return new URL(`/api/workspaces/files/read?${params}`, window.location.origin).href;
+  }
+
   function acquireUrl(path: string) {
-    const url = new URL(`/api/workspaces/files/read?${new URLSearchParams({ directory: getDirectory(), path })}`, window.location.origin).href;
+    const url = mediaReadUrl(path);
     return { url: Promise.resolve(url), release() {} };
   }
 
@@ -101,8 +109,8 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // 图片的像素尺寸由服务端从文件头读出，页面不用为了排版和显示分辨率下载原图。
-  async function imageSize(path: string, headerOnly = false) {
-    const { data } = await client.get<{ data: { width: number; height: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true, mediaProbe: headerOnly || undefined } });
+  async function imageSize(path: string, headerOnly = false, signal?: AbortSignal) {
+    const { data } = await client.get<{ data: { width: number; height: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true, mediaProbe: headerOnly || undefined }, signal });
     return data.data;
   }
 
@@ -186,5 +194,5 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, mediaSnapshot, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, read, importImage, cloneProject, exportZip, acquireUrl, mediaReadUrl, mediaSnapshot, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
 }
