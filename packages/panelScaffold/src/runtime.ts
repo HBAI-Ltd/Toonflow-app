@@ -5,6 +5,7 @@ import type { PluginDB } from "@toonflow/plugin-server/pluginDB";
 
 export type PanelFiles = Pick<WorkspaceFiles,
   "list" | "read" | "readText" | "readJson" | "readTextSnapshot" | "writeJson" | "writeTextSnapshot" | "mkdir"
+  | "remove"
 > & {
   write(path: string, content: string | Blob | ArrayBuffer, exclusive?: boolean, signal?: AbortSignal): Promise<void>;
   acquireUrl(path: string): { url: Promise<string>; release(): void };

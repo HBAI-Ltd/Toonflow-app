@@ -90,7 +90,7 @@ async function bindDirectory(path: string): Promise<PanelDirectory> {
   checkActive();
   const { directory } = checked;
   const directoryLabel = checked.name || (browserOnly && directory.split("/").at(-1)) || directory;
-  const { list, read, readText, readJson, readTextSnapshot, write, writeJson, writeTextSnapshot, mkdir, acquireUrl } = useWorkspaceFiles(() => {
+  const { list, read, readText, readJson, readTextSnapshot, write, writeJson, writeTextSnapshot, mkdir, remove, acquireUrl } = useWorkspaceFiles(() => {
     checkActive();
     return directory;
   });
@@ -102,7 +102,7 @@ async function bindDirectory(path: string): Promise<PanelDirectory> {
     return bytes;
   }
   const files = Object.freeze<PanelFiles>({
-    list, read, readText, readJson, readTextSnapshot, write, writeJson, writeTextSnapshot, mkdir, acquireUrl,
+    list, read, readText, readJson, readTextSnapshot, write, writeJson, writeTextSnapshot, mkdir, remove, acquireUrl,
     saveAs(path, fileName, signal) {
       checkActive();
       signal?.throwIfAborted();
