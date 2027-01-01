@@ -49,15 +49,15 @@ function isSkipped(object: Object3D) {
   return Array.isArray(material) ? !material.some(item => item.depthWrite) : !material.depthWrite;
 }
 
-// 成片和参考布景共用色调。导航时单独复用较小的颜色缓冲，避免反复重建全尺寸的多采样目标。
-export function createFilmLens(renderer: WebGLRenderer) {
+// 标准画质只保留室内接触阴影及分镜指定的闪电、淡出。
+export function createSceneLightingPass(renderer: WebGLRenderer) {
   const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthTexture: new DepthTexture(1, 1) });
   const navigation = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
   const viewport = new Vector4();
   const uniforms = {
     colorMap: { value: target.texture }, depthMap: { value: target.depthTexture },
-    near: { value: 0 }, far: { value: 0 }, focus: { value: 0 }, aperture: { value: new Vector2() },
-    flash: { value: 0 }, night: { value: 0 }, fade: { value: 0 }, roomSensor: { value: new Vector2() }, roomCenter: { value: new Vector2() },
+    near: { value: 0 }, far: { value: 0 },
+    flash: { value: 0 }, fade: { value: 0 }, roomSensor: { value: new Vector2() }, roomCenter: { value: new Vector2() },
   };
   const pass = new ShaderMaterial({
     uniforms, vertexShader, depthTest: false, depthWrite: false,
@@ -66,8 +66,8 @@ export function createFilmLens(renderer: WebGLRenderer) {
       varying vec2 vUv;
       uniform sampler2D colorMap;
       uniform highp sampler2D depthMap;
-      uniform float near, far, focus, flash, night, fade;
-      uniform vec2 aperture, roomSensor, roomCenter;
+      uniform float near, far, flash, fade;
+      uniform vec2 roomSensor, roomCenter;
       float depthAt(vec2 p) {
         return -perspectiveDepthToViewZ(texture2D(depthMap, p).r, near, far);
       }
@@ -95,28 +95,8 @@ export function createFilmLens(renderer: WebGLRenderer) {
         return clamp(1.0 - sum * 0.133, 0.24, 1.0);
       }
       void main() {
-        float z = roomSensor.x > 0.0 || aperture.x > 0.0 ? depthAt(vUv) : focus;
         vec3 color = texture2D(colorMap, vUv).rgb;
-        if (roomSensor.x > 0.0) color *= roomOcclusion(z);
-        float coc = smoothstep(0.12, 0.96, abs(1.0 - focus / z));
-        if (coc > 0.01 && aperture.x > 0.0) {
-          float total = 1.0;
-          vec2 d = vec2(1.0, 0.0);
-          for (int i = 0; i < 16; i++) {
-            d = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * d;
-            vec2 p = vUv + d * aperture * coc * sqrt((float(i) + 0.5) / 16.0);
-            // 背景的模糊不能把前景演员的颜色带到轮廓外。
-            float weight = smoothstep(0.74, 0.94, depthAt(p) / z);
-            color += texture2D(colorMap, p).rgb * weight;
-            total += weight;
-          }
-          color /= total;
-        }
-        vec2 xy = vUv - 0.5;
-        float edge = smoothstep(0.025, 0.53, dot(xy, xy));
-        float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-        color = mix(vec3(luma), color, 0.79) * (1.0 - edge * 0.39);
-        color *= mix(vec3(1.02, 0.98, 0.9), vec3(0.94, 1.0, 1.06), night);
+        if (roomSensor.x > 0.0) color *= roomOcclusion(depthAt(vUv));
         color += flash * (color * 1.7 + vec3(0.14, 0.18, 0.26));
         gl_FragColor = vec4(color, 1.0);
         #include <tonemapping_fragment>
@@ -126,7 +106,7 @@ export function createFilmLens(renderer: WebGLRenderer) {
     `,
   });
   const quad = new FullScreenQuad(pass);
-  function render(scene: Scene, view: PerspectiveCamera, focus: number, focal: number, night: boolean, flash: number, fade: number, room = false, navigating = false) {
+  function render(scene: Scene, view: PerspectiveCamera, flash: number, fade: number, room = false, navigating = false) {
     // Three 恢复默认帧缓冲时用 floor。分数缩放下若这里四舍五入，深度会在屏幕中线错一行或一列。
     renderer.getViewport(viewport).multiplyScalar(renderer.getPixelRatio()).floor();
     const width = Math.max(1, viewport.z);
@@ -137,16 +117,12 @@ export function createFilmLens(renderer: WebGLRenderer) {
     buffer.samples = !navigating && width * height <= 2100000 ? 4 : 0;
     buffer.setSize(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)));
     uniforms.colorMap.value = buffer.texture;
-    const radius = Math.min(0.009, Math.max(0, focal - 25) * 0.00032) * Math.min(1, 3 / focus);
-    uniforms.aperture.value.set(radius, radius * view.aspect);
     const projection = view.projectionMatrix.elements;
     if (room && !navigating) uniforms.roomSensor.value.set(2 / projection[0], 2 / projection[5]);
     else uniforms.roomSensor.value.set(0, 0);
     uniforms.roomCenter.value.set((1 - projection[8]) / 2, (1 - projection[9]) / 2);
     uniforms.near.value = view.near;
     uniforms.far.value = view.far;
-    uniforms.focus.value = focus;
-    uniforms.night.value = night ? 1 : 0;
     uniforms.flash.value = flash;
     uniforms.fade.value = fade;
     const previous = renderer.getRenderTarget();

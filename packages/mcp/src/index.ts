@@ -7,6 +7,8 @@ import { Router } from "express";
 import type { Request } from "express";
 import type { MessageDescriptor } from "@toonflow/i18n";
 import { detectLocale, msg, translate } from "@toonflow/i18n";
+import { useMcpCatalogs } from "./i18n";
+import { listInputSchema } from "./toolSchema";
 
 export type { ReadResourceResult, Resource } from "@modelcontextprotocol/server";
 
@@ -47,6 +49,7 @@ function toToolResult(value: unknown): CallToolResult {
 }
 
 export function createMcpRouter(options: McpOptions) {
+  if (!options.translate) useMcpCatalogs();
   const translateMessage = options.translate ?? ((message: string | MessageDescriptor) => translate(message, undefined,
     detectLocale([Intl.DateTimeFormat().resolvedOptions().locale])));
   const translateError = options.translateError ?? ((error: unknown) => translateMessage(error instanceof Error ? error.message : String(error)));
@@ -73,7 +76,7 @@ export function createMcpRouter(options: McpOptions) {
       server.server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: [] }));
     }
     server.server.setRequestHandler("tools/list", async () => ({
-      tools: (await options.getTools()).map(tool => ({ name: tool.name, description: tool.description, inputSchema: { ...tool.inputSchema, type: "object" as const } })),
+      tools: (await options.getTools()).map(tool => ({ name: tool.name, description: tool.description, inputSchema: { ...listInputSchema(tool.inputSchema), type: "object" as const } })),
     }));
     server.server.setRequestHandler("tools/call", async (request, context) => {
       const tool = (await options.getTools()).find(item => item.name === request.params.name);

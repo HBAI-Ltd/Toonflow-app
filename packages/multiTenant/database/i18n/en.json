@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Migration completed: duplicated {0} Total sheets {1} Yes, checked. Please restart the service for effect; all write operations will be suspended until reboot.",
   "确认只保存连接": "Confirm that only save connections",
   "收起其他驱动": "Collapse other drives",
-  "系统": "System",
-  "系统设置": "System Settings",
   "先测试连接，确认目标库是否为空。": "Test the connection first to confirm that the target library is empty.",
   "卸载数据库驱动": "Uninstalling the database driver",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "After selecting the drive, the connection can be tested before deciding to switch only the connection or migrate existing data.",

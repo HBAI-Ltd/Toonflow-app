@@ -1,6 +1,6 @@
-import { beam, crystal, part } from "./assetModelParts";
+import { crystal, part } from "./assetModelParts";
 import type { ModelPart, Triple } from "./assetModelParts";
-import { basalLeaves, cap, combineMeshes, groundStones, leaf, lobe, needle } from "./natureParts";
+import { basalLeaves, taperedBranch, cap, combineMeshes, groundStones, leaf, lobe, needle } from "./natureParts";
 
 export const rockLayouts = ["环列岩簇", "脊列岩簇", "拱连岩簇", "分叉岩簇", "阶台岩簇", "对峙岩簇", "叠垒岩簇", "旋塔岩簇", "浅滩岩簇"];
 export const rockForms = ["圆棱石", "层断石", "板岩", "柱状石", "单尖晶", "孔洞石", "双峰石", "石笋", "三晶峰", "风蚀石碗"];
@@ -53,7 +53,7 @@ export function createNatureCoral(design: number): ModelPart[] {
     else if (body === 6) parts.push(leaf("上举叶盘珊瑚", "#aba7a0", [0, 0.2, 0], 0.6, 1.15, [45, -index * 360 / limbs, 0]));
     else {
       const joint: Triple = [end[0] * 0.45, body === 2 ? 0.9 : 0.55, end[2] * 0.45];
-      parts.push(beam("珊瑚相连主枝", "#b1aa94", [0, 0.14, 0], joint, body === 5 ? 0.15 : 0.08), beam("珊瑚上部分枝", "#b7ad9b", joint, end, 0.06));
+      parts.push(taperedBranch("珊瑚相连主枝", "#b1aa94", [0, 0.14, 0], joint, body === 5 ? 0.15 : 0.08), taperedBranch("珊瑚上部分枝", "#b7ad9b", joint, end, 0.06));
       if (body === 5) for (const side of [-1, 1]) parts.push(needle("鹿角珊瑚分叉", "#c0b099", end, [end[0] + side * Math.cos(a + Math.PI / 2) * 0.24, end[1] + 0.3, end[2] + side * Math.sin(a + Math.PI / 2) * 0.24], 0.075));
     }
   }
@@ -73,10 +73,10 @@ export function createNatureLandscape(design: number): ModelPart[] {
     else if (kind === 1) parts.push(part("溪间横向踏石", "box", "#adb19a", [(index - (count - 1) / 2) * 0.45, 0.28, 0], [0.4, 0.12, 0.65]), part("溪岸碎石", "box", "#969f8c", [(index - (count - 1) / 2) * 0.45, 0.25, 0.7], [0.35, 0.25, 0.3]));
     else if (kind === 2) parts.push(part("阶叠岩台", "box", "#9ca58d", [(index - count / 2) * 0.45, 0.25 + index * 0.15, 0], [0.65, 0.5 + index * 0.3, 1.2]), lobe("台上苔垫", "#859866", [(index - count / 2) * 0.45, 0.53 + index * 0.3, 0], [0.58, 0.12, 1]));
     else if (kind === 4) parts.push(lobe("相连苔坡土丘", "#929c79", [x * 0.6, 0.32 + index * 0.1, z * 0.6], [1.35, 0.7 + index * 0.15, 1.2]), leaf("丘顶独立蕨叶", "#849963", [x * 0.6, 0.55 + index * 0.15, z * 0.6], 0.3, 0.65, [40, -index * 360 / count, 0]));
-    else if (kind === 3) { parts.push(beam("拱根上段", "#8b7b5e", [x, 0.25, z], [x * 0.35, 1.25, z * 0.35], 0.12), beam("相连拱根梁", "#8b7b5e", [x * 0.35, 1.25, z * 0.35], [-x, 0.22, -z], 0.1)); }
+    else if (kind === 3) { parts.push(taperedBranch("拱根上段", "#8b7b5e", [x, 0.25, z], [x * 0.35, 1.25, z * 0.35], 0.12), taperedBranch("相连拱根梁", "#8b7b5e", [x * 0.35, 1.25, z * 0.35], [-x, 0.22, -z], 0.1)); }
     else if (kind === 5) { parts.push(lobe("相连风积沙脊", "#bfaf84", [x * 0.5, 0.45 + index * 0.08, z * 0.5], [1.8, 0.65, 0.65], [0, index * 180 / count, 0]), part("沙脊沉积层", "box", "#ad9e78", [x * 0.55, 0.18, z * 0.55], [0.9, 0.15, 0.4])); }
     else if (kind === 6) { parts.push(needle("冰崖尖脊", "#aecbc6", [x, 0.2, z], [x * 0.65, 1.15 + index % 2 * 0.35, z * 0.65], 0.8), lobe("冰崖积雪", "#d5ded0", [x, 0.2, z], [0.9, 0.22, 0.8])); }
-    else if (kind === 7) { parts.push(beam("红树林主干", "#8a795c", [x, 0.4, z], [x, 1.7, z], 0.1), lobe("红树林叶冠", "#7d9468", [x, 1.8, z], [1, 0.55, 1])); for (let root = 0; root < 3; root++) { const t = root * Math.PI * 2 / 3; parts.push(beam("离地支柱根", "#8a795c", [x, 0.8, z], [x + Math.cos(t) * 0.35, 0.1, z + Math.sin(t) * 0.35], 0.055)); } }
+    else if (kind === 7) { parts.push(taperedBranch("红树林主干", "#8a795c", [x, 0.4, z], [x, 1.7, z], 0.1), lobe("红树林叶冠", "#7d9468", [x, 1.8, z], [1, 0.55, 1])); for (let root = 0; root < 3; root++) { const t = root * Math.PI * 2 / 3; parts.push(taperedBranch("离地支柱根", "#8a795c", [x, 0.8, z], [x + Math.cos(t) * 0.35, 0.1, z + Math.sin(t) * 0.35], 0.055)); } }
     else parts.push(part("岩洞拱壳", "torus", "#9ba28b", [x * 0.4, 0.8, z * 0.4], [1.5, 1.65, 0.75], [0, index * 180 / count, 0]), lobe("岩洞支脚石", "#9ba28b", [x * 0.6, 0.25, z * 0.6], [0.7, 0.7, 0.65]));
   }
   if (kind === 1) parts.push(part("浅溪水带", "box", "#89a99c", [0, 0.24, 0], [3, 0.012, 0.55], [0, 0, 0], { opacity: 0.65, roughness: 0.2 }));
@@ -91,15 +91,15 @@ export function createNatureSpecial(design: number): ModelPart[] {
     for (let index = 0; index <= branch; index++) parts.push(part("独立水帘", "box", "#a8c7b9", [(index - branch / 2) * 0.65, 1.05, 0.19], [0.31, 1.65, 0.045], [0, 0, 0], { opacity: 0.65 }), cap("瀑下石潭", "#9ba68f", [(index - branch / 2) * 0.65, 0.1, 0.5], 0.53, 0.3, 3));
   } else if (group === 1) {
     for (let index = 0; index < 7; index++) { const x = (index - 3) * 0.42; const z = branch === 0 ? Math.sin(index * 0.7) * 0.45 : (index % 2 ? 1 : -1) * branch * 0.22; parts.push(part("溪道相连石床", "box", "#a5b19a", [x, 0.12, z], [0.5, 0.24, 0.8]), part("分段浅溪水", "box", "#8db4a5", [x, 0.25, z], [0.5, 0.012, 0.5], [0, 0, 0], { opacity: 0.7 })); }
-    if (branch === 2) for (const side of [-1, 1]) parts.push(beam("倒木过溪", "#87775d", [side * 0.6, 0.36, -0.8], [side * 0.6, 0.36, 0.9], 0.16));
+    if (branch === 2) for (const side of [-1, 1]) parts.push(taperedBranch("倒木过溪", "#87775d", [side * 0.6, 0.36, -0.8], [side * 0.6, 0.36, 0.9], 0.16));
   } else if (group === 2) {
     for (let index = 0; index < 3 + branch; index++) { const a = index * Math.PI * 2 / (3 + branch); const position: Triple = branch === 0 ? [(index - 1) * 0.65, index * 0.2, 0] : [Math.cos(a), branch === 2 ? index % 2 * 0.3 : 0.05, Math.sin(a)]; parts.push(cap("相连岩泉池", "#9ca58f", position, 0.65, 0.45, 3), part("泉池水盘", "cylinder", "#94bdb0", [position[0], position[1] + 0.29, position[2]], [0.95, 0.012, 0.95], [0, 0, 0], { opacity: 0.7 })); }
   } else if (group === 3) {
     for (let index = 0; index < 6 + branch * 2; index++) { const a = index * Math.PI * 2 / (6 + branch * 2); parts.push(lobe("营火石圈", "#9ca38a", [Math.cos(a) * 0.65, 0.15, Math.sin(a) * 0.65], [0.32, 0.3, 0.26])); }
-    for (let index = 0; index < 3 + branch; index++) { const a = index * Math.PI / (3 + branch); parts.push(beam("交叠营火木", "#8a7555", [Math.cos(a) * 0.5, 0.16, Math.sin(a) * 0.5], [-Math.cos(a) * 0.5, 0.18, -Math.sin(a) * 0.5], 0.11)); }
+    for (let index = 0; index < 3 + branch; index++) { const a = index * Math.PI / (3 + branch); parts.push(taperedBranch("交叠营火木", "#8a7555", [Math.cos(a) * 0.5, 0.16, Math.sin(a) * 0.5], [-Math.cos(a) * 0.5, 0.18, -Math.sin(a) * 0.5], 0.11)); }
     for (let index = 0; index < 2 + branch; index++) parts.push(lobe("围圈坐石", "#a7ad97", [Math.cos(index * 2.3) * 1.2, 0.25, Math.sin(index * 2.3) * 1.2], [0.65, 0.5, 0.5]));
   } else if (group === 4) {
-    for (let index = 0; index < 2 + branch; index++) { const a = index * Math.PI / (2 + branch); parts.push(beam("树洞拱根上节", "#8a7857", [Math.cos(a) * 1.1, 0.08, Math.sin(a) * 1.1], [0, 1.6, 0], 0.18), beam("树洞拱根下节", "#8a7857", [0, 1.6, 0], [-Math.cos(a) * 1.1, 0.08, -Math.sin(a) * 1.1], 0.16)); }
+    for (let index = 0; index < 2 + branch; index++) { const a = index * Math.PI / (2 + branch); parts.push(taperedBranch("树洞拱根上节", "#8a7857", [Math.cos(a) * 1.1, 0.08, Math.sin(a) * 1.1], [0, 1.6, 0], 0.18), taperedBranch("树洞拱根下节", "#8a7857", [0, 1.6, 0], [-Math.cos(a) * 1.1, 0.08, -Math.sin(a) * 1.1], 0.16)); }
     parts.push(...basalLeaves(6 + branch, 0.75));
   } else {
     for (let index = 0; index < 4 + branch; index++) { const a = index * Math.PI * 2 / (4 + branch); parts.push(crystal("环潭冰晶", "#b1d0ca", [Math.cos(a), 0.65 + index % 2 * 0.2, Math.sin(a)], [0.5, 0.65, 0.5])); }

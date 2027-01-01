@@ -66,14 +66,10 @@ export function createSplashPlayer(assetDir: string, width: number, height: numb
     }
     // 同一文件里深色、浅色背景各一套，浅色背景用的标记名带 Light。
     const variant = light ? "Light" : "";
-    const intro = getSegment(`intro${variant}`), loading = getSegment(`loading${variant}`), ready = getSegment(`ready${variant}`);
+    const intro = getSegment(`intro${variant}`), loading = getSegment(`loading${variant}`);
     const frameDelay = 1000 / definition.fr;
     const introDuration = intro.dr * frameDelay;
     const loopDuration = loading.dr * frameDelay;
-    // ACT: 页面已就绪时保留完整收尾帧，但最多播放 600ms，避免额外等待原动画的 2.2 秒。
-    const readyDuration = Math.min(ready.dr * frameDelay, 600);
-    const readyFrameDelay = readyDuration / ready.dr;
-    let readyAt = Infinity;
     const canvas = tvg.tvg_swcanvas_create(1);
     if (!canvas) throw new Error("无法创建 Lottie 画布");
     disposals.push(() => { tvg.tvg_canvas_destroy(canvas); });
@@ -84,26 +80,18 @@ export function createSplashPlayer(assetDir: string, width: number, height: numb
     // ACT: 播放时间仅由平台层的 performance.now() 差值传入。
     function draw(elapsedMs: number) {
       if (isClosed) throw new Error("启动动画已关闭");
-      const readyElapsed = elapsedMs - readyAt;
       // 开场只播一次，之后在 loading 段循环。
-      const frameIndex = readyElapsed >= 0 ? Math.min(ready.tm + readyElapsed / readyFrameDelay, ready.tm + ready.dr - 1)
-        : elapsedMs < introDuration ? intro.tm + elapsedMs / frameDelay
+      const frameIndex = elapsedMs < introDuration ? intro.tm + elapsedMs / frameDelay
         : loading.tm + (elapsedMs - introDuration) % loopDuration / frameDelay;
       const status = tvg.tvg_animation_set_frame(animation, frameIndex);
       if (status !== 2) check(status); // 同帧或差值不足 0.001 时返回 InsufficientCondition。
       check(tvg.tvg_canvas_update(canvas));
       check(tvg.tvg_canvas_draw(canvas, true));
       check(tvg.tvg_canvas_sync(canvas));
-      return readyElapsed >= readyDuration;
     }
     return {
       pixels, // 保持调用方画布的引用，直到播放器释放原生画布。
       draw,
-      finish(elapsedMs: number) {
-        if (isClosed) return;
-        // 与原 loading 页一致：就绪后立即停止描边并填充，重复通知不重播。
-        if (readyAt === Infinity) readyAt = elapsedMs;
-      },
       close,
     };
   } catch (error) {

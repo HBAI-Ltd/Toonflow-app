@@ -6,7 +6,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { showActionMessage } from "@/lib/actionMessage";
 import { singleHtml } from "@toonflow2/webHook/features";
 import type { AgentAttachment } from "@/components/agent/types";
-import { listProjects, renameProject as renameServerProject } from "@/lib/workspaceProjects";
+import { listProjects, projectNameError, renameProject as renameServerProject } from "@/lib/workspaceProjects";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { registerStoreMerge, settings, stableText } from "@/stores/settings";
 
@@ -161,13 +161,9 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     const target = projectList.value.find(item => item.directory === path) ?? openedProjects.value.find(item => item.directory === path);
     if (!value || value === (publicWeb.value ? owned.value?.names.get(path) : target?.name)) return false;
     if (publicWeb.value) {
-      // 与服务端的规则（projectNameSchema）一致：项目名就是文件夹名。服务端的参数校验只回“参数错误”，所以具体原因在这里先说清。
-      if (/[\u0000-\u001f\u007f\\/:*?"<>|]/.test(value) || value.endsWith(".") || value.length > 80) {
-        ElMessage.error(translate("项目名称最多 80 个字符，不能包含 \\ / : * ? \" < > |，也不能以点结尾"));
-        return false;
-      }
-      if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(value)) {
-        ElMessage.error(translate("项目名称不能使用 CON、NUL、COM1、LPT1 这类系统保留的名称"));
+      const message = projectNameError(value);
+      if (message) {
+        ElMessage.error(message);
         return false;
       }
       try { await renameServerProject(path, value); }

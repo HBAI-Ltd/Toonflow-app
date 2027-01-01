@@ -197,11 +197,17 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     return { disabledProviders, cloud: () => cloud ??= readCloud(revision), providers: () => providers ??= readProviders(revision, purpose) };
   }
 
-  async function available(purpose?: "providerAssistant" | "providerManagement") {
+  async function availableCatalog(purpose?: "providerAssistant" | "providerManagement",
+    pricing?: { expectedRevision: number; refreshCloud: boolean; signal: AbortSignal }) {
     const snapshot = await read();
+    if (pricing && snapshot.revision !== pricing.expectedRevision) fail("供应商或路由已变更，请重新加载后再定价", 409);
     const assistant = purpose === "providerAssistant" ? purpose : undefined;
     const providers = await readProviders(snapshot.revision, assistant);
-    const cloud = snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
+    const savedCloud = snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
+    const prices = pricing?.refreshCloud && savedCloud ? await options.cloud.refreshPrices(savedCloud, pricing.signal) : undefined;
+    // 询价期间其他管理员可能更换了上游账号，不能将原账号的价格用于新配置。
+    if (prices && (await read()).revision !== snapshot.revision) fail("供应商或路由已变更，请重新加载后再定价", 409);
+    const cloud = prices?.cloud ?? savedCloud;
     const models: AvailableModel[] = [];
     const seen = new Set<string>();
     for (const type of modelTypes) {
@@ -213,11 +219,22 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
           const key = JSON.stringify([model.type, model.target, model.providerId, model.modelId]);
           if (seen.has(key)) continue;
           seen.add(key);
+          if (target === "toonflowCloud" && prices?.billingTypes) {
+            const priceKey = model.type + ":" + model.modelId;
+            model.officialBillingType = prices.billingTypes.get(priceKey);
+            if (!model.upstreamPrice) model.officialQuote = prices.officialQuotes?.get(priceKey);
+          }
           models.push(model);
         }
       }
     }
-    return models;
+    const priceLoginRequired = prices?.status === "loginRequired";
+    const priceSyncedAt = prices?.status === "success" ? prices.syncedAt : undefined;
+    return { models, priceSyncFailed: priceLoginRequired || prices?.status === "failed", priceLoginRequired, priceSyncedAt };
+  }
+
+  async function available(purpose?: "providerAssistant" | "providerManagement") {
+    return (await availableCatalog(purpose)).models;
   }
 
   function readUpstream<K extends ModelType>(type: K, target: ModelRouteTarget, resources: ReturnType<typeof executionResources>) {
@@ -248,7 +265,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     const { id, type } = route;
     const billing = options.billing();
     if (!billing) return undefined;
-    const plans = await billingAccess(() => billing.terms([{ id, type }]));
+    const plans = await billingAccess(() => billing.terms([{ id, type }], "request"));
     const terms = plans.get(id)?.value;
     if (terms === undefined) fail("该模型尚未设置售价，请联系管理员", 409);
     return terms;
@@ -316,6 +333,13 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     if (execution.terms === undefined) return null;
     const price = requireBilling().quote(execution.terms, usage, request, phase);
     return price ? { ...price, revision: execution.revision } : null;
+  }
+
+  // 按成品时长收费的音频在生成前只知道预占额，报价和任务都从本次计费快照取得标记。
+  async function audioMetering(execution: ModelExecution) {
+    if (execution.route.type !== "audio" || execution.terms === undefined) return {};
+    const needsDuration = await billingAccess(() => requireBilling().needsDuration(execution.terms));
+    return needsDuration ? { needsDuration } : {};
   }
 
   // 只包住准入和预占，不包住上游执行或结算。公开的事件数据不含模型参数、提示词和上游配置。
@@ -447,6 +471,8 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     read,
     legacyPrices: routing.legacyPrices,
     available,
+    pricingCatalog: (expectedRevision: number, refreshCloud: boolean, signal: AbortSignal) =>
+      availableCatalog(undefined, { expectedRevision, refreshCloud, signal }),
     async save(input: ModelRoute[], expectedRevision: number) {
       const routes = modelRoutesSchema.parse(input);
       const revision = modelRoutingRevisionSchema.parse(expectedRevision);
@@ -466,6 +492,13 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
           && model.providerId === target.providerId && model.modelId === target.upstreamModelId))) {
           fail("启用的模型路由必须绑定可用的上游模型");
         }
+      }
+      // 停用期间可先定价，重新上架时再核对整份计价计划。既有绑定的改名和停用不受影响。
+      const activated = routes.filter(route => route.enabled && route.type === "video" &&
+        !current.routes.some(previous => previous.id === route.id && previous.enabled && previous.type === route.type));
+      if (activated.length) {
+        const billing = options.billing();
+        if (billing) await billingAccess(() => billing.terms(activated.map(({ id, type }) => ({ id, type })), "enable"));
       }
       return routeAccess(() => routing.save(routes, revision));
     },
@@ -557,7 +590,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       const seal = () => routeAccess(() => routing.sealExecution(JSON.parse(JSON.stringify({ kind: "multiTenantModelExecution", ...execution }))));
       // 平台承担的媒体任务不会预占，在封存快照时准入一次。收费任务留到 reserveSnapshot 时执行。
       const modelRouteCipher = platformFunded && options.runEvent ? await admit(execution.route, contextSchema.parse(context), true, seal) : await seal();
-      return { modelRouteCipher, platformFunded };
+      return { modelRouteCipher, platformFunded, ...await audioMetering(execution) };
     },
     async catalog<K extends ModelType>(types: readonly K[], onEmpty?: (type: K, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void) {
       if (!options.enabled()) fail("多租户模型路由尚未开启", 403);
@@ -580,7 +613,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       if (!options.billing()) return null;
       const result = await routeAccess(() => quote(execution, maximumUsage(execution, request), request, "reserve"));
       if (!result) fail("当前模型暂时无法报价");
-      return result;
+      return { ...result, ...await audioMetering(execution) };
     },
     async reserveSnapshot<K extends ModelType>(type: K, providerId: string, modelId: string, snapshot: string, request: unknown, context: ModelRequestContext) {
       const billing = requireBilling();

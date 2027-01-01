@@ -1,7 +1,6 @@
 {
   "· 原音轨": "· Runut audio asal",
   "{0} 个镜头": "Tangkapan {0}",
-  "{0} 秒": "{0} saat",
   "按镜头边界切割视频片段": "Potong video menjadi klip di sempadan tangkapan",
   "保留完整原声，包含人声、音乐和环境声": "Kekalkan bunyi asal yang lengkap, termasuk suara, muzik dan suasana",
   "本地分析": "Analisis tempatan",
@@ -12,9 +11,7 @@
   "查看镜头 S{0}": "Lihat tangkapan S{0}",
   "当前格式无法预览，仍可尝试本地处理": "Format ini tidak boleh dipratonton; anda masih boleh mencuba pemprosesan tempatan",
   "等待上游视频": "Menunggu video huluan",
-  "第 {0} 个关键帧生成失败": "Gagal menjana bingkai utama {0}",
   "第 {0} 个镜头的 AI 参考画面生成失败": "Gagal menjana bingkai rujukan AI untuk tangkapan {0}",
-  "第 {0} 个视频片段生成失败": "Gagal menjana klip video {0}",
   "分镜采样信息无效，请重新执行本地分析": "Maklumat persampelan tangkapan tidak sah. Sila jalankan analisis tempatan sekali lagi",
   "分镜检测需要完整的 RGB24 帧": "Pengesanan tangkapan memerlukan bingkai RGB24 yang lengkap",
   "分镜检测已经结束": "Pengesanan pukulan telah pun tamat",
@@ -55,7 +52,6 @@
   "每个镜头提取一张关键帧": "Ekstrak satu bingkai utama setiap tangkapan",
   "请勾选关键帧或视频片段后重新分析": "Pilih bingkai utama atau klip video, kemudian ulangi analisis.",
   "请填写有效的画面变化幅度和最短镜头时长": "Sila masukkan ambang potong yang sah dan tempoh tangkapan minimum",
-  "请先启用{0}节点插件": "Sila dayakan pemalam nod {0} dahulu",
   "请先选择有效工作区并完成本地分析": "Sila pilih ruang kerja yang sah dan selesaikan analisis setempat dahulu",
   "请先选择支持图片输入的 AI 模型": "Sila pilih model AI yang menyokong input imej dahulu",
   "请先在设置中添加模型": "Tambah model dalam tetapan terlebih dahulu",
@@ -105,5 +101,14 @@
   "AI 分析报告已生成": "Laporan analisis AI sudah siap",
   "AI 辅助": "AI membantu",
   "AI 每次最多分析 200 个镜头，请先将长视频分段；本地分析结果已保留": "Pecahan berbantu AI menganalisis paling banyak 200 tangkapan pada satu masa. Pisahkan video panjang dahulu; keputusan analisis tempatan telah disimpan",
-  "AI 未返回有效 JSON，请重新进行 AI 分析": "AI tidak mengembalikan JSON yang sah. Sila jalankan analisis berbantu AI sekali lagi"
+  "AI 未返回有效 JSON，请重新进行 AI 分析": "AI tidak mengembalikan JSON yang sah. Sila jalankan analisis berbantu AI sekali lagi",
+  "逐帧拉片": "Pecahan bingkai demi bingkai",
+  "参考视频时间范围无效": "Julat masa video rujukan tidak sah",
+  "分镜缺少采样时间": "Masa pensampelan syot tiada",
+  "分镜缺少可用画面": "Syot tiada bingkai yang boleh digunakan",
+  "关键帧生成失败": "Gagal menjana bingkai utama",
+  "截取后的参考视频超过 100 MB": "Video rujukan selepas dipotong melebihi 100 MB",
+  "没有读取到视频画面": "Tiada bingkai video dapat dibaca",
+  "视频片段生成失败": "Gagal menjana klip video",
+  "未能截取有效的镜头参考视频": "Gagal memotong video rujukan syot yang sah"
 }

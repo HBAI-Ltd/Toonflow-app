@@ -1,3 +1,4 @@
+import { finishArchitecture } from "./architectureProfiles";
 import { addBuildingDetails } from "./buildingDetailing";
 import { trimGroundSlabs } from "./groundTrim";
 import type { ModelDefinition } from "../modelGeometry";
@@ -908,5 +909,6 @@ export function createMasterArchitectureModel(id: string): ModelDefinition {
     part.position = { x: part.position.x * scale, y: part.position.y * scale, z: part.position.z * scale };
     part.scale = { x: part.scale.x * scale, y: part.scale.y * scale, z: part.scale.z * scale };
   }
+  if (prototype.itemType === "建筑") finishArchitecture(parts);
   return finishObjectModel(prototype.name, parts);
 }

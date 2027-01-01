@@ -1,7 +1,6 @@
 {
   "· 原音轨": "· Faixa de áudio original",
   "{0} 个镜头": "Tiros {0}",
-  "{0} 秒": "{0} segundos",
   "按镜头边界切割视频片段": "Corte o vídeo em clipes nos limites da cena",
   "保留完整原声，包含人声、音乐和环境声": "Mantenha o som original completo, incluindo vozes, música e ambiente",
   "本地分析": "Análise local",
@@ -12,9 +11,7 @@
   "查看镜头 S{0}": "Ver foto S{0}",
   "当前格式无法预览，仍可尝试本地处理": "Este formato não pode ser visualizado; você ainda pode tentar o processamento local",
   "等待上游视频": "Aguardando vídeo upstream",
-  "第 {0} 个关键帧生成失败": "Falha ao gerar o quadro-chave {0}",
   "第 {0} 个镜头的 AI 参考画面生成失败": "Falha ao gerar o quadro de referência AI para a cena {0}",
-  "第 {0} 个视频片段生成失败": "Falha ao gerar o videoclipe {0}",
   "分镜采样信息无效，请重新执行本地分析": "Informações de amostragem de disparo inválidas. Execute o detalhamento local novamente",
   "分镜检测需要完整的 RGB24 帧": "A detecção de tiro requer quadros RGB24 completos",
   "分镜检测已经结束": "A detecção de tiro já terminou",
@@ -55,7 +52,6 @@
   "每个镜头提取一张关键帧": "Extraia um quadro-chave por foto",
   "请勾选关键帧或视频片段后重新分析": "Selecione quadros-chave ou clipes de vídeo e repita a análise.",
   "请填写有效的画面变化幅度和最短镜头时长": "Insira um limite de corte válido e uma duração mínima de disparo",
-  "请先启用{0}节点插件": "Ative o plug-in do nó {0} primeiro",
   "请先选择有效工作区并完成本地分析": "Selecione um espaço de trabalho válido e conclua primeiro o detalhamento local",
   "请先选择支持图片输入的 AI 模型": "Selecione primeiro um modelo AI que suporte entrada de imagem",
   "请先在设置中添加模型": "Adicione um modelo nas Configurações primeiro",
@@ -105,5 +101,14 @@
   "AI 分析报告已生成": "O relatório da análise por IA está pronto",
   "AI 辅助": "Assistência AI",
   "AI 每次最多分析 200 个镜头，请先将长视频分段；本地分析结果已保留": "Análise de detalhamento assistida por AI no máximo 200 fotos por vez. Divida vídeos longos primeiro; os resultados da análise local foram mantidos",
-  "AI 未返回有效 JSON，请重新进行 AI 分析": "O AI não retornou JSON válido. Execute novamente o detalhamento assistido por AI"
+  "AI 未返回有效 JSON，请重新进行 AI 分析": "O AI não retornou JSON válido. Execute novamente o detalhamento assistido por AI",
+  "逐帧拉片": "Decupagem quadro a quadro",
+  "参考视频时间范围无效": "Intervalo do vídeo de referência inválido",
+  "分镜缺少采样时间": "Plano sem tempo de amostragem",
+  "分镜缺少可用画面": "Plano sem quadros utilizáveis",
+  "关键帧生成失败": "Falha ao gerar quadro-chave",
+  "截取后的参考视频超过 100 MB": "Vídeo de referência cortado excede 100 MB",
+  "没有读取到视频画面": "Nenhum quadro lido",
+  "视频片段生成失败": "Falha ao gerar clipe",
+  "未能截取有效的镜头参考视频": "Não foi possível extrair vídeo de referência válido para o plano"
 }

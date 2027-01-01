@@ -1,22 +1,26 @@
 import { DEG } from "./partMath";
-import type { Opening, Volume } from "./facadeKit";
+import type { FacadeLook, Opening, Volume } from "./facadeKit";
 import { ShapeBuilder, WORLD, type P } from "./shapeKit";
+import { layFloors } from "./shellLayout";
 
 // 实心体量改成空壳：四面外墙（厚 thick）按门窗洞口拆成墙板，洞口四周补洞口侧面，
 // 再铺各层楼板和顶层天花，让建筑真正有可进入、可布置的室内。
 // 墙板、楼板都只用单面四边形（8 个顶点一块墙板），按颜色合并成少量 mesh。
 export type ShellSlab = { cx: number; cz: number; yaw: number; hx: number; hz: number; top: number; bottom: number; area: number; color: string };
 export type ShellCover = { cx: number; cz: number; yaw: number; hx: number; hz: number; ceiling: number };
-export type Shell = { slabs: ShellSlab[]; covers: ShellCover[]; quads: number };
+export type Passage = Pick<ShellSlab, "cx" | "cz" | "yaw" | "hx" | "hz" | "top">;
+export type Shell = { slabs: ShellSlab[]; covers: ShellCover[]; passages: Passage[]; quads: number };
 
 export type ShellStyle = { outer: string; inner: string; floor: string; ceiling: string; floorColor: string };
-export type ShellKeys = { outer: string; inner: string; floor: string; ceil: string };
+export type ShellKeys = { outer: string; inner: string; floor: string; ceil: string; partition: string; frame: string; stair: string; rail: string };
 
 /** 登记一套墙体、楼板分组，返回分组键；prefix 区分不同墙色的体量。 */
 export function shellGroups(b: ShapeBuilder, prefix: string, style: ShellStyle): ShellKeys {
-  const keys = { outer: `${prefix}Outer`, inner: `${prefix}Inner`, floor: `${prefix}Floor`, ceil: `${prefix}Ceil` };
+  const keys = { outer: `${prefix}Outer`, inner: `${prefix}Inner`, floor: `${prefix}Floor`, ceil: `${prefix}Ceil`, partition: `${prefix}Room`, frame: `${prefix}Frame`, stair: `${prefix}Stair`, rail: `${prefix}Rail` };
   b.group(keys.outer, "墙体外壳", style.outer, { roughness: .92 }).group(keys.inner, "墙体内衬", style.inner, { roughness: .95 })
-    .group(keys.floor, "室内楼板", style.floor, { roughness: .85 }).group(keys.ceil, "室内天花", style.ceiling, { roughness: .95 });
+    .group(keys.floor, "室内楼板", style.floor, { roughness: .85 }).group(keys.ceil, "室内天花", style.ceiling, { roughness: .95 })
+    .group(keys.partition, "室内分隔墙", style.inner).group(keys.frame, "室内门套和踢脚线", "#786b5a")
+    .group(keys.stair, "双跑楼梯与休息平台", style.floor).group(keys.rail, "梯井栏杆和扶手", "#646366", { roughness: .55 });
   return keys;
 }
 
@@ -44,8 +48,8 @@ function wallRects(t0: number, t1: number, y0: number, y1: number, holes: Openin
 }
 
 /** 在 b 里造出体量 v 的空壳；openings 是全部门窗洞口（面内切向区间和世界高度）。 */
-export function buildShell(b: ShapeBuilder, v: Volume, openings: Opening[], storeys: number, thick: number, keys: ShellKeys, floorColor: string): Shell {
-  const c = Math.cos(v.yaw * DEG), s = Math.sin(v.yaw * DEG), H = v.y1 - v.y0, sh = H / storeys;
+export function buildShell(b: ShapeBuilder, v: Volume, openings: Opening[], storeys: number, thick: number, keys: ShellKeys, floorColor: string, look: FacadeLook): Shell {
+  const c = Math.cos(v.yaw * DEG), s = Math.sin(v.yaw * DEG);
   const FACE_DIR = [0, 180, 90, 270];
   const info = (id: number) => id < 2 ? { len: 2 * v.hx, half: v.hz, sign: id === 0 ? 1 : -1, alongX: true } : { len: 2 * v.hz, half: v.hx, sign: id === 2 ? 1 : -1, alongX: false };
   const world = (lx: number, lz: number): [number, number] => [v.cx + lx * c + lz * s, v.cz - lx * s + lz * c];
@@ -83,19 +87,7 @@ export function buildShell(b: ShapeBuilder, v: Volume, openings: Opening[], stor
       quad(keys.outer, pt(id, t, -thick, v.y0), pt(id, t, 0, v.y0), pt(id, t, 0, v.y1), pt(id, t, -thick, v.y1), end > 0 ? tangent : backTangent);
     }
   }
-  // 楼板和天花：内壁围出的矩形
-  const ihx = v.hx - thick, ihz = v.hz - thick;
-  const floorQuad = (y: number, key: string, normal: P) => quad(key, ...[[-ihx, -ihz], [ihx, -ihz], [ihx, ihz], [-ihx, ihz]].map(([lx, lz]) => { const [x, z] = world(lx!, lz!); return [x, y, z] as P; }) as [P, P, P, P], normal);
-  const slabs: ShellSlab[] = [], covers: ShellCover[] = [];
-  for (let k = 0; k < storeys; k++) {
-    // 地面层铺面 8cm，中间楼板厚 20cm，顶层天花在顶面下 8cm
-    const base = v.y0 + k * sh, top = base + (k ? .1 : .08), ceiling = k < storeys - 1 ? v.y0 + (k + 1) * sh - .1 : v.y1 - .08;
-    if (k) floorQuad(base - .1, keys.ceil, [0, -1, 0]);
-    floorQuad(top, keys.floor, [0, 1, 0]);
-    slabs.push({ cx: v.cx, cz: v.cz, yaw: v.yaw, hx: ihx, hz: ihz, top, bottom: top - .08, area: 4 * ihx * ihz, color: floorColor });
-    // 屋面范围取外墙向外 .6m（与带出檐的屋面一致），好让室内判定把墙算在屋面覆盖范围内
-    covers.push({ cx: v.cx, cz: v.cz, yaw: v.yaw, hx: v.hx + .6, hz: v.hz + .6, ceiling: ceiling + .01 });
-  }
-  floorQuad(v.y1 - .08, keys.ceil, [0, -1, 0]);
-  return { slabs, covers, quads };
+  const layout = layFloors(b, v, openings, storeys, thick, keys, floorColor, look);
+  layout.quads += quads;
+  return layout;
 }

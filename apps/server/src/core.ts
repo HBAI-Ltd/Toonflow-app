@@ -44,4 +44,7 @@ export default async function generateRouter(): Promise<void> {
   if (current !== content) await writeAtomic(routerPath, content, { mode: 0o666 });
 }
 
-if (import.meta.main) await generateRouter();
+if (import.meta.main && import.meta.path.endsWith(".ts")) generateRouter().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

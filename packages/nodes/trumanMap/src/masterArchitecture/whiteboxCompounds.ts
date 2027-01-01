@@ -17,32 +17,114 @@ export function hall(b: AB, o: Hall) {
   const runU = (v: number) => { const a = T(-W / 2, v), c = T(W / 2, v); return ax ? { axis: "x" as const, fixed: a[1], from: Math.min(a[0], c[0]), to: Math.max(a[0], c[0]), at: (u: number) => T(u, v)[0] } : { axis: "z" as const, fixed: a[0], from: Math.min(a[1], c[1]), to: Math.max(a[1], c[1]), at: (u: number) => T(u, v)[1] }; };
   const runV = (u: number) => { const a = T(u, -D / 2), c = T(u, D / 2); return ax ? { axis: "z" as const, fixed: a[0], from: Math.min(a[1], c[1]), to: Math.max(a[1], c[1]), at: (v: number) => T(u, v)[1] } : { axis: "x" as const, fixed: a[1], from: Math.min(a[0], c[0]), to: Math.max(a[0], c[0]), at: (v: number) => T(u, v)[0] }; };
   const mode = o.front ?? "doors", mid = (k: number) => Math.abs(k - (o.bays - 1) / 2) < .6, dw = Math.min(3, bay - 1), through = o.through ?? (mode === "doors" && ph <= .6 && o.y0 === undefined);
+  const mode2 = o.roof ?? "xieshan", ceremonial = mode2 === "xieshan" || mode2 === "double";
+  // 歇山檐口向外下落，留出墙厚、檐柱和曲面内凹所需的净高，防止墙顶穿出瓦面。
+  const slope = Math.tan((o.pitch ?? 30) * DEG), roofSeat = (t / 2 + .26) * slope;
+  const porch = ceremonial && o.bays >= 3 && ch >= 4.2 && (o.plat !== false || mode2 === "double") && (mode === "doors" || mode === "open");
   /** 往 -v 方向（后面）下台阶：edge 是台基后缘，w 是踏步宽。 */
   const backSteps = (e: [number, number], w: number) => { if (rot === 0) b.steps(e[0], e[1], "-z", w, ph); else if (rot === 90) b.steps(e[1], e[0], "-x", w, ph); else if (rot === 180) b.steps(e[0], e[1], "+z", w, ph); else b.steps(e[1], e[0], "+x", w, ph); };
   if (o.plat !== false) {
-    const m = .9, r = rect(-W / 2 - m, -D / 2 - m, W / 2 + m, D / 2 + m + 1.5); b.base(r[0], r[1], r[2], r[3], ph);
-    if (o.steps !== false) { const e = T(0, D / 2 + m + 1.5), w = Math.min(4.5, Math.max(2, W / 3)); if (rot === 0) b.steps(e[0], e[1], "+z", w, ph); else if (rot === 90) b.steps(e[1], e[0], "+x", w, ph); else if (rot === 180) b.steps(e[0], e[1], "-z", w, ph); else b.steps(e[1], e[0], "-x", w, ph); if (through && ph >= .3) backSteps(T(0, -D / 2 - m), dw + 1); }
+    const m = .9, r = rect(-W / 2 - m, -D / 2 - m, W / 2 + m, D / 2 + m + 1.5);
+    if (ph >= .6) b.dais(...r, ph);
+    else b.base(...r, ph);
+    if (o.steps !== false) {
+      const [x, z] = T(0, D / 2 + m + 1.5), w = Math.min(4.5, Math.max(2, W / 3));
+      const dir = ({ 0: "+z", 90: "+x", 180: "-z", 270: "-x" } as const)[rot];
+      if (ceremonial) b.courtSteps(ax ? x : z, ax ? z : x, dir, w, ph);
+      else b.steps(ax ? x : z, ax ? z : x, dir, w, ph);
+      if (through && ph >= .3) backSteps(T(0, -D / 2 - m), dw + 1);
+    }
   } else if (through && ph >= .3 && o.y0 === undefined && o.steps !== false) { const r2 = rect(-dw / 2 - .6, -D / 2 - 1, dw / 2 + .6, -D / 2); b.base(r2[0], r2[1], r2[2], r2[3], ph); backSteps(T(0, -D / 2 - 1), dw + 1); }
   const back = runU(-D / 2), front = runU(D / 2), cs = Array.from({ length: o.bays }, (_, k) => -W / 2 + (k + .5) * bay);
   b.wall(back.axis, back.fixed, back.from, back.to, y0, ch, t, through ? cs.flatMap((u, k) => mid(k) ? [door(back.at(u), dw, 2.7)] : []) : []);
-  if (mode === "doors") b.wall(front.axis, front.fixed, front.from, front.to, y0, ch, t, cs.map((u, k) => mid(k) ? door(front.at(u), dw, 2.7) : win(front.at(u), Math.max(1, bay - 1.8), 1.8, .9)));
+  const transom = porch ? Math.min(1.65, ch - 3.64) : 0;
+  if (mode === "doors") {
+    const openings = cs.map((u, k) => mid(k) ? door(front.at(u), dw, 2.7) : win(front.at(u), Math.max(1, bay - 1.8), 1.8, .9));
+    b.wall(front.axis, front.fixed, front.from, front.to, y0, transom ? 2.95 : ch, t, openings);
+    if (transom) {
+      const upper = openings.map(o => win(o.c, o.w, transom, .13));
+      b.wall(front.axis, front.fixed, front.from, front.to, y0 + 2.95, ch - 2.95, t, upper);
+    }
+  }
   else if (mode === "wall") b.wall(front.axis, front.fixed, front.from, front.to, y0, ch, t, [door(front.at(0), 1.2, 2.4)]);
   else if (mode === "bars") b.bars(front.axis, front.fixed, front.from, front.to, y0, ch - .4, [[front.at(-.6), front.at(.6)].sort((p, q) => p - q) as [number, number]]);
   for (const u of [-W / 2, W / 2]) { const s = runV(u); b.wall(s.axis, s.fixed, s.from, s.to, y0, ch, t, D > 6 ? [win(s.at(0), 1.2, 1.2, 1.4)] : []); }
-  for (const v of [-D / 2, D / 2]) for (let k = 0; k <= o.bays; k++) { const p = T(-W / 2 + k * bay, v); b.cyl("struct", p[0], p[1], y0, yE, .22, 8); }
+  // 按殿的局部坐标向外挑出柱头托木，转向后的两厢仍朝向院心。
+  const wood = (u: number, v: number, y: number, width: number, height: number, depth: number, key = "struct") => {
+    const [x, z] = T(u, v);
+    b.box(key, x, y, z, ax ? width : depth, height, ax ? depth : width);
+  };
+  if (porch) {
+    const reach = mode2 === "double" ? 1.68 : 1.04;
+    const underside = mode2 === "double" ? yE - .34 : yE + roofSeat - (reach + .22) * slope - .16;
+    b.portico(front.axis, front.fixed, rot === 0 || rot === 90 ? 1 : -1, front.from, front.to, o.bays, y0, underside, reach);
+  }
+  for (const side of [-1, 1]) for (let k = 0; k <= o.bays; k++) {
+    const u = -W / 2 + k * bay, v = side * D / 2, [x, z] = T(u, v);
+    b.cyl("struct", x, z, y0, yE, .22, 10);
+    if (ch < 3.3 || o.roof === "none" || (porch && side > 0)) continue;
+    const reach = o.roof === "double" ? 1.25 : o.roof === "hard" || o.roof === "gable" ? .56 : .83;
+    const underside = mode2 === "double" ? yE - .22 : yE + (mode2 === "xieshan" ? roofSeat : 0) - reach * slope - .16;
+    wood(u, v + side * reach * .45, underside - .08, .26, .17, reach + .22);
+    wood(u, v + side * (reach - .1), underside - .015, .85, .14, .2);
+    const [ax0, az0] = T(u, v + side * .12), [ax1, az1] = T(u, v + side * (reach - .08));
+    b.strut("struct", [ax0, underside - .55, az0], [ax1, underside - .12, az1], .16, .17);
+  }
+  if (mode === "doors" && ch >= 3.3) {
+    const face = D / 2 + t / 2;
+    for (const [k, u] of cs.entries()) {
+      const opening = mid(k) ? dw : Math.max(1, bay - 1.8);
+      wood(u, face, y0 + 2.83, opening + .4, .16, .24);
+      if (transom) {
+        const center = y0 + 3.08 + transom / 2, panes = Math.max(4, Math.round(opening / .46) * 2);
+        wood(u, face, center + transom / 2 + .075, opening + .32, .15, .21);
+        for (const side of [-1, 1]) wood(u + side * (opening / 2 + .06), face, center, .12, transom + .35, .16);
+        for (let i = 1; i < panes; i++) if (i !== panes / 2) {
+          wood(u + opening * (i / panes - .5), D / 2, center, .035, transom - .12, .08, "frame");
+        }
+        if (transom > .95) for (const s of [-1, 1]) wood(u, D / 2, center + s * transom * .28, opening - .12, .042, .09, "frame");
+      }
+      if (mid(k)) {
+        for (const sign of [-1, 1]) wood(u + sign * (opening / 2 + .1), face, y0 + 1.35, .18, 2.7, .19);
+      } else {
+        // 槛窗保留玻璃和原有中梃，外层木棂分隔上下窗扇。
+        const panes = Math.max(4, 2 * Math.round(opening / .85));
+        for (let i = 1; i < panes; i++) if (i !== panes / 2) wood(u + opening * (i / panes - .5), D / 2, y0 + 1.8, .042, 1.68, .08, "frame");
+        for (const y of [1.24, 2.36]) wood(u, D / 2, y0 + y, opening - .12, .05, .095, "frame");
+        if (porch) {
+          for (const sign of [-1, 1]) wood(u + sign * (opening / 2 + .08), face, y0 + 1.57, .16, 2.38, .19);
+          wood(u, face, y0 + .63, opening, .36, .11, "door");
+          for (const y of [.48, .78]) wood(u, face + .055, y0 + y, opening, .045, .04, "frame");
+          for (let i = 0; i <= 3; i++) wood(u + (opening - .05) * (i / 3 - .5), face + .055, y0 + .63, .05, .26, .04, "frame");
+        }
+      }
+    }
+  }
   for (const u of [-W / 2, W / 2]) for (let j = 1; j < o.deep; j++) { const p = T(u, -D / 2 + j * 3); b.cyl("struct", p[0], p[1], y0, yE, .22, 8); }
-  for (const s of [runU(-D / 2), runU(D / 2), runV(-W / 2), runV(W / 2)]) b.beamH(s.axis, s.fixed, s.from, s.to, yE, .3, .45);
+  for (const s of [runU(-D / 2), runU(D / 2), runV(-W / 2), runV(W / 2)]) b.beamH(s.axis, s.fixed, s.from, s.to, mode2 === "double" && s.axis === front.axis ? yE + .1 : yE, .3, .45);
   const rr = rect(-W / 2, -D / 2, W / 2, D / 2), axisR = ax ? "x" : "z", sh = Math.min(1.2, (axisR === "x" ? rr[2] - rr[0] : rr[3] - rr[1]) / 4);
-  const mode2 = o.roof ?? "xieshan";
+  if (ceremonial && o.bays >= 3 && D >= 9 && ch >= 4.5) b.innerHall(axisR, o.cx, o.cz, o.bays, bay, D, y0, yE, mode2 === "double");
   if (mode2 === "hard") b.roofGable(rr[0], rr[1], rr[2], rr[3], yE, o.pitch ?? 28, .9, .15, axisR);
   else if (mode2 === "gable") b.roofGable(rr[0], rr[1], rr[2], rr[3], yE, o.pitch ?? 28, .9, .8, axisR);
-  else if (mode2 === "xieshan") b.roofXieshan(rr[0], rr[1], rr[2], rr[3], yE, o.pitch ?? 30, 1.5, sh, axisR);
+  else if (mode2 === "xieshan") b.roofXieshan(rr[0], rr[1], rr[2], rr[3], yE + roofSeat, o.pitch ?? 30, 1.5, sh, axisR);
   else if (mode2 === "hip") b.hip(rr[0], rr[1], rr[2], rr[3], yE, o.pitch ?? 30, 1.5, .14);
   else if (mode2 === "double") {
-    b.pent([rr[0] - 2.4, rr[1] - 2.4, rr[2] + 2.4, rr[3] + 2.4], yE - .3, [rr[0], rr[1], rr[2], rr[3]], yE + 1.4);
     const ins = rect(-W / 2 + bay, -D / 2 + 3, W / 2 - bay, D / 2 - 3), yu = yE + 1.4;
-    b.wall("x", ins[1], ins[0], ins[2], yu, 3, t, [win((ins[0] + ins[2]) / 2, 2.4, 1.8, 1)]); b.wall("x", ins[3], ins[0], ins[2], yu, 3, t); for (const x of [ins[0], ins[2]]) b.wall("z", x, ins[1], ins[3], yu, 3, t);
-    if (axisR === "x") b.roofXieshan(ins[0], ins[1], ins[2], ins[3], yu + 3, o.pitch ?? 30, 1.8, 1.2, "x"); else b.roofXieshan(ins[0], ins[1], ins[2], ins[3], yu + 3, o.pitch ?? 30, 1.8, 1.2, "z");
+    // 腰檐越过下层檐墙，直达上层收进一间的墙脚。浅弧低端与下层额枋交接。
+    b.pent([rr[0] - 2.4, rr[1] - 2.4, rr[2] + 2.4, rr[3] + 2.4], yE - .3, ins, yu, .14, .56);
+    const upperFront = runU(D / 2 - 3), upperBack = runU(-D / 2 + 3), upperBays = cs.slice(1, -1);
+    b.wall(axisR, upperBack.fixed, upperBack.from + bay, upperBack.to - bay, yu, 3, t, [win(upperBack.at(0), 2.4, 1.8, 1)]);
+    b.wall(axisR, upperFront.fixed, upperFront.from + bay, upperFront.to - bay, yu, 3, t, upperBays.map(u => win(upperFront.at(u), bay * .63, 1.42, .55)));
+    for (const sign of [-1, 1]) {
+      const end = runV(sign * (W / 2 - bay));
+      b.wall(end.axis, end.fixed, end.from + 3, end.to - 3, yu, 3, t);
+    }
+    for (const u of upperBays) {
+      for (const s of [-2, -1, 1, 2]) wood(u + bay * s * .105, D / 2 - 3, yu + 1.26, .05, 1.3, .08, "frame");
+      wood(u, D / 2 - 3 + t / 2, yu + 2.07, bay * .73, .16, .2);
+    }
+    for (let k = 1; k < o.bays; k++) wood(k * bay - W / 2, D / 2 - 3 + t / 2, yu + 1.45, .23, 2.9, .19);
+    b.roofXieshan(...ins, yu + 3 + roofSeat, o.pitch ?? 30, 1.8, 1.2, axisR);
   }
 }
 
@@ -86,7 +168,13 @@ export const whiteCompoundDesigns: ArchitecturePrototype[] = [
   mk("寺庙·中轴三进·山门天王殿大雄宝殿藏经楼·68m×96m", "佛寺：围墙 68m×96m 厚 0.6 高 3.6（正面 6m 宽的寺门），中轴自 +z 向 -z 依次是山门殿（三开间）、天王殿（五开间 台基 1.2）、大雄宝殿（七开间 台基 1.8、重檐、带 18m×6m 的月台）、两层藏经楼（七开间），天王殿前左右各一座 6m 见方的钟楼和鼓楼，东西各两座五开间配殿（共四座，正面朝中轴），佛教、僧侣、江湖寺院戏", b => {
     hall(b, { cx: 0, cz: 40, rot: 0, bays: 3, deep: 2, ph: .9, ch: 4.2, roof: "xieshan", through: true });
     hall(b, { cx: 0, cz: 22, rot: 0, bays: 5, deep: 3, ph: 1.2, ch: 5.1, roof: "xieshan", through: true });
-    hall(b, { cx: 0, cz: -6, rot: 0, bays: 7, deep: 4, ph: 1.8, ch: 6.6, roof: "double", steps: false }); b.base(-9, 2.4, 9, 8.4, 1.8); b.steps(0, 8.4, "+z", 6, 1.8);
+    hall(b, { cx: 0, cz: -6, rot: 0, bays: 7, deep: 4, ph: 1.8, ch: 6.6, roof: "double", steps: false });
+    b.dais(-9, 2.4, 9, 8.4, 1.8);
+    b.courtSteps(0, 8.4, "+z", 6, 1.8);
+    for (const side of [-1, 1]) {
+      b.stoneRail([side * 3.18, 1.8, 8.4], [side * 8.84, 1.8, 8.4], true);
+      b.stoneRail([side * 8.84, 1.8, 8.4], [side * 8.84, 1.8, 2.4], true);
+    }
     hall(b, { cx: 0, cz: -34, rot: 0, bays: 7, deep: 3, ph: .9, ch: 4.5, roof: "none", t: .5 }); b.slab(-15.75, -38.5, 15.75, -29.5, 5.6, .3, undefined, "floor"); hall(b, { cx: 0, cz: -34, rot: 0, bays: 7, deep: 3, plat: false, y0: 5.6, ch: 3.6, roof: "xieshan", t: .5 });
     for (const x of [-14, 14]) hall(b, { cx: x, cz: 30, rot: 0, bays: 1, bay: 6, deep: 2, ph: .6, ch: 7, roof: "hip", pitch: 35, front: "wall" });
     for (const z of [10, -22]) { hall(b, { cx: 24, cz: z, rot: 270, bays: 5, deep: 2.5, ph: .6, ch: 3.9, roof: "hard" }); hall(b, { cx: -24, cz: z, rot: 90, bays: 5, deep: 2.5, ph: .6, ch: 3.9, roof: "hard" }); }
@@ -94,15 +182,25 @@ export const whiteCompoundDesigns: ArchitecturePrototype[] = [
   }, ["寺庙", "佛寺", "僧侣", "中轴"]),
 
   mk("宫殿·前朝三大殿·三层白台基·重檐庑殿·64m×92m", "宫殿前朝：工字形三层白石台基（总高 8.1，每层高 2.7、每层向内缩进 2.0，前殿台 62m×36m、中殿台 24m×24m、后殿台 50m×30m），台上自 +z 向 -z 依次是前殿（九开间 进深 12m、重檐庑殿）、中殿（方形三开间 攒尖）、后殿（八开间 歇山），前殿正面一道 12m 宽的御道大台阶（54 级），台面沿边 0.9m 高的白石栏板（前缘留出台阶口），金銮殿、朝会、登基和宫廷史诗戏", b => {
-    const tiers = (cx: number, cz: number, w: number, d: number) => { for (let k = 0; k < 3; k++) b.box("base", cx, k * 2.7 + 1.35, cz, w - 4 * k, 2.7, d - 4 * k); };
+    const tiers = (cx: number, cz: number, w: number, d: number) => {
+      for (let k = 0; k < 3; k++) b.dais(cx - w / 2 + k * 2, cz - d / 2 + k * 2, cx + w / 2 - k * 2, cz + d / 2 - k * 2, 2.7, k * 2.7);
+    };
     tiers(0, 30, 62, 36); tiers(0, 0, 24, 24); tiers(0, -28, 50, 30);
     hall(b, { cx: 0, cz: 30, rot: 0, bays: 9, deep: 4, plat: false, y0: 8.1, ch: 7.2, roof: "double" });
     hall(b, { cx: 0, cz: 0, rot: 0, bays: 3, deep: 4, plat: false, y0: 8.1, ch: 6.0, roof: "hip", pitch: 32 });
     hall(b, { cx: 0, cz: -28, rot: 0, bays: 8, deep: 4, plat: false, y0: 8.1, ch: 6.6, roof: "xieshan" });
-    b.steps(0, 48, "+z", 12, 8.1);
+    b.courtSteps(0, 48, "+z", 12, 8.1);
+    // 御阶平台跨过下面两级台基的退台，连通上层殿前场地，两边各留出垂带石宽度。
+    b.box("base", 0, 6.75, 45, 12.72, 2.7, 2);
+    b.box("base", 0, 5.4, 47, 12.72, 5.4, 2);
+    for (const side of [-1, 1]) b.stoneRail([side * 6.18, 8.1, 44], [side * 6.18, 8.1, 48], true, true);
     for (const [x0, z0, x1, z1, gap] of [[-27, 16, 27, 44, true], [-8, -8, 8, 8, false], [-21, -41, 21, -15, false]] as [number, number, number, number, boolean][]) {
-      if (gap) { b.wall("x", z1, x0, -6, 8.1, .9, .4, [], "rail"); b.wall("x", z1, 6, x1, 8.1, .9, .4, [], "rail"); } else b.wall("x", z1, x0, x1, 8.1, .9, .4, [], "rail");
-      b.wall("x", z0, x0, x1, 8.1, .9, .4, [], "rail"); for (const x of [x0, x1]) b.wall("z", x, z0, z1, 8.1, .9, .4, [], "rail");
+      if (gap) {
+        b.stoneRail([x0, 8.1, z1], [-6.18, 8.1, z1]);
+        b.stoneRail([6.18, 8.1, z1], [x1, 8.1, z1]);
+      } else b.stoneRail([x0, 8.1, z1], [x1, 8.1, z1]);
+      b.stoneRail([x0, 8.1, z0], [x1, 8.1, z0]);
+      for (const x of [x0, x1]) b.stoneRail([x, 8.1, z0], [x, 8.1, z1], true, true);
     }
   }, ["宫殿", "朝堂", "金銮殿", "登基"]),
 

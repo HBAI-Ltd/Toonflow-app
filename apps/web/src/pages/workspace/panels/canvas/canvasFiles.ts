@@ -12,6 +12,12 @@ export type DocumentNode = {
 };
 export type DocumentNodeOptions = { canvasPath?: string; includeGroups?: boolean; signal?: AbortSignal; onError?: (path: string, error: unknown) => void };
 
+// 只使用工作区内的相对文件路径，排除外部地址、临时预览地址和越界路径。
+export function assetFilePath(path: unknown) {
+  if (typeof path !== "string" || !path.trim() || /[:\0]/.test(path)) return;
+  if (path.split(/[\\/]/).every(part => part && part !== "." && part !== "..")) return path;
+}
+
 export function remapNodeReferences(node: Pick<Node, "data">, ids: ReadonlyMap<string, string>) {
   // 复制产生新节点，不能继承原节点的供应商任务身份。
   if (node.data) delete node.data.mediaTask;

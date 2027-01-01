@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile } from "@toonflow/file";
 import { decodeSceneFrames, withMediaFiles, type MediaFiles } from "@toonflow/ffmpeg";
 import { runAudioTool } from "@toonflow/node-audio/processing";
 import { createSceneReader, defaultSceneOptions, renderSceneAsset, renderSceneSamples, videoInfo } from "@toonflow/node-frame-analysis/scenes";
-import { runVideoJob } from "@toonflow/node-video/videoJobs";
+import { composeVideo, runVideoJob, validCompositionPaths } from "@toonflow/node-video/videoJobs";
 import { processVideo, spliceVideo } from "@toonflow/node-video/videoProcessing";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
 import type { MediaToolResult } from "@toonflow/node-shared/mediaToolTypes";
@@ -28,6 +28,8 @@ function validateDestination({ source, output, options }: MediaRequest) {
   switch (options.action) {
     case "probe": case "scenes": return output === "";
     case "audio": case "video": case "sceneSamples": return folder.test(output);
+    case "compose": return validCompositionPaths([source, ...options.attachments], output);
+    case "sceneReference": return /^assets\/clips\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.mp4$/i.test(output);
     case "slides": return folder.test(output) && source === output + "/slides/slide0000.png" && (options.count === 1 || options.duration <= 120);
     case "subtitle": return output.endsWith("/preview.vtt") && folder.test(dirname(output));
     case "retake": case "splice": return /^assets\/[\w-]{1,128}\/retake[\da-f-]{36}\.mp4$/.test(output);
@@ -84,7 +86,8 @@ async function render(files: MediaFiles, root: string, input: MediaRequest, prog
     return name;
   }
   const single = async () => {
-    await commitMedia(root, input.directory, files.result, [output], signal, options.action === "retake" || options.action === "splice");
+    const createParent = options.action === "retake" || options.action === "splice" || options.action === "sceneReference" || options.action === "compose";
+    await commitMedia(root, input.directory, files.result, [output], signal, createParent);
     return {};
   };
   const multiple = async (results: MediaToolResult[]) => {
@@ -144,7 +147,11 @@ async function render(files: MediaFiles, root: string, input: MediaRequest, prog
       : await runVideoJob(options.id, job));
   }
   const target = "result/" + basename(output);
-  if (options.action === "retake") {
+  if (options.action === "compose") {
+    const clips = [original];
+    for (const path of options.attachments) clips.push(await files.stage(await resolve(path), "input" + clips.length));
+    await composeVideo(ffmpeg, clips, target, signal, progress);
+  } else if (options.action === "retake") {
     await processVideo(ffmpeg, original, { ...options, action: "trim", videoPath: target }, signal);
   } else if (options.action === "splice") {
     const replacements = [];

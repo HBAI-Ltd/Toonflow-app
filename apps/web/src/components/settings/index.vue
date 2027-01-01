@@ -20,7 +20,9 @@
         </template>
       </aside>
       <section class="content" :aria-label="activePanel.label" tabindex="0">
-        <h2 class="panelTitle">{{ activePanel.label }}</h2>
+        <header class="panelHeading" :class="{ compact: !publicWeb && activePanel.id === 'account' }">
+          <h2 class="panelTitle">{{ activePanel.label }}</h2>
+        </header>
         <div ref="panelContent" class="panelContent">
           <keep-alive :include="publicWeb ? [] : 'personalization,multiTenant'">
             <component :is="userAccount" v-if="publicWeb && activePanel.id === 'account'" :request="http" :modules="memberModules" :userName="currentUser?.userName ?? ''" :role="currentUser?.role" :visible="visible" @loggedOut="loggedOut">
@@ -53,7 +55,6 @@ import multiTenant from "./panels/multiTenant/index.vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 import { brandName, currentUser, publicWeb } from "@/stores/multiTenant";
 import http from "@/lib/http";
-import { isMobile } from "@/lib/platform";
 import { browserOnly, disabledReason } from "@toonflow2/webHook/features";
 import {
   IconSettings,
@@ -95,9 +96,7 @@ const allSettingsPanels: SettingsPanel[] = [
     component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")),
   },
   { id: "mcp", label: "MCP", icon: IconPlugConnected, groupLabel: "通讯", component: defineAsyncComponent(() => import("./panels/mcp/index.vue")) },
-  ...(!isMobile
-    ? [{ id: "deviceLink", label: "设备互联", icon: IconDevices, component: defineAsyncComponent(() => import("./panels/deviceLink/index.vue")) }]
-    : []),
+  { id: "deviceLink", label: "设备互联", icon: IconDevices, component: defineAsyncComponent(() => import("./panels/deviceLink/index.vue")) },
   {
     id: "personalization",
     label: "个性化",
@@ -285,10 +284,12 @@ defineExpose({ openPanel });
     padding: 0 20px;
     overflow: hidden;
 
-    .panelTitle {
+    .panelHeading {
       flex-shrink: 0;
-      margin: 0 0 20px;
-      font-size: 18px;
+      margin-bottom: 20px;
+
+      &.compact { margin-bottom: 12px; }
+      .panelTitle { margin: 0; font-size: 18px; }
     }
 
     .panelContent {
@@ -351,7 +352,7 @@ defineExpose({ openPanel });
       .content {
         padding: 0;
 
-        .panelTitle { display: none; }
+        .panelHeading { display: none; }
       }
     }
   }

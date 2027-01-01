@@ -2,18 +2,31 @@
   <el-dialog class="dramaEditorDialog" v-model="visible" :title="title" :width="width" appendToBody alignCenter destroyOnClose
     :showClose="mode !== 'prompt' && !saving" :closeOnPressEscape="!saving" :closeOnClickModal="false"
     :beforeClose="close" @opened="scrollHistory" @closed="emit('closed')">
-    <div v-if="mode === 'script'" class="script">
-      <scriptEditor v-model="content" label="剧集片段" :disabled="busy" />
-      <label v-if="creating">片段时长
-        <el-input-number v-model="duration" :min="1" :disabled="busy" aria-label="片段时长">
-          <template #suffix>s</template>
+    <template v-if="mode === 'script' || mode === 'duration'">
+      <scriptEditor v-if="mode === 'script'" v-model="content" label="剧集片段" :disabled="busy" />
+      <div v-if="editDuration" class="durationField" :class="{ creating }">
+        <span v-if="creating">片段时长</span>
+        <span v-if="!durationOptions" role="status">正在读取可用时长…</span>
+        <el-input-number v-else-if="!durationOptions.length" v-model="duration" :min="1" :disabled="busy"
+          aria-label="片段时长" @keydown.enter="mode === 'duration' && save()">
+          <template #suffix>秒</template>
         </el-input-number>
-      </label>
-    </div>
-    <el-input-number v-else-if="mode === 'duration'" v-model="duration" class="durationInput" :min="1"
-      :disabled="busy" aria-label="片段时长" @keydown.enter="save">
-      <template #suffix>s</template>
-    </el-input-number>
+        <el-radio-group v-else-if="durationOptions.length <= 3" v-model="duration" :disabled="busy" aria-label="片段时长">
+          <el-radio-button v-for="seconds in durationOptions" :key="seconds" :value="seconds">{{ seconds }} 秒</el-radio-button>
+        </el-radio-group>
+        <el-select v-else :modelValue="unsupportedDuration ? undefined : duration" :disabled="busy" aria-label="片段时长"
+          placeholder="请选择时长" @change="duration = $event">
+          <el-option v-for="seconds in durationOptions" :key="seconds" :value="seconds" :label="seconds + ' 秒'" />
+        </el-select>
+        <div v-if="durationError" class="durationWarning" role="alert">
+          {{ durationError }}。可先手动填写时长，生成前会重新核对。
+          <el-button link type="primary" @click="durationRetry++">重试</el-button>
+        </div>
+        <span v-else-if="unsupportedDuration" class="durationWarning" role="status">
+          {{ creating ? "请为新片段选择时长" : "当前视频配置不支持 " + duration + " 秒，请重新选择时长" }}
+        </span>
+      </div>
+    </template>
     <el-splitter v-else-if="mode === 'prompt'" class="promptEditLayout" :layout="narrow ? 'vertical' : 'horizontal'">
       <el-splitter-panel size="24%" min="15%">
         <section>
@@ -106,12 +119,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowReactive } from "vue";
-import { ElButton, ElDialog, ElInput, ElInputNumber, ElMessageBox, ElOption, ElPopover, ElSelect, ElSplitter, ElSplitterPanel } from "element-plus";
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
+import { ElButton, ElDialog, ElInput, ElInputNumber, ElMessageBox, ElOption, ElPopover, ElRadioButton, ElRadioGroup, ElSelect, ElSplitter, ElSplitterPanel } from "element-plus";
 import type { PanelPromptPart } from "@toonflow/panel-scaffold/runtime";
 import { notify } from "./notify";
-import { promptPreview, refinePrompt, saveClip } from "./storyboard";
-import { clipBusy, saveEdit } from "./studioSession";
+import { promptPreview, refinePrompt, saveClip, videoDurations } from "./storyboard";
+import { clipBusy, errorText, saveEdit } from "./studioSession";
 import { StudioConflict } from "./documents";
 import { textModelHint, type Clip, type Episode, type StudioContext } from "./studioTypes";
 import scriptEditor from "./scriptEditor.vue";
@@ -123,7 +136,8 @@ const emit = defineEmits<{ closed: [] }>();
 const { ctx, episode, clip, mode } = props;
 const visible = ref(true);
 const creating = !episode.clips.includes(clip);
-const conflict = ref(false);
+const recovered = mode === "prompt" ? ctx.unsavedPrompts.get(clip) : undefined;
+const conflict = ref(recovered?.conflict ?? false);
 const reviewing = ref(false);
 const currentClip = computed(() => creating ? clip : episode.clips.find(item => item.id === clip.id));
 const saving = ref(false);
@@ -148,11 +162,38 @@ onBeforeUnmount(() => query.removeEventListener("change", resize));
 
 const content = ref(clip.content);
 const duration = ref(clip.duration);
+const editDuration = creating || mode === "duration";
+const durationOptions = ref<number[]>();
+const durationError = ref("");
+const durationRetry = ref(0);
+const unsupportedDuration = computed(() => !!durationOptions.value?.length && !durationOptions.value.includes(duration.value));
+
+if (editDuration) {
+  watch([() => ctx.models, durationRetry], async ([models], _, onCleanup) => {
+    durationError.value = "";
+    if (!models.video) {
+      durationOptions.value = [];
+      return;
+    }
+    durationOptions.value = undefined;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const options = await videoDurations({ ...ctx, models, signal: controller.signal });
+      if (!controller.signal.aborted) durationOptions.value = options;
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      durationError.value = errorText(error) || "无法读取可用时长";
+      durationOptions.value = [];
+    }
+  }, { immediate: true });
+}
 const editor = ref<InstanceType<typeof clipPrompt>>();
 const version = ref(0);
-const versions = computed(() => [clip.prompt, ...clip.promptHistory]);
+const versions = computed(() => [recovered?.prompt ?? clip.prompt, ...clip.promptHistory]);
 const drafts = shallowReactive(new Map<number, PanelPromptPart[]>());
-const ready = computed(() => (mode === "duration" || !!content.value.trim()) && Number.isFinite(duration.value) && duration.value > 0);
+const ready = computed(() => (mode === "duration" || !!content.value.trim())
+  && (!editDuration || (!!durationOptions.value && !unsupportedDuration.value && Number.isFinite(duration.value) && duration.value > 0)));
 
 function versionLabel(index: number) {
   const label = index ? "历史版本 " + (versions.value.length - index) : "当前版本";
@@ -174,11 +215,13 @@ function hasOtherDrafts() {
 
 async function close() {
   if (saving.value) return;
+  const discard = reviewing.value && recovered && currentClip.value;
   const changed = mode === "refine" ? !!request.value.trim()
-    : content.value !== clip.content || duration.value !== clip.duration || editor.value?.readDraft() || hasOtherDrafts();
+    : discard || content.value !== clip.content || duration.value !== clip.duration || editor.value?.readDraft() || hasOtherDrafts();
   if (!readOnly && changed && !await ElMessageBox.confirm("还有未保存的修改，确定放弃吗？", "放弃修改", {
     confirmButtonText: "放弃修改", cancelButtonText: "继续编辑", type: "warning", autofocus: false,
   }).then(() => true, () => false)) return;
+  if (discard) ctx.unsavedPrompts.delete(discard);
   visible.value = false;
 }
 
@@ -211,6 +254,7 @@ async function save() {
           else if (!reviewing.value || content.value !== clip.content) changes.content = text;
           if (prompt !== undefined && prompt !== clip.prompt) changes.prompt = prompt;
           await saveClip(job, episode, target, changes);
+          if (mode === "prompt") ctx.unsavedPrompts.delete(target);
         }
       } catch (error) {
         if (!(error instanceof StudioConflict)) throw error;
@@ -277,13 +321,18 @@ function apply(prompt: string) {
   margin-bottom: 12px; max-height: 24vh; overflow: auto; overflow-wrap: anywhere; text-align: left; line-height: 1.7;
   p { margin: 4px 0; white-space: pre-wrap; }
 }
-.script {
-  label {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px;
-    .el-input-number { max-width: 100%; }
+.durationField {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  .el-input-number, .el-select { width: 100%; }
+  &.creating {
+    margin-top: 12px;
+    .el-input-number, .el-select { width: min(100%, 160px); }
+  }
+  .durationWarning {
+    flex-basis: 100%; color: var(--el-color-warning); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere;
+    .el-button { margin-inline-start: 6px; }
   }
 }
-.durationInput { width: 100%; }
 .promptEditLayout {
   height: min(78dvh, max(140px, calc(var(--appContentHeight, 100dvh) - 198px)));
   section {

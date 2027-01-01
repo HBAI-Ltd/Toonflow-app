@@ -2,13 +2,40 @@ import { z } from "zod";
 export { savePriceSchema } from "./priceConfig";
 
 // 这个文件只有契约，后台与创作端页面也引用，不能引入数据库或服务端模块。
-// 计费只有一种单位 Credits：余额、充值到账、兑换码、扣费都以它计，不区分币种。
-export const billingUnit = "Credits";
+// 钱包始终以本站单位记账。每元比例只用于填写新价格和新面额，不重计余额、已有定价和订单。
+export const defaultBillingUnit = { unit: "Credits", unitsPerYuan: "1" };
 // 金额是最多六位小数的十进制字符串，不超过十亿。
 const amountSchema = z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,6})?$/).pipe(z.string()
   .refine(value => BigInt(value.split(".")[0]!) < 1000000000n
     || BigInt(value.split(".")[0]!) === 1000000000n && /^0*$/.test(value.split(".")[1] ?? ""), "金额不能超过 1000000000"));
 const positiveAmountSchema = amountSchema.refine(value => /[1-9]/.test(value), "充值金额必须大于 0");
+export const billingUnitSchema = z.strictObject({
+  unit: z.string().trim().min(1).max(16).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>]+$/u, "单位名称含有无效字符"),
+  unitsPerYuan: amountSchema.refine(value => /[1-9]/.test(value), "每元对应的数量必须大于 0"),
+});
+export type BillingUnitSettings = z.infer<typeof billingUnitSchema>;
+export type BillingUnitSnapshot = BillingUnitSettings & { revision: number; configured: boolean; inferred: boolean };
+export function micros(value: string) {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(value)) throw Object.assign(new Error("计费金额无效"), { status: 400 });
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(whole!) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+}
+
+export function amount(value: number | bigint) {
+  const units = typeof value === "bigint" ? value : BigInt(value);
+  const fraction = (units % 1000000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return fraction ? `${units / 1000000n}.${fraction}` : (units / 1000000n).toString();
+}
+
+// 只自动填入能精确表示的金额，非人民币支付渠道或优惠档位可手动填写。
+export function rechargeCredit(pay: string, unitsPerYuan: string) {
+  if (!positiveAmountSchema.safeParse(pay).success || !positiveAmountSchema.safeParse(unitsPerYuan).success) return "";
+  const product = micros(pay) * micros(unitsPerYuan);
+  if (product % 1000000n) return "";
+  const credit = amount(product / 1000000n);
+  return positiveAmountSchema.safeParse(credit).success ? credit : "";
+}
+
 export const billingCreditSchema = z.strictObject({
   userId: z.uuid(),
   amount: positiveAmountSchema,
@@ -47,8 +74,13 @@ export const rechargeOrderListSchema = z.strictObject({
 export const redeemCodeCreateSchema = z.strictObject({
   name: z.string().trim().min(1).max(64).regex(/^[^\u0000-\u001f\u007f]+$/),
   amount: positiveAmountSchema,
+  // amount 始终是每张到账的站点单位。按人民币填写时附带换算依据，供发码时复核。
+  conversion: z.strictObject({
+    yuan: positiveAmountSchema,
+    expectedRevision: z.number().int().min(1).max(2147483647),
+  }).optional(),
   count: z.number().int().min(1).max(100),
-  expiresAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  expiresAt: z.number().int().min(0).max(8640000000000000),
 });
 export const redeemCodeListSchema = z.strictObject({
   search: z.string().trim().max(64), status: z.enum(["all", "unused", "used", "disabled", "expired"]), ...pageShape,
@@ -91,7 +123,7 @@ export type BillingTransaction = {
   // 余额增加的来源：管理员手动增加、充值订单到账、兑换码。
   source: "manual" | "recharge" | "redeem" | "";
 };
-export type BillingSnapshot = { wallet: BillingWallet; transactions: BillingTransaction[] };
+export type BillingSnapshot = { unit: string; wallet: BillingWallet; transactions: BillingTransaction[] };
 export type BillingChargeReceipt = {
   status: "reserved" | "settled" | "released"; amount: string; capped: boolean;
   details: Record<string, unknown>; payerUserId?: string;
@@ -115,7 +147,7 @@ export type BillingCharge = {
   createdAt: number;
 };
 export type RechargeSettings = z.infer<typeof rechargeSettingsSchema>;
-export type RechargeSnapshot = { settings: RechargeSettings; revision: number };
+export type RechargeSnapshot = { settings: RechargeSettings; revision: number; billingUnit: BillingUnitSnapshot };
 export type RechargeOrderCreate = z.infer<typeof rechargeOrderCreateSchema>;
 export type RechargeOrderList = z.infer<typeof rechargeOrderListSchema>;
 export type PaymentSave = z.infer<typeof paymentSaveSchema>;
@@ -131,6 +163,10 @@ export type RechargeOrder = {
   driver: string;
   channel: string;
   status: "pending" | "paid" | "closed";
+  /** 已收到付款通知，或本地关闭后仍未取得渠道终态。 */
+  reconciling: boolean;
+  /** 渠道已有终态证明，同时存在收款通知，可能涉及全额退款。 */
+  paymentConflict: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -139,20 +175,21 @@ export type RechargeOrder = {
  * 或向支付页面提交一个表单（form，页面在新标签页用 POST 提交 fields）。
  */
 export type PaymentStart = { type: "redirect"; url: string } | { type: "qrcode"; content: string } | { type: "form"; action: string; fields: Record<string, string> };
-/** 下单的结果：订单，以及去哪里付款（订单已经不是待支付时为 null）。 */
+/** 已到账、已关闭、等待核对或不宜再展示付款码时，payment 为 null。 */
 export type RechargeStart = { order: RechargeOrder; payment: PaymentStart | null };
 /** 成员可选的支付方式：已启用的支付驱动；声明了付款渠道的驱动每个渠道一项（channel 是渠道 id，没有渠道时为空字符串）。 */
 export type PaymentMethod = { name: string; channel: string; displayName: string };
 export type RechargeOffer = Pick<RechargeSettings, "enabled" | "options" | "notice"> & { methods: PaymentMethod[]; orders: RechargeOrder[] };
 /** 后台看到的一种支付方式：驱动的说明与配置表单（文字已翻译），以及保存过的配置（不含密钥，secrets 只说明哪些密钥已填）。 */
 export type PaymentDriverView = {
-  name: string; displayName: string; version: string; description: string;
+  name: string; displayName: string; version: string; description: string; builtin: boolean;
   secretFields: string[]; configRules: Record<string, unknown>[];
   enabled: boolean; revision: number; config: Record<string, unknown>; secrets: string[]; summary: string;
   /** 按保存的配置开放的付款渠道（驱动没有声明渠道时为空）。 */
   channels: { id: string; name: string }[];
 };
 export type PaymentSnapshot = { drivers: PaymentDriverView[] };
+export type PaymentDriverSource = { name: string; source: string; digest: string };
 export type RedeemCodeCreate = z.infer<typeof redeemCodeCreateSchema>;
 export type RedeemCodeList = z.infer<typeof redeemCodeListSchema>;
 // 列表里只有开头一组字符；完整兑换码只在生成结果里出现一次。

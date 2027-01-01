@@ -35,7 +35,7 @@
             :key="color.value"
             type="button"
             class="colorSwatch"
-            :style="{ background: color.value }"
+            :style="{ backgroundColor: color.value }"
             :title="color.label"
             :aria-label="color.label"
             :aria-pressed="selectedColors.every(item => item.value === color.value && item.opacity === 25)"
@@ -99,7 +99,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { countDownloadFiles, downloadSelection } from "../selectionDownload";
 import { createMergeRequest, type MergeRequest } from "../imageMerge";
 import imageMergeDialog from "./imageMergeDialog.vue";
-import { finishGroupDrag, getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { finishGroupDrag, getSelectionRoots, getSelectionTree, selectionPadding } from "../selectionNodes";
 import { measureNodes } from "../arrangeCanvas";
 import { arrangeSelection, type ArrangeSelectionMode } from "../arrangeSelection";
 import { copyNodeData, isNodeReady } from "../useDeferredNodes";
@@ -109,6 +109,7 @@ const props = defineProps<{
   batchHistory: (action: () => Promise<void>) => Promise<void>;
   getSignal: () => AbortSignal;
   canDelete: boolean;
+  titleSpace: number;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ deleteSelection: [] }>();
@@ -230,10 +231,11 @@ const toolbarStyle = computed(() => {
   const { x, y, zoom } = flow.viewport.value;
   const top = y + bounds.y * zoom;
   const height = toolbarHeight.value;
-  let toolbarTop = top - 12 - (hasGroup.value ? 30 * zoom : 0) - height;
+  const gap = flow.nodesSelectionActive.value ? 8 + selectionPadding * zoom : 12;
+  let toolbarTop = top - gap - props.titleSpace * zoom - height;
   // 上方空间不够时优先移到组外。下方还要留出画布控件（窄窗分两排），否则贴着组内上沿。
-  if (hasGroup.value && top < 64 + height + 12) {
-    const below = top + bounds.height * zoom + 12;
+  if (hasGroup.value && toolbarTop < 64) {
+    const below = top + bounds.height * zoom + gap;
     const controls = stackedControls.value ? 128 : 72;
     toolbarTop = below + height + controls <= flow.dimensions.value.height ? below : top + 12;
   }
@@ -576,8 +578,13 @@ defineExpose({ operate, startDragCopy, busy });
     border-radius: 50%;
     cursor: pointer;
 
-    &[aria-pressed="true"],
     &:focus-visible {
+      border: 2px dashed var(--el-text-color-primary);
+      background-clip: padding-box;
+      outline: none;
+    }
+
+    &[aria-pressed="true"] {
       outline: 2px solid var(--el-text-color-primary);
       outline-offset: 3px;
     }

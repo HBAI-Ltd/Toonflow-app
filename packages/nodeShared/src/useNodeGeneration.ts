@@ -1,11 +1,15 @@
-import { computed, inject, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, h, inject, onScopeDispose, provide, ref, shallowRef, watch, type Ref } from "vue";
+import { ElMessageBox } from "element-plus";
+import { t } from "@toonflow/i18n/vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { nodeTools, z } from "@toonflow/nodes-scaffold/nodeTools";
 import { useNodeCollab, useNodePersistence, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
 import { findNodeModel, type NodeAudioRequest, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
 import type { NodeInputValue, NodeOutputs } from "@toonflow/nodes-scaffold/values";
 import { getNodeProviderLabel } from "./groupNodeModels";
-import { showNodeError } from "./showNodeError";
+import { compareReferences, generationNoticeKey, referenceChangesKey } from "./generationChanges";
+import { referenceKey } from "./useNodeReferences";
+import { nodeErrorMessage, showNodeError } from "./showNodeError";
 import { sumMediaPrices, type useMediaPrice } from "./useMediaPrice";
 
 export type NodeGenerationTask = {
@@ -17,6 +21,8 @@ export type NodeGenerationTask = {
   providerId: string;
   modelId: string;
   state: "submitting" | NonNullable<NodeMediaTaskStatus["state"]>;
+  /** 只暂停节点接收结果，保留原任务状态和恢复凭据。 */
+  waitingStopped?: boolean;
   resumable?: boolean;
   providerData?: unknown;
   recoveryData?: unknown;
@@ -29,7 +35,8 @@ export type NodeGenerationTask = {
 
 type GenerationOptions = {
   ai: ReturnType<typeof useNodeAi>;
-  inputs?: () => { prompt: string; references: NodeInputValue[] };
+  inputs?: () => { prompt: string; references: NodeInputValue[]; parameters: Record<string, string | number | boolean | undefined>; retake?: boolean };
+  modelsLoaded?: Readonly<Ref<boolean>>;
   models?: Readonly<Ref<readonly NodeMediaModel[]>>;
   quote?: ReturnType<typeof useMediaPrice>;
   /** 恢复时按任务顺序传入各任务结果，返回最终应用到输出的结果。 */
@@ -52,11 +59,14 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const getPersistence = useNodePersistence();
   const collab = useNodeCollab();
   const focusNode = inject<((directory: string, canvasPath: string, nodeId: string) => Promise<void>) | undefined>("focusDocumentNode", undefined);
+  const noticeRevision = ref(0);
   function reportError(cause: unknown, title: string, model?: string) {
     const context = getPersistence?.();
+    const revision = ++noticeRevision.value;
     showNodeError(cause, title, model, context && focusNode ? {
       label: node.data.label || id,
       locate: () => focusNode(context.directory, context.canvasPath, id),
+      isCurrent: () => revision === noticeRevision.value,
     } : undefined);
   }
   const confirmMediaCost = inject<ConfirmMediaCost | undefined>("confirmMediaCost", undefined);
@@ -76,9 +86,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   let recoveryRequested = false;
   const status = ref<"idle" | "preparing" | "running" | "succeeded" | "failed">("idle");
   // 本机等待中的任务进度：开始时间按服务端报的已用时长折算成本机时间，不写进画布。
-  const progress = shallowRef<{ startedAt: number }>();
+  const startedAt = ref<number>();
   const error = ref("");
   const cancelling = ref(false);
+  const retrieving = ref(false);
   // 其他成员的任务只显示进行中，结果随提交方的画布修改同步过来。
   const foreign = (task: NodeGenerationTask) => !!task.peer && task.peer !== (collab?.peer() ?? "");
   const remoteRunning = computed(() => needsRecovery() && savedTasks().some(foreign));
@@ -87,20 +98,49 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   function readInputs() {
     const inputs = options?.inputs?.();
     if (!inputs) return;
-    const references = inputs.references.map(item => typeof item.value === "object" ? item.value.url : item.value);
-    return { prompt: inputs.prompt.trim(), references: JSON.stringify(references) };
+    let index = 0;
+    const references = inputs.references.map(item => {
+      const name = findNode(item.source)?.data.label?.trim();
+      const label = inputs.retake && item.dataType === "VIDEO" ? "原视频" : `参考 ${++index}`;
+      return {
+        key: referenceKey(item),
+        label: name ? `${label}（${name}）` : label,
+        value: typeof item.value === "object" ? item.value.url : item.value,
+      };
+    });
+    return { prompt: inputs.prompt.trim(), references, parameters: inputs.parameters };
   }
   const inputs = computed(readInputs);
   const resultInputs = shallowRef(currentUrl() ? inputs.value : undefined);
-  const referencesChanged = computed(() => !!resultInputs.value && inputs.value?.references !== resultInputs.value.references);
+  const changes = computed(() => resultInputs.value && inputs.value && compareReferences(resultInputs.value.references, inputs.value.references));
+  provide(referenceChangesKey, { changes, active: ref(false) });
   const promptChanged = computed(() => !!resultInputs.value && inputs.value?.prompt !== resultInputs.value.prompt);
+  // 首次载入模型会补齐默认值，以补齐后的参数作比较，保留加载期间用户对提示词和引用的修改。
+  if (options?.modelsLoaded) watch(options.modelsLoaded, () => {
+    if (resultInputs.value && inputs.value && !execution) {
+      resultInputs.value = { ...resultInputs.value, parameters: inputs.value.parameters };
+    }
+  }, { once: true });
+  const changedParameters = computed(() => {
+    const before = resultInputs.value?.parameters;
+    const after = inputs.value?.parameters;
+    return before && after ? Object.keys(after).filter(key => before[key] !== after[key]).join("、") : "";
+  });
   const failureReason = ref("");
+  function dismissFailure() {
+    failureReason.value = "";
+    noticeRevision.value++;
+  }
   watch(currentUrl, url => {
     resultInputs.value = url ? inputs.value : undefined;
     failureReason.value = "";
   }, { flush: "sync" });
   // 提示只在当前节点实例保留。切换输出时清除，协作端仅在对方的任务和新输出一起写回时提示。
   const resultUpdated = ref(false);
+  const registerUpdatedResult = inject<((id: string, read: () => void) => () => void) | undefined>("registerUpdatedResult", undefined);
+  if (registerUpdatedResult) watch(resultUpdated, (updated, _previous, onCleanup) => {
+    if (updated) onCleanup(registerUpdatedResult(id, () => { resultUpdated.value = false; }));
+  }, { flush: "sync" });
   let remoteInputs = remoteRunning.value ? inputs.value : undefined;
   watch([currentUrl, remoteRunning], ([url, remote], [previousUrl, wasRemote]) => {
     const task = savedTasks()[0];
@@ -122,6 +162,35 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const running = computed(() => status.value === "running" || remoteRunning.value);
   const generating = computed(() => status.value === "preparing" || running.value);
   const pendingRecovery = computed(() => !generating.value && needsRecovery());
+  const visibleFailure = computed(() => generating.value || pendingRecovery.value ? "" : failureReason.value);
+  // 失败详情只在当前窗口保留最近十次，不把成员的错误和账务状态写进共享画布。
+  const failures = ref<{ taskId: string; message: string }[]>([]);
+  const stopped = computed(() => !generating.value && !cancelling.value && savedTasks().some(task =>
+    task.waitingStopped && task.previousUrl === outputUrl(task.mediaType)));
+  const canRetrieve = computed(() => {
+    const context = getPersistence?.();
+    return stopped.value && !!context && savedTasks().every(task => task.waitingStopped && isPending(task)
+      && ownsTask(task, context) && !foreign(task) && (!collab?.sharedProject || !!task.peer)
+      && task.previousUrl === outputUrl(task.mediaType));
+  });
+  async function retrieve() {
+    if (!options || !canRetrieve.value || execution || recovering || lifetime.signal.aborted || findNode(id) !== node) return;
+    const tasks = savedTasks();
+    const taskIds = tasks.map(task => task.taskId);
+    retrieving.value = true;
+    for (const task of tasks) delete task.waitingStopped;
+    try {
+      await resume();
+    } catch (cause) {
+      if (lifetime.signal.aborted || !sameBatch(taskIds) || findNode(id) !== node) return;
+      // 尚未收到原任务状态就断线，保留原入口供用户再次查询。
+      if (retrieving.value && needsRecovery()) {
+        for (const task of savedTasks()) task.waitingStopped = true;
+      }
+      reportError(cause, "取回生成结果失败");
+    } finally { retrieving.value = false; }
+  }
+  provide(generationNoticeKey, { failures, stopped, canRetrieve, retrieve });
   const canRetryApply = computed(() => {
     const tasks = savedTasks();
     return tasks.length > 0 && tasks.every(task => task.state === "succeeded" && !task.applied && options?.retryApply?.(task));
@@ -130,25 +199,18 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const costBlocked = computed(() => status.value === "preparing" || (!generating.value && !pendingRecovery.value && options?.quote?.blocked.value === true));
   const remoteLocked = computed(() => !!collab?.sharedProject && remoteRunning.value);
   function disabledReason(processing: boolean | undefined, model: NodeMediaModel | undefined, hasPrompt?: boolean) {
-    if (cancelling.value) return "正在停止生成";
-    if (remoteLocked.value) return "仅提交任务的成员可以停止生成";
-    if (processing) return "素材处理中，请稍后再试";
-    if (costBlocked.value) return status.value === "preparing" ? "正在准备生成" : "正在估价";
+    if (cancelling.value) return t`正在停止等待`;
+    if (remoteLocked.value) return t`仅提交任务的成员可以停止等待`;
+    if (processing) return t`素材处理中，请稍后再试`;
+    if (costBlocked.value) return status.value === "preparing" ? t`正在准备生成` : t`正在估价`;
     if (running.value || pendingRecovery.value) return "";
-    if (!model) return "请选择模型";
+    if (!model) return t`请选择模型`;
     const missing = options?.inputs?.().references.findIndex(item => item.value === undefined) ?? -1;
-    if (missing >= 0) return `参考 ${missing + 1} 暂无内容`;
-    return hasPrompt === false ? "请输入生成提示词" : "";
+    if (missing >= 0) return t`参考 ${missing + 1} 暂无内容`;
+    return hasPrompt === false ? t`请输入生成提示词` : "";
   }
-  const now = ref(Date.now());
-  watch(() => !!progress.value, (active, _previous, onCleanup) => {
-    if (!active) return;
-    now.value = Date.now();
-    const timer = setInterval(() => { now.value = Date.now(); }, 1000);
-    onCleanup(() => clearInterval(timer));
-  });
-  const generationText = computed(() => progress.value ? `生成中(${formatElapsed(now.value - progress.value.startedAt)})` : "生成中");
-  const taskStatus = (task: NodeGenerationTask) => ({ taskId: task.taskId, state: task.state, resumable: task.resumable });
+  const generationText = computed(() => running.value ? (retrieving.value ? t`正在查询原任务` : t`生成中`) : "");
+  const taskStatus = (task: NodeGenerationTask) => ({ taskId: task.taskId, state: task.state, resumable: task.resumable, waitingStopped: task.waitingStopped });
   const getStatus = () => {
     const tasks = savedTasks();
     return { status: generating.value ? "running" : status.value, outputs: outputs.value, ...(error.value ? { error: error.value } : {}),
@@ -159,8 +221,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   nodeTools.register({
     name: "getGenerationStatus",
     description: options?.retryApply
-      ? "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。pendingApply 为 true 时再次生成仅重试原任务的结果处理，未完成的任务重新打开画布后自动复查"
-      : "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。未确认的生成任务会在重连或打开画布时按原编号复查",
+      ? "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。pendingApply 为 true 时再次生成仅重试原任务的结果处理。waitingStopped 为 true 时可在节点上查询并取回原任务结果"
+      : "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。未确认的生成任务会在重连或打开画布时按原编号复查，waitingStopped 为 true 时需在节点上查询并取回结果",
     parameters: z.strictObject({}),
     execute: getStatus,
   });
@@ -169,7 +231,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     description: "明确放弃当前任务并停止等待，允许之后重新生成；结果未知时须先核对供应商任务。cancellationRequested 表示已发出停止请求，不会删除已有输出，不能保证供应商撤销任务或费用",
     parameters: z.strictObject({}),
     async execute() {
-      const cancellationRequested = generating.value || needsRecovery();
+      const cancellationRequested = generating.value || needsRecovery(true);
       if (cancellationRequested) await cancelGeneration();
       return { ...getStatus(), cancellationRequested };
     },
@@ -180,9 +242,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     return task.state !== "failed" && task.state !== "cancelled" && (task.state !== "succeeded" || !task.applied);
   }
 
-  function needsRecovery() {
+  function needsRecovery(includeStopped = false) {
     const tasks = savedTasks();
-    return tasks.some(isPending) && tasks.every(task => task.state !== "failed" && task.state !== "cancelled");
+    return tasks.some(isPending) && tasks.every(task => (includeStopped || !task.waitingStopped) && task.state !== "failed" && task.state !== "cancelled");
   }
 
   function ownsTask(task: NodeGenerationTask, context: NodePersistenceContext) {
@@ -191,8 +253,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   }
 
   // 协作会原地更新对象。提交时单独留存整批编号，旧回调不能操作替换后的任务。
+  function sameTaskIds(ids: string[], tasks: NodeGenerationTask[]) {
+    return ids.length > 0 && ids.length === tasks.length && tasks.every((task, index) => task.taskId === ids[index]);
+  }
+
   function sameBatch(ids: string[], tasks = savedTasks()) {
-    return ids.length > 0 && ids.length === tasks.length && tasks.every((task, index) => task.taskId === ids[index] && !foreign(task));
+    return sameTaskIds(ids, tasks) && !tasks.some(foreign);
   }
 
   // 只有明确失败或取消才结束同批其余任务。断线、保存失败和可恢复的中断都保留原编号。
@@ -218,7 +284,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (!current || !execution || !sameBatch(execution.taskIds, tasks) || findNode(id) !== node || !ownsTask(current, context) || getPersistence?.()?.directory !== context.directory) {
       throw new Error("节点或工作区已变化，本次任务结果不再应用");
     }
-    if (current.state === "cancelled") throw new DOMException("生成已取消", "AbortError");
+    if (current.waitingStopped || current.state === "cancelled") throw new DOMException("已停止等待", "AbortError");
     if (current.state === "failed") throw new Error("生成任务已结束");
     return current;
   }
@@ -242,13 +308,15 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         if (task.state === "succeeded" && value.state !== "succeeded") return;
         // ACT: 每次查询的网络延迟不同，开始时间只往前取，显示的秒数不会倒退。
         if (typeof value.elapsed === "number" && savedTasks()[0]?.taskId === task.taskId) {
-          progress.value = { startedAt: Math.min(progress.value?.startedAt ?? Infinity, Date.now() - value.elapsed) };
+          startedAt.value = Math.min(startedAt.value ?? Infinity, Date.now() - value.elapsed);
         }
         const before = JSON.stringify([task.state, task.resumable, task.providerData]);
         if (value.state) task.state = value.state === "interrupted" && value.resumable === false ? "failed" : value.state;
         if (value.resumable !== undefined) task.resumable = value.resumable;
         if (value.providerData !== undefined) task.providerData = value.providerData;
-        if (before !== JSON.stringify([task.state, task.resumable, task.providerData])) {
+        // 手动取回时即使服务端状态未变，也要保存已恢复等待的画布。
+        if (retrieving.value || before !== JSON.stringify([task.state, task.resumable, task.providerData])) {
+          retrieving.value = false;
           const current = getPersistence?.();
           if (!current) throw new Error("画布已关闭，无法保存任务状态");
           await current.save(signal);
@@ -317,7 +385,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const peer = collab?.peer();
     if (collab?.sharedProject && !peer) throw new Error("无法确认当前账号，请重新连接后再生成");
     status.value = "running";
-    progress.value = { startedAt: Date.now() };
+    startedAt.value = Date.now();
     const created = requests.map((request, index): NodeGenerationTask => ({
       taskId: crypto.randomUUID(), directory: context.directory, canvasPath: context.canvasPath, nodeId: id,
       mediaType, previousUrl: outputUrl(mediaType), providerId: request.providerId, modelId: request.modelId, state: "submitting",
@@ -401,32 +469,36 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const active = execution = { controller: new AbortController(), context: getPersistence?.(), taskIds: needsRecovery() ? savedTasks().map(task => task.taskId) : [], initialOutputs: JSON.stringify(outputs.value) };
     const submitted = inputs.value;
     status.value = active.taskIds.length || !options?.quote ? "running" : "preparing";
+    noticeRevision.value++;
     error.value = "";
+    failureReason.value = "";
     try {
       const result = await action(active.context);
       await finish(AbortSignal.any([lifetime.signal, active.controller.signal]), submitted, result);
       status.value = "succeeded";
     } catch (failure) {
-      if (failure === costCancelled || active.controller.signal.aborted || lifetime.signal.aborted || (active.taskIds.length && !sameBatch(active.taskIds))) {
+      if (failure === costCancelled || active.controller.signal.aborted || lifetime.signal.aborted ||
+        (active.taskIds.length && (!sameBatch(active.taskIds) || savedTasks().every(task => task.waitingStopped || task.state === "cancelled")))) {
+        failureReason.value = "";
         status.value = "idle";
         return;
       }
       if (active.taskIds.length) await releaseBatch();
       status.value = "failed";
-      const message = (failure as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      error.value = failure instanceof Error && failure.name === "AbortError" ? "生成已取消"
-        : message || (failure instanceof Error ? failure.message : "生成失败");
+      error.value = failure instanceof Error && failure.name === "AbortError" ? "已停止等待" : nodeErrorMessage(failure, "生成失败");
       if (!(failure instanceof Error && failure.name === "AbortError") && !needsRecovery()
         && JSON.stringify(outputs.value) === active.initialOutputs
         && !(active.taskIds.length && savedTasks().some(task => task.state === "cancelled"))) {
         failureReason.value = error.value;
+        const failed = savedTasks().find(task => task.state === "failed" && active.taskIds.includes(task.taskId));
+        if (failed) failures.value = [{ taskId: failed.taskId, message: error.value }, ...failures.value.filter(item => item.taskId !== failed.taskId)].slice(0, 10);
         resultUpdated.value = false;
       }
       throw failure;
     } finally {
       if (execution === active) {
         execution = undefined;
-        progress.value = undefined;
+        startedAt.value = undefined;
         if (recoveryRequested) {
           recoveryRequested = false;
           // 上一个恢复过程完成清理后，才能开始查询替换后的任务。
@@ -471,34 +543,85 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     });
   }
 
-  async function cancelGeneration(persist = true) {
+  let dismissStop: (() => void) | undefined;
+  async function requestStop() {
+    if (!generating.value || remoteLocked.value || cancelling.value || dismissStop) return;
+    // 重拍截取素材时还没有提交任务，可以直接停止准备。
+    if (running.value) {
+      const active = execution;
+      const context = getPersistence?.();
+      const taskIds = savedTasks().map(task => task.taskId);
+      // 弹窗期间继续接收结果。协作同步可能替换整批任务，旧确认不能作用于新任务。
+      const stillWaiting = () => {
+        const current = getPersistence?.();
+        return !lifetime.signal.aborted && execution === active && running.value && !remoteLocked.value && !cancelling.value
+          && current?.directory === context?.directory && current?.canvasPath === context?.canvasPath && findNode(id) === node
+          && needsRecovery() && sameTaskIds(taskIds, savedTasks());
+      };
+      if (!stillWaiting()) return;
+      const unwatch = watch(stillWaiting, waiting => { if (!waiting) dismissStop?.(); });
+      try {
+        await ElMessageBox.confirm(({ cancel }) => {
+          dismissStop = cancel;
+          return h("p", savedTasks().every(task => task.state === "succeeded")
+            ? "生成已完成，节点仍在处理结果。停止后可点击「查询并取回结果」继续处理。已产生的费用不会自动退回。"
+            : "停止等待后，已提交的任务仍可能继续生成并扣费。点击「查询并取回结果」可继续等待。重新生成会替换原任务，可能再次扣费。");
+        }, "停止等待？", {
+          type: "warning", autofocus: false, closeOnClickModal: false,
+          cancelButtonText: "继续等待", cancelButtonType: "primary",
+          confirmButtonText: "停止等待", confirmButtonType: "default",
+        });
+      } catch (cause) {
+        if (cause !== "cancel" && cause !== "close") showNodeError(cause, "无法确认停止等待");
+        return;
+      } finally {
+        unwatch();
+        dismissStop = undefined;
+      }
+      if (!stillWaiting()) return;
+    }
+    await stopGeneration("stopWaiting").catch(cause => showNodeError(cause, "停止等待失败"));
+  }
+
+  function cancelGeneration(persist = true) {
+    return stopGeneration(persist ? "cancel" : "delete");
+  }
+
+  async function stopGeneration(action: "stopWaiting" | "cancel" | "delete") {
     if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
+    const persist = action !== "delete";
+    const cancelTask = action !== "stopWaiting";
     cancelling.value = true;
     try {
       const tasks = savedTasks();
       const context = getPersistence?.();
       // 共享画布删除可撤销，且删除者可能不是提交人。仅结束本页等待，撤销后由提交账号按原编号复查。
-      if ((persist || !collab?.sharedProject) && options && tasks.length && needsRecovery()) {
+      if ((persist || !collab?.sharedProject) && options && tasks.length && needsRecovery(cancelTask)) {
         if (!context) throw new Error("工作区已变化，无法取消此节点任务");
-        if (collab?.sharedProject && tasks.some(foreign)) throw new Error("仅提交任务的成员可以停止生成");
+        if (collab?.sharedProject && tasks.some(foreign)) throw new Error("仅提交任务的成员可以停止等待");
         const taskIds = tasks.map(task => task.taskId);
         // ACT: 项目移动后的旧任务仅在当前节点放弃，不请求原目录的后台任务。
-        if (!canRetryApply.value) {
+        if (cancelTask && !canRetryApply.value) {
           await Promise.all(tasks.filter(task => task.directory === context.directory && !foreign(task)).map(task => options.ai.cancelMedia(task.directory, task.taskId)));
         }
         const current = getPersistence?.();
         const pending = savedTasks();
-        if (current?.directory === context.directory && findNode(id) === node && needsRecovery() &&
-          pending.length === taskIds.length && pending.every((task, index) => task.taskId === taskIds[index])) {
-          const states = pending.map(({ state, resumable }) => ({ state, resumable }));
+        if (current?.directory === context.directory && findNode(id) === node && needsRecovery(cancelTask) && sameTaskIds(taskIds, pending)) {
+          const states = pending.map(({ state, resumable, waitingStopped }) => ({ state, resumable, waitingStopped }));
           for (const task of pending) {
-            task.state = "cancelled";
-            task.resumable = false;
+            if (!cancelTask) task.waitingStopped = true;
+            else {
+              delete task.waitingStopped;
+              task.state = "cancelled";
+              task.resumable = false;
+            }
           }
           try { if (persist) await current.save(); }
           catch (error) {
             pending.forEach((task, index) => {
-              if (task.taskId === taskIds[index] && task.state === "cancelled") Object.assign(task, states[index]);
+              if (task.taskId !== taskIds[index]) return;
+              if (!cancelTask) delete task.waitingStopped;
+              else if (task.state === "cancelled") Object.assign(task, states[index]);
             });
             throw error;
           }
@@ -508,6 +631,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       execution?.controller.abort();
       cancel();
       await recovering?.catch(() => {});
+      if (persist) {
+        noticeRevision.value++;
+        failureReason.value = "";
+        error.value = "";
+        if (!execution) status.value = "idle";
+      }
     } finally {
       cancelling.value = false;
     }
@@ -519,7 +648,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       if (!sameBatch(execution.taskIds)) recoveryRequested = true;
       return;
     }
-    void resume().catch(error => { if (!lifetime.signal.aborted) reportError(error, "生成任务恢复失败"); });
+    void resume().catch(error => {
+      if (!lifetime.signal.aborted) reportError(error, pendingRecovery.value ? "原任务仍待复查" : "生成任务恢复失败");
+    });
   }
   // 刷新重放与撤销都可能在挂载后才恢复任务。重连只启动复查，不让整页阻塞到生成结束。
   watch([() => getPersistence?.()?.canvasPath, () => collab?.peer(), () => savedTasks()[0]?.taskId], recoverIfPending, { immediate: true, flush: "post" });
@@ -527,10 +658,13 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (execution) recoveryRequested = true;
     else recoverIfPending();
   }));
-  onScopeDispose(() => lifetime.abort());
+  onScopeDispose(() => {
+    lifetime.abort();
+    dismissStop?.();
+  });
 
-  return { generating, running, resultUpdated, referencesChanged, promptChanged, failureReason, reportError, generationText,
-    disabledReason, remoteLocked, costBlocked, pendingRecovery, pendingApply, cancelling, progress, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, resultUpdated, changedParameters, promptChanged, failureReason: visibleFailure, dismissFailure, reportError, generationText, startedAt,
+    disabledReason, remoteLocked, costBlocked, pendingRecovery, pendingApply, cancelling, run, generate, generateBatch, resume, requestStop, cancel: cancelGeneration };
 }
 
 export function formatElapsed(ms: number) {

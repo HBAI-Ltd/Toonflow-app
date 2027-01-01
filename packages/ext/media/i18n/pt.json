@@ -1,0 +1,11 @@
+{
+  "采样格式": "Formato de amostra",
+  "采样率（Hz）": "Taxa de amostragem (Hz)",
+  "声道": "Canais",
+  "正在读取…": "Lendo...",
+  "PCM 预览失败": "Falha na visualização de PCM",
+  "单声道": "Mono",
+  "媒体读取失败": "Falha ao ler a mídia",
+  "双声道": "Estéreo",
+  "PCM 不包含格式信息，请按文件实际参数设置。多声道数据按交错排列读取。": "O PCM não contém informações de formato. Use os parâmetros reais do arquivo. Os dados multicanal são lidos de forma intercalada."
+}

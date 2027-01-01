@@ -118,10 +118,22 @@ function analyze(source: string, id: string) {
     }
   }
 
+  // translate 的条件分支和默认值也可能是消息键。只收集返回值，不改写条件或动态参数。
+  function collectMessageArgument(node?: Node) {
+    if (node?.type === "StringLiteral" && hasChinese(node.value)) messages.add(node.value);
+    if (node?.type === "ConditionalExpression") {
+      collectMessageArgument(node.consequent);
+      collectMessageArgument(node.alternate);
+    }
+    if (node?.type === "LogicalExpression") {
+      if (node.operator !== "&&") collectMessageArgument(node.left);
+      collectMessageArgument(node.right);
+    }
+  }
+
   function collectExplicit(node: Node) {
     if (node.type === "CallExpression" && node.callee.type === "Identifier" && ["translate", "t", "msg"].includes(node.callee.name)) {
-      const message = node.arguments[0];
-      if (message?.type === "StringLiteral" && hasChinese(message.value)) messages.add(message.value);
+      collectMessageArgument(node.arguments[0]);
     }
     if (node.type === "TaggedTemplateExpression" && node.tag.type === "Identifier" && ["t", "msg"].includes(node.tag.name)) {
       const template = node.quasi.quasis.map((part, index) => `${node.quasi.expressions.length ? escapeMessageText(part.value.cooked ?? part.value.raw) : part.value.cooked ?? part.value.raw}${index < node.quasi.expressions.length ? `{${index}}` : ""}`).join("");
@@ -159,15 +171,14 @@ function analyze(source: string, id: string) {
             if (value !== sliceNode(argument, code)) replace(offset + argument.start!, offset + argument.end!, value);
           }
         }
-        if (callee.type === "Identifier" && ["showNodeError", "errorMessage"].includes(callee.name)) {
+        if (callee.type === "Identifier" && ["showNodeError", "reportError", "errorMessage"].includes(callee.name)) {
           for (const argument of node.arguments.slice(callee.name === "showNodeError" ? 0 : 1, 2)) {
             const value = displayExpression(argument, code);
             if (value !== sliceNode(argument, code)) replace(offset + argument.start!, offset + argument.end!, value);
           }
         }
         if (callee.type === "Identifier" && ["translate", "t", "msg"].includes(callee.name)) {
-          const message = node.arguments[0];
-          if (message?.type === "StringLiteral" && hasChinese(message.value)) messages.add(message.value);
+          collectMessageArgument(node.arguments[0]);
         }
         // markMessages(value) 原样返回数据，只把其中的中文字面量收进字典，显示时由调用方 translate。
         if (callee.type === "Identifier" && callee.name === "markMessages") {

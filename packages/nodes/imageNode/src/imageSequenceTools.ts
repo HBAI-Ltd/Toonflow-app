@@ -3,10 +3,10 @@ import { markMessages } from "@toonflow/i18n/vue";
 import type { MediaTool, ToolField } from "@toonflow/node-shared/mediaTools";
 
 export const imageTypes = ["image/jpeg", "image/png", "image/webp", "image/avif", "image/heic", "image/heif", "image/bmp"];
-export const sequenceRatio: ToolField = { key: "ratio", label: "画面比例", type: "select", value: "auto", options: [
+export const sequenceRatio = markMessages<ToolField>({ key: "ratio", label: "画面比例", type: "select", value: "auto", options: [
   { label: "跟随首图", value: "auto" },
   { label: "横屏 16∶9", value: "landscape" }, { label: "方形 1∶1", value: "square" }, { label: "竖屏 9∶16", value: "portrait" },
-] };
+] });
 
 export function getSequenceFrame(ratio: string | number | undefined, width: number, height: number) {
   if (ratio === "auto") {

@@ -454,8 +454,12 @@ async function save() {
         border-radius: var(--el-border-radius-small);
         cursor: pointer;
 
-        &[aria-pressed="true"],
         &:focus-visible {
+          border: 2px dashed var(--el-text-color-primary);
+          background-clip: padding-box;
+          outline: none;
+        }
+        &[aria-pressed="true"] {
           outline: 2px solid var(--el-color-primary);
           outline-offset: 2px;
         }

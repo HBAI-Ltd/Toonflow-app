@@ -1,4 +1,4 @@
-import type { ModelPrice } from "../priceConfig";
+import type { ModelPrice, PricePlan } from "../priceConfig";
 
 function trimAmount(value: string) { return value.trim(); }
 export function trimPrice(price: ModelPrice): ModelPrice {
@@ -6,5 +6,18 @@ export function trimPrice(price: ModelPrice): ModelPrice {
   if (price.mode === "perMillionTokens") return rates(price);
   if (price.mode === "tieredTokens") return { ...price, tiers: price.tiers.map(rates) };
   if (price.mode === "rule") return { ...price, plans: price.plans.map(plan => ({ ...plan, amount: trimAmount(plan.amount) })), fallback: price.fallback === null ? null : trimAmount(price.fallback) };
+  if (price.mode === "perSecond" && price.reservation !== undefined) {
+    return { ...price, amount: trimAmount(price.amount), reservation: trimAmount(price.reservation) };
+  }
   return { ...price, amount: trimAmount(price.amount) };
+}
+
+export function trimPricePlan(plan: PricePlan): PricePlan {
+  if (plan.mode !== "scheduled") return trimPrice(plan);
+  return {
+    mode: "scheduled", defaultPrice: trimPrice(plan.defaultPrice),
+    periods: plan.periods.map(({ weekdays, start, end, price }) => ({
+      ...(weekdays ? { weekdays: [...weekdays] } : {}), start: start.trim(), end: end.trim(), price: trimPrice(price),
+    })),
+  };
 }

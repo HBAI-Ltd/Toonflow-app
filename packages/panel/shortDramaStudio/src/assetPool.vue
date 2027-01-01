@@ -59,7 +59,7 @@
             :aria-busy="ctx.imageJobs.has(asset.id)"
             @dragover.prevent @drop.prevent.stop="drop($event, asset)">
             <div class="cover">
-              <mediaImage v-if="asset.path" :path="asset.path" :alt="asset.name" fit="cover" :preview="!selectable"
+              <mediaImage v-if="asset.path" :path="asset.path" :alt="asset.name" :preview="!selectable"
                 :previewOpen="previewId === asset.id" @close="previewId = undefined" />
               <assetLoading v-if="ctx.imageJobs.has(asset.id)" :job="ctx.imageJobs.get(asset.id)" :compact="!!asset.path" />
               <template v-else-if="!asset.path">
@@ -69,7 +69,7 @@
               </template>
               <span v-if="reason" class="inUse">{{ reason }}</span>
               <transition v-else-if="selectable" name="selection">
-                <span v-if="chosen === asset.id" class="badge picked"><studioIcon name="check" /></span>
+                <span v-if="chosen === asset.id" class="picked"><studioIcon name="check" /></span>
               </transition>
               <el-button v-if="selectable && asset.path" class="previewAction" title="预览图片" :aria-label="'预览 ' + asset.name"
                 @click="previewId = asset.id"><studioIcon name="zoom" /></el-button>
@@ -86,13 +86,11 @@
             <button v-if="selectable" type="button" class="pickAsset" :aria-label="'选择 ' + asset.name" :aria-pressed="chosen === asset.id"
               :title="reason || asset.name" :disabled="bindingLocked || !!reason"
               @click="chosen = chosen === asset.id ? undefined : asset.id" />
-            <transition v-if="role" name="selection">
-              <span v-if="role.rootId === asset.id" class="badge main" role="img" title="主资产" :aria-label="asset.name + ' 是主资产'">
+            <div class="cardActions" role="group" :aria-label="asset.name + ' 资产操作'">
+              <span v-if="role?.rootId === asset.id" class="main" role="img" title="主资产" :aria-label="asset.name + ' 是主资产'">
                 <studioIcon name="star" />
               </span>
-            </transition>
-            <div class="cardActions" role="group" :aria-label="asset.name + ' 资产操作'">
-              <el-button v-if="role && role.rootId !== asset.id" text title="设为主资产" :aria-label="'设为主资产 ' + asset.name"
+              <el-button v-else-if="role" text title="设为主资产" :aria-label="'设为主资产 ' + asset.name"
                 :disabled="ctx.busy" @click="setMain(asset, role)"><studioIcon name="star" /></el-button>
               <el-button v-if="role" text title="复制到其他人物文件夹" :aria-label="'复制 ' + asset.name" :disabled="ctx.busy || imageLocked(asset)"
                 @click="copying = asset"><studioIcon name="copy" /></el-button>
@@ -142,8 +140,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ElButton, ElDialog, ElInput, ElMessageBox, ElPagination, ElTag } from "element-plus";
 import { notify } from "./notify";
-import { characterOf, episodeAssetChoices, planAssetReplacement, removeAsset, removeCharacter, saveAsset, saveCharacter, selectEpisodeAsset, type Asset, type AssetTab, type Character } from "./assets";
-import { uploadAssetFile } from "./assetUploads";
+import { characterOf, episodeAssetChoices, planAssetReplacement, removeAsset, removeCharacter, saveCharacter, selectEpisodeAsset, type Asset, type AssetTab, type Character } from "./assets";
+import { replaceDroppedImage } from "./assetUploads";
 import { useAssetPage, useFolderSearch } from "./assetLists";
 import type { Episode, StudioContext } from "./studioTypes";
 import mediaImage from "./mediaImage.vue";
@@ -302,12 +300,7 @@ async function remove(item: Character | Asset) {
 function drop(event: DragEvent, asset: Asset) {
   const file = event.dataTransfer?.files[0];
   if (props.selectable || ctx.busy || !file || imageLocked(asset)) return;
-  const owner = role.value;
-  return ctx.run(async job => {
-    const image = await uploadAssetFile(job, file, tab);
-    job.signal.throwIfAborted();
-    await saveAsset(ctx, { ...asset, ...image, imageError: undefined }, owner);
-  });
+  return replaceDroppedImage(ctx, file, asset, role.value);
 }
 </script>
 
@@ -392,13 +385,6 @@ function drop(event: DragEvent, asset: Asset) {
         min-width: 0;
         .cardActions {
           display: flex;
-          position: absolute;
-          z-index: 2;
-          top: 6px;
-          inset-inline-end: 6px;
-          border-radius: var(--ui-radius);
-          background: var(--el-bg-color-overlay);
-          box-shadow: 0 0 0 1px var(--el-border-color-lighter), var(--el-box-shadow-lighter);
           .el-button {
             padding: 0;
             margin: 0;
@@ -434,7 +420,7 @@ function drop(event: DragEvent, asset: Asset) {
       }
       .folderList .folderCard {
         margin-bottom: 8px;
-        .cardActions { top: auto; bottom: 7px; background: transparent; box-shadow: none; }
+        .cardActions { position: absolute; inset-inline-end: 6px; bottom: 7px; }
         > button {
           display: grid;
           width: 100%;
@@ -504,7 +490,7 @@ function drop(event: DragEvent, asset: Asset) {
             position: relative;
             display: grid;
             place-items: center;
-            height: 152px;
+            height: clamp(112px, 17dvh, 152px);
             grid-template: minmax(0, 1fr) / minmax(0, 1fr);
             overflow: hidden;
             font-size: 13px;
@@ -537,7 +523,7 @@ function drop(event: DragEvent, asset: Asset) {
             gap: 6px;
             align-items: center;
             justify-content: space-between;
-            padding: 8px;
+            padding: 6px 8px;
             color: var(--el-text-color-primary);
             font-size: 14px;
             line-height: 20px;
@@ -555,19 +541,32 @@ function drop(event: DragEvent, asset: Asset) {
             line-height: 18px;
             pointer-events: none;
           }
-          .badge {
+          .cardActions {
+            position: relative;
+            z-index: 2;
+            justify-content: space-evenly;
+            border-top: 1px solid var(--el-border-color-lighter);
+            padding: 2px;
+            .el-button, .main { flex: 1; max-width: 56px; }
+            .main {
+              display: grid;
+              place-items: center;
+              color: var(--el-color-primary);
+              svg { fill: currentColor; }
+            }
+          }
+          .picked {
             display: grid;
             place-items: center;
             position: absolute;
             pointer-events: none;
             inset-inline-start: 6px;
+            bottom: 6px;
             width: 24px;
             height: 24px;
             background: var(--el-color-primary);
             color: var(--el-color-white);
             border-radius: 50%;
-            &.main { top: 6px; border-radius: var(--ui-radius-small); svg { fill: currentColor; } }
-            &.picked { bottom: 6px; }
           }
           .pickAsset {
             position: absolute;

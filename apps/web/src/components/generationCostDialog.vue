@@ -12,6 +12,7 @@
         </div>
         <strong class="costValue" dir="auto">{{ estimatedPrice }}</strong>
       </div>
+      <p class="reminderNote">提交后，即使停止等待，任务也可能继续生成并扣费。</p>
       <p v-if="skipReminder" class="reminderNote">可在此供应商的配置中重新开启提醒。</p>
       <form v-else-if="editingAmount" class="reminderRow amountEditor" aria-label="修改提醒值" novalidate @submit.prevent="saveEdit" @keydown.esc.stop.prevent="closeEditor">
         <label :for="amountId">提醒值</label>

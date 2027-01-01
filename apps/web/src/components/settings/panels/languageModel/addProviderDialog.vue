@@ -4,8 +4,11 @@
       <h3>{{ activeProvider.label }}</h3>
       <el-tag v-if="activeProvider.version" size="small" type="info" effect="plain">v{{ activeProvider.version }}</el-tag>
     </header>
-    <messageMarkdown v-if="providerReadme" class="providerReadme" :content="providerReadme" />
-    <h4 class="sectionTitle">连接配置</h4>
+    <details v-if="providerReadme" class="providerHelp">
+      <summary>查看供应商说明</summary>
+      <messageMarkdown class="providerReadme" :content="providerReadme" />
+    </details>
+    <p v-if="providerRules.some(rule => rule.field === 'apiKey')" class="providerHelp">请在{{ activeProvider.label }}的控制台创建 API Key，复制到下方。带星号的项目必填。</p>
     <form-create v-model="formValues" v-model:api="formApi" :rule="providerRules" :option="formOptions" />
     <div class="modelHeader">
       <el-text tag="strong">模型列表 <el-text type="info">{{ models.length }}</el-text></el-text>
@@ -29,8 +32,8 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import axios from "axios";
 import { IconRefresh } from "@tabler/icons-vue";
-import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
-import { copyProviderRules } from "@toonflow/provider-web/providerRules";
+import formCreate, { readValidatedForm, type Api } from "@toonflow/forms";
+import { copyProviderRules, providerFormOptions } from "@toonflow/provider-web/providerRules";
 import type { BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import type { Column } from "element-plus";
@@ -64,7 +67,7 @@ const providerReadme = computed(() => {
   const provider = activeProvider.value;
   return provider && "readme" in provider && typeof provider.readme === "string" ? provider.readme : "";
 });
-const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, submitBtn: false, resetBtn: false }));
+const formOptions = computed(() => providerFormOptions(saving.value));
 const providerRules = computed(() => copyProviderRules(activeProvider.value?.rules?.length ? activeProvider.value : {
   id: activeProvider.value?.id ?? "",
   rules: [{ type: "input", field: "apiKey", title: "API Key", value: "", props: { type: "password", showPassword: true, autocomplete: "off" } }],

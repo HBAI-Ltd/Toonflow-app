@@ -258,6 +258,10 @@ function move(index: number, offset: number) {
       .clipIndex { inset-inline-start: 3px; pointer-events: none; }
       .removeClip { inset-inline-end: 3px; opacity: 0; cursor: pointer; }
       &.active .clipPreview { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+      &.fixedClip:focus-visible, .clipSelect:focus-visible {
+        outline: none;
+        .clipName { text-decoration: underline 2px; text-underline-offset: 2px; }
+      }
       &:hover .removeClip, &:focus-within .removeClip { opacity: 1; }
       @media (hover: none) { .removeClip { opacity: 1; } }
       &.fixedClip { cursor: pointer; }

@@ -31,7 +31,7 @@ export function useMediaCostReminder() {
     catch (cause) {
       if (signal.aborted) return false;
       const message = cause instanceof Error && cause.message
-        ? t`费用预估失败，请重试（${cause.message}）` : translate("费用预估失败，请重试");
+        ? t`费用预估失败，${cause.message}` : translate("费用预估失败，请重试");
       throw new Error(message, { cause });
     }
     if (signal.aborted) return false;

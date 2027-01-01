@@ -7,7 +7,8 @@
       id="agentPanel"
       class="floatingAgent"
       data-theme-part="agent"
-      :class="{ docked, dragging }"
+      :class="{ docked, dragging, stacked }"
+      tabindex="-1"
       :style="[panelStyle, stretch]"
       aria-label="AI 对话"
       @pointerdown="startMenuMove"
@@ -31,7 +32,12 @@
         @keydown="resizeWithKeyboard($event, handle.edge)" />
       <agent ref="chat" v-model="visible">
         <template #menuActions>
-          <el-button
+          <el-button v-if="stacked" text circle :aria-expanded="expanded"
+            :aria-label="expanded ? '缩小对话' : '展开对话'" :title="expanded ? '缩小对话' : '展开对话'" @click="expanded = !expanded">
+            <icon-chevron-down v-if="expanded" :size="17" aria-hidden="true" />
+            <icon-chevron-up v-else :size="17" aria-hidden="true" />
+          </el-button>
+          <el-button v-else
             text
             circle
             :aria-label="docked ? '切换为悬浮' : '停靠到右侧'"
@@ -48,7 +54,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
-import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-vue";
+import { IconLayoutSidebarRight, IconAppWindowBottomRight, IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
 import agent from "@/components/agent/index.vue";
 import useDragResistance from "@/components/agent/useDragResistance";
 import { interfaceZoom } from "@/lib/appearance";
@@ -56,25 +62,29 @@ import { titleBarHeight } from "@/lib/platform";
 import { uiSettings } from "@/stores/settings";
 
 const visible = defineModel<boolean>({ default: false });
-const emit = defineEmits<{ resize: [width: number] }>();
+const emit = defineEmits<{ resize: [space: { width: number; height: number }] }>();
 // 面板传送到 body，工作区通过它量面板压住画布的范围。
 const panelElement = ref<HTMLElement>();
 const chat = ref<InstanceType<typeof agent>>();
 defineExpose({ panelElement, attention: computed(() => chat.value?.attention) });
 const docked = ref(false);
+const expanded = ref(false);
 // 面板只在标题栏下方的区域里摆放：高度扣掉标题栏，样式里再整体下移同样的距离，下面的坐标都以这块区域为准。
 const zoom = computed(() => interfaceZoom(uiSettings.value));
 const viewport = reactive({ width: 0, height: 0 });
+// 窄屏保留可输入的对话区，给画布独立的可视区域。模型是否已配置不影响显示。
+const stacked = computed(() => viewport.width < 720 && !(viewport.height < 500 && viewport.width >= 620));
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
 const maxWidth = computed(() => Math.max(0, docked.value ? viewport.width * 0.45 : viewport.width - gap.value * 2));
 const preferredWidth = ref(420);
-const width = computed(() => Math.min(preferredWidth.value, maxWidth.value));
+const width = computed(() => stacked.value ? viewport.width : Math.min(preferredWidth.value, maxWidth.value));
 const preferredHeight = ref<number>();
 const height = computed(() =>
-  docked.value ? viewport.height : Math.min(preferredHeight.value ?? viewport.height * 0.8, viewport.height - gap.value * 2)
+  stacked.value ? (expanded.value ? viewport.height * 0.76 : Math.min(290, Math.max(200, viewport.height * 0.34), viewport.height * 0.45))
+    : docked.value ? viewport.height : Math.min(preferredHeight.value ?? viewport.height * 0.8, viewport.height - gap.value * 2)
 );
 const resizeHandles = computed(
-  () =>
+  () => stacked.value ? [] :
     [
       { edge: "left", label: "从左侧调整对话宽度" },
       ...(docked.value
@@ -90,8 +100,8 @@ const bottom = ref(15);
 const left = computed(() => Math.max(gap.value, Math.min(viewport.width - width.value - right.value, viewport.width - gap.value - width.value)));
 const top = computed(() => Math.max(gap.value, Math.min(viewport.height - height.value - bottom.value, viewport.height - gap.value - height.value)));
 const panelStyle = computed(() => ({
-  left: `${docked.value ? viewport.width - width.value : left.value}px`,
-  top: `${docked.value ? 0 : top.value}px`,
+  left: `${stacked.value || docked.value ? viewport.width - width.value : left.value}px`,
+  top: `${stacked.value ? viewport.height - height.value : docked.value ? 0 : top.value}px`,
   width: `${width.value}px`,
   height: `${height.value}px`,
 }));
@@ -165,7 +175,7 @@ function startMenuMove(event: PointerEvent) {
 }
 
 function startInteraction(event: PointerEvent, mode: "move" | ResizeEdge) {
-  if (event.button !== 0 || interaction.value || (docked.value && mode !== "left")) return;
+  if (stacked.value || event.button !== 0 || interaction.value || (docked.value && mode !== "left")) return;
   // 标题自己捕获指针，未达到拖动阈值时仍能双击改名。
   const title = (event.target as Element).closest<HTMLElement>(".conversationTitle");
   if (!title) event.preventDefault();
@@ -237,16 +247,20 @@ function stopInteraction(event?: PointerEvent) {
 function resizeViewport() {
   stopInteraction();
   viewport.width = window.innerWidth / zoom.value;
-  viewport.height = (window.innerHeight - titleBarHeight()) / zoom.value;
+  viewport.height = Math.max(0, window.innerHeight - titleBarHeight()) / zoom.value;
 }
 
 watch(zoom, resizeViewport, { immediate: true });
-watch([visible, docked], () => stopInteraction());
-watch(
-  () => (visible.value && docked.value ? width.value : 0),
-  (value) => emit("resize", value),
-  { immediate: true }
-);
+watch([visible, docked, stacked], () => {
+  stopInteraction();
+  expanded.value = false;
+});
+watch([visible, docked, stacked, width, height], () => {
+  emit("resize", {
+    width: visible.value && docked.value && !stacked.value ? width.value : 0,
+    height: visible.value && stacked.value ? height.value : 0,
+  });
+}, { immediate: true });
 window.addEventListener("resize", resizeViewport);
 onBeforeUnmount(() => {
   stopInteraction();
@@ -272,11 +286,17 @@ onBeforeUnmount(() => {
   --agentPrimaryText: var(--themeAgentText, var(--el-text-color-primary));
   --agentRegularText: var(--themeAgentText, var(--el-text-color-regular));
 
-  &.docked {
+  &.docked, &.stacked {
     border-width: 0 0 0 1px;
     border-radius: var(--themeAgentRadius, 0);
     background: var(--themeAgentBackground, var(--el-bg-color-overlay));
     box-shadow: var(--themeAgentShadow, none);
+  }
+
+  &.stacked {
+    border-width: 1px 0 0;
+    overflow: auto;
+    :deep(.agent) { min-height: 190px; }
   }
 
   :deep(.agent) {
@@ -284,7 +304,7 @@ onBeforeUnmount(() => {
     --el-text-color-regular: var(--agentRegularText);
     border-radius: inherit;
   }
-  &:not(.docked) :deep(.agentMenu) {
+  &:not(.docked, .stacked) :deep(.agentMenu) {
     cursor: grab;
     touch-action: none;
     .conversationTitle { cursor: inherit; user-select: none; }
@@ -311,6 +331,19 @@ onBeforeUnmount(() => {
     z-index: 1;
     touch-action: none;
 
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      margin: auto;
+      width: 3px;
+      height: min(44px, 50%);
+      border-radius: 999px;
+      background: var(--el-color-primary);
+      opacity: 0;
+      pointer-events: none;
+    }
+
     &.left,
     &.right {
       top: 0;
@@ -331,11 +364,22 @@ onBeforeUnmount(() => {
       left: 0;
       height: 5px;
       cursor: ns-resize;
+
+      &::after {
+        width: min(44px, 50%);
+        height: 3px;
+      }
     }
 
-    &:hover,
-    &:focus-visible {
-      background: var(--el-color-primary-light-5);
+    @media (any-hover: hover) {
+      &:hover::after {
+        opacity: 0.7;
+      }
+    }
+
+    &:active::after,
+    &:focus-visible::after {
+      opacity: 1;
     }
   }
 }

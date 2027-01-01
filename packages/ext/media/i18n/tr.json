@@ -1,0 +1,11 @@
+{
+  "采样格式": "Örnekleme biçimi",
+  "采样率（Hz）": "Örnekleme hızı (Hz)",
+  "声道": "Kanallar",
+  "正在读取…": "Okunuyor…",
+  "PCM 预览失败": "PCM önizlemesi başarısız",
+  "单声道": "Tek kanallı",
+  "媒体读取失败": "Medya okunamadı",
+  "双声道": "Çift kanallı",
+  "PCM 不包含格式信息，请按文件实际参数设置。多声道数据按交错排列读取。": "PCM, biçim bilgisi içermez. Ayarları dosyanın gerçek parametrelerine göre yapın. Çok kanallı veriler dönüşümlü sıralanan örnekler halinde okunur."
+}

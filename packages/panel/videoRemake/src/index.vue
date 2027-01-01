@@ -2,19 +2,19 @@
   <section class="remakeHome" aria-labelledby="remakeTitle">
     <h2 id="remakeTitle">视频复刻</h2>
     <div class="projectGrid" :aria-busy="busy">
-      <projectLaunchCard :loading="loading" :disabled="busy" @create="open" />
+      <projectLaunchCard :loading="loading" :disabled="busy" @create="open($event, undefined, 'create')" @choose="open" />
       <projectCard v-for="project in projects" :key="project.directory" :project="project" :icon="projectIcon"
         :disabled="busy" :beforeExport="async () => { await readProject(await files.bindDirectory(project.directory)); }"
         @select="open($event, project)" @remove="forget(project)" />
     </div>
     <el-dialog :modelValue="!!draft" title="新建项目" class="remakeProjectDialog" width="840px" alignCenter appendToBody
       :closeOnClickModal="false" :closeOnPressEscape="!pending" :showClose="!pending" @close="draft = undefined">
-      <form v-if="draft" id="newRemake" class="projectFields" @submit.prevent="open(draft.trigger, undefined, draft.directory)">
+      <form v-if="draft" id="newRemake" class="projectFields" @submit.prevent="open(draft.trigger, undefined, 'submit')">
         <div class="projectField">
           <label for="remakeName">项目名称</label>
           <el-input id="remakeName" v-model="name" size="large" clearable :disabled="pending" :maxlength="maxProjectNameLength" autofocus />
         </div>
-        <div class="projectField">
+        <div v-if="draft.directory" class="projectField">
           <span id="remakeDirectory">项目文件夹</span>
           <button type="button" class="folderButton" :title="draft.directoryLabel" :disabled="pending"
             aria-labelledby="remakeDirectory remakePath" @click="open(draft.trigger)">
@@ -34,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, onScopeDispose, ref, shallowRef } from "vue";
 import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox } from "element-plus";
 import { usePanel, useProjectLaunch } from "@toonflow/panel-scaffold/runtime";
 import { createProject, forgetProject, maxProjectNameLength, projectFile, readProject, readProjects, rememberProject, type Project } from "./projects";
@@ -46,9 +46,11 @@ const { db, files, openWorkspace, closeWorkspace, components: { projectLaunchCar
 const projects = shallowRef<Project[]>([]);
 const loading = ref(true);
 const pending = ref(false);
-const { draft, selectProject } = useProjectLaunch(projectFile);
+const { draft, selectProject, bindDraft } = useProjectLaunch(projectFile);
 const busy = computed(() => loading.value || pending.value || !!draft.value);
 const name = ref("");
+const lifetime = new AbortController();
+onScopeDispose(() => lifetime.abort());
 
 async function run(action: () => Promise<void>) {
   if (pending.value) return;
@@ -63,23 +65,22 @@ onMounted(async () => {
   loading.value = false;
 });
 
-function open(trigger: HTMLElement, entry?: Project, newDirectory?: string) {
+function open(trigger: HTMLElement, entry?: Project, action: "select" | "create" | "submit" = "select") {
   return run(async () => {
     if (!draft.value) name.value = "";
-    const workspace = newDirectory ? await files.bindDirectory(newDirectory) : await selectProject(trigger, entry);
+    const creating = action === "submit";
+    const workspace = creating ? await bindDraft(name.value.trim()) : await selectProject(trigger, entry, action === "create");
     if (!workspace) return;
-    const project = newDirectory ? await createProject(workspace, name.value.trim()) : await readProject(workspace);
+    const project = creating ? await createProject(workspace, name.value.trim(), lifetime.signal) : await readProject(workspace);
     draft.value = undefined;
     if (!entry || entry.name !== project.name || entry.directoryLabel !== project.directoryLabel) {
       try { projects.value = await rememberProject(db, project); }
       catch (cause) {
-        if (!newDirectory) throw cause;
-        throw new Error("项目已创建，但未能保存到列表。请点击「新建项目」卡片，重新选择该目录", { cause });
+        if (!creating) throw cause;
+        throw new Error("项目已创建，但未能保存到列表。请通过「打开已有项目」重新选择该项目", { cause });
       }
     }
-    openWorkspace({
-      id: workspace.directory, title: project.name, icon: projectIcon, workspace, component: projectDetail, trigger,
-    });
+    openWorkspace({ id: workspace.directory, title: project.name, icon: projectIcon, workspace, component: projectDetail, trigger });
   });
 }
 
@@ -100,6 +101,7 @@ function forget(project: Project) {
   margin-inline: auto;
 
   h2 { margin: 0 0 20px; font-size: 22px; font-weight: 600; line-height: 1.5; }
+
   .projectGrid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));

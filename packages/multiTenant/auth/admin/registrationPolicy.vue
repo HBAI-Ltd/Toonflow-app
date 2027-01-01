@@ -1,5 +1,12 @@
 <template>
-  <div class="settingRow">
+  <div v-if="inSetupFlow" class="registrationChoices" :aria-busy="busy">
+    <h2 id="registrationTitle">{{ translate("成员怎么加入？") }}</h2>
+    <el-button v-if="loadFailed" :disabled="disabled" @click="load">{{ translate("重新读取") }}</el-button>
+    <el-skeleton v-else-if="registrationEnabled === undefined" :rows="1" animated />
+    <setupChoices v-else :modelValue="registrationEnabled" :options="methods" :disabled="!!disabled || saving"
+      aria-labelledby="registrationTitle" @update:modelValue="change" />
+  </div>
+  <div v-else class="settingRow">
     <div class="settingInfo">
       <label class="rowTitle" for="accountPolicyRegistration">{{ translate("允许自助注册") }}</label>
       <p id="accountPolicyRegistrationHint" class="description">{{ translate("开启后，用户可在登录页自行注册。关闭后仅管理员能新增账号，已有账号仍可登录。") }}</p>
@@ -13,15 +20,22 @@
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { ElButton, ElMessage, ElSwitch } from "element-plus";
+import { IconUserPlus, IconUserShield } from "@tabler/icons-vue";
+import { ElButton, ElMessage, ElSkeleton, ElSwitch } from "element-plus";
+import setupChoices from "@toonflow/multi-tenant-scaffold/admin/setupChoices";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/message/style/css";
+import "element-plus/es/components/skeleton/style/css";
 import "element-plus/es/components/switch/style/css";
 
 // “账号策略”里的一行：是否允许自助注册。当前值随后台状态接口返回（由基座给出）。
-const props = defineProps<{ request: AdminRequest; disabled?: boolean }>();
+const props = defineProps<{ request: AdminRequest; disabled?: boolean; inSetupFlow?: boolean }>();
 const emit = defineEmits<{ sessionExpired: []; error: [message: string] }>();
+const methods = computed(() => [
+  { id: true, icon: IconUserPlus, title: translate("成员自行注册"), hint: translate("在登录页注册账号") },
+  { id: false, icon: IconUserShield, title: translate("管理员添加"), hint: translate("仅管理员能创建账号") },
+]);
 const registrationEnabled = ref<boolean>();
 const saving = ref(false);
 const loadFailed = ref(false);
@@ -36,7 +50,7 @@ function fail(cause: unknown, fallback: string) {
 }
 
 async function change(value: boolean | string | number) {
-  if (props.disabled || saving.value || typeof value !== "boolean") return;
+  if (props.disabled || saving.value || typeof value !== "boolean" || value === registrationEnabled.value) return;
   saving.value = true;
   emit("error", "");
   try {
@@ -61,3 +75,10 @@ async function load() {
 onMounted(load);
 onBeforeUnmount(() => controller.abort());
 </script>
+
+<style scoped lang="scss">
+.registrationChoices {
+  --secondIcon: var(--el-color-success);
+  h2 { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+}
+</style>

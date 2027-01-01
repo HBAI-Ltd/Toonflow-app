@@ -65,7 +65,7 @@ export function applyPlanetSurface(model: Group) {
   const air = model.getObjectByName("大气辉光");
   if (!(body instanceof Mesh) || !(air instanceof Mesh)) return;
   // createModelGroup 为两个球共享同一份几何。保持半径与包围盒，细分轮廓，继续由 disposeObject 统一释放。
-  const geometry = new SphereGeometry(0.5, 128, 80);
+  const geometry = new SphereGeometry(0.5, 224, 128);
   for (const original of new Set([body.geometry, air.geometry])) original.dispose();
   body.geometry = air.geometry = geometry;
   for (const mesh of [body, air]) {

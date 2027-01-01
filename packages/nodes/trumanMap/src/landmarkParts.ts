@@ -194,10 +194,10 @@ function ridge(color: string, rng: Rng, steep: boolean) {
       soup.tri(a, b, base, [0, -1, 0]);
     }
   }
-  for (let i = -1; i <= 1; i++) crag(0, i * 2.66, rng.range(-0.57, 0.57), 2.38, rng.range(6.3, 9.6), 3.83, 16, 10);
+  for (let i = -1; i <= 1; i++) crag(0, i * 2.66, rng.range(-0.57, 0.57), 2.38, rng.range(6.3, 9.6), 3.83, 32, 20);
   for (const s of sides) {
-    for (let i = -1; i <= 1; i++) crag(1, i * 3 + rng.range(-0.6, 0.6), s * 2.6, 1.44, rng.range(2.4, 6.8), 1.68, 9, 5);
-    for (let i = 0; i < 5; i++) crag(2, i * 2 - 4, s * rng.range(3.6, 4.42), rng.range(0.44, 1.11), rng.range(0.42, 1.86), 0.75, 6, 3);
+    for (let i = -1; i <= 1; i++) crag(1, i * 3 + rng.range(-0.6, 0.6), s * 2.6, 1.44, rng.range(2.4, 6.8), 1.68, 18, 11);
+    for (let i = 0; i < 5; i++) crag(2, i * 2 - 4, s * rng.range(3.6, 4.42), rng.range(0.44, 1.11), rng.range(0.42, 1.86), 0.75, 12, 7);
   }
   const vertices = layers.flatMap(layer => layer.vertices);
   for (const axis of ["x", "y", "z"] as const) {

@@ -15,6 +15,7 @@ import { listTools, loadTool, validateToolConfig } from "@/utils/plugins/tools";
 import { listNodeServerTools, loadNodeServerTool } from "@/utils/plugins/nodes";
 import { browserRuntime, createBrowserContext } from "@/utils/browser";
 import { currentIdentity } from "@/utils/multiTenant/context";
+import { getCapability } from "@/utils/multiTenant/registry";
 import { isEnabled as isMultiTenantEnabled } from "@/utils/multiTenant/mode";
 import { getRuntimePlatform } from "@/lib/platform";
 import conf from "@/utils/conf";
@@ -43,6 +44,7 @@ type RunState = {
 type SingleSession = {
   id: string;
   adminId?: string;
+  paymentAssistant: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
   cwd: string;
   workspaceAvailable: boolean;
@@ -60,8 +62,14 @@ const sessions = new Map<string, SingleSession>();
 function assistantOwner() {
   if (!isMultiTenantEnabled()) return;
   const actor = currentIdentity();
-  if (actor?.role !== "admin") throw Object.assign(new Error("仅管理员可使用供应商助手"), { status: 403 });
+  if (actor?.role !== "admin") throw Object.assign(new Error("仅管理员可使用后台助手"), { status: 403 });
   return actor.id;
+}
+
+function validatePaymentText(text: string) {
+  const billing = getCapability<{ validatePaymentAssistantText?(text: string): void }>("wallet.service");
+  if (!billing?.validatePaymentAssistantText) throw Object.assign(new Error("当前站点未启用支付助手"), { status: 403 });
+  billing.validatePaymentAssistantText(text);
 }
 
 function getSession(sessionId: string) {
@@ -78,7 +86,7 @@ function expireWhenIdle(session: SingleSession) {
   if (!session.adminId || session.closed) return;
   // 直接关闭网页时可能收不到 close，空闲半小时后释放临时目录和浏览器。
   session.idleTimer = setTimeout(() => {
-    void disposeSession(session).catch(error => console.error("清理供应商助手失败", error));
+    void disposeSession(session).catch(error => console.error("清理后台助手失败", error));
   }, 30 * 60 * 1000);
   session.idleTimer.unref();
 }
@@ -140,19 +148,21 @@ export async function create(options: {
 }, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const adminId = assistantOwner();
+  const paymentAssistant = !!adminId && options.tools.some(tool => typeof tool === "object" && "name" in tool && tool.name === "readPaymentSource");
   if (adminId) {
-    // 后台只接受供应商的两个前端工具与指定的辅助插件，不能选择节点、宿主内置工具或工作目录。
-    const clientTools = new Set(["readProviderSource", "submitProvider"]);
+    // 各助手只允许自己的一对前端工具，不能混用、指定节点或打开工作目录。
+    const clientTools = new Set(paymentAssistant ? ["readPaymentSource", "submitPayment"] : ["readProviderSource", "submitProvider"]);
     const valid = options.tools.every(tool => typeof tool === "string"
       ? tool === "askUser" || tool === "browser" && getRuntimePlatform().browserSupported
       : "name" in tool && clientTools.delete(tool.name));
-    if (options.directory || !valid || clientTools.size) throw Object.assign(new Error("仅可创建媒体供应商助手"), { status: 403 });
+    if (options.directory || !valid || clientTools.size) throw Object.assign(new Error("仅可创建媒体供应商或支付方式助手"), { status: 403 });
+    if (paymentAssistant) validatePaymentText(options.systemPrompt ?? "");
   }
   const id = crypto.randomUUID();
   const cwd = options.directory ?? join(dirname(conf.path), adminId ? "multiTenant" : "", "singleAgent", id);
   if (!options.directory) await mkdir(cwd, { recursive: true });
   const session: SingleSession = {
-    id, adminId, cwd, workspaceAvailable: !!options.directory, history: SessionManager.inMemory(cwd),
+    id, adminId, paymentAssistant, cwd, workspaceAvailable: !!options.directory, history: SessionManager.inMemory(cwd),
     systemPrompt: options.systemPrompt ?? "", tools: [], closed: false,
   };
   sessions.set(id, session);
@@ -227,6 +237,10 @@ export async function run(options: {
 }, send: (event: SingleAgentEvent) => void, signal?: AbortSignal, onStart?: () => void) {
   const state = getSession(options.sessionId);
   if (state.active) throw Object.assign(new Error("此对话正在运行，请等待当前回复完成"), { status: 409 });
+  if (state.paymentAssistant) {
+    if (options.images?.length || options.prompt.length > 16000) throw Object.assign(new Error("支付助手每轮仅接收 16000 字以内的文字"), { status: 400 });
+    validatePaymentText(options.prompt);
+  }
   clearTimeout(state.idleTimer);
   const active: RunState = {
     id: options.runId, controller: new AbortController(), status: "idle", pauseRequested: false, activeActions: 0,
@@ -410,8 +424,16 @@ export async function control(sessionId: string, action: "pause" | "resume" | "s
 }
 
 export function toolResult(sessionId: string, callId: string, response: { result?: SingleAgentToolResult; error?: string; partial?: boolean }) {
-  const call = getSession(sessionId).active?.clientCalls.get(callId);
+  const session = getSession(sessionId);
+  const call = session.active?.clientCalls.get(callId);
   if (!call) throw Object.assign(new Error("工具调用不存在或已结束"), { status: 404 });
+  if (session.paymentAssistant) {
+    if (response.error) validatePaymentText(response.error);
+    for (const part of response.result?.content ?? []) {
+      if (part.type !== "text") throw Object.assign(new Error("支付助手只接受文本工具结果"), { status: 400 });
+      validatePaymentText(part.text);
+    }
+  }
   if (response.partial) { if (response.result) call.onUpdate?.(response.result); return; }
   call.finish(response.error !== undefined ? new Error(response.error) : response.result!);
 }
@@ -419,6 +441,10 @@ export function toolResult(sessionId: string, callId: string, response: { result
 export function answer(sessionId: string, callId: string, response: Parameters<typeof answerQuestion>[2]) {
   const session = getSession(sessionId);
   if (!session.active?.questionIds.has(callId)) throw Object.assign(new Error("提问不属于此对话或已结束"), { status: 404 });
+  if (session.paymentAssistant) {
+    validatePaymentText(response.answer ?? "");
+    if (response.values !== undefined) validatePaymentText(JSON.stringify(response.values));
+  }
   const result = answerQuestion(session.id, callId, response);
   session.active.questionIds.delete(callId);
   return result;

@@ -83,9 +83,16 @@ internal static class startupLauncher
         Environment.SetEnvironmentVariable("ELECTROBUN_INSTALL_ROOT_NAME", null);
         using (Process current = Process.GetCurrentProcess())
             Environment.SetEnvironmentVariable("TOONFLOW_STARTUP_PID", current.Id.ToString());
+        Environment.SetEnvironmentVariable("TOONFLOW_STARTUP_WINDOW", null);
+#if startupAnimation
+        using (var window = startupWindow.open(bin))
+#endif
         using (Process child = Process.Start(options))
         {
             if (child == null) throw new InvalidOperationException("无法取得 Toonflow 启动进程。");
+#if startupAnimation
+            if (window != null) window.play(child);
+#endif
             child.WaitForExit();
             return child.ExitCode;
         }

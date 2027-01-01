@@ -10,6 +10,23 @@ import type { ArchitecturePrototype } from "./structures";
 export function pipe(b: AB, key: string, ri: number, t: number, cy: number, a: number, c: number, N: number, o: { axis?: "z" | "x"; cx?: number; arc?: [number, number] } = {}) {
   const ro = ri + t, [p0, p1] = o.arc ?? [0, 360], st = (p1 - p0) / N, ox = o.cx ?? 0;
   const Q = (rho: number, phi: number, w: number): P => { const u = rho * Math.sin(phi * DEG), v = cy + rho * Math.cos(phi * DEG); return o.axis === "x" ? [w, v, ox + u] : [ox + u, v, w]; };
+  if (key === "wall" && !o.arc && c - a > 2) {
+    // 盾构区间按环宽排布接缝，通道两端保留原直径和连接面。
+    const count = Math.round((c - a) / 1.5);
+    for (let i = 1; i < count; i++) {
+      const w = a + (c - a) * i / count;
+      const ring = Array.from({ length: N + 1 }, (_, k) => Q(ri, p0 + k * st, w));
+      b.sweep("struct", ring, ring.map(() => i % 3 ? .028 : .056));
+    }
+    for (const side of [-1, 1]) {
+      const angle = side * 102;
+      b.segment("struct", Q(ri - .044, angle, a), Q(ri - .044, angle, c), .117, .125);
+      for (let i = 0; i < count; i += 2) {
+        const w = a + (c - a) * (i + .5) / count;
+        b.segment("struct", Q(ri + .02, angle + side * 5, w), Q(ri - .094, angle, w), .08, .074);
+      }
+    }
+  }
   for (let i = 0; i < N; i++) {
     const f0 = p0 + i * st, f1 = f0 + st, fm = (f0 + f1) / 2, rad: P = o.axis === "x" ? [0, Math.cos(fm * DEG), Math.sin(fm * DEG)] : [Math.sin(fm * DEG), Math.cos(fm * DEG), 0];
     b.quad4(key, Q(ro, f0, a), Q(ro, f1, a), Q(ro, f1, c), Q(ro, f0, c), rad); b.quad4(key, Q(ri, f0, a), Q(ri, f1, a), Q(ri, f1, c), Q(ri, f0, c), [-rad[0], -rad[1], -rad[2]]);

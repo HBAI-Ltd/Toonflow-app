@@ -1,10 +1,10 @@
 <template>
   <section class="markdownEditor" :aria-label="translate('文档编辑')" @keydown="handleShortcut" @paste.capture="pasteImages" @dragover="dragImages" @drop.capture="dropImages">
-    <div class="editorSurface" :inert="context.loading">
+    <div class="editorSurface" :class="{ richMode: editor && mode === 'rich' }" :inert="context.loading">
       <div class="modeToolbar" role="group" :aria-label="translate('编辑模式')">
         <el-button text size="small" :type="mode === 'rich' ? 'primary' : undefined" :aria-pressed="mode === 'rich'" @click="setMode('rich')">{{ translate("富文本") }}</el-button>
         <el-button text size="small" :type="mode === 'source' ? 'primary' : undefined" :aria-pressed="mode === 'source'" @click="setMode('source')">{{ translate("原文") }}</el-button>
-        <span v-if="context.files" class="attachmentStatus" aria-live="polite">{{ importing ? translate("正在导入图片…") : translate("粘贴截图或拖入图片") }}</span>
+        <span v-if="context.files" class="attachmentStatus" :class="{ importing }" aria-live="polite">{{ importing ? translate("正在导入图片…") : translate("粘贴截图或拖入图片") }}</span>
       </div>
       <p v-if="largeDocument" class="largeDocumentNotice" role="status">{{ translate("超过 50,000 字符或 1,000 行的文档默认使用原文；可手动开启富文本，加载和编辑可能较慢。") }}</p>
       <div v-if="editor && mode === 'rich'" class="editorToolbar" role="group" :aria-label="translate('文档格式')">
@@ -112,7 +112,7 @@
             </el-button>
           </el-tooltip>
         </div>
-        <div class="toolbarGroup">
+        <div class="toolbarGroup extraFormats">
           <el-tooltip v-for="item in scriptTools" :key="item.name" :content="item.label" placement="bottom">
             <el-button
               class="toolButton"
@@ -127,7 +127,7 @@
             </el-button>
           </el-tooltip>
         </div>
-        <div class="toolbarGroup">
+        <div class="toolbarGroup extraFormats">
           <el-tooltip v-for="item in alignmentTools" :key="item.value" :content="item.label" placement="bottom">
             <el-button
               class="toolButton"
@@ -144,9 +144,9 @@
         </div>
         <div class="toolbarGroup">
           <el-dropdown trigger="click" @command="insertContent">
-            <el-button text size="small" :aria-label="translate('插入内容')">
+            <el-button class="insertButton" text size="small" :aria-label="translate('插入内容')" :title="translate('插入内容')">
               <icon-photo :size="17" />
-              {{ translate("添加") }}
+              <span class="insertLabel">{{ translate("添加") }}</span>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
@@ -182,7 +182,7 @@
             @show="openSearch"
             @hide="editor.commands.clearSearch()">
             <template #reference>
-              <el-button class="toolButton" :class="{ active: searchVisible }" text size="small" :aria-label="translate('查找正文')" :title="translate('查找正文')">
+              <el-button ref="searchTrigger" class="toolButton" :class="{ active: searchVisible }" text size="small" :aria-label="translate('查找正文')" :title="translate('查找正文')">
                 <icon-search :size="17" />
               </el-button>
             </template>
@@ -218,6 +218,19 @@
               </div>
             </div>
           </el-popover>
+          <el-dropdown class="moreFormats" trigger="click" :showArrow="false">
+            <el-button class="toolButton" text size="small" :aria-label="translate('更多格式')" :title="translate('更多格式')">
+              <icon-dots :size="17" />
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="item in scriptTools" :key="item.name" :icon="item.icon" :class="{ activeFormat: editor.isActive(item.name) }"
+                  @click="item.run(editor!.chain().focus()).run()">{{ item.label }}</el-dropdown-item>
+                <el-dropdown-item v-for="item in alignmentTools" :key="item.value" :icon="item.icon" :class="{ activeFormat: editor.isActive({ textAlign: item.value }) }"
+                  :divided="item.value === 'left'" @click="editor!.chain().focus().setTextAlign(item.value).run()">{{ item.label }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </div>
       <editor-content v-show="mode === 'rich'" class="editorBody" :editor="editor" />
@@ -229,7 +242,7 @@
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
-import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox, ElPopover, ElTooltip, type InputInstance } from "element-plus";
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox, ElPopover, ElTooltip, type ButtonInstance, type InputInstance } from "element-plus";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import type { ChainedCommands, EditorOptions } from "@tiptap/core";
 import type { MarkdownEditorContext } from "./index";
@@ -255,6 +268,7 @@ import {
   IconArrowBackUp,
   IconArrowForwardUp,
   IconCopy,
+  IconDots,
   IconX,
   IconUnderline,
   IconHighlight,
@@ -288,6 +302,7 @@ let imageQueue = Promise.resolve();
 const searchVisible = ref(false);
 const searchTerm = ref("");
 const searchInput = ref<InputInstance>();
+const searchTrigger = ref<ButtonInstance>();
 const editorOptions: Partial<EditorOptions> = {
   extensions: markdownExtensions(props.context),
   contentType: "html",
@@ -359,7 +374,10 @@ function setMode(value: "rich" | "source") {
 }
 function handleShortcut(event: KeyboardEvent) {
   if (mode.value === "rich" && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
-    event.preventDefault(); event.stopPropagation(); searchVisible.value = true;
+    event.preventDefault();
+    event.stopPropagation();
+    searchTrigger.value?.ref?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    searchVisible.value = true;
   }
 }
 
@@ -571,7 +589,9 @@ onBeforeUnmount(() => { lifetime.abort(new Error("编辑器已关闭")); editor.
 </script>
 
 <style scoped lang="scss">
+.activeFormat { color: var(--el-color-primary); }
 .markdownEditor {
+  container: markdownEditor / inline-size;
   display: flex;
   width: 100%;
   height: 100%;
@@ -689,6 +709,62 @@ onBeforeUnmount(() => { lifetime.abort(new Error("编辑器已关闭")); editor.
 
       .dropdownButton {
         padding: 0 5px;
+      }
+      .moreFormats { display: none; }
+    }
+
+    @container markdownEditor (max-width: 900px) {
+      .modeToolbar {
+        justify-content: flex-end;
+        padding: 4px 6px;
+        gap: 2px;
+        :deep(.el-button) { padding-inline: 6px; height: 30px; }
+        :deep(.el-button[aria-pressed="true"]) { background: var(--el-color-primary-light-9); }
+        .attachmentStatus { order: -1; margin-inline: 0 auto; }
+      }
+      &.richMode {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto minmax(0, 1fr);
+
+        .modeToolbar {
+          grid-area: 1 / 2;
+          border-inline-start: 1px solid var(--el-border-color-lighter);
+          .attachmentStatus {
+            display: none;
+            &.importing {
+              position: absolute;
+              display: block;
+              z-index: 1;
+              inset-block-start: 48px;
+              inset-inline-end: 8px;
+              background: var(--el-bg-color-overlay);
+              padding: 4px 8px;
+              border-radius: var(--el-border-radius-base);
+            }
+          }
+        }
+        .largeDocumentNotice { grid-area: 2 / 1 / auto / -1; }
+        .editorToolbar {
+          grid-area: 1 / 1;
+          flex-wrap: nowrap;
+          overflow-x: auto;
+          scrollbar-width: thin;
+          padding: 4px;
+          .toolbarGroup { padding-inline: 4px; gap: 1px; }
+          .extraFormats, .insertLabel { display: none; }
+          .moreFormats { display: inline-flex; }
+          .toolButton, .insertButton { width: 28px; height: 32px; padding: 0; }
+          .dropdownButton { padding-inline: 3px; }
+          @media (any-pointer: coarse) {
+            .toolButton, .insertButton, .dropdownButton { min-width: 36px; height: 36px; }
+          }
+        }
+        .editorBody {
+          grid-area: 3 / 1 / auto / -1;
+          padding: 24px clamp(14px, 3.5cqw, 24px) 32px;
+        }
       }
     }
 

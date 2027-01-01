@@ -70,7 +70,7 @@ async function probeVideo(ffmpeg: AnalysisEngine, source: string, signal: AbortS
   return videoInfo(media);
 }
 
-export function saveSceneAsset(ffmpeg: AnalysisEngine, source: string, output: string, options: SceneAssetOptions, signal: AbortSignal, streamIndex: number) {
+export function saveSceneAsset(ffmpeg: AnalysisEngine, source: string, output: string, options: SceneAssetOptions, signal: AbortSignal, streamIndex?: number) {
   if (typeof ffmpeg === "function") return renderSceneAsset(ffmpeg, source, output, options, signal, streamIndex);
   return runMediaJob<void>(mediaEndpoint, { directory: ffmpeg.directory, source, output, options }, signal);
 }

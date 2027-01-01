@@ -17,30 +17,56 @@ function gallery(b: WB, o: { n: number; rooms: number; rw: number; rd: number; c
     b.slab(x0, zb, x1, zf, y, SLAB, undefined, k === o.n ? "roof" : "floor"); for (const c of cores) b.doglegSlab(c.cx, zc, y, { swap: true, flip: c.flip }, k > 0);
     if (k === o.n) { parapet(b, x0, zb, x1, zf, y); break; }
     for (const c of cores) b.doglegCore(c.cx, zc, y, { swap: true, flip: c.flip });
-    b.wall("x", zb, x0, x1, y, CLEAR, WT, cs.flatMap(o.back)); b.wall("x", zr, x0, x1, y, CLEAR, WT, cs.flatMap(o.front));
+    b.wall("x", zb, x0, x1, y, CLEAR, WT, cs.flatMap(o.back)); b.wall("x", zr, x0, x1, y, CLEAR, WT, cs.flatMap(o.front).map(op => ({ ...op, swing: -1 as const })));
     for (let i = 0; i <= o.rooms; i++) b.wall("z", x0 + i * o.rw, zb, zr, y, CLEAR, WT);
+    // 挑廊在开间轴线上落柱，下层入口处偏开柱位，保留原有 2.4m 通行口。
+    const span = o.rw / Math.ceil(o.rw / 4.5), posts = Array.from({ length: Math.round(L / span) + 1 }, (_, i) => x0 + i * span);
+    const entrance = posts.findIndex(x => Math.abs(x) < 1.2);
+    if (!k && entrance >= 0) posts.splice(entrance, 1, -1.4, 1.4);
+    const railZ = zf - .1;
+    b.beamH("x", railZ, x0, x1, y + CLEAR, .25, .18);
+    b.box("trim", 0, y + CLEAR + .055, zf + .04, L, .17, .12);
+    for (const x of posts) {
+      b.cyl("struct", x, railZ, y, y + CLEAR - .18, .142, 12);
+      b.beamH("z", x, zr, zf, y + CLEAR, .19, .24);
+      for (const sign of [-1, 1]) {
+        if (sign * x < x1 - .1) b.haunch("x", railZ, x + sign * .105, x + sign * .8, y + CLEAR - .17, .42, .14);
+      }
+    }
     if (k === 0) { b.rail(x0, zf, -1.2, zf, y); b.rail(1.2, zf, x1, zf, y); } else b.rail(x0, zf, x1, zf, y);
   }
 }
 
 /** 中廊式楼（前侧剖切）：中间走廊、前后各一排房间，后排中央是双跑楼梯间；用于酒店、医院病区。 */
-function midCorridor(b: WB, o: { n: number; X: number; rd: number; cw: number; fb: number[]; bb: number[]; frontOps: (c: number) => Op[]; backOps: (c: number) => Op[] }) {
+function midCorridor(b: WB, o: { n: number; X: number; rd: number; cw: number; ward?: boolean; fb: number[]; bb: number[]; frontOps: (c: number) => Op[]; backOps: (c: number) => Op[] }) {
   const hz = o.cw / 2, zb = -hz - o.rd, zf = hz + o.rd, cz = -hz - 3, fc = centers(o.fb), bc = centers(o.bb).filter(c => Math.abs(c) > 1.6);
+  // 成对客房从走道偏向一侧入户，紧贴过道布置湿区，病房预留更宽的侧门。
+  const wide = o.ward, wetWidth = wide ? 2.06 : 1.55, wetDepth = wide ? 2.35 : 2.05;
+  const entry = (c: number) => c - (c < 0 ? -1 : 1) * .61;
+  const wetRoom = (a: number, e: number, side: number, y: number) => {
+    if (e - a < wetWidth + 1.8) return;
+    const sign = a + e < 0 ? -1 : 1, wall = sign < 0 ? a : e, jamb = wall - sign * wetWidth;
+    const z = side * (hz + wetDepth), start = side * (hz + WT / 2);
+    b.wall("z", jamb, Math.min(z, start), Math.max(z, start), y, CLEAR, PT, [door((start + z) / 2, wide ? 1 : .82)]);
+    b.wall("x", z, Math.min(jamb, wall), Math.max(jamb, wall), y, CLEAR, PT);
+  };
   for (let k = 0; k <= o.n; k++) {
     const y = k * FH + SLAB;
     b.slab(-o.X, zb, o.X, zf, y, SLAB, k ? b.coreRect(0, cz, {}, -2.9, .92, 1.4) : undefined, k === o.n ? "roof" : "floor");
     if (k === o.n) { parapet(b, -o.X, zb, o.X, zf, y); break; }
     b.doglegCore(0, cz, y, { back: false });
-    b.wall("x", hz, -o.X, o.X, y, CLEAR, WT, fc.flatMap(o.frontOps)); b.wall("x", -hz, -o.X, -1.5, y, CLEAR, WT, bc.filter(c => c < 0).flatMap(o.backOps)); b.wall("x", -hz, 1.5, o.X, y, CLEAR, WT, bc.filter(c => c > 0).flatMap(o.backOps));
+    b.wall("x", hz, -o.X, o.X, y, CLEAR, WT, fc.map(entry).flatMap(o.frontOps)); b.wall("x", -hz, -o.X, -1.5, y, CLEAR, WT, bc.filter(c => c < 0).map(entry).flatMap(o.backOps)); b.wall("x", -hz, 1.5, o.X, y, CLEAR, WT, bc.filter(c => c > 0).map(entry).flatMap(o.backOps));
     b.wall("x", zb, -o.X, o.X, y, CLEAR, WT, [...bc.map(c => win(c, 1.5, 1.5)), win(0, 1.2, 1.2, 1.5)]);
     for (const s of [-1, 1]) b.wall("z", s * o.X, zb, zf, y, CLEAR, WT, [win(0, 1.4, 1.6, .9)]);
     for (const xb of o.fb.slice(1, -1)) b.wall("z", xb, hz, zf, y, CLEAR, WT); for (const xb of o.bb.slice(1, -1)) b.wall("z", xb, zb, -hz, y, CLEAR, WT);
+    for (let i = 1; i < o.fb.length; i++) wetRoom(o.fb[i - 1]!, o.fb[i]!, 1, y);
+    for (let i = 1; i < o.bb.length; i++) wetRoom(o.bb[i - 1]!, o.bb[i]!, -1, y);
     if (k === 0) { b.rail(-o.X, zf, -1.2, zf, y); b.rail(1.2, zf, o.X, zf, y); } else b.rail(-o.X, zf, o.X, zf, y);
   }
 }
 
 export const whiteBuildingDesigns: ArchitecturePrototype[] = [
-  bld("住宅板楼单元·6层·前侧剖切", "6 层住宅板楼的一个单元，12m×11m 平面，中央双跑楼梯间（3m×6m）加前厅，左右各一户（客厅卧室分隔、户门、窗），每户朝南挑出 3.5m×1.5m 阳台，前侧去墙剖切，顶上是带 1.0m 女儿墙的屋面", "现代", b => {
+  bld("住宅板楼单元·6层·前侧剖切", "6 层住宅板楼的一个单元，12m×11m 平面，中央双跑楼梯间（3m×6m）加前厅，左右各一户（客厅、过厅、独立卫浴、卧室、户门、窗），每户朝南挑出 3.5m×1.5m 阳台，前侧去墙剖切，顶上是带 1.0m 女儿墙的屋面", "现代", b => {
     const n = 6, X = 6, Z0 = -5.5, Z1 = 5.5, cz = -2.5;
     for (let k = 0; k <= n; k++) {
       const y = k * FH + SLAB;
@@ -50,18 +76,27 @@ export const whiteBuildingDesigns: ArchitecturePrototype[] = [
       b.wall("x", Z0, -X, X, y, CLEAR, WT, [win(-3.75), win(0, 1.2, 1.2, 1.5), win(3.75)]);
       for (const s of [-1, 1]) {
         b.wall("z", s * X, Z0, Z1, y, CLEAR, WT, [win(-2.5), win(2.5)]); b.wall("z", s * 1.5, .5, Z1, y, CLEAR, WT, [door(3.0)]);
-        const a = s < 0 ? -X : 1.5, e = s < 0 ? -1.5 : X, m = (a + e) / 2;
-        b.wall("x", .5, a, e, y, CLEAR, PT, [door(m)]); b.wall("z", m, Z0, .5, y, CLEAR, PT, [door(-2.5)]);
+        // 客厅经短过厅到达卧室，卫浴侧门开向过厅，门洞不再对着中央隔墙的端头。
+        const a = s < 0 ? -X : 1.5, e = s < 0 ? -1.5 : X, bath = s * 3.58;
+        b.wall("x", .5, a, e, y, CLEAR, PT, [door(s * 2.54)]);
+        b.wall("x", -1.45, a, e, y, CLEAR, PT, [door(s * 2.54)]);
+        b.wall("z", bath, -1.45, .5, y, CLEAR, PT, [door(-.48, .86)]);
       }
       for (const [a, e] of [[-5.5, -2.0], [2.0, 5.5]] as [number, number][]) { b.slab(a, Z1, e, Z1 + 1.5, y); b.rail(a, Z1 + 1.5, e, Z1 + 1.5, y); b.rail(a, Z1, a, Z1 + 1.5, y); b.rail(e, Z1, e, Z1 + 1.5, y); }
-      if (k === 0) { b.rail(-X, Z1, -1.4, Z1, y); b.rail(1.4, Z1, X, Z1, y); } else b.rail(-X, Z1, X, Z1, y);
+      // 阳台与室内齐平，剖切处只围护没有外挑楼板的区域。
+      for (const s of [-1, 1]) {
+        b.rail(s * 5.5, Z1, s * X, Z1, y);
+        b.box("trim", s * 3.75, y - .115, Z1 + 1.52, 3.58, .174, .085);
+        if (!k) b.rail(s * 1.4, Z1, s * 2, Z1, y);
+      }
+      if (k) b.rail(-2, Z1, 2, Z1, y);
     }
   }, ["住宅", "板楼", "剖切"]),
 
   bld("外廊式宿舍楼·4层·十开间", "筒子楼（外廊式宿舍楼）：4 层、每层 10 间 3m×5m 的房间，前面 1.8m 宽外廊带栏杆，每间一门一窗，两端各一座双跑楼梯塔，屋面带女儿墙，年代剧、市井剧的典型场景", "现代", b => gallery(b, { n: 4, rooms: 10, rw: 3, rd: 5, cw: 1.8, back: c => [win(c, 1.5, 1.5)], front: c => [door(c - .8), win(c + .6, 1.2, 1.2, 1.0)] }), ["宿舍", "筒子楼", "外廊"]),
   bld("外廊式教学楼·3层·四间教室", "外廊式教学楼：3 层、每层 4 间 9m×7.2m 教室，前面 1.8m 外廊带栏杆，每间前后门加两扇窗、后墙三扇大窗，两端各一座双跑楼梯塔", "现代", b => gallery(b, { n: 3, rooms: 4, rw: 9, rd: 7.2, cw: 1.8, back: c => [win(c - 3, 1.8, 1.8), win(c, 1.8, 1.8), win(c + 3, 1.8, 1.8)], front: c => [door(c - 3.5, 1.2), win(c - 1.2, 1.5, 1.2, 1.0), win(c + 1.2, 1.5, 1.2, 1.0), door(c + 3.5, 1.2)] }), ["学校", "教学楼", "外廊"]),
-  bld("中廊式酒店客房楼·3层·前侧剖切", "中廊式酒店客房楼：3 层、18m×14.4m 平面，2.4m 宽中间走廊、前排 5 间后排 4 间客房（各 3.6–3.75m×6m）、后排中央双跑楼梯间，前侧去墙剖切看房间，走廊尽头有窗", "现代", b => midCorridor(b, { n: 3, X: 9, rd: 6, cw: 2.4, fb: [-9, -5.4, -1.8, 1.8, 5.4, 9], bb: [-9, -5.25, -1.5, 1.5, 5.25, 9], frontOps: c => [door(c)], backOps: c => [door(c)] }), ["酒店", "客房", "中廊", "剖切"]),
-  bld("中廊式医院病区楼·3层·前侧剖切", "中廊式医院病区楼：3 层、24m×14.7m 平面，2.7m 宽中间走廊、前排 4 间病房（6m×6m）、后排 4 间加中央双跑楼梯间，门洞 1.2m 宽，前侧去墙剖切看病房", "现代", b => midCorridor(b, { n: 3, X: 12, rd: 6, cw: 2.7, fb: [-12, -6, 0, 6, 12], bb: [-12, -7.5, -1.5, 1.5, 7.5, 12], frontOps: c => [door(c, 1.2)], backOps: c => [door(c, 1.2)] }), ["医院", "病区", "中廊", "剖切"]),
+  bld("中廊式酒店客房楼·3层·前侧剖切", "中廊式酒店客房楼：3 层、18m×14.4m 平面，2.4m 宽中间走廊、前排 5 间后排 4 间带卫浴的客房（各 3.6–3.75m×6m）、后排中央双跑楼梯间，前侧去墙剖切看房间，走廊尽头有窗", "现代", b => midCorridor(b, { n: 3, X: 9, rd: 6, cw: 2.4, fb: [-9, -5.4, -1.8, 1.8, 5.4, 9], bb: [-9, -5.25, -1.5, 1.5, 5.25, 9], frontOps: c => [door(c)], backOps: c => [door(c)] }), ["酒店", "客房", "中廊", "剖切"]),
+  bld("中廊式医院病区楼·3层·前侧剖切", "中廊式医院病区楼：3 层、24m×14.7m 平面，2.7m 宽中间走廊、前排 4 间带卫浴的病房（6m×6m）、后排 4 间加中央双跑楼梯间，门洞 1.2m 宽，前侧去墙剖切看病房", "现代", b => midCorridor(b, { n: 3, X: 12, rd: 6, cw: 2.7, ward: true, fb: [-12, -6, 0, 6, 12], bb: [-12, -7.5, -1.5, 1.5, 7.5, 12], frontOps: c => [door(c, 1.2)], backOps: c => [door(c, 1.2)] }), ["医院", "病区", "中廊", "剖切"]),
 
   bld("办公楼·核心筒框架·3层·前侧剖切", "框架结构办公楼：3 层、30m×18m 平面，中央核心筒（双跑楼梯间加两部电梯井）、柱距 6m 的 12 根方柱、后和两侧玻璃幕墙、前侧去墙剖切，顶上带女儿墙屋面，开敞办公层可任意隔断", "现代", b => {
     const n = 3, X = 15, Z0 = -9, Z1 = 9, holes: Rect[] = [b.coreRect(-1.5, 0, {}, -2.9, .92, 1.4), [.1, -2.9, 2.9, -.1], [.1, .1, 2.9, 2.9]];

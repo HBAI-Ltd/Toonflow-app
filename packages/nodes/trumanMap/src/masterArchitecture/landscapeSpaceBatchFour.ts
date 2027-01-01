@@ -90,6 +90,8 @@ export const landscapeSpaceBatchFourDesigns = [
       const py = .2 + y * Math.cos(Math.PI / 6), z = -6.13 + y * .5;
       parts.push(part("压住面网交点的入岩锚压板", "box", steel, [x, py, z - .035], [.32, .25, .075], [30, 0, 0]), pipe("从压板进入岩体的承载锚杆", [x, py, z], [x, py - .3, z + .52], .055));
     }
+    for (const y of [2, 8, 14, 20]) parts.push(pipe("横穿各排锚座的预紧索", [-20, .2 + y * Math.cos(Math.PI / 6), -6.2 + y * .5], [20, .2 + y * Math.cos(Math.PI / 6), -6.2 + y * .5], .075));
+    for (const x of [-18, -9, 0, 9, 18]) parts.push(pipe("顺坡贯穿压板的纵索", [x, .2, -6.18], [x, 20.985, 5.82], .062));
     parts.push(pipe("贴坡网底部连续收边索", [-20, .2, -6.13], [20, .2, -6.13], .045), pipe("贴坡网顶部连续收边索", [-20, 20.985, 5.87], [20, 20.985, 5.87], .045));
     return parts;
   }, "建筑", "现代"),
@@ -103,6 +105,10 @@ export const landscapeSpaceBatchFourDesigns = [
         const top: Triple = [x, y + Math.cos(a) * 4.3, z - Math.sin(a) * 4.3], foot: Triple = [x, y - 2.2, z - 4];
         parts.push(rail([x, y, z], top, .14, steel), rail(foot, top, .14, steel), box("雪桥斜撑在坡面的分压锚座", x, foot[1] - .1, foot[2], .55, .2, .6));
       }
+      for (const x of [-16, -8, 0, 8]) {
+        const high = y + Math.cos(a) * 4.3, front = z - Math.sin(a) * 4.3;
+        parts.push(rail([x, y - 2.2, z - 4], [x + 8, high, front], .085, steel), rail([x + 8, y - 2.2, z - 4], [x, high, front], .085, steel));
+      }
       parts.push(pipe("雪桥格面顶端连续横向承梁", [-16, y + Math.cos(a) * 4.3, z - Math.sin(a) * 4.3], [16, y + Math.cos(a) * 4.3, z - Math.sin(a) * 4.3], .15));
     }
     return parts;
@@ -114,6 +120,7 @@ export const landscapeSpaceBatchFourDesigns = [
     for (let i = 0; i < 6; i++) {
       const r = 10 + i * 3, y = 10 - i * 1.5, z = r - 10;
       parts.push(terraceBand("从山体连续落地的整级梯田土床", r - 1.5, r + 1.5, 0, y, colors.earth), terraceBand("每一级梯田的独立静态浅水面", r - 1.24, r + 1.24, y + .015, .035, "#8dada0"), terraceBand("中央径口左侧真实石砌田坎", r + 1.26, r + 1.5, y, .28, rock, -70, -2), terraceBand("中央径口右侧真实石砌田坎", r + 1.26, r + 1.5, y, .28, rock, 2, 70));
+      for (const from of [-70, 2]) parts.push(terraceBand("石坎悬挑的弧形压顶石", r + 1.218, r + 1.55, y + .28, .075, rock, from, from + 68));
       parts.push(box("沿各级坡降的中央灌排明渠底", 0, y + .02, z, .6, .04, 3), ...[-1, 1].map(s => box("中央明渠连续两侧小边坎", s * .32, y + .13, z, .07, .22, 3)));
     }
     return parts;

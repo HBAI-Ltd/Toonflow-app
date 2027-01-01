@@ -18,9 +18,9 @@
       </el-card>
     </template>
     <div class="analysisContent">
-      <div class="videoArea nodrag nopan nowheel" @pointerdown.stop @dblclick.stop>
+      <div class="videoArea nodrag nopan nowheel" @pointerdown.stop>
         <videoPlayer v-if="previewUrl" ref="player" :src="previewUrl" :file="connected ? undefined : source" eager label="视频" @loadedmetadata="readMetadata" />
-        <el-button v-else class="uploadButton" text :loading="uploading" :disabled="busy || connected" @click="fileInput?.click()">
+        <el-button v-else class="uploadButton" text :loading="uploading" :disabled="busy || connected" @dblclick.stop @click="fileInput?.click()">
           <icon-upload :size="40" stroke="1.5" aria-hidden="true" />
           <span>{{ connected ? '等待上游视频' : '选择视频' }}</span>
         </el-button>

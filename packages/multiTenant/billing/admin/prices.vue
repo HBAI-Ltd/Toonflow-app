@@ -52,28 +52,7 @@
     </section>
     <el-dialog v-model="opened" :title="selected?.label" width="min(860px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose :showClose="!saving" :closeOnClickModal="false" :closeOnPressEscape="!saving">
       <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" showIcon />
-      <section v-if="selected" :key="selected.id" class="priceSchedule">
-        <div class="scheduleHeader">
-          <span>{{ translate("每天按北京时间计价。时段可跨午夜，其余时间使用默认价。") }}</span>
-          <el-button :icon="IconPlus" :disabled="saving || periods.length >= maxPricePeriods" @click="addPeriod">{{ translate("添加时段") }}</el-button>
-        </div>
-        <el-tabs v-model="activePeriod">
-          <el-tab-pane :name="0" :label="translate('默认价')">
-            <priceEditor v-model="price" :type="selected.type" :disabled="saving" />
-          </el-tab-pane>
-          <el-tab-pane v-for="(period, index) in periods" :key="period.id" :name="period.id" lazy
-            :label="period.start && period.end ? `${period.start}–${period.end}` : t`时段 ${index + 1}`">
-            <div class="periodRow">
-              <el-input v-model="period.start" type="time" required :disabled="saving" :aria-label="translate('开始时间')" />
-              <span>{{ translate("至") }}</span>
-              <el-input v-model="period.end" type="time" required :disabled="saving" :aria-label="translate('结束时间')" />
-              <span v-if="period.end && period.end < period.start">{{ translate("次日") }}</span>
-              <el-button text type="danger" :icon="IconTrash" :disabled="saving" @click="removePeriod(index)">{{ translate("移除时段") }}</el-button>
-            </div>
-            <priceEditor v-model="period.price" :type="selected.type" :disabled="saving" />
-          </el-tab-pane>
-        </el-tabs>
-      </section>
+      <priceSchedule v-if="selected" :key="selected.id" ref="schedule" v-model="price" :type="selected.type" :disabled="saving" @change="saveError = ''" />
       <template #footer>
         <el-button :disabled="saving" @click="opened = false">{{ translate("取消") }}</el-button>
         <el-button type="primary" :loading="saving" @click="save">{{ translate("保存售价") }}</el-button>
@@ -85,14 +64,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-vue";
-import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, vLoading } from "element-plus";
+import { IconRefresh, IconSearch } from "@tabler/icons-vue";
+import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElTable, ElTableColumn, vLoading } from "element-plus";
 import { t, translate } from "@toonflow/i18n/vue";
 import type { AdminRequest, AdminSetupStatus } from "@toonflow/multi-tenant-scaffold/admin/types";
-import { billingUnit } from "../config";
-import { formatModelPrice, maxPricePeriods, savePriceSchema, type ModelPrice, type PricePeriod, type ProductPrice, type ProductType } from "../priceConfig";
-import priceEditor from "./priceEditor.vue";
-import { trimPrice } from "./trimPrice";
+import { billingUnit } from "../unit";
+import { formatModelPrice, savePriceSchema, type PricePlan, type ProductPrice, type ProductType } from "../priceConfig";
+import priceSchedule from "./priceSchedule.vue";
+import { trimPricePlan } from "./trimPrice";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/checkbox/style/css";
@@ -102,7 +81,6 @@ import "element-plus/es/components/input/style/css";
 import "element-plus/es/components/loading/style/css";
 import "element-plus/es/components/table/style/css";
 import "element-plus/es/components/table-column/style/css";
-import "element-plus/es/components/tabs/style/css";
 
 const props = defineProps<{ request: AdminRequest; setupStep?: string; saving?: boolean; enabled?: boolean; creationUrl?: string }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
@@ -115,10 +93,8 @@ const saveError = ref("");
 const search = ref("");
 const opened = ref(false);
 const selected = ref<ProductPrice>();
-const price = ref<ModelPrice>({ mode: "perRequest", amount: "" });
-const periods = ref<(PricePeriod & { id: number })[]>([]);
-const activePeriod = ref(0);
-let periodId = 0;
+const price = ref<PricePlan>({ mode: "perRequest", amount: "" });
+const schedule = ref<InstanceType<typeof priceSchedule>>();
 const route = useRoute();
 const router = useRouter();
 const onlyUnpriced = computed({
@@ -160,37 +136,20 @@ function edit(id: string, free = false) {
   if (!row) return;
   selected.value = row;
   saveError.value = "";
-  const plan = row.price && structuredClone(toRaw(row.price));
-  activePeriod.value = 0;
-  periods.value = plan?.mode === "scheduled" ? plan.periods.map(period => ({ ...period, id: ++periodId })) : [];
   const amount = free ? "0" : "";
-  price.value = plan?.mode === "scheduled" ? plan.defaultPrice : plan ?? (row.type === "text"
+  price.value = row.price ? structuredClone(toRaw(row.price)) : (row.type === "text"
     ? { mode: "perMillionTokens", input: amount, output: amount, cacheRead: amount, cacheWrite: amount } : { mode: "perRequest", amount });
   opened.value = true;
-}
-function addPeriod() {
-  periods.value.push({ id: ++periodId, start: "", end: "", price: structuredClone(toRaw(price.value)) });
-  activePeriod.value = periodId;
-  saveError.value = "";
-}
-function removePeriod(index: number) {
-  periods.value.splice(index, 1);
-  activePeriod.value = periods.value[index - 1]?.id ?? 0;
-  saveError.value = "";
 }
 async function save() {
   const row = selected.value;
   if (!row || saving.value) return;
-  const defaultPrice = trimPrice(price.value);
-  const plan = periods.value.length ? {
-    mode: "scheduled", defaultPrice,
-    periods: periods.value.map(({ start, end, price }) => ({ start, end, price: trimPrice(price) })),
-  } : defaultPrice;
+  const plan = trimPricePlan(price.value);
   const parsed = savePriceSchema.safeParse({ routeId: row.id, type: row.type, price: plan, expectedRevision: row.revision });
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
-    const [, field, index, key] = issue.path;
-    activePeriod.value = field === "periods" && typeof index === "number" ? periods.value[index]?.id ?? 0 : 0;
+    const key = issue.path[3];
+    schedule.value?.showIssue(issue.path);
     saveError.value = issue.code === "custom" || key === "start" || key === "end"
       ? translate(issue.message) : translate("请检查计价方式与价格格式，价格最多支持 6 位小数。");
     return;
@@ -218,21 +177,6 @@ onBeforeUnmount(() => controller.abort());
       overflow-wrap: anywhere;
       .settingInfo { min-width: 0; }
     }
-  }
-}
-.priceSchedule {
-  .scheduleHeader, .periodRow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    color: var(--el-text-color-regular);
-    font-size: 13px;
-    .el-button { margin-inline-start: auto; }
-  }
-  .periodRow {
-    margin-bottom: 16px;
-    .el-input { width: 124px; }
   }
 }
 </style>

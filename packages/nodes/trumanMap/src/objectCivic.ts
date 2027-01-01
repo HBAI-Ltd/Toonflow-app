@@ -26,5 +26,9 @@ export function createCivic(kind: number, design: number): ModelPart[] {
     if (kind === 17) { objectBox(parts, "导向立柱", x, 1.35, z, 0.1, 2.1, 0.1); objectPanel(parts, "分向路牌", [x, 2, z], w, 0.32, 2); objectPanel(parts, "目的地牌", [x + w * 0.13, 1.56, z - 0.05], w * 0.8, 0.24, 1); }
   }
   objectBox(parts, "设施地脚连接板", 0, 0.255, depth * 0.33, width * 0.8, 0.045, 0.18, objectColors.edge);
+  for (const side of [-1, 1]) {
+    objectBox(parts, "底座纵向托轨", side * width * .344, .239, 0, .086, .059, depth * .9, objectColors.frame);
+    objectBox(parts, "横向承载梁", 0, .243, side * depth * .36, width * .936, .047, .079, objectColors.edge);
+  }
   return parts;
 }

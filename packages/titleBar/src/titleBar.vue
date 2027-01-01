@@ -1,5 +1,7 @@
 <template>
-  <header class="titleBar" :class="[platform, { fullScreen: state.fullScreen, 'electrobun-webkit-app-region-drag': platform !== 'browser' }]" @contextmenu="onContextMenu">
+  <header class="titleBar" :class="[platform, { fullScreen: state.fullScreen, 'electrobun-webkit-app-region-drag': platform !== 'browser' && !nativeFrame }]"
+    @pointerdown="onTitlePress" @pointermove="onTitleMove" @lostpointercapture="onTitleRelease" @dblclick="onTitleDoubleClick" @contextmenu="onContextMenu">
+    <div v-if="nativeFrame && !state.maximized" class="resizeTop" aria-hidden="true" />
     <div class="leading">
       <slot />
     </div>
@@ -35,8 +37,36 @@ const props = defineProps<{ platform: "windows" | "mac" | "browser" }>();
 const emit = defineEmits<{ menu: [event: MouseEvent] }>();
 
 const hostWindow = window as Window & { __electrobunSendToHost?: (message: titleBarMessage) => void };
+// 嵌入模式下 SDK 只能拖动子视图，标题栏直接把手势交给原生外框。
+const nativeFrame = props.platform === "windows" && !!hostWindow.__electrobunSendToHost && new URLSearchParams(location.search).get("nativeFrame") === "1";
 const state = reactive<windowState>({ maximized: false, fullScreen: false });
 
+let press: { id: number; x: number; y: number; resizeTop: boolean } | undefined;
+function isFrameArea(event: MouseEvent) {
+  return nativeFrame && event.isTrusted && event.button === 0 && event.target instanceof Element
+    && !event.target.closest("button, a, input, textarea, select, [role='button'], [role='tab'], .projectTab");
+}
+function onTitlePress(event: PointerEvent) {
+  if (!event.isPrimary || !isFrameArea(event) || !(event.currentTarget instanceof Element)) return;
+  event.currentTarget.setPointerCapture(event.pointerId);
+  press = { id: event.pointerId, x: event.clientX, y: event.clientY, resizeTop: (event.target as Element).classList.contains("resizeTop") };
+  if (event.target instanceof HTMLImageElement) event.preventDefault();
+}
+function onTitleRelease(event: PointerEvent) {
+  if (press?.id === event.pointerId) press = undefined;
+}
+function onTitleMove(event: PointerEvent) {
+  // 真正移动后才让系统接管，单击仍能收到抬起事件并识别下一次双击。
+  if (!press || press.id !== event.pointerId || !(event.buttons & 1) || !(event.currentTarget instanceof Element)) return;
+  if (Math.abs(event.clientX - press.x) < 2 && Math.abs(event.clientY - press.y) < 2) return;
+  const { resizeTop } = press;
+  press = undefined;
+  event.currentTarget.releasePointerCapture(event.pointerId);
+  hostWindow.__electrobunSendToHost?.({ type: "frameDrag", resizeTop });
+}
+function onTitleDoubleClick(event: MouseEvent) {
+  if (isFrameArea(event)) send("toggleMaximize");
+}
 function send(action: "minimize" | "toggleMaximize" | "close") {
   hostWindow.__electrobunSendToHost?.({ type: "windowControl", action });
 }
@@ -74,8 +104,16 @@ defineExpose({ state, send });
   border-bottom: 1px solid var(--el-border-color-lighter);
   user-select: none;
 
-  &:not(.browser) {
+  &.electrobun-webkit-app-region-drag {
     -webkit-app-region: drag;
+  }
+
+  .resizeTop {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 4px;
+    z-index: 1;
+    cursor: ns-resize;
   }
 
   // ACT: mac 红绿灯约占左侧 78px；全屏时系统隐藏红绿灯，恢复普通边距。

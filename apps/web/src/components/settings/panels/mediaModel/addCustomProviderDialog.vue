@@ -26,7 +26,8 @@
           :disabled="navigationDisabled"
           :aria-pressed="mode === 'builtin' && selectedProvider === item.id"
           @click="selectedProvider = item.id">
-          <modelIcon :model="item.id" :size="18" />
+          <i v-if="item.icon === undefined" class="providerLogo" aria-hidden="true" />
+          <modelIcon v-else :model="item.id" :src="item.icon" :size="18" />
           <span>{{ item.name }}</span>
         </button>
       </aside>
@@ -44,8 +45,11 @@
             <h3>{{ activeProvider.label }}</h3>
             <el-tag v-if="activeProvider.version" size="small" type="info" effect="plain">v{{ activeProvider.version }}</el-tag>
           </div>
-          <messageMarkdown v-if="providerReadme" class="providerReadme" :content="providerReadme" />
-          <h4 class="sectionTitle">连接配置</h4>
+          <details v-if="providerReadme" class="providerHelp">
+            <summary>查看供应商说明</summary>
+            <messageMarkdown class="providerReadme" :content="providerReadme" />
+          </details>
+          <p class="providerHelp">请从{{ activeProvider.label }}的控制台获取连接信息，带星号的项目必填。</p>
           <form-create v-model:api="formApi" :rule="providerRules" :option="formOptions" />
           <div class="modelHeader">
             <el-text tag="strong">模型列表 <el-text type="info">{{ models.length }}</el-text></el-text>
@@ -110,8 +114,8 @@
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch, type ComponentPublicInstance } from "vue";
-import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow/forms";
-import { copyProviderRules } from "@toonflow/provider-web/providerRules";
+import formCreate, { readValidatedForm, type Api } from "@toonflow/forms";
+import { copyProviderRules, providerFormOptions } from "@toonflow/provider-web/providerRules";
 import { IconFileCode, IconCode, IconFolderOpen, IconLink } from "@tabler/icons-vue";
 import { useBuiltinProviders } from "@/lib/builtinProviders";
 import { modelIcon } from "@toonflow/model-icons";
@@ -159,7 +163,7 @@ const errorAlert = ref<ComponentPublicInstance>();
 const formApi = shallowRef<Api>();
 const addedProvider = shallowRef<MediaProvider>();
 const navigationDisabled = computed(() => saving.value || assistantActive.value || !!addedProvider.value);
-const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, submitBtn: false, resetBtn: false }));
+const formOptions = computed(() => providerFormOptions(saving.value));
 const providerRules = computed(() => copyProviderRules(activeProvider.value));
 const source = computed(() => mode.value === "builtin" ? builtinSource.value : activeTab.value === "file" ? fileSource.value : code.value);
 

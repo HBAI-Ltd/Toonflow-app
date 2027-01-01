@@ -4,12 +4,12 @@ import type { PaymentStart } from "./config";
 export type { PaymentStart } from "./config";
 
 // 支付驱动的约定：一家支付服务一个驱动，按它自己的官方文档实现，账务模块只认这里的三个动作（下单、收通知、查单）。
-// 驱动是数据目录 paymentDrivers/ 下的单个 TypeScript 文件 <名称>.payment.ts，在后台“充值管理”里安装、卸载，没有内置驱动；
-// 只能引用运行环境自带的模块（签名、加解密用 node:crypto，请求用 fetch）。到账只由账务模块完成，驱动碰不到钱包。
+// 内置驱动随账务模块提供；外部驱动是数据目录 paymentDrivers/ 下的单个 TypeScript 文件 <名称>.payment.ts，
+// 在后台“充值与支付”里安装、卸载，只能引用运行环境自带的模块。到账只由账务模块完成。
 // 约定按微信支付、支付宝、易支付、Stripe、PayPal 的官方接口核对过能否覆盖：通知可能是 POST 原文（微信、Stripe、PayPal）
 // 或 GET 网址参数（易支付）；查单可能只认支付服务自己的订单号（Stripe 的会话、PayPal 的订单），所以下单时可以交回 reference；
 // 聚合类服务（易支付）一个商户号有多个付款渠道，所以驱动可以声明 channels。
-// 驱动的写法说明给 AI 看的版本在 admin/driverPrompt.ts，这里的类型改了要同步改那边。
+// 驱动的写法说明给 AI 看的版本在 driverPrompt.ts，这里的类型改了要同步改那边。
 
 /** 交给驱动下单的订单。 */
 export type PaymentOrder = {
@@ -54,6 +54,8 @@ export type PaymentDriver = {
   version?: string;
   /** 稳定的支付服务和商户标识。同一商户的驱动别名保持一致，不含密钥。未声明时以驱动名为范围。 */
   transactionScope?(config: Record<string, unknown>): string;
+  /** 存在未核清订单时不可更换的非密钥字段，例如收款应用 ID。 */
+  reconciliationFields?: string[];
   description?: string;
   /** 配置表单（form-create 规则）。密码输入框（props.type 为 "password"）是密钥：加密保存，界面不回显。 */
   configRules: Record<string, unknown>[];
@@ -61,6 +63,10 @@ export type PaymentDriver = {
   describe?(config: Record<string, unknown>): string;
   /** 校验并规整配置，不合法时抛出带说明的错误；不访问网络。 */
   validateConfig(config: Record<string, unknown>): Record<string, unknown>;
+  /** 开放充值、启用支付方式和创建订单前核对渠道金额精度与范围，不访问网络。 */
+  validateAmount?(amount: string): void;
+  /** 保存订单之前确定通知地址，地址不可用时抛错，不访问网络。 */
+  resolveNotifyUrl?(config: Record<string, unknown>, defaultUrl: string): string;
   /** 一个商户号能收多种付款渠道时（例如易支付的支付宝、微信），列出管理员在配置里开放的渠道，成员逐个选；不写表示只有一种。不访问网络。 */
   channels?(config: Record<string, unknown>): PaymentChannel[];
   /** 在支付服务下单，返回付款方式。 */
@@ -102,7 +108,10 @@ export function checkPaymentDriver(value: unknown): PaymentDriver {
   if (typeof driver?.name !== "string" || !/^[a-z][a-zA-Z0-9]{0,95}$/.test(driver.name) || typeof driver.displayName !== "string" || !driver.displayName
     || !Array.isArray(driver.configRules) || typeof driver.validateConfig !== "function" || typeof driver.create !== "function"
     || typeof driver.notify !== "function" || typeof driver.query !== "function" || (driver.channels !== undefined && typeof driver.channels !== "function")
-    || (driver.transactionScope !== undefined && typeof driver.transactionScope !== "function")) {
+    || (driver.transactionScope !== undefined && typeof driver.transactionScope !== "function")
+    || (driver.validateAmount !== undefined && typeof driver.validateAmount !== "function")
+    || (driver.resolveNotifyUrl !== undefined && typeof driver.resolveNotifyUrl !== "function")
+    || (driver.reconciliationFields !== undefined && !z.array(z.string().min(1)).safeParse(driver.reconciliationFields).success)) {
     throw new Error("没有导出有效的支付驱动：须默认导出一个对象，带小驼峰的 name、displayName、configRules、validateConfig、create、notify 和 query（channels 可选）");
   }
   return driver as PaymentDriver;

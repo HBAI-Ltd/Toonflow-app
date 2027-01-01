@@ -88,6 +88,7 @@ import { brandName, publicWeb } from "@/stores/multiTenant";
 const props = withDefaults(defineProps<{
   tools?: SingleAgentTool[];
   adminModels?: ResolvedAiModel[];
+  validatePrompt?: (prompt: string) => void;
   systemPrompt?: string;
   initialMessage?: string;
   directory?: string;
@@ -223,6 +224,7 @@ async function send(content = draft.value) {
   let notifiedCompletion = false;
   const notifiedQuestions = new Set<string>();
   try {
+    props.validatePrompt?.(prompt);
     const id = await ensureSession(owner, signal);
     if (!props.adminModels) await refreshModelChoices(signal);
     const currentModel = selectedModelChoice.value;

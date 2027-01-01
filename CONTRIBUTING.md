@@ -58,7 +58,7 @@ bun run dev:plugins
 bun run dev
 ```
 
-打开 `http://localhost:5173`，若该端口被占用，以 Vite 终端输出为准。业务 Server 监听 `3000`；Vite 将 `/api`、`/a2a`、`/mcp` 代理到 `127.0.0.1:3000`。启动失败时先检查端口占用，不要重复启动同一服务。
+打开 `http://localhost:5273`，若该端口被占用，以 Vite 终端输出为准。业务 Server 监听 `3000`，Vite 将 `/api`、`/a2a`、`/mcp` 代理到 `127.0.0.1:3000`。启动失败时先检查端口占用，不要重复启动同一服务。
 
 `dev` 只启动 Web 和 Server，**不会自动执行 `dev:plugins`，也不会启动桌面窗口**。日常开发按需选择：
 
@@ -178,7 +178,7 @@ bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
 | `bun run --cwd apps/server routes` | 服务端路由文件新增、移动、重命名或删除后生成注册文件。 |
 | `bun run --cwd apps/web typecheck` | 检查 Web 的 TypeScript 与 Vue 类型。 |
 | `bun run --cwd apps/server typecheck` | 检查业务 Server 类型。 |
-| `bun run typecheck` | 完成对应环境准备后，检查各工作区类型；适合共享接口或跨包改动。 |
+| `bun run typecheck` | 完成环境准备后执行各工作区已有的类型检查，包括单网页版适配层和多租户模块。 |
 | `bun run --cwd apps/web build` | 验证 Web 构建，输出到 `build/web/`。 |
 | `bun run --cwd apps/server build` | 构建 Server、MCP，并输出技能与提供方文件；不代替路由生成。 |
 | `bun run build` | 与 `bun run build:server` 相同，构建独立部署所需的节点、工具、文件扩展、Web、Server、MCP 和技能。 |
@@ -186,6 +186,8 @@ bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
 | `bun run package:desktop` | 重新构建并制作 Windows NSIS、macOS PKG 或 Linux DEB 安装包，需满足对应平台的打包要求。 |
 
 验证构建后的 Web 与独立 Server 时，依次执行 `bun run build`、`bun run start:server`，访问 `http://localhost:3000`。独立 Server 首次启动会从 `build/nodes/` 初始化内置节点。另行部署时还需准备运行依赖、配置和工作区。避免与开发 Server 同时占用 `3000`。
+
+Bun 1.4.5 在 Windows 上用工作区过滤器会漏掉 `packages/multiTenant/*`。根命令先检查其余两个命名空间，再按目录依次运行多租户模块的 `typecheck`。目前声明检查的 67 个工作区中，56 个由过滤器命中，另 11 个按目录执行。新增模块时同步更新根命令。复核时按 `workspaces` 目录清点声明、对照执行列表和退出码。可用 `bun run --cwd packages/webHook typecheck` 或 `bun run --cwd packages/multiTenant/billing typecheck` 单独补跑相应目录，并在报告中列出仍未执行的包。
 
 仅改文档时，检查内容、命令、链接和 Markdown 展示即可。代码改动按受影响范围进行类型检查、构建或实际操作验证，不要求每次都执行全部命令。
 

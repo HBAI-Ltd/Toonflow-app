@@ -12,9 +12,11 @@
 import { computed, ref, watch } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { IconX } from "@tabler/icons-vue";
+import { useFitCanvasView } from "../useCanvasView";
 
 const props = defineProps<{ allOutside: boolean }>();
-const { nodes, dimensions, fitView } = useVueFlow();
+const { nodes, dimensions } = useVueFlow();
+const fitView = useFitCanvasView();
 const dismissed = ref(false);
 const hasPendingNode = computed(() => nodes.value.some(node => !node.hidden && (node.dragging || !node.dimensions.width || !node.dimensions.height)));
 const viewportEmpty = computed(() => props.allOutside && dimensions.value.width > 0 && dimensions.value.height > 0 && !hasPendingNode.value);

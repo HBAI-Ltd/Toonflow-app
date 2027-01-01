@@ -1,7 +1,7 @@
 <template>
   <div class="imageEditor" :class="{ editing: mode, previewUnavailable: preparingPreview || previewError }" :style="{ '--imageRatio': displayRatio }" :aria-busy="preparingPreview" @pointerenter="hovering = true" @pointerleave="hovering = false">
     <!-- 画布上的原图按低优先级读取（须写在 src 之前才生效），大量图片同时加载时不排在普通接口前面。 -->
-    <img v-if="originalWanted" ref="sourceImage" :class="{ thumbnailSource: thumbnailVisible }" fetchpriority="low" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
+    <img v-if="originalWanted" ref="sourceImage" :class="{ thumbnailSource: thumbnailVisible }" fetchpriority="low" decoding="async" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
     <div v-if="thumbnailVisible" class="thumbnail" role="img" :aria-label="alt" :style="thumbnailImage ? { backgroundImage: `url('${thumbnailImage.src}')` } : undefined" />
     <div v-if="preparingPreview || previewError" class="previewStatus" role="status">{{ preparingPreview ? "正在生成兼容预览…" : previewFailure }}</div>
     <canvas
@@ -11,6 +11,8 @@
       :class="{ inpaint: mode === 'inpaint' }"
       :style="{ aspectRatio: `${sourceImage?.naturalWidth} / ${sourceImage?.naturalHeight}`, cursor: tool === 'text' ? 'text' : 'crosshair' }"
       :aria-label="mode === 'inpaint' ? '涂抹需要重绘的区域' : '图片标记画布'"
+      @pointerenter="moveStroke"
+      @pointerleave="leaveCanvas"
       @pointerdown.stop.prevent="startStroke"
       @pointermove.stop.prevent="moveStroke"
       @pointerup.stop.prevent="finishStroke"
@@ -19,6 +21,7 @@
       @mousedown.stop
       @dblclick.stop
       @contextmenu.stop.prevent />
+    <i v-if="brushStyle" class="brushCursor" :class="{ erasing: tool === 'eraser' }" :style="brushStyle" aria-hidden="true" />
     <textarea
       v-if="textDraft"
       ref="textInput"
@@ -47,7 +50,7 @@
       </template>
       <el-button :icon="IconEraser" :type="tool === 'eraser' ? 'primary' : 'default'" :disabled="busy" text title="橡皮擦" aria-label="橡皮擦" :aria-pressed="tool === 'eraser'" @click="tool = 'eraser'" />
       <input v-if="mode === 'mark'" v-model="color" type="color" class="brushColor" :disabled="busy" title="画笔颜色" aria-label="画笔颜色" />
-      <label class="brushSize">{{ tool === 'text' ? '字号' : '粗细' }}<input v-model.number="toolSize" type="range" :min="tool === 'text' ? 12 : 2" max="60" :disabled="busy" :aria-label="tool === 'text' ? '文本字号' : '画笔粗细'" /><span>{{ toolSize }}</span></label>
+      <label class="brushSize">{{ tool === 'text' ? '字号' : '粗细' }}<input v-model.number="toolSize" type="range" :min="tool === 'text' ? 12 : 2" max="60" :disabled="busy" :aria-label="tool === 'text' ? '文本字号' : '画笔粗细'" @input="previewBrushSize" /><span>{{ toolSize }}</span></label>
       <el-button :icon="IconArrowBackUp" :disabled="busy || !strokeCount" text title="撤销" aria-label="撤销" @click="undo" />
       <el-button :icon="IconArrowForwardUp" :disabled="busy || strokeCount === historyLength" text title="恢复" aria-label="恢复" @click="redo" />
       <el-button :icon="IconTrash" :disabled="busy || !hasDrawing" text title="清空标记" aria-label="清空标记" @click="clear" />
@@ -118,6 +121,38 @@ let strokes: Stroke[] = [];
 let draftStroke: Stroke | undefined;
 let pointerId: number | undefined;
 let operation: AbortController | undefined;
+const roundTool = computed(() => tool.value === "brush" || tool.value === "eraser");
+const brushPoint = ref<Point>();
+const sizingBrush = ref(false);
+let sizeTimer: ReturnType<typeof setTimeout> | undefined;
+// 圆圈和画布共用节点的缩放，按原图坐标映射到画布本地尺寸，不画进导出的标记或蒙版。
+const brushStyle = computed(() => {
+  const canvas = paintCanvas.value;
+  const point = brushPoint.value;
+  if (!canvas || !roundTool.value || (!point && !sizingBrush.value) || !props.toolbarTarget || props.disabled || busy.value) return;
+  const scaleX = canvas.clientWidth / canvas.width;
+  const scaleY = canvas.clientHeight / canvas.height;
+  if (!scaleX || !scaleY) return;
+  const size = draftStroke?.size ?? brushSize.value / scaleX;
+  return {
+    left: `${canvas.offsetLeft + (point?.x ?? canvas.width / 2) * scaleX}px`,
+    top: `${canvas.offsetTop + (point?.y ?? canvas.height / 2) * scaleY}px`,
+    width: `${size * scaleX}px`,
+    height: `${size * scaleY}px`,
+  };
+});
+
+function previewBrushSize() {
+  if (!roundTool.value) return;
+  sizingBrush.value = true;
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(() => { sizingBrush.value = false; }, 650);
+}
+
+function leaveCanvas(event: PointerEvent) {
+  if (pointerId === undefined || event.pointerId === pointerId) brushPoint.value = undefined;
+}
+
 // 画布上显示与缩放相称的缩略图，缩略图就绪前只占位。原图只在需要时读取：编辑、挂到文档时；缩略图不够用（不够清晰或没有缩略图）
 // 而用户正在看这张图、选中了节点时；节点在视口附近而没有缩略图可用、还不知道图片尺寸时。不再需要就放掉，下次需要时重新读取。
 // 除了编辑和挂到文档，其余都按页面共用的原文件额度读取（见 useOriginalSlot），选中、扫过再多节点，同时读进来的原图也有上限。
@@ -171,16 +206,28 @@ async function loadOriginal() {
   return image.naturalWidth ? image : undefined;
 }
 
-function imageLoaded(event: Event) {
+async function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement;
-  if (image.currentSrc !== previewSrc.value) return;
-  handleLoaded(event);
+  const src = previewSrc.value;
+  if (image.currentSrc !== src || sourceImage.value !== image) return;
+  // load 只代表文件到达。原图解码期间继续显示缩略图，解码结束时可能已缩回、换图或卸载。
+  if (thumbnailImage.value && image.decode) {
+    try { await image.decode(); }
+    catch {
+      if (sourceImage.value === image && previewSrc.value === src && image.currentSrc === src) handleError(event);
+      return;
+    }
+    if (sourceImage.value !== image || !originalWanted.value || previewSrc.value !== src || image.currentSrc !== src) return;
+  }
+  if (!handleLoaded(event)) return;
   originalLoaded.value = true;
   if (image.naturalWidth && image.naturalHeight) imageRatio.value = image.naturalWidth / image.naturalHeight;
 }
 
 function cancel() {
   operation?.abort();
+  clearTimeout(sizeTimer);
+  sizingBrush.value = false;
   transformMode.value = undefined;
   mode.value = undefined;
   strokes = [];
@@ -244,9 +291,10 @@ function drawSegment(stroke: Stroke, point: Point, previous = point) {
 
 async function startStroke(event: PointerEvent) {
   const canvas = paintCanvas.value;
-  if (!props.toolbarTarget || busy.value || props.disabled || event.button !== 0 || pointerId !== undefined || !canvas) return;
+  if (!props.toolbarTarget || busy.value || props.disabled || event.button !== 0 || pointerId !== undefined || !canvas?.clientWidth || !canvas.clientHeight) return;
   commitText();
-  const stroke: Stroke = { tool: tool.value, color: mode.value === "inpaint" ? "#ff4545" : color.value, size: toolSize.value * canvas.width / canvas.clientWidth, points: [getPoint(event)] };
+  const point = getPoint(event);
+  const stroke: Stroke = { tool: tool.value, color: mode.value === "inpaint" ? "#ff4545" : color.value, size: toolSize.value * canvas.width / canvas.clientWidth, points: [point] };
   if (tool.value === "text") {
     textDraft.value = { ...stroke, text: "" };
     await nextTick();
@@ -256,14 +304,26 @@ async function startStroke(event: PointerEvent) {
   pointerId = event.pointerId;
   canvas.setPointerCapture(event.pointerId);
   draftStroke = stroke;
-  if (stroke.tool === "brush" || stroke.tool === "eraser") drawSegment(stroke, stroke.points[0]!);
+  if (roundTool.value) {
+    sizingBrush.value = false;
+    brushPoint.value = point;
+    drawSegment(stroke, point);
+  }
 }
 
 function moveStroke(event: PointerEvent) {
+  if (pointerId === undefined) {
+    if (roundTool.value && !busy.value && !props.disabled && props.toolbarTarget) {
+      sizingBrush.value = false;
+      brushPoint.value = getPoint(event);
+    }
+    return;
+  }
   if (event.pointerId !== pointerId || busy.value) return;
   const stroke = draftStroke!;
   const point = getPoint(event);
   if (stroke.tool === "brush" || stroke.tool === "eraser") {
+    brushPoint.value = point;
     drawSegment(stroke, point, stroke.points.at(-1));
     stroke.points.push(point);
   } else {
@@ -276,6 +336,7 @@ function moveStroke(event: PointerEvent) {
 function finishStroke(event: PointerEvent) {
   if (event.pointerId !== pointerId) return;
   moveStroke(event);
+  if (event.pointerType === "touch") brushPoint.value = undefined;
   const stroke = draftStroke!;
   draftStroke = undefined;
   pointerId = undefined;
@@ -284,7 +345,9 @@ function finishStroke(event: PointerEvent) {
   commitStroke(stroke);
 }
 
-function cancelStroke() {
+function cancelStroke(event?: PointerEvent) {
+  if (event && event.pointerId !== pointerId) return;
+  brushPoint.value = undefined;
   const captured = pointerId;
   pointerId = undefined;
   draftStroke = undefined;
@@ -549,6 +612,16 @@ defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPr
   .thumbnail { width: 100%; max-height: 240px; aspect-ratio: var(--imageRatio); border-radius: var(--el-border-radius-base); background: center / contain no-repeat; }
   .paintCanvas { position: absolute; max-width: 100%; max-height: 100%; height: 100%; touch-action: none; cursor: crosshair; }
   .paintCanvas.inpaint { opacity: 0.55; }
+  .brushCursor {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 1px solid white;
+    box-shadow: 0 0 0 1px #000a;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    &.erasing { border-style: dashed; }
+  }
   .textInput { position: absolute; z-index: 1; box-sizing: border-box; padding: 0; border: 1px dashed currentColor; outline: none; resize: none; overflow: hidden; background: rgb(255 255 255 / 85%); font-family: sans-serif; line-height: 1.25; }
 }
 .paintToolbar {

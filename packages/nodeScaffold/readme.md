@@ -237,7 +237,9 @@ await ai.generate({
 
 三个媒体 `generate*` 方法保留原返回值，并接受可选第三参数 `{ taskId, nodeId, canvasPath, onStatus }`。`ai.resumeMedia(directory, taskId, signal?, options?)` 只复查已有任务；`ai.cancelMedia(directory, taskId)` 显式取消服务端任务。传入已持久化 `taskId` 时，节点卸载和查询断线仅停止本地等待；旧的两参调用保留卸载或显式 abort 时取消任务的行为。状态查询没有响应或返回 5xx 时按临时断线最多等 90 秒；返回 4xx（例如项目已移入回收站的 404）时立即失败并带服务端的说明。408、429，一批里按单个任务抛出的 402、409，以及带系统错误码（响应 `data.code`，如 EPERM、EACCES）的 4xx 仍按临时故障等待。
 
-生成节点复用 `@toonflow/node-shared/useNodeGeneration`，在 `node.data.mediaTask` 保存任务身份和非敏感恢复数据，先通过宿主保存画布再提交；重开画布只查询已有 ID，完成后保存输出。宿主的 `useNodePersistence()` 位于 `@toonflow/nodes-scaffold/nodeDocument`，返回的上下文绑定当前目录和画布，`save()` 可等待保存完成。节点在 `defineOptions` 中声明 `nodeProject: true` 才会被宿主作为独立项目全屏打开（如白模预演），挂载后须自行打开编辑界面；此时同一模块的 `useNodeProject()` 返回 `{ close, chooseAssetFolder?, saveAssets? }`：`close(error?)` 退出项目，`chooseAssetFolder(defaultName)` 让用户在素材库里选位置并命名（取消返回 `undefined`），`saveAssets(folder, files)` 把一组文件存进全局素材库的该文件夹（重名自动编号）；在画布中返回 `undefined`。供应商未提供可恢复任务凭据时，服务进程中断后的同步生成不能自动重做；生成或恢复失败保留原输出并结束任务，节点回到可发送状态，不需手动复查或放弃。
+生成节点复用 `@toonflow/node-shared/useNodeGeneration`，在 `node.data.mediaTask` 保存任务身份和非敏感恢复数据，先通过宿主保存画布再提交。重开画布只查询已有 ID，完成后保存输出。宿主的 `useNodePersistence()` 位于 `@toonflow/nodes-scaffold/nodeDocument`，返回的上下文绑定当前目录和画布，`save()` 可等待保存完成。供应商未提供可恢复任务凭据时，服务进程中断后的同步生成不能自动重做。生成或恢复失败保留原输出并结束任务，节点回到可发送状态，不需手动复查或放弃。
+
+节点在 `defineOptions` 中声明 `nodeProject: "tab"` 后，宿主可将它作为独立项目打开，例如首页的白模预演。通过同一模块的 `useNodeProject()` 获取项目上下文，在普通画布中它返回 `undefined`。独立项目将编辑界面挂到 `project.target`，切到后台时根据 `project.active` 暂停绘制与全局快捷键。标题栏关闭标签前会等待节点的 `save` 事件完成，保存失败需抛出错误以保留标签。编辑器自行保存退出或打开失败时调用 `project.close(error?)`。可选的 `chooseAssetFolder(defaultName)` 让用户在素材库里选位置并命名，取消时返回 `undefined`。`saveAssets(folder, files)` 把一组文件存进全局素材库，文件夹重名时自动编号。
 
 `directory` 在生成前通过 `files.getWorkspaceFiles().list()` 取得快照，`outputDirectory` 使用 `assets/${id}`。结果可直接赋给 `outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } }`；使用 `files.useFileUrl` 预览。图片生成节点会合并文本参考、传入图片参考，成功后替换输出，失败或停止时保留上次图片；删除节点前取消请求。当前画布为支持撤销而保留节点素材，不随节点删除物理文件。
 
@@ -293,6 +295,10 @@ nodeTools.register({
 `topWidth`、`bottomWidth` 默认均为 `"20vw"`。数字按 px 处理，字符串支持百分比等 CSS 宽度。默认工具栏建议设置 `topWidth="max-content"`。通过 `downloadUrl` 传入下载地址，`downloadName` 传入素材原文件名。下载时用当前节点名称 `label` 命名，只从 `downloadName` 取扩展名，节点名称已有相同扩展名时不会重复追加。通过 `@fullscreen` 打开节点自己的全屏视图。素材库按钮复用节点的输出与宿主保存弹窗，没有输出时禁用。额外按钮放在 `topActions` 插槽，位置在下载按钮前；图片、视频、音频节点在此提供替换按钮。自定义 `top` 则替换整个工具栏。编辑浮层内容不会拖动画布或弹出节点右键菜单。
 
 标题栏悬停时出现的刷新、移除按钮之间留有 `titleActions` 插槽，放进去的 `el-button` 自动与它们同样大小，用于节点自己的图标按钮（如视频生成节点的“生成信息”）。`processing` 传 `true` 只显示加载遮罩；传字符串时遮罩上显示这段文字（如“生成中(14s)”），节点仍可操作；传 `{ text, cancelling, cancel }` 会锁住节点、隐藏上下浮层，取消按钮移到标题栏。
+
+提供 `#processingMask="{ text }"` 插槽时，骨架在有进度文字时用该插槽替换默认遮罩。插槽位于卡片内容区外，保留原有的锁定和取消行为。只传 `true` 的上传等操作仍使用默认遮罩。
+
+预览就绪且没有处理任务时，`#statusMask` 可显示错误等状态。两个遮罩插槽各使用单个根元素，由骨架负责淡入淡出。退出中的遮罩不接收交互。
 
 ```vue
 <template>

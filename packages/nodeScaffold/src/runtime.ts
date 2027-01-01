@@ -11,6 +11,7 @@ export * from "./nodeEvent";
 export * from "./nodeTools";
 export * from "./workspaceFiles";
 export * from "./useZoomLevel";
+export { useMaskTransition } from "./maskTransition";
 export { useNodePreviewReady } from "./useNodePreviewReady";
 
 export * from "./nodeAi";

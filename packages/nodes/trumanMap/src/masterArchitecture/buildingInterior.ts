@@ -4,14 +4,15 @@ import { shade, Soup } from "./chineseRoofKit";
 import { dominantWallColor } from "./buildingDetails";
 import { exteriorWalls, type Run } from "./chineseWallDressing";
 import { CELL, buildGrid, clearance, enclosure, primitivesOf, type Cover, type Grid } from "./interiorGrid";
+import type { Passage } from "./shellKit";
 import { paletteOf, plansFor, purposesOf, type Item, type Role } from "./interiorFurniture";
 import { DEG, yawOf } from "./partMath";
 
-// 室内细化：在建筑的室内空地上按用途摆家具、挂灯、铺地面纹理；按楼板分层处理（地面层加最多两层上层）。
+// 室内细化：在建筑的室内空地上按用途摆家具、挂灯、铺地面纹理；按楼板分层处理。
 // 先把已有几何投影成占位网格，只在“被屋面覆盖、三面以上有墙”的空地里摆放，
 // 靠墙家具两侧各留 .9m 连续墙面（避开门洞）、正面留 .85m 通道，自由站立的桌椅组四周留 .9m。
 export type RoofFrame = { x: number; y: number; z: number; yaw: number; hx: number; hz: number };
-export type InteriorInput = { theme?: string; name: string; group?: string; frames: RoofFrame[]; room: number; /** 空壳化时直接给出的楼板和屋面范围（没有命名的楼板盒、屋顶盒可识别时用） */ slabs?: Slab[]; covers?: Cover[] };
+export type InteriorInput = { theme?: string; name: string; group?: string; frames: RoofFrame[]; slabs?: Slab[]; covers?: Cover[]; passages?: Passage[] };
 
 export type Slab = { cx: number; cz: number; yaw: number; hx: number; hz: number; top: number; bottom: number; area: number; color: string };
 
@@ -103,7 +104,7 @@ function rectClear(grid: Grid, x0: number, z0: number, x1: number, z1: number) {
 
 type Level = { floorY: number; slabs: Slab[] };
 
-// 楼层：地面层取覆盖最大屋面中心的低位板；上面每隔 ≥ 2.4m 的板面各算一层（最多三层）
+// 楼层：地面层取覆盖最大屋面中心的低位板；上面每隔 ≥ 2.4m 的板面各算一层
 function levelsOf(slabs: Slab[], covers: Cover[]): Level[] {
   const ground = Math.min(...slabs.map(slab => slab.bottom)), low = slabs.filter(slab => slab.top - ground <= 1.3);
   if (!low.length) return [];
@@ -111,11 +112,11 @@ function levelsOf(slabs: Slab[], covers: Cover[]): Level[] {
   const under = low.filter(slab => inside(slab, main.cx, main.cz));
   const floorY = (under.length ? under : [...low].sort((p, q) => q.area - p.area).slice(0, 1)).reduce((best, slab) => Math.max(best, slab.top), -1e9);
   const levels: Level[] = [{ floorY, slabs: low.filter(slab => Math.abs(slab.top - floorY) <= .2) }];
-  const upper = slabs.filter(slab => slab.top - floorY >= 2.4 && slab.top - floorY <= 12).sort((p, q) => p.top - q.top);
+  const upper = slabs.filter(slab => slab.top - floorY >= 2.4).sort((p, q) => p.top - q.top);
   for (const slab of upper) {
     const last = levels[levels.length - 1]!;
     if (Math.abs(slab.top - last.floorY) <= .2) last.slabs.push(slab);
-    else if (slab.top - last.floorY >= 2.4 && levels.length < 3) levels.push({ floorY: slab.top, slabs: [slab] });
+    else if (slab.top - last.floorY >= 2.4) levels.push({ floorY: slab.top, slabs: [slab] });
   }
   return levels;
 }
@@ -123,49 +124,45 @@ function levelsOf(slabs: Slab[], covers: Cover[]): Level[] {
 type Ctx = { grid: Grid; floorY: number; level: Slab[]; first: boolean; usable: Cover[]; area: number };
 
 export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart[] {
-  if (input.room < 4) return [];
-  const slabs = [...slabsOf(parts), ...(input.slabs ?? [])], covers = [...coversOf(parts, input.frames), ...(input.covers ?? [])];
+  // 有明确楼板边界时不要再把整片地基或檐带认作地面，否则铺装会覆盖楼梯洞。
+  const slabs = input.slabs ?? slabsOf(parts), covers = [...coversOf(parts, input.frames), ...(input.covers ?? [])];
   if (!slabs.length || !covers.length) return [];
   const levels = levelsOf(slabs, covers);
   if (!levels.length) return [];
   const prims = primitivesOf(parts);
   const chinese = input.theme === "中式", palette = paletteOf(input.theme);
   const b = new Builder(), random = new Random(hash(input.name));
-  // 部件数紧张（< 10）或要布置多层（各层家具共用同一批颜色组）时把角色合并成 4 种颜色，免得家具被切成一堆小部件
-  const compact = input.room < 10 || (levels.length > 1 && input.room < 30), keyOf = (role: Role): Role => !compact ? role : ({ wood: "wood", dark: "dark", metal: "dark", fabric: "fabric", green: "fabric", cream: "cream", accent: "cream", glow: "glow" } as Record<Role, Role>)[role];
-  const roles: Role[] = compact ? ["wood", "dark", "fabric", "cream"] : ["wood", "dark", "fabric", "cream", "accent", "metal", "green"];
+  const roles: Role[] = ["wood", "dark", "fabric", "cream", "accent", "metal", "green"];
   for (const role of roles) b.group(role, "室内家具", palette[role], { roughness: .78 });
   b.group("glow", "室内灯具", palette.glow, { emissive: "#f0c878", emissiveIntensity: .6, roughness: .5 });
   b.group("lantern", "室内宫灯", palette.glow, { emissive: "#f0c878", emissiveIntensity: .6, roughness: .5 });
   b.group("cord", "灯具吊绳", shade(palette.dark, .8));
   b.group("door", "灯罩帽", shade(palette.dark, .9));
   b.group("beam", "室内承梁", shade(palette.dark, 1.15), { roughness: .8 });
-  // 墙面装饰要分析外墙，成本不低：到第二遍真的需要时才算，并在这时登记踢脚线等构件组
+  // 只在首次布置墙面装饰时分析外墙，并登记踢脚线等构件组。
   let walls: Run[] | undefined;
   const wallsOf = (): Run[] => {
     if (walls) return walls;
-    walls = input.room >= 12 ? exteriorWalls(parts, input.frames) : [];
+    walls = exteriorWalls(parts, input.frames);
     if (walls.length) b.group("skirt", "室内踢脚线", shade(dominantWallColor(parts), .62), { roughness: .9 }).group("rail", "室内腰线", palette.wood).group("artFrame", "室内字画框", palette.dark, { roughness: .7 }).group("artPaper", "室内字画", palette.cream, { roughness: .95 }).group("artInk", "室内字画点缀", palette.accent);
     return walls;
   };
-  // 家具块数上限：每个部件约容纳 20 块，按七成填充估算；多层建筑把剩余额度平均分给还没布置的楼层
-  const maxBoxes = Math.min(520, Math.max(40, (input.room - 5) * 14));
-  let boxes = 0, arts = 0;
   const floors: ModelPart[] = [];
 
-  // 第一遍：每层先摆家具和灯（部件预算紧时保证上层也有家具）；第二遍再补承梁、踢脚线、字画
-  const furnish = (floorY: number, level: Slab[], first: boolean, cap: number): Ctx | undefined => {
+  // 逐层布置，完成一层后即可释放该层的占用网格。
+  const furnish = (floorY: number, level: Slab[], first: boolean): Ctx | undefined => {
     const grid = buildGrid(prims, covers, floorY);
     if (!grid) return;
-    // 只在本层的楼板上摆放
+    // 只在本层楼板上摆放，门扇回旋区和楼梯前室留给通行。
+    const passages = input.passages?.filter(p => Math.abs(p.top - floorY) <= .2);
     for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) {
       const k = grid.idx(i, j);
       if (grid.inside[k] === 0) continue;
       const [x, z] = grid.center(i, j);
-      if (!level.some(slab => inside(slab, x, z))) grid.inside[k] = 0;
+      if (!level.some(slab => inside(slab, x, z)) || passages?.some(p => inside(p, x, z, CELL / 2))) grid.inside[k] = 0;
     }
     // 地面纹理：木色地面铺板缝，石色地面铺方砖缝，只画在屋面覆盖的范围内（不依赖可摆放面积）
-    if (floors.length < 3) floors.push(...floorLines(level, grid, floorY, 3 - floors.length));
+    floors.push(...floorLines(level, grid, floorY));
     const enc = enclosure(grid);
     let cells = 0;
     for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) if (grid.free(i, j) && enc[grid.idx(i, j)]! >= 3) cells++;
@@ -175,7 +172,7 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
     const usable = covers.filter(cover => cover.ceiling >= floorY + 2.4);
     const emit = (placement: Placed) => {
       const { item, x, z, yaw } = placement, c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG);
-      for (const [role, cx, cy, cz, sx, sy, sz] of item.pieces) { b.boxYaw(keyOf(role), x + cx * c + cz * s, floorY + cy, z - cx * s + cz * c, sx, sy, sz, yaw); boxes++; }
+      for (const [role, cx, cy, cz, sx, sy, sz] of item.pieces) b.boxYaw(role, x + cx * c + cz * s, floorY + cy, z - cx * s + cz * c, sx, sy, sz, yaw);
     };
     const plan = plansFor(purposesOf(input.name, input.group), chinese);
     const wallTarget = Math.max(1, Math.min(9, Math.round(area / 9))), freeTarget = area >= 18 ? Math.min(3, Math.round(area / 30) + 1) : 0;
@@ -219,7 +216,7 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
     };
     let count = 0;
     for (let round = 0; round < 2 && count < wallTarget; round++) for (const item of plan.wall) {
-      if (count >= wallTarget || b.partCount() >= input.room - 3 || boxes > cap) break;
+      if (count >= wallTarget) break;
       if (tryPlace(item)) count++;
     }
     // 自由站立：找四周留足通道的格子
@@ -232,7 +229,7 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
         const score = clr[k]! + random.next() * .5;
         if (score > best) { best = score; bi = i; bj = j; }
       }
-      if (best < 0 || b.partCount() >= input.room - 3 || boxes > cap) break;
+      if (best < 0) break;
       const [x, z] = grid.center(bi, bj), hw = item.w / 2, hd = item.d / 2;
       if (!rectFree(grid, enc, x - hw, z - hd, x + hw, z + hd, false)) { grid.occ[grid.idx(bi, bj)] = 2; continue; }
       emit({ item, x, z, yaw: random.pick([0, 90]) });
@@ -240,33 +237,31 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
       markRect(grid, x - hw - .3, z - hd - .3, x + hw + .3, z + hd + .3);
     }
     // 吊灯：每约 18㎡ 一盏，挂在空地上，吊绳到天花
-    if (input.room >= 9 && b.partCount() < input.room - 2) {
-      const lights = Math.max(1, Math.min(4, Math.round(area / 18))), clr = clearance(grid);
-      const spots: { i: number; j: number; score: number }[] = [];
-      for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) { const k = grid.idx(i, j); if (grid.inside[k] === 1 && enc[k]! >= 4 && clr[k]! >= 5) spots.push({ i, j, score: clr[k]! + random.next() }); }
-      spots.sort((p, q) => q.score - p.score);
-      const chosen: [number, number][] = [];
-      for (const spot of spots) {
-        if (chosen.length >= lights) break;
-        const [x, z] = grid.center(spot.i, spot.j);
-        if (chosen.some(([ox, oz]) => Math.hypot(ox - x, oz - z) < 3.2)) continue;
-        const ceiling = Math.min(...usable.filter(cover => inside(cover, x, z)).map(cover => cover.ceiling));
-        const low = Math.min(ceiling, grid.ceil[grid.idx(spot.i, spot.j)]!);
-        if (!Number.isFinite(low) || low < floorY + 2.6) continue;
-        chosen.push([x, z]);
-        const radius = chinese ? .22 : .17, centerY = Math.max(floorY + 2.2 + radius, low - 1.0 + radius), cord = low - (centerY + radius);
-        if (cord > .05) b.box("cord", x, centerY + radius + cord / 2, z, .03, cord, .03);
-        if (chinese) lantern(b, x, centerY, z, radius, 0); else { b.sphere("glow", [x, centerY, z], radius); b.box("dark", x, centerY + radius * .9, z, radius * 1.3, .05, radius * 1.3); }
-      }
+    const lights = Math.max(1, Math.min(4, Math.round(area / 18))), clr = clearance(grid);
+    const spots: { i: number; j: number; score: number }[] = [];
+    for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) { const k = grid.idx(i, j); if (grid.inside[k] === 1 && enc[k]! >= 4 && clr[k]! >= 5) spots.push({ i, j, score: clr[k]! + random.next() }); }
+    spots.sort((p, q) => q.score - p.score);
+    const chosen: [number, number][] = [];
+    for (const spot of spots) {
+      if (chosen.length >= lights) break;
+      const [x, z] = grid.center(spot.i, spot.j);
+      if (chosen.some(([ox, oz]) => Math.hypot(ox - x, oz - z) < 3.2)) continue;
+      const ceiling = Math.min(...usable.filter(cover => inside(cover, x, z)).map(cover => cover.ceiling));
+      const low = Math.min(ceiling, grid.ceil[grid.idx(spot.i, spot.j)]!);
+      if (!Number.isFinite(low) || low < floorY + 2.6) continue;
+      chosen.push([x, z]);
+      const radius = chinese ? .22 : .17, centerY = Math.max(floorY + 2.2 + radius, low - 1.0 + radius), cord = low - (centerY + radius);
+      if (cord > .05) b.box("cord", x, centerY + radius + cord / 2, z, .03, cord, .03);
+      if (chinese) lantern(b, x, centerY, z, radius, 0); else { b.sphere("glow", [x, centerY, z], radius); b.box("dark", x, centerY + radius * .9, z, radius * 1.3, .05, radius * 1.3); }
     }
     return { grid, floorY, level, first, usable, area };
   };
 
   const dress = ({ grid, floorY, level, first, usable, area }: Ctx) => {
     // 中式厅堂：沿屋脊方向每 2.4m 一道横向承梁，从墙到墙，贴在本层天花下（天花取屋面或头顶最低的楼板）
-    if (chinese && area >= 12 && input.room >= 9) {
+    if (chinese && area >= 12) {
       for (const cover of usable) {
-        if (!cover.kit || cover.ceiling < floorY + 2.8 || b.partCount() >= input.room - 2) continue;
+        if (!cover.kit || cover.ceiling < floorY + 2.8) continue;
         const cos = Math.cos(cover.yaw * DEG), sin = Math.sin(cover.yaw * DEG), world = (lx: number, lz: number): [number, number] => [cover.cx + lx * cos + lz * sin, cover.cz - lx * sin + lz * cos];
         for (let t = -cover.hz + 1.4; t <= cover.hz - 1.4; t += 2.4) {
           const reach = (sign: number) => {
@@ -284,10 +279,11 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
       }
     }
     // 墙面：踢脚线、齐腰的横条，空墙面挂字画；洞口（门、窗）处断开，不挡通行
-    if (b.partCount() < input.room - 5) for (const run of wallsOf()) {
+    let arts = 0;
+    for (const run of wallsOf()) {
       // 地面层：墙脚在楼面附近；上层：通高的墙（墙脚在楼面以下）也算，要求墙体至少高出本层楼面 2.4m
       const base = first ? Math.abs(run.y0 - floorY) <= .5 : run.y0 <= floorY + .5 && run.y0 >= floorY - 6;
-      if (!base || run.y1 < floorY + 2.4 || b.partCount() >= input.room - 2) continue;
+      if (!base || run.y1 < floorY + 2.4) continue;
       const inward = -run.outward, off = run.thick / 2 + .02, mid = (run.from + run.to) / 2, length = run.to - run.from;
       const px = run.axis === "x" ? mid : run.fixed + inward * .4, pz = run.axis === "x" ? run.fixed + inward * .4 : mid, probe = grid.cellOf(px, pz);
       if (!grid.inBounds(probe[0], probe[1]) || grid.covered[grid.idx(probe[0], probe[1])] === 0) continue;
@@ -307,7 +303,7 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
       for (const [from, to] of spans(gap => gap.door, .5)) put("skirt", (from + to) / 2, floorY + .08, to - from, .16, .03, .005);
       for (const [from, to] of spans(gap => gap.door || (gap.low <= 1.1 && gap.high >= .95), .8)) put("rail", (from + to) / 2, floorY + 1.0, to - from, .07, .035, .005);
       if (length >= 2.4 && arts < 6) for (const [from, to] of spans(gap => gap.door || gap.high > 1.3 && gap.low < 2.6, 1.5)) {
-        if (arts >= 6 || b.partCount() >= input.room - 2) break;
+        if (arts >= 6) break;
         const t = (from + to) / 2, [ai, aj] = run.axis === "x" ? grid.cellOf(t, run.fixed + inward * .5) : grid.cellOf(run.fixed + inward * .5, t);
         if (!grid.inBounds(ai, aj) || grid.occ[grid.idx(ai, aj)] !== 0) continue;
         put("artFrame", t, floorY + 1.65, .78, 1.12, .035, .02); put("artPaper", t, floorY + 1.65, .66, 1.0, .02, .04); put("artInk", t, floorY + 1.7, .3, .5, .012, .055);
@@ -315,22 +311,16 @@ export function addInterior(parts: ModelPart[], input: InteriorInput): ModelPart
       }
     }
   };
-  const contexts: Ctx[] = [];
   levels.forEach((level, index) => {
-    if (b.partCount() >= input.room - 3) return;
-    const ctx = furnish(level.floorY, level.slabs, index === 0, boxes + (maxBoxes - boxes) / (levels.length - index));
-    if (ctx) contexts.push(ctx);
+    const ctx = furnish(level.floorY, level.slabs, index === 0);
+    if (ctx) dress(ctx);
   });
-  for (const ctx of contexts) dress(ctx);
-  const result = b.parts().slice(0, Math.max(0, input.room - 1));
-  for (const value of floors) if (result.length < input.room) result.push(value);
-  return result;
+  return [...b.parts(), ...floors];
 }
 
-function floorLines(slabs: Slab[], grid: Grid, floorY: number, room: number): ModelPart[] {
+function floorLines(slabs: Slab[], grid: Grid, floorY: number): ModelPart[] {
   const parts: ModelPart[] = [];
-  for (const slab of [...slabs].sort((p, q) => q.area - p.area).slice(0, 2)) {
-    if (parts.length >= room) break;
+  for (const slab of slabs) {
     const r = parseInt(slab.color.slice(1, 3), 16), g = parseInt(slab.color.slice(3, 5), 16), bl = parseInt(slab.color.slice(5, 7), 16), wood = r > g + 8 && g > bl + 8, spacing = wood ? .42 : .7;
     const soup = new Soup(), c = Math.cos(slab.yaw * DEG), s = Math.sin(slab.yaw * DEG), y = floorY + .008;
     const world = (lx: number, lz: number): [number, number, number] => [slab.cx + lx * c + lz * s, y, slab.cz - lx * s + lz * c];
@@ -340,7 +330,7 @@ function floorLines(slabs: Slab[], grid: Grid, floorY: number, room: number): Mo
       const limit = alongX ? slab.hx : slab.hz, step = CELL;
       let start: number | null = null, last = -limit;
       const emitRun = (from: number, to: number) => {
-        if (to - from <= .3 || soup.vertices.length >= 480) return;
+        if (to - from <= .3) return;
         const p = (t: number, off: number) => alongX ? world(t, fixed + off) : world(fixed + off, t);
         soup.quad(soup.vertex(p(from, -half)), soup.vertex(p(to, -half)), soup.vertex(p(to, half)), soup.vertex(p(from, half)), [0, 1, 0]);
       };

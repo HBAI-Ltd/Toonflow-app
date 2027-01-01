@@ -1,6 +1,27 @@
 import type { GraphNode, Node, useVueFlow } from "@vue-flow/core";
 import { mountPendingNodes, useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 
+// 选区外框与节点之间的画布距离，连线按钮和工具栏共用此基准。
+export const selectionPadding = 12;
+
+// 缩小画布时让选中的分组标题保持约 10px，限制极小缩放下的外扩。
+export function groupTitleScale(zoom: number) {
+  return Math.min(3, Math.max(1, 10 / (12 * zoom)));
+}
+
+// 分组顶部相对选区的位置与视口无关，平移和缩放时复用。
+export function selectionGroupOffset(nodes: GraphNode[]) {
+  if (!nodes.some(node => node.type === "canvasGroup")) return Infinity;
+  let top = Infinity;
+  let groupTop = Infinity;
+  for (const node of nodes) {
+    const y = node.computedPosition.y;
+    top = Math.min(top, y);
+    if (node.type === "canvasGroup") groupTop = Math.min(groupTop, y);
+  }
+  return groupTop - top;
+}
+
 // 协作合并和撤销快照都可能只保留分组的子节点。沿旧父链换算到仍存在的最近祖先。
 export function promoteChild(node: Node, findNode: (id: string) => GraphNode | undefined, kept: (id: string) => boolean) {
   const position = { ...node.position };

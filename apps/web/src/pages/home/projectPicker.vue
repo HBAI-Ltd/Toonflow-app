@@ -5,7 +5,8 @@
         <el-button type="primary" :icon="IconFolderPlus" :disabled="loading || editing" @click="createEntry">新建项目</el-button>
       </div>
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
-      <el-table v-loading="loading" :data="projects" height="300">
+      <el-table v-loading="loading" :data="projects" height="300"
+        :emptyText="loading || loadError ? ' ' : existingOnly ? '暂无可选项目' : '还没有项目，点击上方的「新建项目」即可开始'">
         <el-table-column label="项目名称" minWidth="160">
           <template #default="{ row }">
             <el-button class="entryName" link :icon="IconFolder" :title="row.name" :disabled="loading || editing" @click="select(row as WorkspaceProject)">{{ row.name }}</el-button>
@@ -34,11 +35,13 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { IconFolder, IconFolderPlus } from "@tabler/icons-vue";
 import tenantOutlet from "@/pages/multiTenant/tenantOutlet.vue";
 import { publicWeb } from "@/stores/multiTenant";
-import { createProject, listProjects, removeProject, type WorkspaceProject } from "@/lib/workspaceFiles";
+import { createProject, listProjects, promptProjectName, removeProject, type WorkspaceProject } from "@/lib/workspaceProjects";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { usePanelTabs } from "@/stores/panelWorkspaces";
 
 // 多租户下没有“选文件夹”：项目登记在服务端，这里只列出本人名下的项目供选择、新建和改名。
 const workspaceStore = useWorkspaceStore();
+const { closeWorkspaceTab } = usePanelTabs();
 defineProps<{ existingOnly?: boolean }>();
 const scenes = computed(() => new Set(workspaceStore.recentScenes.map(item => item.directory)));
 const dialogVisible = ref(false);
@@ -47,15 +50,21 @@ const editing = ref(false);
 const projects = ref<WorkspaceProject[]>([]);
 const loadError = ref("");
 let finishSelection: ((project: WorkspaceProject | null) => void) | undefined;
+let requestCreation: (() => void) | undefined;
 onBeforeUnmount(() => finishSelection?.(null));
 defineExpose({ choose });
 
-function choose() {
+function choose(onCreate?: () => void) {
   finishSelection?.(null);
+  requestCreation = onCreate;
   dialogVisible.value = true;
   void load();
   return new Promise<WorkspaceProject | null>(resolve => {
-    finishSelection = project => { finishSelection = undefined; resolve(project); };
+    finishSelection = project => {
+      finishSelection = undefined;
+      requestCreation = undefined;
+      resolve(project);
+    };
   });
 }
 
@@ -80,20 +89,15 @@ async function load() {
   finally { loading.value = false; }
 }
 
-async function askName(title: string, confirmText: string, current = "") {
-  const { value } = await ElMessageBox.prompt(translate("请输入项目名称"), title, {
-    inputValue: current,
-    inputValidator: value => {
-      const name = value?.trim();
-      return !!name && name.length <= 80 && !/[\u0000-\u001f\u007f]/.test(name) || translate("请输入项目名称");
-    },
-    confirmButtonText: confirmText, cancelButtonText: translate("取消"),
-  });
-  return value.trim();
-}
-
 async function createEntry() {
   if (loading.value || editing.value) return;
+  if (requestCreation) {
+    // 工作室先填写名称，确认后才登记项目。
+    requestCreation();
+    finishSelection?.(null);
+    dialogVisible.value = false;
+    return;
+  }
   editing.value = true;
   try {
     // 新建不选文件夹也不问名称：服务端在本人目录下建“未命名项目”（被占用时自动加编号），之后再改名。新建后直接选中它。
@@ -110,6 +114,7 @@ async function removeEntry(project: WorkspaceProject) {
     await ElMessageBox.confirm(t`确定删除项目“${project.name}”？删除后它会从你的项目里消失，需要找回请联系管理员。`, translate("删除"), {
       type: "warning", confirmButtonText: translate("删除"), cancelButtonText: translate("取消"),
     });
+    if (!await closeWorkspaceTab("trumanMap", project.id)) return;
     await removeProject(project.id);
     // 本人的最近项目列表里同步去掉，避免点进一个已经打不开的项目。
     workspaceStore.removeProject(project.id);
@@ -124,7 +129,7 @@ async function renameEntry(project: WorkspaceProject) {
   if (loading.value || editing.value) return;
   editing.value = true;
   try {
-    const name = await askName(translate("重命名"), translate("保存"), project.name);
+    const name = await promptProjectName(translate("重命名"), translate("保存"), project.name);
     if (name === project.name) return;
     // 服务端改名连文件夹一起改，最近项目列表里的显示名也同步；失败时已经提示过原因。
     if (!await workspaceStore.renameProject(project.id, name)) return;
@@ -144,6 +149,12 @@ async function renameEntry(project: WorkspaceProject) {
   .pickerHeader {
     display: flex;
     justify-content: flex-end;
+  }
+
+  :deep(.el-table__empty-text) {
+    width: 100%;
+    padding: 0 12px;
+    line-height: 1.6;
   }
 
   .projectBadges {

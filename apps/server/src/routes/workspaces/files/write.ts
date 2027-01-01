@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { mkdir, readFile, stat } from "@toonflow/file";
+import { isGlbUpload, readGlb } from "@toonflow/node-shared/glb";
 import { createHash } from "node:crypto";
 import { dirname, relative, sep } from "node:path";
 import { z } from "zod";
@@ -26,6 +27,12 @@ export default router.put("/", validateFields({
   const root = await u.workspace.resolveWorkspace(req, req.query.directory as string);
   const { directory, path } = await u.workspaceFile.resolveWorkspacePath(root, req.query.path as string, exclusive);
   u.workspaceFile.protectWorkspaceRoot(directory, path);
+  if (isGlbUpload(req.query)) {
+    if ((req.get("content-encoding") ?? "identity") !== "identity") throw Object.assign(new Error("不支持压缩请求体"), { status: 415 });
+    req.body = Buffer.from(await readGlb(req));
+    const current = await u.workspaceFile.resolveWorkspacePath(root, req.query.path as string, exclusive);
+    if (current.path !== path) throw Object.assign(new Error("上传期间工作区路径发生变化，请重新上传"), { status: 409, code: "ESTALE" });
+  }
   const release = u.workspaceFile.lockWorkspaceFiles([path], u.multiTenant.isEnabled() && (exclusive || !!req.query.expectedRevision));
   const operationId = req.query.operationId as string | undefined;
   let revision: string | undefined;

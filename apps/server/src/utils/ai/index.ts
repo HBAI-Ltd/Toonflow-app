@@ -242,6 +242,7 @@ export function streamAi(
   signal: AbortSignal,
   references: Awaited<ReturnType<typeof readAiReferences>> = [],
   thinkingLevel?: ThinkingLevel,
+  purpose?: "providerAssistant",
 ) {
   const { provider, model: configuredModel, baseUrl } = configured;
   const model: Model<typeof provider.protocol> = {
@@ -271,7 +272,7 @@ export function streamAi(
     reasoning: thinkingLevel === "off" ? undefined : thinkingLevel,
     apiKey: provider.apiKey,
     headers: provider.headers,
-    ...getLocalModelAuth(configured),
+    ...getLocalModelAuth(configured, purpose),
     signal,
     ...(configured.route ? { maxTokens: configuredModel.maxOutputTokens } : {}),
     // 此入口没有 AgentSession，仅重试尚未交付响应的请求，已输出的流不能直接拼接重放。

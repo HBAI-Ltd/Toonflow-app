@@ -39,12 +39,12 @@
         <el-button v-if="publicWeb" :icon="IconFolderOpen" :disabled="busy" @click="chooseScene">从项目打开</el-button>
       </div>
       <div class="sceneGrid">
-        <button v-loading="creating" class="sceneCreate" type="button" :disabled="busy" :aria-busy="creating" @click="createScene">
+        <button v-loading="creating && !preparing" class="sceneCreate" type="button" :disabled="busy" :aria-busy="creating" @click="createScene">
           <span class="createFloor" aria-hidden="true" />
           <span class="createIcon"><icon-plus :size="22" aria-hidden="true" /></span>
           <span class="createTitle">新建场景</span>
         </button>
-        <projectCard v-for="scene in workspaceStore.recentScenes" :key="scene.directory" :project="scene" :disabled="busy" @select="openScene(scene.directory)">
+        <projectCard v-for="scene in workspaceStore.recentScenes" :key="scene.directory" :project="scene" :disabled="busy" @select="openScene(scene.directory, $event)">
           <template #actions>
             <el-dropdown-item :icon="IconPencil" @click="renameScene(scene)">重命名</el-dropdown-item>
             <el-dropdown-item class="removeAction" :icon="IconTrash" divided title="从列表移除，不删除文件" @click="workspaceStore.removeScene(scene.directory)">移除场景</el-dropdown-item>
@@ -53,7 +53,10 @@
       </div>
     </section>
     <workspacePicker ref="picker" hideTrigger existingOnly />
-    <sceneProject v-if="projectDirectory" ref="scene" :nodeName="nodeName" :directory="projectDirectory" :request="sceneRequest" :creating="creating" @close="projectDirectory = ''; sceneRequest = undefined; creating = false" />
+    <teleport v-if="workspaceTarget" :to="workspaceTarget">
+      <component v-for="tab in tabs" :is="tab.component" :key="tab.key" ref="scenes" v-bind="tab.props"
+        :tab="tab" :nodeName="nodeName" :active="activePanelTab === tab" @close="closePanelTab(tab)" />
+    </teleport>
   </section>
 </template>
 
@@ -62,31 +65,38 @@ import { markMessages, translate } from "@toonflow/i18n/vue";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import { imageTypes, validatePromptImages } from "@toonflow/node-truman-map/promptImages";
 import axios from "axios";
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { publicWeb } from "@/stores/multiTenant";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconFolderOpen, IconPencil, IconTrash } from "@tabler/icons-vue";
+import { IconCube, IconFolderOpen, IconPencil, IconTrash } from "@tabler/icons-vue";
 import sceneComposer, { durationOptions } from "./sceneComposer.vue";
 import { getClipboardFiles } from "@/lib/clipboard";
 import useWorkspaceFiles, { createProject } from "@/lib/workspaceFiles";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
+import { usePanelWorkspaces } from "@/stores/panelWorkspaces";
 import workspacePicker from "../../workspacePicker.vue";
 import projectCard from "../projects/projectCard.vue";
 import stageScene from "./stageScene.vue";
+import { projectPath } from "./sceneNode";
+import type sceneProject from "./sceneProject.vue";
 import type { SceneRequest } from "./sceneProject.vue";
 
-// 承载 TrumanMap 时要加载 three 等节点运行时，打开场景时才载入。
-const sceneProject = defineAsyncComponent(() => import("./sceneProject.vue"));
-defineProps<{ nodeName: string }>();
-const scene = ref<InstanceType<typeof sceneProject>>();
-defineExpose({ openScene, saveBeforeChange: () => scene.value?.saveBeforeChange() });
+const props = defineProps<{ nodeName: string; active: boolean; workspaceTarget?: HTMLElement }>();
+const emit = defineEmits<{ back: [] }>();
+const { tabs, activePanelTab, openWorkspace, showPanelTab, closePanelTab } = usePanelWorkspaces("trumanMap", () => emit("back"));
+const scenes = ref<InstanceType<typeof sceneProject>[]>([]);
 const workspaceStore = useWorkspaceStore();
 // 白模插件的生成入口依赖 singleAgent，成员端只有普通画布对话，不能发送预演请求。
 const agentAvailable = computed(() => !publicWeb.value);
 const picker = ref<InstanceType<typeof workspacePicker>>();
-// 正在打开的场景文件夹；有值时承载 TrumanMap 场景编辑器，退出后清空。打开成功的场景记入“我的白模场景”。
-const projectDirectory = ref("");
-// 只有从“新建场景”进入时在该卡片上转圈，点已有场景卡片打开时不转。
+// 列表只负责选目录。编辑器随标签常驻，只有前台正在加载的场景需要全屏遮罩。
+const preparing = ref(false);
+const opening = computed(() => {
+  const tab = activePanelTab.value;
+  if (tab?.panelId !== "trumanMap") return props.active && preparing.value;
+  return !scenes.value.some(scene => scene.directory === tab.id && scene.ready);
+});
+defineExpose({ opening, openScene, saveBeforeChange });
 const creating = ref(false);
 
 async function createScene() {
@@ -94,11 +104,11 @@ async function createScene() {
   creating.value = true;
   try {
     const directory = publicWeb.value ? (await createProject(translate("未命名白模场景"))).id : await picker.value?.chooseDirectory();
-    if (directory) projectDirectory.value = directory;
+    if (directory) await openScene(directory);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : translate("无法新建白模场景，请重试"));
   } finally {
-    if (!projectDirectory.value) creating.value = false;
+    creating.value = false;
   }
 }
 
@@ -107,8 +117,54 @@ async function chooseScene() {
   if (directory) openScene(directory);
 }
 
-function openScene(directory: string) {
-  if (!busy.value) projectDirectory.value = directory;
+let pending: AbortController | undefined;
+watch(() => props.active, active => { if (!active) pending?.abort(); });
+onBeforeUnmount(() => pending?.abort());
+
+async function openScene(directory: string, trigger?: HTMLElement, request?: SceneRequest) {
+  if (!props.active || preparing.value) return;
+  const opened = tabs.value.find(tab => tab.id === directory);
+  if (opened && !request) return showPanelTab(opened);
+  preparing.value = true;
+  pending = new AbortController();
+  const { signal } = pending;
+  try {
+    // 打开时才载入 three 等节点运行时。用工作区返回的规范目录去重，路由中只出现标签的随机标识。
+    const [listing, page] = await Promise.all([useWorkspaceFiles(directory).list("", signal), import("./sceneProject.vue")]);
+    if (signal.aborted) return;
+    if (request && !listing.empty) return void ElMessage.warning("该文件夹不为空，请重新选择空文件夹；已有场景请在“我的白模场景”里打开。");
+    const id = listing.directory;
+    const hasScene = listing.entries.some(entry => entry.path === projectPath && entry.type === "file");
+    if (!hasScene && publicWeb.value && !creating.value) {
+      const confirmed = await ElMessageBox.confirm("该项目还没有白模场景，要在这个项目中创建吗？", "新建白模场景", {
+        confirmButtonText: "新建场景", cancelButtonText: "取消",
+      }).then(() => true, () => false);
+      if (!confirmed || signal.aborted) return;
+    }
+    const name = workspaceStore.recentScenes.find(scene => scene.directory === id)?.name ?? listing.name;
+    openWorkspace({
+      id, title: name || translate("白模预演"), icon: IconCube, component: page.default, trigger,
+      props: { hasScene, projectName: listing.name, request },
+    });
+  } catch (error) {
+    if (signal.aborted) return;
+    if (publicWeb.value && axios.isAxiosError(error) && error.response?.status === 404) {
+      void workspaceStore.refreshRecentProjects();
+      ElMessage.error("场景所属项目已不可用，请在“从项目打开”中查看当前可用的项目。");
+    } else {
+      ElMessage.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : "场景编辑器加载失败，请重试");
+    }
+  } finally {
+    preparing.value = false;
+  }
+}
+
+// 节点脚本和样式由所有场景共享，全部保存成功后才允许换版本。
+async function saveBeforeChange() {
+  if (!scenes.value.length) return;
+  await Promise.all(scenes.value.map(scene => scene.saveBeforeChange()));
+  const { unloadNodeComponent } = await import("@/pages/workspace/panels/canvas/loadNodeComponent");
+  unloadNodeComponent(props.nodeName);
 }
 
 // 成员端按项目名查找和交接，单机仍使用本地场景别名。
@@ -131,9 +187,8 @@ const reasoningEffort = ref("");
 const composer = ref<InstanceType<typeof sceneComposer>>();
 // 首页输入框选的场景文件夹；“生成预演”在这里新建场景并把描述发给内置 Agent。
 const sceneDirectory = ref("");
-const sceneRequest = ref<SceneRequest>();
 const generating = ref(false);
-const busy = computed(() => creating.value || generating.value || !!projectDirectory.value || !!picker.value?.selecting || !!composer.value?.selecting);
+const busy = computed(() => creating.value || generating.value || preparing.value || !!picker.value?.selecting || !!composer.value?.selecting);
 const canGenerate = computed(() => !busy.value && !pendingPastes.value && (!!prompt.value.trim() || !!images.value.length));
 
 // 首页在插件载入前就显示这些校验提示，宿主字典也要收录。
@@ -175,18 +230,13 @@ async function generate() {
   if (!canGenerate.value) return;
   generating.value = true;
   try {
-    const { empty, directory } = await useWorkspaceFiles(sceneDirectory.value).list();
-    if (!empty) return void ElMessage.warning("该文件夹不为空，请重新选择空文件夹；已有场景请在“我的白模场景”里打开。");
     const seconds = durationOptions.find(option => option.value === duration.value && option.value !== "auto");
     const description = prompt.value.trim() || "请参考附图搭建白模场景。";
-    sceneRequest.value = {
+    await openScene(sceneDirectory.value, undefined, {
       prompt: seconds ? `${description}\n\n预演时长：约${seconds.value}秒。` : description,
       images: [...images.value],
       model: selectedModel.value, reasoningEffort: reasoningEffort.value, format: aspectRatio.value,
-    };
-    projectDirectory.value = directory;
-  } catch (error) {
-    ElMessage.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || "无法读取文件夹，请重试" : error instanceof Error ? error.message : "无法读取文件夹，请重试");
+    });
   } finally {
     generating.value = false;
   }

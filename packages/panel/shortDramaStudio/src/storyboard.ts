@@ -9,7 +9,7 @@ export function newClip(content: string, duration: number): Clip {
   return { id: crypto.randomUUID(), content, duration, prompt: "", promptHistory: [] };
 }
 
-async function durations(ctx: StudioContext) {
+export async function videoDurations(ctx: StudioContext) {
   const { videoRatio, videoSize } = ctx.models;
   const model = await videoModel(ctx);
   if (!model) return [];
@@ -21,7 +21,7 @@ async function durations(ctx: StudioContext) {
 
 export async function splitEpisode(ctx: StudioContext, episode: Episode) {
   if (episode.clips.some(c => c.media?.pending)) throw new Error("请先等待视频任务完成");
-  const times = await durations(ctx);
+  const times = await videoDurations(ctx);
   const min = times[0] ?? 4;
   const max = times.at(-1) ?? 15;
   const lines = episode.content.replace(/\s*(?=[△【])|(?<=】)\s*|\s+(?=[\u4e00-\u9fa5]{1,6}(?:（[^）]*）)?[：:])/g, "\n")

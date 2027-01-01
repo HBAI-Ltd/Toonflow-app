@@ -23,6 +23,10 @@
           :aria-selected="activeIndex === index"
           @mouseenter="activeIndex = index"
           @click="selectNode(index)">
+          <span v-preview class="nodePreview" :data-node-id="item.node.id" aria-hidden="true">
+            <img v-if="previews.has(item.node.id)" :key="previews.get(item.node.id)" :src="previews.get(item.node.id)" alt="" draggable="false" decoding="async" fetchpriority="low" @load="showThumbnail" />
+            <component v-if="visibleRows.has(item.node.id)" :is="getNodeIcon(item.node.type) ?? IconBox" :size="18" />
+          </span>
           <span class="nodeLabel">
             <span>{{ item.label }}</span>
             <span v-if="item.group" class="groupPath" :title="item.group">{{ item.group }}</span>
@@ -36,21 +40,65 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
 import { translate } from "@toonflow/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
-import { IconSearch } from "@tabler/icons-vue";
+import { IconBox, IconSearch } from "@tabler/icons-vue";
+import { mentionNodeOutputs } from "@toonflow/contracts/agent/mentionSources";
+import { thumbnailKind, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
+import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { useWorkspaceProject } from "@/stores/workspace";
 import type { InputInstance } from "element-plus";
+import { assetFilePath } from "../canvasFiles";
+import { getNodeIcon } from "../loadNodeComponent";
 import { getNodeAncestors } from "../selectionNodes";
+import { selectCanvasNode, useFitCanvasView } from "../useCanvasView";
 
 const props = defineProps<{ disabled?: boolean; nodeOptions: { type: string; label: string }[] }>();
 const emit = defineEmits<{ beforeFocus: [] }>();
 const flow = useVueFlow();
+const fitView = useFitCanvasView();
 const visible = ref(false);
 const query = ref("");
 const activeIndex = ref(0);
 const searchInput = ref<InputInstance>();
 const resultList = ref<HTMLElement>();
+const project = useWorkspaceProject();
+const files = useWorkspaceFiles(() => project.value?.directory);
+
+// 单 HTML 宿主在设置 src 时就开始读取文件。只订阅可见行的输出，只读最小档缩略图，缺封面时保留节点图标。
+const visibleRows = shallowReactive(new Set<string>());
+const rowObserver = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!(target instanceof HTMLElement) || !target.isConnected || !target.dataset.nodeId) continue;
+    if (isIntersecting) visibleRows.add(target.dataset.nodeId);
+    else visibleRows.delete(target.dataset.nodeId);
+  }
+});
+const vPreview = {
+  mounted(element: HTMLElement) { rowObserver.observe(element); },
+  beforeUnmount(element: HTMLElement) {
+    rowObserver.unobserve(element);
+    if (element.dataset.nodeId) visibleRows.delete(element.dataset.nodeId);
+  },
+};
+onBeforeUnmount(() => rowObserver.disconnect());
+const previews = computed(() => {
+  const urls = new Map<string, string>();
+  if (!visible.value || !project.value?.directory) return urls;
+  for (const id of visibleRows) {
+    const node = flow.findNode(id);
+    if (!node) continue;
+    const path = assetFilePath(mentionNodeOutputs(node).find(output => output.thumbnail)?.thumbnail?.url);
+    if (path && thumbnailKind(path)) urls.set(id, files.thumbnailUrl(path, thumbnailSizes[0]!));
+  }
+  return urls;
+});
+
+function showThumbnail(event: Event) {
+  if (event.target instanceof HTMLImageElement) event.target.classList.add("loaded");
+}
+
 const candidates = computed(() => {
   if (!visible.value) return [];
   const types = new Map(props.nodeOptions.map(item => [item.type, item.label]));
@@ -93,12 +141,10 @@ async function selectNode(index: number) {
   if (!node || props.disabled) return;
   visible.value = false;
   emit("beforeFocus");
-  flow.removeSelectedElements();
-  if (node.selectable !== false) flow.addSelectedNodes([node]);
-  flow.nodesSelectionActive.value = false;
+  selectCanvasNode(flow, node);
   await nextTick();
   if (!props.disabled && flow.findNode(node.id) === node) {
-    await flow.fitView({ nodes: [node.id], padding: 0.4, maxZoom: 1.4, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200 });
+    await fitView({ nodes: [node.id], padding: 0.4, maxZoom: 1.4, duration: 200 });
   }
 }
 
@@ -131,8 +177,31 @@ defineExpose({ open });
       cursor: pointer;
 
       &[aria-selected="true"] { background: var(--el-color-primary-light-9); }
+      .nodePreview {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 36px;
+        height: 36px;
+        border-radius: 5px;
+        overflow: hidden;
+        color: var(--el-text-color-secondary);
+        background: var(--el-fill-color-light);
+
+        img {
+          grid-area: 1 / 1;
+          width: 36px;
+          height: 36px;
+          object-fit: cover;
+          visibility: hidden;
+          &.loaded { visibility: visible; }
+          &.loaded + * { display: none; }
+        }
+        > :last-child { grid-area: 1 / 1; }
+      }
       .nodeLabel {
         display: grid;
+        flex: 1;
         gap: 2px;
         min-width: 0;
 

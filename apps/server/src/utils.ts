@@ -1,5 +1,6 @@
 import * as assets from "@/utils/assets";
 import * as browser from "@/utils/browser";
+import * as canvasImport from "@/utils/canvasImport";
 import * as singleAgent from "@/utils/singleAgent";
 import * as desktop from "@/utils/desktop";
 import * as providerDebug from "@/utils/media/debug";
@@ -59,6 +60,7 @@ import * as pageEvents from "@/utils/pageEvents";
 export default {
   assets,
   browser,
+  canvasImport,
   singleAgent,
   desktop,
   providerDebug,

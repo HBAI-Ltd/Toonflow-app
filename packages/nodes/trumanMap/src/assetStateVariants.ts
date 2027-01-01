@@ -1,5 +1,7 @@
-import { Box3, BoxGeometry, CapsuleGeometry, CatmullRomCurve3, Color, ConeGeometry, CylinderGeometry, Euler, LatheGeometry, Quaternion, ShapeUtils, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3 } from "three";
-import { part } from "./assetModelParts";
+import { Box3, BoxGeometry, Color, Euler, Quaternion, ShapeUtils, Vector2, Vector3 } from "three";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { part, verticalBounds } from "./assetModelParts";
+import { partGeometry } from "./modelSurfaces";
 import { getAssetItemType } from "./assetMetadata";
 import type { ModelPart } from "./assetModelParts";
 import type { AssetItemType, AssetState, SceneAsset, Vector3Value } from "./sceneDocument";
@@ -24,51 +26,18 @@ function localOffset(item: ModelPart, offset: Vector3Value) {
   return new Vector3(offset.x * item.scale.x, offset.y * item.scale.y, offset.z * item.scale.z).applyQuaternion(rotationOf(item)).add(new Vector3(item.position.x, item.position.y, item.position.z));
 }
 
-function triangleCount(item: ModelPart) {
-  if (item.shape === "mesh") return (item.indices?.length ?? item.vertices?.length ?? 0) / 3;
-  if (item.shape === "extrude") return 4 * (item.profile?.length ?? 0);
-  if (item.shape === "lathe") return 48 * Math.max(0, (item.profile?.length ?? 0) - 1);
-  if (item.shape === "tube") return Math.min(256, Math.max(24, ((item.path?.length ?? 2) - 1) * 8)) * 16;
-  return { box: 12, sphere: 384, cylinder: 64, cone: 32, torus: 576, capsule: 512 }[item.shape];
-}
-
 function replacePart(parts: ModelPart[], index: number, replacement: ModelPart[]) {
-  if (index < 0 || !replacement.length || parts.length - 1 + replacement.length > 120) return false;
-  const nextTriangles = parts.reduce((sum, item) => sum + triangleCount(item), 0) - triangleCount(parts[index]!) + replacement.reduce((sum, item) => sum + triangleCount(item), 0);
-  if (nextTriangles > 50000) return false;
+  if (index < 0 || !replacement.length) return false;
   parts.splice(index, 1, ...replacement);
   return true;
 }
 
-function verticalBounds(item: ModelPart): [number, number] {
-  const rotation = rotationOf(item);
-  const x = new Vector3(1, 0, 0).applyQuaternion(rotation).y * item.scale.x;
-  const y = new Vector3(0, 1, 0).applyQuaternion(rotation).y * item.scale.y;
-  const z = new Vector3(0, 0, 1).applyQuaternion(rotation).y * item.scale.z;
-  const center = item.position.y;
-  const radial = Math.hypot(x, z);
-  if (item.shape === "box") { const radius = (Math.abs(x) + Math.abs(y) + Math.abs(z)) / 2; return [center - radius, center + radius]; }
-  if (item.shape === "sphere") { const radius = Math.hypot(x, y, z) / 2; return [center - radius, center + radius]; }
-  if (item.shape === "capsule") { const radius = (Math.hypot(x, y, z) + Math.abs(y)) / 4; return [center - radius, center + radius]; }
-  if (item.shape === "cylinder") { const radius = (radial + Math.abs(y)) / 2; return [center - radius, center + radius]; }
-  if (item.shape === "cone") return [center + Math.min(-y / 2 - radial / 2, y / 2), center + Math.max(-y / 2 + radial / 2, y / 2)];
-  if (item.shape === "torus") { const radius = Math.hypot(x, y) * 0.35 + Math.hypot(x, y, z) * 0.15; return [center - radius, center + radius]; }
-  if (item.shape === "lathe") return [center + Math.min(...item.profile!.map(point => point.y * y - point.x * radial)), center + Math.max(...item.profile!.map(point => point.y * y + point.x * radial))];
-  if (item.shape === "extrude") return [center + Math.min(...item.profile!.map(point => point.x * x + point.y * y)) - Math.abs(z) * (item.depth ?? 0.2) / 2, center + Math.max(...item.profile!.map(point => point.x * x + point.y * y)) + Math.abs(z) * (item.depth ?? 0.2) / 2];
-  if (item.shape === "mesh") { const heights = item.vertices!.map(point => center + point.x * x + point.y * y + point.z * z); return [Math.min(...heights), Math.max(...heights)]; }
-  const curve = new CatmullRomCurve3(item.path!.map(point => new Vector3(point.x, point.y, point.z)), false, "centripetal");
-  const geometry = new TubeGeometry(curve, Math.min(256, Math.max(24, (item.path!.length - 1) * 8)), item.radius ?? 0.08, 8, false);
-  try {
-    const attribute = geometry.getAttribute("position");
-    let min = Infinity; let max = -Infinity;
-    for (let index = 0; index < attribute.count; index++) { const height = center + attribute.getX(index) * x + attribute.getY(index) * y + attribute.getZ(index) * z; min = Math.min(min, height); max = Math.max(max, height); }
-    return [min, max];
-  } finally { geometry.dispose(); }
-}
-
 function boundsOf(item: ModelPart) {
   const bounds = new Box3();
-  if (item.vertices) for (const point of item.vertices) bounds.expandByPoint(new Vector3(point.x, point.y, point.z));
+  if (item.vertices) {
+    const point = new Vector3();
+    for (const i of item.indices ?? item.vertices.keys()) bounds.expandByPoint(point.copy(item.vertices[i]!));
+  }
   else if (item.path) for (const point of item.path) bounds.expandByPoint(new Vector3(point.x, point.y, point.z));
   else if (item.profile) for (const point of item.profile) {
     if (item.shape === "lathe") { bounds.expandByPoint(new Vector3(-point.x, point.y, -point.x)); bounds.expandByPoint(new Vector3(point.x, point.y, point.x)); }
@@ -99,7 +68,7 @@ function primaryPart(parts: ModelPart[], predicate: (item: ModelPart) => boolean
 
 function meshPart(item: ModelPart, vertices: Vector3Value[], indices: number[], name: string): ModelPart {
   const result = { ...item, name, shape: "mesh" as const, vertices, indices };
-  delete result.profile; delete result.depth; delete result.path; delete result.radius;
+  delete result.profile; delete result.depth; delete result.path; delete result.radius; delete result.bevel;
   return result;
 }
 
@@ -133,20 +102,24 @@ function chippedBox(item: ModelPart, level: number): ModelPart {
 
 function primitiveMesh(item: ModelPart): ModelPart | undefined {
   if (item.shape === "mesh") return { ...item, indices: item.indices ?? item.vertices!.map((_point, index) => index) };
-  // ACT: 只网格化被破坏的单个部件，圆周最多12段；32点旋转轮廓也保持在512顶点预算内。
-  const geometry = item.shape === "box" ? new BoxGeometry(1, 1, 1) : item.shape === "sphere" ? new SphereGeometry(0.5, 12, 8) : item.shape === "cylinder" ? new CylinderGeometry(0.5, 0.5, 1, 12) : item.shape === "cone" ? new ConeGeometry(0.5, 1, 12) : item.shape === "torus" ? new TorusGeometry(0.35, 0.15, 8, 16) : item.shape === "capsule" ? new CapsuleGeometry(0.25, 0.5, 4, 12) : item.shape === "lathe" ? new LatheGeometry(item.profile!.map(point => new Vector2(point.x, point.y)), 12) : undefined;
-  if (!geometry) return;
+  if (item.shape === "extrude" || item.shape === "tube") return;
+  // 复用完整模型的曲面。额外细分平直段以便切割，合并经线接缝与极点后再按硬边重算法线。
+  const geometry = partGeometry(item, 10);
+  geometry.deleteAttribute("uv");
+  geometry.deleteAttribute("normal");
+  const welded = mergeVertices(geometry, 1e-7);
+  geometry.dispose();
   try {
-    const attribute = geometry.getAttribute("position");
+    const attribute = welded.getAttribute("position");
     const vertices = Array.from({ length: attribute.count }, (_, index) => ({ x: attribute.getX(index), y: attribute.getY(index), z: attribute.getZ(index) }));
-    const source = geometry.index ? Array.from(geometry.index.array) : vertices.map((_value, index) => index);
+    const source = welded.index!.array;
     const indices: number[] = [];
     for (let index = 0; index < source.length; index += 3) {
       const a = vertices[source[index]!]!; const b = vertices[source[index + 1]!]!; const c = vertices[source[index + 2]!]!;
       if (new Vector3(b.x - a.x, b.y - a.y, b.z - a.z).cross(new Vector3(c.x - a.x, c.y - a.y, c.z - a.z)).lengthSq() >= 1e-16) indices.push(source[index]!, source[index + 1]!, source[index + 2]!);
     }
-    return meshPart(item, vertices, indices, item.name);
-  } finally { geometry.dispose(); }
+    if (indices.length) return meshPart(item, vertices, indices, item.name);
+  } finally { welded.dispose(); }
 }
 
 function clippedRoof(item: ModelPart, level: number): ModelPart {
@@ -216,7 +189,7 @@ function shortenPart(item: ModelPart, fraction: number, keepTop = false) {
 }
 
 function dentedBox(item: ModelPart, level: number): ModelPart {
-  const geometry = new BoxGeometry(1, 1, 1, 2, 2, 2);
+  const geometry = new BoxGeometry(1, 1, 1, 8, 8, 8);
   try {
     const attribute = geometry.getAttribute("position");
     const vertices = Array.from({ length: attribute.count }, (_, index) => {
@@ -237,7 +210,7 @@ function tilted(parts: ModelPart[], bounds: Box3, degrees: number) {
     item.position = { x: point.x, y: point.y, z: point.z };
     item.rotation = { x: rotation.x * 180 / Math.PI, y: rotation.y * 180 / Math.PI, z: rotation.z * 180 / Math.PI };
   }
-  const floor = Math.min(...parts.map(item => verticalBounds(item)[0]));
+  const floor = parts.reduce((min, item) => Math.min(min, verticalBounds(item)[0]), Infinity);
   for (const item of parts) item.position.y += bounds.min.y - floor;
 }
 
@@ -262,16 +235,14 @@ function splitStone(item: ModelPart, level: number): ModelPart[] {
 function addDebris(parts: ModelPart[], bounds: Box3, color: string, level: number, seed: number, type: AssetItemType) {
   const size = bounds.getSize(new Vector3());
   const middle = bounds.getCenter(new Vector3());
-  const slots = Math.min(120 - parts.length, level === 1 ? 1 : level === 2 ? 3 : 5);
-  // 碎片只使用剩余预算，不能为了加装饰截掉原模型部件。
-  let triangles = parts.reduce((sum, item) => sum + triangleCount(item), 0);
-  for (let index = 0; index < slots && triangles + 12 <= 50000; index++) {
+  const slots = level === 1 ? 1 : level === 2 ? 3 : 5;
+  for (let index = 0; index < slots; index++) {
     const angle = (seed % 360 + index * 137) * Math.PI / 180;
     const width = Math.max(0.025, Math.min(0.55, Math.max(size.x, size.z) * (0.025 + index * 0.004)));
     const panel = type === "交通" && level >= 2 && index === 0;
     const fragment = part(panel ? "脱落车身板件" : "脱落碎片", "box", color, [middle.x + Math.cos(angle) * size.x * 0.55, bounds.min.y + width * 0.16, middle.z + Math.sin(angle) * size.z * 0.5], panel ? [Math.max(0.1, size.x * 0.3), 0.025, Math.max(0.12, size.z * 0.15)] : [width, width * 0.32, width * 0.65], [index % 2 * 13, seed % 75 + index * 37, index % 2 * 9]);
     fragment.position.y += bounds.min.y - verticalBounds(fragment)[0];
-    parts.push(fragment); triangles += 12;
+    parts.push(fragment);
   }
 }
 
@@ -329,8 +300,8 @@ function damageModel(parts: ModelPart[], type: AssetItemType, level: number, see
   } else if (type === "交通") {
     let body = primaryPart(parts, item => /车身|车厢|货厢|驾驶室|乘员舱|舱体|座舱|吊舱|机壳|气囊|艇身|船壳/.test(item.name) && !/玻璃|窗|风挡|挡风|灯|光带/.test(item.name));
     if (body < 0) body = primaryPart(parts, item => item.shape === "box" && /车座|座箱|主机体|底盘/.test(item.name));
-    if (body >= 0) replacePart(parts, body, [parts[body]!.shape === "box" ? dentedBox(parts[body]!, level) : chipPart(parts[body]!, level)]);
-    else replaceChip(primary);
+    if (body >= 0 && parts[body]!.shape === "box") replacePart(parts, body, [dentedBox(parts[body]!, level)]);
+    else replaceChip(body >= 0 ? body : primary);
     if (level >= 2) {
       const tire = parts.find(item => /轮胎|木车轮|车轮|带铁箍木轮|货车轮|滑板车轮|着陆轮/.test(item.name) && !/辐|轴|盖/.test(item.name));
       if (tire) {

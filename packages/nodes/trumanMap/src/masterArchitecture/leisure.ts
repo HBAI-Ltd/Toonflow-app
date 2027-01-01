@@ -1,10 +1,11 @@
+import { liftHill, observationWheel } from "./largeEquipment";
 import { base, box, colors, cone, cylinder, design, gantry, openTank, pool, pipe, rail, slats, stairs } from "./structures";
 import { part } from "../assetModelParts";
 
 // 固定式公共游憩构造按主运动机构划分，车辆或便携玩具不在本组。
 export const leisureDesigns = [
-  design("大型摩天轮支承架","双侧A形支架承托大轮，轮缘悬挂始终竖直的乘员厢",()=>[base(12,9),...[-1,1].map(s=>rail([s*4.5,0.2,0],[0,7,0],0.5)),part("摩天轮主环","torus",colors.metal,[0,7,0],[11,11,0.5]),...Array.from({length:10},(_,i)=>{const a=i*Math.PI/5;return [rail([0,7,0],[Math.cos(a)*5,7+Math.sin(a)*5,0],0.12),box("悬挂乘员厢",Math.cos(a)*5,6.3+Math.sin(a)*5,0,1,1.3,1.5)];}).flat()],"设施"),
-  design("过山车链条提升坡","斜轨之间的连续牵引链把列车拖上坡顶，边侧设检修走梯",()=>[base(9,17),...[-1,1].map(s=>pipe("坡道轨",[s,0.8,-7],[s,8,7],0.15)),pipe("中央牵引链",[0,0.8,-7],[0,8,7],0.08),...Array.from({length:8},(_,i)=>box("轨枕支梁",0,0.8+i*1.03,-7+i*2,3,0.18,0.3)),...[-1,1].map(s=>rail([s*1.5,0.3,5],[s*1.5,7,5],0.3)),...stairs(2.3,-7,1,14,0.5,1)],"设施"),
+  design("大型摩天轮支承架","双侧A形支架承托大轮，轮缘悬挂始终竖直的乘员厢", observationWheel, "设施"),
+  design("过山车链条提升坡", "斜轨之间的连续牵引链把列车拖上坡顶，边侧设检修走梯", liftHill, "设施"),
   design("自由落体跳楼机","环座沿高塔导轨提升，底部磁制动鳍板减速下落轿架",()=>[base(9,9),box("高塔导向核心",0,8,0,1.8,15.5,1.8),cylinder("环座回转平台",0,9,0,4.7,0.5),...Array.from({length:8},(_,i)=>{const a=i*Math.PI/4;return box("外向安全座椅",Math.cos(a)*2.2,9.8,Math.sin(a)*2.2,0.7,1.3,0.7);}),...slats("磁制动鳍板",8,[-1.2,1.6,-1.2],[0.35,0,0],[0.08,2,0.5])],"设施"),
   design("海盗船摆动支架","两侧高轴承架支撑悬摆船舱，通过摆动驱动产生往复俯冲",()=>[...gantry(11,8,8),...[-1,1].map(s=>rail([s*4.5,7.5,0],[s*1.8,2,0],0.3)),box("弧形摆船座舱",0,2,0,8,1.4,4),...slats("舱内排座",6,[-3,2.8,0],[1.2,0,0],[0.6,0.7,3]),pipe("顶部摆动横轴",[-5.5,7.5,0],[5.5,7.5,0],0.4)],"设施"),
   design("旋转木马固定平台","圆形回转台上方多根升降杆随顶部偏心机构起伏",()=>[base(11,11),cylinder("圆形回转台",0,0.8,0,9,0.6),cone("顶部装饰承篷",0,5.8,0,10,1.6),cylinder("中央驱动柱",0,3.4,0,0.8,5),...Array.from({length:10},(_,i)=>{const a=i*Math.PI/5;return [pipe("偏心升降杆",[Math.cos(a)*3.4,1,Math.sin(a)*3.4],[Math.cos(a)*3.4,5.4,Math.sin(a)*3.4],0.08),box("升降骑乘座",Math.cos(a)*3.4,1.7+i%2*0.5,Math.sin(a)*3.4,0.8,0.8,1.4)];}).flat()],"设施"),

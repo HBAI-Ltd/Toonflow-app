@@ -1,7 +1,5 @@
 {
   "0 表示不限制": "0 ang walang limitasyon",
-  "保存后立即应用于所有使用默认上限的账号。填 0 表示不限制。超出上限后无法新建项目、上传文件或发起生成。": "Pagkatapos ng salo, ito ay itinatag sa lahat ng mga account na gumagamit ng default limit. Fill sa 0 para sa walang limit. Hindi mo maaaring makakuha ng mga bagong proyekto, upload ng mga file, o initiate mga generations pagkatapos ng limit ay mag-aalis.",
-  "不含回收站里的项目；用量每 30 秒统计一次。": "Ang mga item sa recycling bin ay hindi mag-uusap; ang paggamit ay mag-uusap sa bawat 30 segundo.",
   "不限制": "Wala ang limitasyon",
   "撤销修改": "Ang mga pagbabago ay mag-anulungan",
   "单独上限（MB）": "Mga katapusan ng mga tao ( MB )",
@@ -20,13 +18,11 @@
   "默认空间上限已更新": "Ang default space limits ay updated",
   "默认配额": "Mga Kuto ng Default",
   "默认上限": "Ang mga limit ng upper limit",
-  "默认项目空间上限（MB）": "Ang default Project Space Limit ( MB )",
   "上限": "ang limitasyon",
   "设置个人空间上限": "Mga limitasyon ng personal space",
   "设置默认空间上限": "Ang default space limit ay mag-setting",
   "设置默认上限": "Ang default upper limit ay mag-set",
   "使用默认": "Mga default",
-  "项目空间": "Mga Project Space",
   "项目与空间": "Mga proyekto at ang Space",
   "已恢复默认上限": "Pag-balik sa default ceiling",
   "已用": "Mga Ulat",
@@ -36,5 +32,8 @@
   "账号空间": "ang account space",
   "账号空间上限已更新": "Ang mga limitasyon ng account space ay update",
   "重新读取默认上限": "Pag-aalis ang default upper limit",
-  "重新读取上限": "Pag-aalis ang upper limit"
+  "重新读取上限": "Pag-aalis ang upper limit",
+  "默认账号空间上限（MB）": "Default na limitasyon ng espasyo sa account (MB)",
+  "项目和个人素材库共用账号空间。填 0 表示不限制。保存后立即应用于所有使用默认上限的账号。达到上限后无法新建项目、上传文件或发起生成。": "Magkasalo ang proyekto at personal na aklatan sa espasyo. Ilagay ang 0 para walang limitasyon. Agad itong ilalapat sa mga account na gumagamit ng default pag-save. Sa limitasyon, bawal ang bagong proyekto, pag-upload at pagbuo.",
+  "用量包含本人项目和个人素材库，不含回收站里的项目。": "Kasama ang iyong mga proyekto at aklatan maliban sa proyektong nasa basurahan."
 }

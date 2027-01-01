@@ -87,7 +87,7 @@
           <div><dt>{{ translate("预占中") }}</dt><dd>{{ formatCredits(person.reservedMicros) }}</dd></div>
           <div><dt>{{ translate("累计限额") }}</dt><dd>{{ limitLabel(person) }}</dd></div>
         </dl>
-        <p class="note">{{ translate("单位为 Credits，预占也计入累计限额。") }}</p>
+        <p class="note">{{ t`单位为 ${dashboard?.unit}，预占也计入累计限额。` }}</p>
       </template>
       <teamProjects class="projects" :key="team.id" :projects="team.projects" :owner="owner" :disabled="locked || !!editing"
         @openProject="emit('openProject', $event)" @share="change({ action: 'share', projectId: $event }, translate('已共享项目'))"
@@ -99,7 +99,7 @@
         <h3>{{ translate("团队成员") }}<span>{{ team.members.length }}</span></h3>
         <div class="columns" aria-hidden="true">
           <span>{{ translate("成员") }}</span>
-          <span>{{ translate("累计消费（Credits）") }}</span>
+          <span>{{ t`累计消费（${dashboard?.unit}）` }}</span>
           <span>{{ translate("累计限额") }}</span>
           <span>{{ translate("操作") }}</span>
         </div>
@@ -144,7 +144,7 @@
           <form v-if="editing === person.userId" class="limitForm" @submit.prevent="saveLimit">
             <el-input ref="limitInputs" v-model="value" :disabled="locked" :maxlength="17" inputmode="decimal"
               :aria-label="translate('累计限额')" :placeholder="translate('不限额')" @keydown.esc="cancel">
-              <template #suffix>Credits</template>
+              <template #suffix>{{ dashboard?.unit }}</template>
             </el-input>
             <div class="actions">
               <el-button :disabled="locked" @click="cancel">{{ translate("取消") }}</el-button>
@@ -181,7 +181,7 @@ import "element-plus/es/components/message-box/style/css";
 const props = defineProps<MemberContext & { disabled: boolean }>();
 const emit = defineEmits<{ openProject: [id: string] }>();
 const assetNoticeId = useId();
-const dashboard = ref<TeamDashboard>();
+const dashboard = ref<TeamDashboard & { unit: string }>();
 const team = computed(() => dashboard.value?.team);
 const owner = computed(() => !!team.value && team.value.ownerUserId === dashboard.value?.userId);
 const successorName = computed(() => team.value?.members.find(person => person.userId === team.value?.transfer?.userId)?.userName);
@@ -331,7 +331,7 @@ async function load(data?: Record<string, unknown>, success?: string, quiet = fa
   try {
     if (data) await submitCommand(data, signal, success);
     if (signal.aborted) return;
-    const result = await props.request<TeamDashboard>({ method: "GET", url, signal });
+    const result = await props.request<TeamDashboard & { unit: string }>({ method: "GET", url, signal });
     if (signal.aborted || (quiet && (editing.value || confirming))) return;
     if (result.team?.id !== team.value?.id || result.team?.ownerUserId !== team.value?.ownerUserId) {
       cancel();

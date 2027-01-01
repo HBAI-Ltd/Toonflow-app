@@ -5,6 +5,7 @@ import cors from "cors";
 import { z } from "zod";
 import { dirname, resolve } from "node:path";
 import { lstat, readFile, readdir, unlink } from "@toonflow/file";
+import { isGlbUpload } from "@toonflow/node-shared/glb";
 import type { Request, Response, NextFunction } from "express";
 import buildRoute from "@/core";
 import { errorFromCause } from "@/lib/responseFormat";
@@ -13,8 +14,9 @@ import desktopRequest from "@/lib/desktop";
 import { getRuntimePlatform } from "@/lib/platform";
 import initializePlugins from "@/utils/plugins/initialize";
 import { panelNameFromFile } from "@toonflow/panel-scaffold/metadata";
-import { languageRequest, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
+import { languageRequest, runWithLocale, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
+import { useFileCatalogs } from "@toonflow/i18n/node";
 import { canvasPrompt } from "@toonflow/tool-canvas/runtime";
 import type { ResolveModelRunner } from "@/types/localModels";
 import { configureModelRunners } from "@/utils/localModel/runners";
@@ -35,6 +37,7 @@ export async function createApp({
   skillsRoot,
   agentsRoot,
   pluginRevision,
+  onToolsReady,
   resolveModelRunner,
   mode,
   startup: initialStartup,
@@ -49,11 +52,13 @@ export async function createApp({
   skillsRoot?: string;
   agentsRoot?: string;
   pluginRevision?: string;
+  onToolsReady?: () => void;
   resolveModelRunner?: ResolveModelRunner;
   mode?: RunMode;
   startup?: Awaited<ReturnType<typeof readStartup>>;
 }) {
   // 先读启动配置再打开配置文件，避免多租户初始化时读取或清理单机设置。
+  useFileCatalogs(resolve(webRoot, "locales"));
   const directory = resolve(dataDirectory ?? process.env.TOONFLOW_DATA_DIR ?? resolve(import.meta.dirname, "../../../data"));
   process.env.TOONFLOW_DATA_DIR = directory;
   let startup = mode === undefined && initialStartup ? initialStartup : await readStartup(directory, mode);
@@ -86,13 +91,15 @@ export async function createApp({
       });
     }
   }
-  setLocaleFallback(() => normalizeLocale((conf.get("settings", {}).ui as { language?: unknown } | undefined)?.language)
-    ?? detectLocale([Intl.DateTimeFormat().resolvedOptions().locale]));
+  const hostLocale = () => normalizeLocale(conf.get("settings.ui.language"))
+    ?? detectLocale([Intl.DateTimeFormat().resolvedOptions().locale]);
+  setLocaleFallback(hostLocale);
   // 用云端文件存储时插件以存储为准：先从存储取回插件和内置插件的安装标记，再装内置插件，装完再同步一次后加载路由。
   const { pluginSyncTrigger, requestPluginSync, startPluginSync } = await import("@/utils/plugins/sync");
   await requestPluginSync();
-  if (dataDirectory && toolsRoot)
-    await initializePlugins(resolve(dataDirectory, "tools"), toolsRoot, /^[a-z][a-zA-Z0-9]*\.tool\.js$/, pluginRevision);
+  const toolRevisions = dataDirectory && toolsRoot
+    ? await (await import("@/utils/plugins/initializeTools")).default(toolsRoot, pluginRevision) : new Map<string, string>();
+  onToolsReady?.();
   if (dataDirectory && nodesRoot) {
     // 独立服务同版本换包时也要同步内置节点。桌面端已经传入构建摘要。
     await initializePlugins(resolve(dataDirectory, "nodes"), nodesRoot, /^[a-z][a-zA-Z0-9]*\.umd\.js$/, pluginRevision, pluginRevision === appVersion);
@@ -114,13 +121,22 @@ export async function createApp({
   if (dataDirectory && agentsRoot) await initializePlugins(resolve(dataDirectory, "agents"), agentsRoot);
   await startPluginSync();
   const app = express();
+  app.locals.toolRevisions = toolRevisions;
   app.locals.appVersion = appVersion;
   if (getRuntimePlatform().desktop) {
-    // 关窗时读取当前模式已保存的值。多租户主机只允许从原生菜单修改，网页账号没有这项权限。
+    // 关窗偏好由本机宿主读写当前模式的配置，多租户网页账号没有这项权限。
     app.locals.getDesktopCloseBehavior = () => conf.get("settings.desktopCloseBehavior");
-    if (startup.mode === "multiTenant") {
-      app.locals.setDesktopCloseBehavior = (value: "tray" | "quit" | "ask") => conf.set("settings.desktopCloseBehavior", value);
-    }
+    app.locals.setDesktopCloseBehavior = (value: "tray" | "quit" | "ask") => conf.set("settings.desktopCloseBehavior", value);
+    app.locals.watchDesktopTraySettings = (refresh: () => void) => {
+      // 保存设置的请求可能仍带着旧语言，托盘始终使用本机刚保存的偏好。
+      const update = () => runWithLocale(hostLocale(), refresh);
+      const stopBehavior = conf.onDidChange("settings.desktopCloseBehavior", update);
+      const stopLanguage = conf.onDidChange("settings.ui.language", update);
+      return () => {
+        stopBehavior();
+        stopLanguage();
+      };
+    };
   }
   app.locals.multiTenant = { enabled: startup.mode === "multiTenant", port: startup.port, locked: startup.locked, webRoot };
   if (startup.mode === "multiTenant") {
@@ -183,7 +199,11 @@ export async function createApp({
   initializePluginServerRuntime(app);
   app.use("/api/pluginServer/message", express.json({ limit: "12mb" }));
   app.use("/a2a", express.json({ limit: "2mb" }));
-  app.use(["/api/workspaces/files/write", "/api/assets/save"], express.raw({ type: "application/octet-stream", limit: "100mb" }));
+  const readBinary = express.raw({ type: "application/octet-stream", limit: "100mb" });
+  app.use("/api/assets/save", readBinary);
+  // GLB 在工作区路由核对项目与路径后再按文件头接收。
+  app.use("/api/workspaces/files/write", (req, res, next) =>
+    req.method === "PUT" && isGlbUpload(req.query) ? next() : readBinary(req, res, next));
   app.use(moduleParser);
   app.use(express.json({ limit: "100mb" }));
   app.use(express.urlencoded({ extended: true, limit: "100mb" }));

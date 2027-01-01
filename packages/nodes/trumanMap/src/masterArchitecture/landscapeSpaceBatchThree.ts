@@ -18,11 +18,11 @@ function crestGuard(width: number, y: number, z: number): ModelPart[] {
 }
 
 function archFootprint(outer: number, inner: number): [number, number][] {
-  return [...Array.from({ length: 14 }, (_, i): [number, number] => { const a = (-55 + i * 110 / 13) * Math.PI / 180; return [Math.sin(a) * outer, Math.cos(a) * outer - 40]; }), ...Array.from({ length: 14 }, (_, i): [number, number] => { const a = (55 - i * 110 / 13) * Math.PI / 180; return [Math.sin(a) * inner, Math.cos(a) * inner - 40]; })];
+  return [...Array.from({ length: 41 }, (_, i): [number, number] => { const a = (-55 + i * 110 / 40) * Math.PI / 180; return [Math.sin(a) * outer, Math.cos(a) * outer - 40]; }), ...Array.from({ length: 41 }, (_, i): [number, number] => { const a = (55 - i * 110 / 40) * Math.PI / 180; return [Math.sin(a) * inner, Math.cos(a) * inner - 40]; })];
 }
 
 function archBand(name: string, outer: number, inner: number, y: number, height: number, color = stone): ModelPart {
-  return part(name, "extrude", color, [0, y + height / 2, 0], [1, 1, 1], [-90, 0, 0], { depth: height, profile: archFootprint(outer, inner).map(([x, z]) => ({ x, y: -z })) });
+  return polygon(name, color, archFootprint(outer, inner), height, [0, y, 0]);
 }
 
 export const landscapeSpaceBatchThreeDesigns = [
@@ -39,6 +39,9 @@ export const landscapeSpaceBatchThreeDesigns = [
     archBand("与薄坝壁同弧线的窄坝顶道路", 40.25, 37.15, 26, .25, "#7b8d86"),
     archBand("上游弧线完整安全挡墙", 40.28, 40.1, 26.25, 1.15),
     archBand("下游弧线完整安全挡墙", 37.3, 37.12, 26.25, 1.15),
+    archBand("弧形检修道下悬挑牛腿承托带", 37.46, 36.93, 25.57, .43, rock),
+    archBand("上游连续挡墙压顶", 40.35, 40.03, 27.4, .12),
+    archBand("下游连续挡墙压顶", 37.37, 37.05, 27.4, .12),
     ...[-1, 1].map(s => part("收拢峡口并承接拱推力的完整岩肩", "box", rock, [s * 32.5, 10, -17], [6, 20, 9], [0, s * 20, 0])),
     ...[-1, 1].map(s => box("拱端与岩肩连接的厚锚块", s * 31.2, 13, -17, 3.8, 26, 4.5)),
   ], "建筑", "现代"),
@@ -65,6 +68,12 @@ export const landscapeSpaceBatchThreeDesigns = [
     damPrism("连续闭合且真实回挑的反弧海堤截面", [[-5, 0], [-4, .5], [-2.5, 1.3], [-1.2, 2.8], [-.5, 4.8], [-.4, 6], [-.7, 7], [-1.4, 7.8], [-2.3, 8.15], [-2.6, 8.8], [-1.8, 8.95], [-.7, 8.55], [.1, 7.9], [3.5, 7.9], [3.5, 0]], 60),
     box("陆侧连续防滑检修道", 0, 7.96, 2, 60, .12, 2.5, "#8b9b91"),
     ...crestGuard(59, 8.02, 3.1),
+    ...Array.from({ length: 9 }, (_, i) => {
+      const contour: [number, number][] = [[-4, .5], [-2.5, 1.3], [-1.2, 2.8], [-.5, 4.8], [-.4, 6], [-.7, 7], [-1.4, 7.8], [-2.3, 8.15], [-2.6, 8.8]];
+      const joint = damPrism("反弧堤沿竖缝止水凸肋", [...contour.map(([z, y]): [number, number] => [z - .13, y]), ...contour.reverse().map(([z, y]): [number, number] => [z + .06, y])], .16, rock);
+      joint.position.x = (i - 4) * 6;
+      return joint;
+    }),
     box("堤趾前方低位抗冲护脚", 0, .2, -5.8, 61, .4, 2.2, rock),
     ...[-1, 1].map(s => box("堤段端部止缝收边", s * 30, 3.8, .8, .25, 7.6, 5.4)),
   ], "建筑", "现代"),
@@ -104,10 +113,14 @@ export const landscapeSpaceBatchThreeDesigns = [
         const w = 14 - i * 10 / 3 - .2, d = 12 - i * 8 / 3 - .2;
         const holes: [number, number][][] = Array.from({ length: 6 }, (_, k) => { const x = (k % 3 - 1) * w / 3, z = (Math.floor(k / 3) - .5) * d / 2; return [[x - w * .11, z - d * .13], [x + w * .11, z - d * .13], [x + w * .11, z + d * .13], [x - w * .11, z + d * .13]]; });
         const plate = polygon("四边承接框架且拥有六个真实通孔的栖息板", stone, [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]], .16, [0, levels[i]! - .08, 0], holes);
-        // ACT: 硬质薄板在盖面和孔壁处分开顶点，避免平均法线把平面渲染成三角凹面；仍在512顶点预算内。
+        // ACT: 硬质薄板在盖面和孔壁处分开顶点，避免平均法线把平面渲染成三角凹面。
         plate.vertices = plate.indices!.map(index => plate.vertices![index]!);
         delete plate.indices;
         parts.push(plate);
+        for (const hole of holes) {
+          const rim = hole.map(([x, z]): Triple => [x, levels[i]! + .045, z]);
+          rim.forEach((from, k) => parts.push(rail(from, rim[(k + 1) % 4]!, .105, rock)));
+        }
       }
     }
     parts.push(...[-1, 1].flatMap(x => [-1, 1].map(z => box("海床上独立宽展抗沉礁脚", x * 7, .16, z * 6, 1.1, .32, 1.1, rock))));

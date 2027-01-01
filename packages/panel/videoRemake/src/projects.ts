@@ -1,5 +1,6 @@
 import type { PanelContext, PanelDirectory, PanelFiles, PanelModelChoice } from "@toonflow/panel-scaffold/runtime";
 import type { ShotInput, VideoTask, VideoVersion } from "./generation";
+import { imagePath, validElements, type ShotElement } from "./elements";
 
 type Database = PanelContext["db"];
 export type Project = { name: string; directory: string; directoryLabel: string };
@@ -7,11 +8,26 @@ export type Shot = ShotInput & {
   id: string;
   index: number;
   prompt: string;
+  instruction?: string;
+  useFrames?: boolean;
+  elements?: ShotElement[];
   targetDuration?: number;
   pending?: VideoTask;
+  retry?: boolean;
+  regenerate?: boolean;
   versions: VideoVersion[];
   selectedPath?: string;
 };
+export type RemakeBrief = {
+  request: string;
+  scope?: string[];
+  scopeBefore?: { ids: string[]; samples: number; requests: number };
+  images: { name: string; path: string }[];
+};
+export const maxBriefImages = 12;
+export const maxBriefLength = 4000;
+export type Movie = { path: string; clips: string[] };
+
 export type Manifest = {
   toonflowVideoRemake: true;
   version: 1;
@@ -22,6 +38,9 @@ export type Manifest = {
   width: number;
   height: number;
   shots: Shot[];
+  brief?: RemakeBrief;
+  history?: { request: string; shots: number[] }[];
+  movies?: Movie[];
   textModel?: PanelModelChoice;
   videoModel?: PanelModelChoice;
 };
@@ -92,6 +111,7 @@ function validTask(task: VideoTask) {
   return task && validText(task.taskId) && uuid.test(task.taskId) && validText(task.model) && validText(task.prompt) && task.prompt.length <= 100000
     && Number.isSafeInteger(task.createdAt) && task.createdAt > 0
     && Number.isFinite(task.duration) && task.duration > 0 && task.duration <= 3600
+    && (task.inputKey === undefined || validText(task.inputKey) && task.inputKey.length <= 4096)
     && [task.resolution, task.ratio, task.reference].every(value => value === undefined || validText(value));
 }
 
@@ -107,15 +127,45 @@ function validSamples(shot: Shot) {
     && samples.some(sample => sample.path === shot.image);
 }
 
+function validMoviePath(path: unknown) {
+  if (typeof path !== "string") return false;
+  const name = path.split("/")[2]?.slice(0, -4);
+  return uuid.test(name) && path === `assets/exports/${name}.mp4`;
+}
+
+function validScope(ids: unknown): ids is string[] {
+  return Array.isArray(ids) && ids.every(id => typeof id === "string" && uuid.test(id)) && new Set(ids).size === ids.length;
+}
+
 function validateManifest(data: Manifest) {
   if (!data || data.toonflowVideoRemake !== true || data.version !== 1 || !validName(data.name) || !Array.isArray(data.shots)
     || !Number.isFinite(data.sourceVideoOffset) || data.sourceVideoOffset < 0
     || (data.textModel !== undefined && !validModel(data.textModel)) || (data.videoModel !== undefined && !validModel(data.videoModel))) {
     throw new Error("videoRemake.json 不是有效的视频复刻项目清单");
   }
+  const { brief } = data;
+  if (brief !== undefined && (!brief || typeof brief.request !== "string" || brief.request.length > maxBriefLength
+    || brief.scope !== undefined && !validScope(brief.scope)
+    || brief.scopeBefore !== undefined && (!brief.scopeBefore || !validScope(brief.scopeBefore.ids)
+      || !Number.isSafeInteger(brief.scopeBefore.samples) || brief.scopeBefore.samples < 0
+      || !Number.isSafeInteger(brief.scopeBefore.requests) || brief.scopeBefore.requests < 0)
+    || !Array.isArray(brief.images) || brief.images.length > maxBriefImages
+    || !brief.images.every(item => item && typeof item.name === "string" && item.name.length <= maxProjectNameLength
+      && typeof item.path === "string" && imagePath.test(item.path))
+    || new Set(brief.images.map(item => item.path)).size !== brief.images.length)) {
+    throw new Error("整片改编要求或素材无效");
+  }
   if (data.source !== "") {
     const match = typeof data.source === "string" && /^assets\/source\/([\da-f-]+)\.[a-z0-9]+$/i.exec(data.source);
     if (!match || !uuid.test(match[1])) throw new Error("项目原视频路径无效");
+  }
+  if (data.movies !== undefined && (!Array.isArray(data.movies) || !data.shots.length)) throw new Error("成片记录无效");
+  if (data.history !== undefined && (!Array.isArray(data.history) || !data.history.every(item =>
+    item && validText(item.request) && item.request.length <= maxBriefLength
+    && Array.isArray(item.shots) && item.shots.length && item.shots.length <= data.shots.length
+    && item.shots.every(index => Number.isSafeInteger(index) && index >= 1 && index <= data.shots.length)
+    && new Set(item.shots).size === item.shots.length))) {
+    throw new Error("整片改编历史无效");
   }
   // 上传和分析分别保存，允许重新打开尚未分析的原视频。
   if (!data.shots.length && data.duration === 0 && data.width === 0 && data.height === 0) return;
@@ -132,7 +182,14 @@ function validateManifest(data: Manifest) {
       || (shot.targetDuration !== undefined && (!Number.isSafeInteger(shot.targetDuration) || shot.targetDuration < 1 || shot.targetDuration > 3600))) {
       throw new Error(`第 ${index + 1} 个分镜的时间、参考帧或提示词无效`);
     }
-    if ((shot.pending !== undefined && !validTask(shot.pending)) || !Array.isArray(shot.versions)
+    if ((shot.elements !== undefined && !validElements(shot.elements))
+      || (shot.instruction !== undefined && (typeof shot.instruction !== "string" || shot.instruction.length > 100000))
+      || (shot.useFrames !== undefined && typeof shot.useFrames !== "boolean")) {
+      throw new Error(`第 ${index + 1} 个分镜的元素或生成设置无效`);
+    }
+    if ((shot.retry !== undefined && typeof shot.retry !== "boolean")
+      || (shot.regenerate !== undefined && typeof shot.regenerate !== "boolean")
+      || (shot.pending !== undefined && !validTask(shot.pending)) || !Array.isArray(shot.versions)
       || !shot.versions.every(item => validTask(item) && validText(item.path) && /^assets\/videos\/[\w-]+\.[a-z0-9]+$/i.test(item.path))
       || (shot.selectedPath !== undefined && !shot.versions.some(item => item.path === shot.selectedPath))) {
       throw new Error(`第 ${index + 1} 个分镜的视频生成记录无效`);
@@ -140,13 +197,21 @@ function validateManifest(data: Manifest) {
     ids.add(shot.id);
     previousEnd = shot.end;
   }
+  for (const movie of data.movies ?? []) {
+    if (!validMoviePath(movie?.path) || !Array.isArray(movie.clips)
+      || movie.clips.length !== data.shots.length
+      || !movie.clips.every((path, i) => data.shots[i].versions.some(version => version.path === path))) {
+      throw new Error("成片文件或镜头版本记录无效");
+    }
+  }
 }
 
 function projectEntry(workspace: PanelDirectory, name: string): Project {
   return { name, directory: workspace.directory, directoryLabel: workspace.directoryLabel };
 }
 
-export async function createProject(workspace: PanelDirectory, name: string): Promise<Project> {
+export async function createProject(workspace: PanelDirectory, name: string, signal: AbortSignal): Promise<Project> {
+  signal.throwIfAborted();
   if (!validText(name)) throw new Error("请填写项目名称");
   const title = name.trim();
   if (!validName(title)) throw new Error(`项目名称最多 ${maxProjectNameLength} 个字符，不能包含换行或控制字符`);
@@ -157,7 +222,12 @@ export async function createProject(workspace: PanelDirectory, name: string): Pr
   if (entries.some(entry => entry.name.toLowerCase() === "assets" && entry.type === "file")) {
     throw new Error("目录中已有名为 assets 的文件，无法存放视频素材");
   }
-  const manifest: Manifest = { toonflowVideoRemake: true, version: 1, name: title, source: "", sourceVideoOffset: 0, duration: 0, width: 0, height: 0, shots: [] };
+  const manifest: Manifest = {
+    toonflowVideoRemake: true, version: 1, name: title, source: "", sourceVideoOffset: 0, duration: 0, width: 0, height: 0,
+    shots: [], brief: { request: "", images: [] },
+  };
+  validateManifest(manifest);
+  signal.throwIfAborted();
   await workspace.files.writeJson(projectFile, manifest, true);
   return projectEntry(workspace, title);
 }

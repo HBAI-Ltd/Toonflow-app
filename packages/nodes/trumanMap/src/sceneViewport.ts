@@ -1,8 +1,8 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, AxesHelper, Box3, Box3Helper, BoxGeometry, BufferGeometry,
+  ACESFilmicToneMapping, AgXToneMapping, LinearToneMapping, AmbientLight, AxesHelper, Box3, Box3Helper, BoxGeometry, BufferGeometry,
   CapsuleGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, Euler, Float32BufferAttribute, Fog, Frustum,
   GridHelper, Group, HemisphereLight, InstancedMesh, Line, LineBasicMaterial, LoadingManager, MathUtils, Mesh, PointLight,
-  Matrix3, Matrix4, MeshBasicMaterial, MeshStandardMaterial, MOUSE, PCFShadowMap, PerspectiveCamera, Plane, PlaneGeometry,
+  Matrix3, Matrix4, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, MOUSE, PCFShadowMap, PerspectiveCamera, Plane, PlaneGeometry,
   Quaternion, Raycaster, RingGeometry, Scene, Shape, Path, ShapeGeometry, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import type { Intersection, Material } from "three";
@@ -27,10 +27,13 @@ import { endsInBlack, lightningPeak } from "./shotCoverage";
 import { createWorldCelestials } from "./worldCelestials";
 import { createWorldLife } from "./worldLife";
 import { createSceneCameras, type EditedCameraPath } from "./sceneCameras";
+import { createStageLights, releaseShadow, type LightPreview } from "./stageLights";
 import { applyHandheld, curveSteps, getCameraTrackingAt, filmAspect, filmFormats, getFilmSize, setFilmFormat, getCameraFov, getCameraShotAt, getCamerasDuration, getPathCurve, getProgramCamera, minFilmSeconds, sampleSceneCamera, smoothStroke, toPathAnchors, trackingDefaults } from "./cameraDocument";
 import type { CameraFraming, CameraPose, CameraTracking, PathPoint, SceneCamera } from "./cameraDocument";
 import { encodeCanvas, yieldToBrowser, type CaptureLayer } from "./exportBundle";
-import { createFilmLens, createLayerRenderer } from "./renderLayers";
+import { createSceneLightingPass, createLayerRenderer } from "./renderLayers";
+import { createCinematicRenderer, type Picture } from "./cinematicRenderer";
+import { detectQualityProfile, qualityPresets, temporalSamples, usesPostProcessing, type RenderOptions } from "./renderQuality";
 import { createPerformanceOverlay, matchWalkSegments, type PerformanceLabel, type RouteWalk } from "./performanceOverlay";
 import { getClipRoute } from "./performanceClips";
 import { getPerformanceObjectIds, getPerformanceSubjectIds, getPerformanceTracks, type PerformanceTrack } from "./performanceDocument";
@@ -39,6 +42,7 @@ import { buildLifePlanningContext } from "./lifePlanning";
 import { getPerformanceEffectParts } from "./performanceEffects";
 import { usesNativeScale } from "./assetLibrary";
 import { getAssetItemType, getAssetPlacementScale, isVegetationAsset, isStageActor } from "./assetMetadata";
+import { surfaceFinish, surfaceFinishes } from "./surfaceKinds";
 import { createObjectWeather } from "./objectWeather";
 import { createStaticSceneBatches } from "./staticSceneBatches";
 import { applyRoomMaterials, createHallReflection } from "./roomMaterials";
@@ -52,16 +56,19 @@ import { intersectSupportObjects } from "./supportRaycast";
 import type { SceneBrushSettings, SceneBrushStatus } from "./sceneBrushAssets";
 import { defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent } from "./sceneDocument";
 import type {
-  EditorTool, EditorView, SceneAnchor, SceneAsset, SceneDocument, SceneObject, SceneTerrain, SceneWeather, SceneTime, Vector3Value,
+  EditorTool, EditorView, SceneAnchor, SceneAsset, SceneDocument, SceneLight, SceneObject, SceneTerrain, SceneWeather, SceneTime, Vector3Value,
 } from "./sceneDocument";
 
 export { disposeObject } from "./sceneResources";
 
 type ViewportOptions = {
   document: SceneDocument;
+  active?: boolean;
   pixelRatio?: number;
   showHelpers?: boolean;
   autoRender?: boolean;
+  onQualityFallback?: (message: string) => void;
+  onLowFrameRate?: (fps: number) => boolean;
   // ACT: 成片画幅是全局的（取景窗、视锥、镜头表都读它），只能由编辑器的主视口按用户的场景设定；
   // Agent 观察用的隐藏视口传 false：只按自己草稿的画幅出图，不改全局，否则用户刚换成竖屏，主视口就按草稿的横屏出图。
   globalFilmFormat?: boolean;
@@ -156,6 +163,17 @@ type AssetPlacementState = {
 const toVector = (value: Vector3Value) => new Vector3(value.x, value.y, value.z);
 const toValue = (value: Vector3): Vector3Value => ({ x: value.x, y: value.y, z: value.z });
 
+// ACT: 深度阴影无法表示透光量，透明玻璃和透射率至少一半的材质不投实心阴影。
+// 投影开关按网格生效，混有实体部件时保留整组投影。
+function castsSolidShadow(material: Material, mesh: Mesh, asset: SceneAsset) {
+  if (material.alphaTest > 0 || material.alphaHash || material.alphaToCoverage) return true;
+  if (material instanceof MeshPhysicalMaterial && material.transmission >= 0.5) return false;
+  if (!material.transparent) return true;
+  const finish = surfaceFinishes.get(material) ?? surfaceFinish(`${material.name} ${mesh.userData.name ?? mesh.name}`, asset.name,
+    material instanceof MeshStandardMaterial ? material.metalness : 0);
+  return finish !== "glass";
+}
+
 export function createAssetModelContent(asset: SceneAsset, model: Group, measuredBounds?: Box3): Group {
   model.updateMatrixWorld(true);
   const bounds = measuredBounds ?? measureCollisionBounds(model, new Box3());
@@ -170,7 +188,14 @@ export function createAssetModelContent(asset: SceneAsset, model: Group, measure
   const content = new Group();
   content.add(pivot);
   content.scale.setScalar(asset.contentTransform?.scale ?? (usesNativeScale(asset) ? 1 : getAssetPlacementScale(asset, size)));
-  content.traverse(child => { if (child instanceof Mesh) { child.castShadow = true; child.receiveShadow = true; } });
+  const keepShadows = isVegetationAsset(asset) || asset.itemType === "人物";
+  content.traverse(child => {
+    if (!(child instanceof Mesh)) return;
+    const material: Material | Material[] = child.material;
+    child.castShadow = keepShadows || !!child.customDepthMaterial || (Array.isArray(material)
+      ? material.some(part => castsSolidShadow(part, child, asset)) : castsSolidShadow(material, child, asset));
+    child.receiveShadow = true;
+  });
   return content;
 }
 
@@ -208,6 +233,18 @@ export function applySceneObjectPlacement(group: Group, object: SceneObject, ter
   group.updateMatrixWorld(true);
 }
 
+function capsuleHead() {
+  return new SphereGeometry(0.15, 56, 32);
+}
+
+function capsuleTorso(radius: number, height: number) {
+  return new CapsuleGeometry(radius, height, 16, 56);
+}
+
+function capsuleLeg(radius: number, height: number) {
+  return new CapsuleGeometry(radius, height, 12, 40);
+}
+
 export function createPrimitive(asset: SceneAsset, color: string, scriptLook?: SceneObject["scriptLook"]) {
   if (asset.shape === "riggedPerson") return createRiggedPerson(color, scriptLook);
   const group = new Group();
@@ -237,43 +274,43 @@ export function createPrimitive(asset: SceneAsset, color: string, scriptLook?: S
     const neck = joint(capsuleJointNames.head, torso, 1.44 - capsuleHipHeight);
     const leg = joint(capsuleJointNames.leg, hips, 0);
     const part = (parent: Object3D, geometry: BufferGeometry, y: number) => { add(geometry, 0, y); const mesh = group.children.at(-1)!; parent.attach(mesh); };
-    part(neck, new SphereGeometry(0.15, 24, 16), 1.59);
-    part(torso, new CapsuleGeometry(0.24, 0.44, 8, 24), 1.02);
-    part(leg, new CapsuleGeometry(0.09, 0.44, 6, 16), 0.31);
+    part(neck, capsuleHead(), 1.59);
+    part(torso, capsuleTorso(0.24, 0.44), 1.02);
+    part(leg, capsuleLeg(0.09, 0.44), 0.31);
     addEyes(1.6, 0.13);
     neck.attach(group.children.at(-1)!);
   } else if (asset.shape === "seatedPerson") {
     // ACT: 坐着的胶囊人（坐席群演）：头、身子坐在约0.45米高的座面上，大腿朝正面（+Z）平伸、小腿垂到地面；头顶约1.3米。
-    add(new SphereGeometry(0.15, 24, 16), 0, 1.16, -0.06);
-    add(new CapsuleGeometry(0.22, 0.22, 8, 24), 0, 0.76, -0.08);
-    add(new CapsuleGeometry(0.1, 0.32, 6, 16).rotateX(Math.PI / 2), 0, 0.5, 0.14);
-    add(new CapsuleGeometry(0.085, 0.3, 6, 16), 0, 0.24, 0.38);
+    add(capsuleHead(), 0, 1.16, -0.06);
+    add(capsuleTorso(0.22, 0.22), 0, 0.76, -0.08);
+    add(capsuleLeg(0.1, 0.32).rotateX(Math.PI / 2), 0, 0.5, 0.14);
+    add(capsuleLeg(0.085, 0.3), 0, 0.24, 0.38);
     addEyes(1.17, 0.07);
   } else if (asset.shape === "kneelingPerson") {
     // ACT: 跪坐的胶囊人（书院、和室、灵堂跪拜、蒲团打坐）：小腿平贴地面往后，臀部坐在脚跟上，身子坐直，头顶约1.17米，正面朝+Z。
-    add(new CapsuleGeometry(0.08, 0.36, 6, 16).rotateX(Math.PI / 2), 0, 0.08, -0.08);
-    add(new CapsuleGeometry(0.1, 0.24, 6, 16).rotateX(Math.PI / 2), 0, 0.24, 0.06);
-    add(new CapsuleGeometry(0.22, 0.2, 8, 24), 0, 0.6, -0.1);
-    add(new SphereGeometry(0.15, 24, 16), 0, 1.02, -0.08);
+    add(capsuleLeg(0.08, 0.36).rotateX(Math.PI / 2), 0, 0.08, -0.08);
+    add(capsuleLeg(0.1, 0.24).rotateX(Math.PI / 2), 0, 0.24, 0.06);
+    add(capsuleTorso(0.22, 0.2), 0, 0.6, -0.1);
+    add(capsuleHead(), 0, 1.02, -0.08);
     addEyes(1.03, 0.06);
   } else if (asset.shape === "sphere") {
-    add(new SphereGeometry(0.75, 32, 20), 0, 0.75);
+    add(new SphereGeometry(0.75, 96, 56), 0, 0.75);
   } else if (asset.shape === "cylinder") {
-    add(new CylinderGeometry(0.6, 0.6, 1.8, 32), 0, 0.9);
+    add(new CylinderGeometry(0.6, 0.6, 1.8, 160), 0, 0.9);
   } else if (asset.shape === "cuboid") {
     add(new BoxGeometry(2.4, 1.2, 1.2), 0, 0.6);
   } else if (asset.shape === "cone") {
-    add(new ConeGeometry(0.75, 1.8, 32), 0, 0.9);
+    add(new ConeGeometry(0.75, 1.8, 160), 0, 0.9);
   } else if (asset.shape === "frustum") {
-    add(new CylinderGeometry(0.4, 0.75, 1.5, 32), 0, 0.75);
+    add(new CylinderGeometry(0.4, 0.75, 1.5, 160), 0, 0.75);
   } else if (asset.shape === "torus") {
-    add(new TorusGeometry(0.65, 0.2, 16, 48), 0, 0.85);
+    add(new TorusGeometry(0.65, 0.2, 48, 160), 0, 0.85);
   } else if (asset.shape === "disc") {
-    add(new CylinderGeometry(0.9, 0.9, 0.08, 48), 0, 0.04);
+    add(new CylinderGeometry(0.9, 0.9, 0.08, 160), 0, 0.04);
   } else if (asset.shape === "pyramid") {
     add(new ConeGeometry(1.5 / Math.sqrt(2), 1.5, 4).rotateY(Math.PI / 4), 0, 0.75);
   } else if (asset.shape === "capsule") {
-    add(new CapsuleGeometry(0.4, 1, 8, 24), 0, 0.9);
+    add(new CapsuleGeometry(0.4, 1, 24, 96), 0, 0.9);
   } else if (asset.shape === "backdrop") {
     // ACT: 活动墙（影棚第四面墙）：6×3.4米单面背景板，正面朝本地+Z。景里朝外拍的镜头看得到它；从背面（景外往里拍）看是透明的，射线也穿得过去，不挡全景。
     const panel = new Mesh(new PlaneGeometry(6, 3.4), material);
@@ -291,6 +328,7 @@ export function createPrimitive(asset: SceneAsset, color: string, scriptLook?: S
 
 export function createSceneViewport(canvas: HTMLCanvasElement, options: ViewportOptions) {
   let document = options.document;
+  let active = options.active !== false;
   let disposed = false;
   let dirty = true;
   let helpersVisible = options.showHelpers !== false;
@@ -419,6 +457,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   let worldLifeClockJump = false;
   let publishedWorldSecond = "";
   let animationTime = 0;
+  let animationOffset = 0;
   /** 上一次只因环境动画而画的时刻（毫秒），用来给环境动画限帧。 */
   let ambientFrameTime = 0;
   const navigationKeys = new Map<string, string>();
@@ -485,7 +524,9 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   scene.add(sceneCameras.root);
   const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
   let parallelShaderCompile = renderer.extensions.get("KHR_parallel_shader_compile") as KHR_parallel_shader_compile | null;
-  renderer.setPixelRatio(options.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2));
+  const displayPixelRatio = options.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
+  // 后台会缩小绘图缓冲，编辑相机和离屏截图仍按最近一次显示的尺寸取景。
+  const displaySize = renderer.getSize(new Vector2());
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
@@ -538,6 +579,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   helpers.add(axes);
   const floorBaseColor = new Color("#f5f7fa").lerp(new Color("#dcdfe6"), 0.12);
   const floor = new Mesh<BufferGeometry, MeshStandardMaterial>(new PlaneGeometry(350, 350), new MeshStandardMaterial({ color: floorBaseColor, roughness: 0.95 }));
+  let groundMargin: "stone" | "earth" | "concrete" | undefined;
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
@@ -580,6 +622,9 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   const sky = new HemisphereLight("#c6dcff", "#444a50", 2.1);
   const ambient = new AmbientLight("#d6e5ff", 0.35);
   const sun = new DirectionalLight("#fff1dc", 3.2);
+  const shadowFocus = new Vector3(), shadowAnchor = new Vector3();
+  const shadowGrid = new Matrix4();
+  let shadowExtent = 35;
   sun.position.set(-12, 20, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -588,6 +633,53 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   sun.shadow.bias = -0.0001;
   sun.shadow.camera.updateProjectionMatrix();
   scene.add(sky, ambient, sun, sun.target);
+  const stageLights = createStageLights(scene, helpers);
+  function getLiveLight(id: string) { return stageLights.getLive(id); }
+  function lightSubject(id: string) { return resolveSubject({ objectId: id, mode: "aim" }); }
+  type LightGizmo = {
+    mode: "position" | "target" | "rotate";
+    change: (position: Vector3Value, target: Vector3Value | undefined, phase: "preview" | "commit" | "cancel") => void;
+  };
+  let lightEditor: LightPreview & { preview?: SceneLight[]; project?: (view: PerspectiveCamera, width: number, height: number) => void; gizmo?: LightGizmo } | undefined;
+  // 操作轴挂在独立支点上，灯具仍由采样器驱动。旋转时以按下瞬间的照向为基准。
+  const lightPivot = new Object3D();
+  scene.add(lightPivot);
+  let lightDrag: {
+    pointer: number;
+    x: number;
+    y: number;
+    gizmo: LightGizmo;
+    light: SceneLight;
+    preview?: { position: Vector3Value; target?: Vector3Value };
+  } | undefined;
+  // 没有演员排期时，重开项目也要让灯具与机位回到保存时的同一帧。
+  let lightOrigin = document.lights?.length ? getWorldSeconds() - (document.timeline?.lightTime ?? 0) : undefined;
+  function getLightSeconds(seconds = getWorldSeconds()) {
+    // 时间轴的零点由演绎、机位或首盏灯确定。
+    const range = getFilmRange();
+    if (range) return Math.max(0, Math.min(seconds, range.end) - range.start);
+    return Math.max(0, seconds - (lightOrigin ?? seconds));
+  }
+  let renderedLights: SceneLight[] | undefined;
+  let highlightedLight: string | undefined;
+  function syncStageLights() {
+    const lights = lightEditor?.preview ?? document.lights;
+    const highlight = lightEditor?.gizmo ? lightEditor.id : undefined;
+    if (renderedLights === lights && highlightedLight === highlight) return;
+    stageLights.sync(lights ?? [], highlight);
+    if (renderedLights !== lights) renderer.shadowMap.needsUpdate = true;
+    renderedLights = lights;
+    highlightedLight = highlight;
+    invalidate();
+  }
+  function setLightEditor(editor?: typeof lightEditor) {
+    if (disposed) return;
+    if (lightDrag && (lightDrag.light.id !== editor?.id || lightDrag.gizmo.mode !== editor?.gizmo?.mode)) finishLightDrag(false);
+    lightEditor = editor;
+    syncStageLights();
+    if (editor?.gizmo || transform.object === lightPivot) attachTransform();
+    invalidate();
+  }
   // 自动分镜用一盏不投影的侧前补光，避免逆光人台和封闭内景只剩轮廓。
   const fillLight = new DirectionalLight("#fff1df", 0);
   let nightLight = false;
@@ -633,7 +725,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   const terrainEnvSunDirection = new Vector3();
   const worldWeather = createWorldWeather();
   scene.add(worldWeather.group);
-  const worldCelestials = createWorldCelestials();
+  const worldCelestials = createWorldCelestials(worldWeather.cloudUniforms);
   scene.add(worldCelestials.group);
   const worldLife = createWorldLife(scene);
   let performanceSeek: { time: SceneTime; life: ReturnType<typeof worldLife.snapshot>; jump: boolean } | undefined;
@@ -929,10 +1021,15 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function getFilmRange(): { start: number; end: number } | undefined {
     const actors = worldLife.getPlaybackRange();
     const cameras = document.cameras ?? [];
-    if (!cameras.length) { cameraOrigin = undefined; return actors; }
-    const shotsEnd = getCamerasDuration(cameras);
+    const lightEnd = document.lights?.reduce((end, light) => Math.max(end, light.keys?.at(-1)?.time ?? 0), 0) ?? 0;
+    if (!cameras.length) {
+      cameraOrigin = undefined;
+      if (actors) return { start: actors.start, end: Math.max(actors.end, actors.start + lightEnd) };
+      return lightOrigin === undefined ? undefined : { start: lightOrigin, end: lightOrigin + Math.max(minFilmSeconds, lightEnd) };
+    }
+    const shotsEnd = Math.max(lightEnd, getCamerasDuration(cameras));
     if (actors) return { start: actors.start, end: Math.max(actors.end, actors.start + shotsEnd) };
-    cameraOrigin ??= getWorldSeconds();
+    cameraOrigin ??= lightOrigin ?? getWorldSeconds();
     return { start: cameraOrigin, end: cameraOrigin + Math.max(minFilmSeconds, shotsEnd) };
   }
   function getFilmClock(): FilmClock {
@@ -1060,7 +1157,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return { center, offset: new Vector3(0, cached.height * 0.85, 0) };
   }
   // aspect是画面实际的宽高比（投影用，不对就会拉伸）；lensAspect是成片画幅，决定焦段换算出的视场角（竖屏时长边是高）。
-  function aimCamera(view: PerspectiveCamera, pose: CameraFraming, aspect = filmAspect, lensAspect = filmAspect) {
+  function aimCamera(view: PerspectiveCamera, pose: CameraFraming, aspect = viewportFilmAspect(), lensAspect = viewportFilmAspect()) {
     view.near = camera.near; view.far = camera.far;
     // 高空俯拍时拉远近裁面，避免薄纸和桌面共用同一深度值。
     if (roomObjects.length && pose.position.y > 10 && pose.position.y - pose.target.y > 8) {
@@ -1084,14 +1181,14 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     const nearest = Object.values(filmFormats).reduce((best, value) => Math.abs(Math.log(value / aspect)) < Math.abs(Math.log(best / aspect)) ? value : best);
     return Math.abs(Math.log(nearest / aspect)) < 0.02 ? nearest : aspect;
   }
-  /** 这个视口出成片画面用的画幅：主视口用全局画幅，Agent 观察视口用自己草稿的画幅。 */
+  /** 切换标签后，后台取帧和 Agent 观察仍使用各自场景的画幅。 */
   function viewportFilmAspect() {
-    return options.globalFilmFormat === false ? filmFormats[document.film?.format ?? "16:9"] ?? 16 / 9 : filmAspect;
+    return filmFormats[document.film?.format ?? "16:9"] ?? 16 / 9;
   }
   // 在主画布的一块区域（setViewport的单位）里画出机位画面。
-  function drawFilm(view: PerspectiveCamera, pose: CameraFraming | undefined, x: number, y: number, width: number, height: number) {
+  function drawFilm(view: PerspectiveCamera, pose: CameraFraming | undefined, x: number, y: number, width: number, height: number, picture: Picture = "main") {
     renderer.setViewport(x, y, width, height); renderer.setScissor(x, y, width, height); renderer.setScissorTest(true);
-    renderScene(view, false, pose);
+    renderScene(view, false, pose, picture);
   }
   function getMonitoredCamera(time: number) {
     const cameras = document.cameras ?? [];
@@ -1367,13 +1464,117 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     publishObjectAnchor({ x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2, handleX: Math.round(handleX * 2) / 2, handleY: Math.round(handleY * 2) / 2, metersPerPixel: Math.round(metersPerPixel * 100000) / 100000 });
   }
 
-  let filmLens: ReturnType<typeof createFilmLens> | undefined;
+  let sceneLighting: ReturnType<typeof createSceneLightingPass> | undefined;
+  let cinematic: ReturnType<typeof createCinematicRenderer> | undefined;
+  let graphics: RenderOptions = qualityPresets.standard;
+  let frameRateHandled = false;
+  let frameSample: { start: number; warming: boolean; frames: number; slowWindows: number; slowFrames: number; slowTime: number } | undefined;
+  let temporalFrames = 0;
+  let qualityFailed = false;
+  function supportsAdvancedRendering() {
+    return !qualityFailed && !renderer.getContext().isContextLost() && renderer.extensions.has("EXT_color_buffer_float");
+  }
+  function fallbackQuality(cause: unknown) {
+    console.warn("白模预演高级渲染失败", cause);
+    qualityFailed = true;
+    setRenderQuality(qualityPresets.standard);
+    const message = "当前设备无法使用所选画质，已切回标准画质";
+    options.onQualityFallback?.(message);
+    if (captureBatch) throw new Error(message + "，请重新导出", { cause });
+  }
+  function syncShadows() {
+    const enabled = document.display?.shadowsEnabled !== false && graphics.shadows > 0;
+    const size = Math.min(graphics.shadows, renderer.capabilities.maxTextureSize);
+    if (enabled === renderer.shadowMap.enabled && (!enabled || sun.shadow.mapSize.x === size)) return;
+    // Three 只在首次分配阴影贴图时读取尺寸，换档时必须释放原目标。
+    releaseShadow(sun);
+    if (enabled) sun.shadow.mapSize.set(size, size);
+    renderer.shadowMap.enabled = enabled;
+    renderer.shadowMap.needsUpdate = true;
+  }
+  function setRenderQuality(quality: RenderOptions) {
+    if (disposed || (quality === graphics && !cinematic)) return;
+    if (usesPostProcessing(quality)) {
+      if (!supportsAdvancedRendering()) { fallbackQuality("设备不支持 HDR 渲染"); return; }
+      try {
+        cinematic ??= createCinematicRenderer(renderer, sky, worldWeather, worldCelestials,
+          [helpers, transformHelper, brushIndicator, groundSelection, sceneAnchorMarker, performanceSelection, sceneCameras.root], () => {
+            viewfinderDrawn.set(0, 0);
+            monitorDrawn.set(0, 0);
+            invalidate();
+          });
+        cinematic.setOptions(quality);
+      }
+      catch (cause) { fallbackQuality(cause); return; }
+      sceneLighting?.dispose();
+      sceneLighting = undefined;
+    } else {
+      cinematic?.dispose();
+      cinematic = undefined;
+      temporalFrames = 0;
+    }
+    const relight = graphics.warmth !== quality.warmth;
+    if ((Object.keys(quality) as (keyof RenderOptions)[]).some(key => graphics[key] !== quality[key])) {
+      frameRateHandled = false;
+      frameSample = undefined;
+    }
+    if (graphics.details !== quality.details || graphics.contactShadows !== quality.contactShadows) renderer.shadowMap.needsUpdate = true;
+    graphics = quality;
+    updateFloorMaterial();
+    renderer.toneMapping = quality.toneMapping === "agx" ? AgXToneMapping : quality.toneMapping === "linear" ? LinearToneMapping : ACESFilmicToneMapping;
+    syncShadows();
+    if (relight) updateWorldClock(true);
+    viewfinderDrawn.set(0, 0);
+    monitorDrawn.set(0, 0);
+    invalidate();
+  }
   let navigationPreviewUntil = 0;
   let hallReflection: ReturnType<typeof createHallReflection> | undefined;
-  function renderScene(view: PerspectiveCamera, layer = false, pose?: CameraFraming) {
+  function followShadowFocus(view: PerspectiveCamera, pose?: CameraFraming) {
+    if (!renderer.shadowMap.enabled) return;
+    const lens = sun.shadow.camera;
+    // 机位切换途中还没有固定的注视点，取当前镜头的前方，避免投影留在编辑视角。
+    if (!pose && view === shotCamera) view.getWorldDirection(shadowFocus).multiplyScalar(Math.min(40, shadowExtent)).add(view.position);
+    else shadowFocus.copy(pose?.target ?? controls.target);
+    // 大世界里近景沿用全场范围会让台阶、窗框的投影消失。按观察高度分档，避免滚轮推拉时每帧缩放贴图。
+    const vertical = Math.abs(view.position.y - shadowFocus.y);
+    const height = Math.min(vertical, Math.abs(view.position.y));
+    const radius = graphics.contactShadows >= 2 ? Math.min(shadowExtent, Math.max(40, Math.ceil(height / 12) * 24)) : shadowExtent;
+    if (lens.right !== radius) {
+      Object.assign(lens, { left: -radius, right: radius, top: radius, bottom: -radius });
+      lens.updateProjectionMatrix();
+      renderer.shadowMap.needsUpdate = true;
+    }
+    const distance = shadowFocus.distanceTo(view.position);
+    // 推近时轨道控制器的目标可能仍在百米外。平视覆盖相机前方，远距离俯视覆盖落点。
+    if (distance > 0 && vertical < radius) {
+      shadowFocus.lerp(view.position, Math.max(0.35, 1 - radius * 0.68 / distance));
+    }
+    if (graphics.contactShadows >= 2 && shadowFocus.y < 0 && view.position.y > 0) {
+      shadowFocus.lerp(view.position, -shadowFocus.y / (view.position.y - shadowFocus.y));
+    }
+    // 分段跟随保留未量化的中心。日夜光向变化时从同一中心重算，避免反复取整累积漂移。
+    if (shadowFocus.distanceToSquared(shadowAnchor) > (radius * 0.24) ** 2) {
+      shadowAnchor.copy(shadowFocus);
+      renderer.shadowMap.needsUpdate = true;
+    }
+    if (!renderer.shadowMap.needsUpdate) return;
+    // 与 Three 的平行光阴影相机使用相同基底，仅对光平面内的坐标取整，平移不改变采样相位。
+    const texel = 2 * radius / sun.shadow.mapSize.x;
+    shadowGrid.lookAt(sun.position, sun.target.position, lens.up);
+    shadowFocus.copy(shadowAnchor).applyMatrix4(shadowGrid.transpose());
+    shadowFocus.x = Math.round(shadowFocus.x / texel) * texel;
+    shadowFocus.y = Math.round(shadowFocus.y / texel) * texel;
+    shadowFocus.applyMatrix4(shadowGrid.transpose());
+    sun.position.sub(sun.target.position).add(shadowFocus);
+    sun.target.position.copy(shadowFocus);
+  }
+  function renderScene(view: PerspectiveCamera, layer = false, pose?: CameraFraming, picture: Picture = "main", seconds = animationTime) {
+    stageLights.apply(view === camera && !layer ? lightEditor : undefined);
+    if (!layer) followShadowFocus(view, pose);
     worldWeather.setShelters(indoorSets);
     const flames = nightLight && castIds.size && flameLights.length;
-    if (!roomObjects.length && !roomLights.length && !flames) return drawScene(view, layer, pose);
+    if (!roomObjects.length && !roomLights.length && !flames) return drawScene(view, layer, pose, picture, seconds);
     const hidden: Group[] = [];
     let reflect = false;
     let count = 0;
@@ -1430,17 +1631,18 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     }
     while (roomLights.length > count) scene.remove(roomLights.pop()!);
     if (reflect && hallReflection) scene.add(hallReflection);
-    try { drawScene(view, layer, pose); }
+    try { drawScene(view, layer, pose, picture, seconds); }
     finally {
       if (reflect && hallReflection) scene.remove(hallReflection);
       for (const group of hidden) group.visible = true;
     }
   }
 
-  function drawScene(view: PerspectiveCamera, layer: boolean, pose?: CameraFraming) {
+  function drawScene(view: PerspectiveCamera, layer: boolean, pose: CameraFraming | undefined, picture: Picture, seconds: number) {
     const scriptView = pose && castIds.size > 0;
     function draw() {
-      if ((!scriptView && !roomObjects.length) || layer || !renderer.extensions.has("EXT_color_buffer_float")) return renderer.render(scene, view);
+      const standardLighting = (scriptView || roomObjects.length > 0) && renderer.extensions.has("EXT_color_buffer_float");
+      if (layer || (!cinematic && !standardLighting)) return renderer.render(scene, view);
       const { time } = getFilmClock();
       const program = getProgramCamera(document.cameras ?? [], time);
       const shot = program && getCameraShotAt(program, time);
@@ -1448,10 +1650,25 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
       const flash = peak === undefined ? 0 : Math.max(0, 1 - Math.abs(time - peak) / 0.24);
       const fade = shot && endsInBlack(shot.note)
         ? MathUtils.smoothstep(time, shot.end - Math.min(0.86, (shot.end - shot.start) * 0.82), shot.end) : 0;
-      const focus = pose ? view.position.distanceTo(toVector(pose.target)) : 3;
-      filmLens ??= createFilmLens(renderer);
+      if (cinematic) {
+        const source = picture === "viewfinder" || view === shotCamera ? getMonitoredCamera(time) : program;
+        const clip = source && getCameraShotAt(source, time);
+        try {
+          cinematic.render(scene, view, {
+            picture, seconds, transitioning: view === shotCamera && !!shotTransition, shot: pose ? `${source?.id}/${clip?.id}` : "editor",
+            flash, fade, sun, shadows: document.display?.shadowsEnabled !== false,
+          });
+          return;
+        } catch (cause) {
+          fallbackQuality(cause);
+          if (!standardLighting) return renderer.render(scene, view);
+        }
+      }
+      const room = !!roomObjects.length && document.display?.shadowsEnabled !== false;
+      if (!room && !flash && !fade) return renderer.render(scene, view);
+      sceneLighting ??= createSceneLightingPass(renderer);
       const navigating = view === camera && navigationPreviewUntil > 0 && !pose;
-      filmLens.render(scene, view, Math.max(0.1, focus), scriptView && pose ? pose.focalLength : 0, nightLight, flash, fade, !!roomObjects.length, navigating);
+      sceneLighting.render(scene, view, flash, fade, room, navigating);
     }
     footShade.count = 0;
     if (!layer && renderer.shadowMap.enabled) for (const object of roomObjects) {
@@ -1466,7 +1683,18 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     }
     if (footShade.count) footShade.instanceMatrix.needsUpdate = true;
     fillLight.intensity = 0;
-    sun.shadow.radius = castIds.size ? 2.4 : 1;
+    const lens = sun.shadow.camera;
+    const texel = 2 * lens.right / sun.shadow.mapSize.x;
+    if (graphics.contactShadows >= 2 || sun.shadow.mapSize.x >= 4096) {
+      // PCF 半径以纹素为单位，深度偏移以裁剪跨度为单位。近景缩小滤波和偏移，保留细构件与地面的交线。
+      sun.shadow.normalBias = MathUtils.clamp(texel * 0.62, 0.005, 0.04);
+      sun.shadow.bias = -Math.min(0.008, texel * 0.19) / (lens.far - lens.near);
+      sun.shadow.radius = MathUtils.clamp(0.024 / texel, 1, 1.45);
+    } else {
+      sun.shadow.normalBias = graphics.contactShadows ? MathUtils.clamp(texel * 0.92, 0.009, 0.04) : 0.04;
+      sun.shadow.bias = graphics.contactShadows ? -Math.min(0.0001, 0.008 / lens.far) : -0.0001;
+      sun.shadow.radius = Math.max(castIds.size ? 2.4 : 1, graphics.shadows / 1800);
+    }
     if (castIds.size && !layer) {
       fillLight.position.set(-0.72, 0.65, scriptView ? -0.58 : 0.88).applyQuaternion(view.quaternion);
       fillLight.intensity = scriptView ? (nightLight ? 1.65 : 1.9) : nightLight ? 0.82 : 0.88;
@@ -1543,7 +1771,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     // ACT: three会把视口和裁剪框乘以像素比再取整（视口四舍五入、阴影贴图归还时向下取整）；多给0.25像素，两种取整都恰好得到所需的设备像素。
     const ratio = renderer.getPixelRatio();
     try {
-      drawFilm(viewfinderCamera, pose, 0, 0, (regionWidth + 0.25) / ratio, (regionHeight + 0.25) / ratio);
+      drawFilm(viewfinderCamera, pose, 0, 0, (regionWidth + 0.25) / ratio, (regionHeight + 0.25) / ratio, target === viewfinder ? "viewfinder" : "monitor");
       // 绘图缓冲不保留到下一帧，必须在同一任务里立刻拷走；源坐标的y从缓冲顶部量起。
       context.drawImage(canvas, 0, bufferHeight - regionHeight, regionWidth, regionHeight, 0, 0, width, height);
     } finally {
@@ -1560,7 +1788,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function getShotRect(width: number, height: number) {
-    const filmWidth = Math.min(width, height * filmAspect), filmHeight = filmWidth / filmAspect;
+    const aspect = viewportFilmAspect();
+    const filmWidth = Math.min(width, height * aspect), filmHeight = filmWidth / aspect;
     const rectWidth = Math.max(0.001, MathUtils.lerp(width, filmWidth, shotLetterbox)), rectHeight = Math.max(0.001, MathUtils.lerp(height, filmHeight, shotLetterbox));
     return { x: (width - rectWidth) / 2, y: (height - rectHeight) / 2, width: rectWidth, height: rectHeight };
   }
@@ -1568,7 +1797,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function renderView() {
     const view = getRenderCamera();
     if (view !== shotCamera || shotLetterbox <= 0) { renderScene(view); return; }
-    // 全屏预演：先把整幅画布涂黑，再只在居中的16:9画框里绘制成片；过渡结束后带上景深。
+    // 全屏预演先把整幅画布涂黑，再只在居中的画框里绘制成片。
     const size = renderer.getSize(shotSize);
     const rect = getShotRect(size.x, size.y);
     renderer.getClearColor(shotClearColor);
@@ -1586,9 +1815,11 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function renderFrame() {
+    if (!active) return;
     syncTerrainMaterialVariant();
     const clock = getFilmClock();
     updateShotView(performance.now(), clock);
+    if (lightEditor?.gizmo) syncLightGizmo();
     updateCameraGizmos(clock);
     if (selectedIds.length > 1 || performanceEditing || worldLife.getActiveObjectIds().has(selectedId)) updateSelection();
     if (performanceEditing && !isShotView()) {
@@ -1617,6 +1848,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
       try { renderViewfinder(clock); renderView(); updateObjectAnchor(); }
       finally { sceneAnchorMarker.position.copy(anchorPosition); }
     });
+    if (!isShotView()) lightEditor?.project?.(camera, size.x, size.y);
     terrainFirstFrame = true;
     queueTerrainWarmup();
   }
@@ -1794,7 +2026,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function updateCursor() {
     canvas.style.cursor = isShotView() ? "default" : routeStroke ? "crosshair" : cameraDrag || pathEdit ? cameraDrag?.stroke ? "crosshair" : "grabbing" : cameraPathDrawing ? "crosshair" : pathHover ? "grab" : firstPersonLook ? "none" : objectDrag ? objectDrag.mode === "height" ? "ns-resize" : "grabbing"
-      : navigationDrag ? navigationDrag.action === "zoom" ? "ns-resize" : "grabbing"
+      : lightDrag ? "grabbing" : navigationDrag ? navigationDrag.action === "zoom" ? "ns-resize" : "grabbing"
       : terrainBrush || sceneBrush?.isEnabled() || performanceEditing && !!selectedId ? "crosshair"
       : objectDragEnabled && tool === "translate" && selectedIds.length ? objectDragMode === "height" ? "ns-resize" : "grab" : "default";
   }
@@ -1891,6 +2123,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function setNavigationEnabled(enabled: boolean) {
     navigationEnabled = enabled;
+    if (!enabled) frameSample = undefined;
     if (!enabled) { cancelCameraDrag(); cancelBoxSelection(); stopNavigation(); cancelFirstPersonLook(); cancelObjectDrag(); clearObjectMotion(); }
     syncCameraControls();
     invalidate();
@@ -2070,6 +2303,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (!navigationRoot.contains(event.target as Node) || isEditingText(event.target) || isActivationControl(event.target)) { stopNavigation(); cancelFirstPersonLook(); }
   }
   function clearNavigationOnModifier(event: KeyboardEvent) {
+    if (!active) return;
     if (walk && event.target === canvas) { handleWalkKey(event); return; }
     const target = event.target instanceof Element ? event.target : null;
     const inShortcuts = target?.closest(".sceneShortcuts, .shortcutButton[aria-expanded=true]");
@@ -2099,10 +2333,11 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isEditingText(event.target) || event.code === "Space" && isActivationControl(event.target)) stopNavigation();
   }
   function clearNavigationOnHidden() {
-    if (ownerDocument.hidden) { if (!terrainCaptureWaiters.size) cancelTerrainWarmup(); handleWindowBlur(); }
+    if (!active || ownerDocument.hidden) { if (!terrainCaptureWaiters.size) cancelTerrainWarmup(); handleWindowBlur(); }
     else { invalidate(); queueTerrainWarmup(); }
   }
   function handleWindowBlur() {
+    frameSample = undefined;
     endNavigationDrag();
     cancelCameraDrag();
     cancelBoxSelection();
@@ -2215,8 +2450,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     camera.position.copy(toVector(view.position));
     controls.target.copy(toVector(view.target));
     camera.fov = view.fov ?? 50;
-    const size = renderer.getSize(new Vector2());
-    camera.aspect = size.x / size.y;
+    camera.aspect = displaySize.x / displaySize.y;
     if (view.shiftY) camera.setViewOffset(camera.aspect, 1, 0, view.shiftY, camera.aspect, 1);
     else camera.clearViewOffset();
     controls.update();
@@ -2295,12 +2529,14 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return document.cameras?.length ? getProgramCamera(document.cameras, getFilmClock().time)?.id ?? null : null;
   }
   function setViewfinder(element: HTMLCanvasElement | null) {
+    if (!element) cinematic?.release("viewfinder");
     if (element !== (viewfinder?.canvas ?? null)) viewfinder = element ? { canvas: element, context: element.getContext("2d", { alpha: false }) } : undefined;
     viewfinderSkip = false;
     viewfinderDrawn.set(0, 0);
     invalidate();
   }
   function setMonitor(element: HTMLCanvasElement | null) {
+    if (!element) cinematic?.release("monitor");
     if (element !== (monitor?.canvas ?? null)) monitor = element ? { canvas: element, context: element.getContext("2d", { alpha: false }) } : undefined;
     monitorSkip = false;
     monitorDrawn.set(0, 0);
@@ -2439,8 +2675,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     shotCamera.fov = MathUtils.lerp(transition?.fov ?? shotTargetCamera.fov, shotTargetCamera.fov, amount);
     // 画框与镜头一起从整幅画布收拢到16:9，过渡中画面不会被拉伸。
     shotLetterbox = MathUtils.lerp(transition?.letterbox ?? letterbox, letterbox, amount);
-    const size = renderer.getSize(shotSize);
-    const rect = getShotRect(size.x, size.y);
+    const rect = getShotRect(displaySize.x, displaySize.y);
     shotCamera.aspect = rect.width / rect.height; shotCamera.near = camera.near; shotCamera.far = camera.far;
     shotCamera.updateProjectionMatrix(); shotCamera.updateMatrixWorld(true);
     if (transition && progress === 1) {
@@ -2746,7 +2981,29 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     selectionRoot.matrix.copy(group.matrixWorld);
   }
 
+  function syncLightGizmo() {
+    const mode = lightEditor?.gizmo?.mode;
+    const light = lightEditor && mode && helpersVisible && !isShotView() ? getLiveLight(lightEditor.id) : undefined;
+    if (lightDrag && lightDrag.light.kind !== light?.kind) finishLightDrag(false);
+    if (!light || (light.kind === "point" && mode !== "position")) {
+      if (transform.object === lightPivot) transform.detach();
+      return false;
+    }
+    if (lightDrag) return true;
+    lightPivot.position.copy(mode === "target" && light.kind !== "point" ? light.target : light.position);
+    lightPivot.quaternion.identity();
+    const nextMode = mode === "rotate" ? "rotate" : "translate";
+    if (transform.object !== lightPivot || transform.mode !== nextMode) {
+      transform.detach();
+      transform.setMode(nextMode);
+      transform.setSpace("world");
+      transform.attach(lightPivot);
+    }
+    return true;
+  }
+
   function attachTransform() {
+    if (lightEditor?.gizmo && syncLightGizmo()) return;
     transform.detach();
     if (!helpersVisible || selectedIds.length > 1 || isShotView()) return;
     if (["translate", "rotate", "scale"].includes(tool) && !(objectDragEnabled && tool === "translate")) {
@@ -2814,7 +3071,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function getTerrainWarmupKey(surface: ReturnType<typeof createTerrainSurface>) {
     const material = surface.getMaterialWarmupMesh().material;
-    return [material.version, scene.fog?.constructor.name ?? "none", renderer.shadowMap.enabled,
+    return [material.version, scene.fog?.constructor.name ?? "none", renderer.shadowMap.enabled, !!cinematic,
+      graphics.environment, graphics.details && !!(graphics.textureStrength || graphics.normalStrength || graphics.roughnessStrength),
       renderer.shadowMap.type, renderer.toneMapping, renderer.outputColorSpace].join("/");
   }
 
@@ -2837,7 +3095,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function getTerrainRenderQuality(): "none" | "basic" | "full" {
     if (!terrainSurface) return "none";
-    return !terrainContextLost && terrainReadyKeys.get(terrainSurface) === getTerrainWarmupKey(terrainSurface) ? "full" : "basic";
+    return !terrainContextLost && (terrainSurface.usesGround() || terrainReadyKeys.get(terrainSurface) === getTerrainWarmupKey(terrainSurface)) ? "full" : "basic";
   }
 
   function waitForTerrainMaterial(): Promise<void> {
@@ -2860,7 +3118,9 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
 
   function queueTerrainWarmup() {
     const observing = terrainCaptureWaiters.size > 0;
-    if (disposed || terrainContextLost || ownerDocument.hidden && !observing || !terrainFirstFrame && !observing
+    // 在普通场景里切换档位无需编译整套地貌着色器。打开地形笔刷时再预热。
+    if (!parallelShaderCompile || (!observing && !terrainBrush && (!terrainSurface || terrainSurface.usesGround()))) return;
+    if (disposed || terrainContextLost || (!active || ownerDocument.hidden || !terrainFirstFrame) && !observing
       || !ownerWindow || terrainWarmupTimer !== undefined || terrainWarmupDelay !== undefined) return;
     const current = terrainSurface ?? preparedTerrainSurface;
     if (current && (!parallelShaderCompile || terrainReadyKeys.get(current) === getTerrainWarmupKey(current)
@@ -2896,12 +3156,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
         settleTerrainCaptures(reason, surface); options.onError(reason.message);
       };
       const submit = (full: boolean) => {
-        const mesh = full ? surface.getMaterialWarmupMesh() : surface.group.getObjectByName("terrainGround");
-        if (!(mesh instanceof Mesh)) throw new Error("无法准备地貌材质");
+        const mesh = surface.getMaterialWarmupMesh(full);
         fullStage = full; started = performance.now();
         // ACT: KHR下仅提交编译；自有25ms轮询可取消，避免Three.compileAsync的内部timer访问已释放材质。
-        renderer.compile(mesh, camera, scene);
-        const properties = renderer.properties.get(mesh.material) as { currentProgram?: { program?: WebGLProgram } };
+        const material = cinematic?.compileTerrain(mesh, camera, scene);
+        if (!material) renderer.compile(mesh, camera, scene);
+        const properties = renderer.properties.get(material ?? mesh.material) as { currentProgram?: { program?: WebGLProgram } };
         program = properties.currentProgram?.program;
         if (!program) throw new Error("无法准备地貌材质");
         terrainWarmupTimer = ownerWindow.setTimeout(poll, 25);
@@ -3025,12 +3285,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     floor.scale.setScalar(landscape ? Math.max(1, extent * 4 / 350) : 1);
     floorBaseColor.set(landscape ? landscape.color : "#f5f7fa");
     if (!landscape) floorBaseColor.lerp(new Color("#dcdfe6"), 0.12);
-    floor.material.color.copy(floorBaseColor);
+    updateFloorMaterial();
     controls.maxDistance = Math.max(150, (terrain?.size ?? 0) * 2.4, extent * 2.4);
     axes.scale.setScalar(MathUtils.clamp((terrain?.size ?? 80) * 0.06, 2, 12));
     camera.far = Math.max(camera.far, 500, extent * 3, (terrain?.size ?? 0) * 4);
     camera.updateProjectionMatrix();
-    const shadowExtent = Math.max(35, (terrain?.size ?? 0) * 0.6, extent * 0.56);
+    shadowExtent = Math.max(35, (terrain?.size ?? 0) * 0.6, extent * 0.56);
     Object.assign(sun.shadow.camera, { left: -shadowExtent, right: shadowExtent, top: shadowExtent, bottom: -shadowExtent, far: Math.max(90, (terrain?.size ?? 0) * 3, extent * 3) });
     sun.shadow.camera.updateProjectionMatrix();
     invalidate();
@@ -3062,9 +3322,22 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function setSurfaceWeather(weather: SceneWeather | undefined) {
     terrainSurface?.setWeather(weather);
     for (const record of records.values()) record.weather?.update(weather);
+    updateFloorMaterial(weather);
+  }
+
+  function updateFloorMaterial(weather = activeWeather) {
     const environment = getWeatherEnvironment(weather, animationTime);
+    // 根据铺装类别衔接露出的底板，地形和已指定地坪保持其原材质。
+    const margin = graphics.details && groundMargin;
+    if (surfaceFinishes.get(floor.material) !== (margin || "plain")) {
+      surfaceFinishes.set(floor.material, margin || "plain");
+      floor.material.needsUpdate = true;
+    }
     floor.material.roughness = 0.95 - environment.rain * 0.6;
-    floor.material.color.copy(floorBaseColor).multiplyScalar(1 - environment.rain * 0.15);
+    floor.material.color.copy(floorBaseColor);
+    if (margin) floor.material.color.set(margin === "earth" ? "#a39275" : margin === "concrete" ? "#999992" : "#948f84");
+    terrainSurface?.setGroundColor(floor.material.color, margin || "plain");
+    floor.material.color.multiplyScalar(1 - environment.rain * 0.15);
   }
 
   function getWorldHour() {
@@ -3072,6 +3345,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function getWorldTime() {
+    if (!active) return worldTimeOrigin;
     return advanceSceneTime(worldTimeOrigin, Math.max(0, performance.now() - worldClockOrigin) / 1000);
   }
 
@@ -3102,6 +3376,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     publishLifeStatus();
   }
   function seekPerformance(seconds: number, phase: "start" | "move" | "end" | "cancel") {
+    // 时间轴跳转不能把瞬移误判为高速运动。逐帧导出由采样时间和镜头编号判断是否连续。
+    if (!captureBatch) cinematic?.resetHistory();
     if (phase === "cancel") {
       if (!performanceSeek) return getWorldTime();
       worldLife.restore(performanceSeek.life);
@@ -3118,7 +3394,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
       if (!seeked) {
         if (pendingLoads.size) throw new Error("演绎尚未准备完成，请等待模型载入后再定位");
         // ACT: 只有机位时没有演绎可定位，worldLife.seek必然失败；仍要移动世界时钟，播放头和机位画面才会跟着走。
-        if (hasActors || !document.cameras?.length) {
+        if (hasActors || !document.cameras?.length && !document.lights?.length) {
           worldLife.restore(performanceSeek.life);
           worldTimeOrigin = performanceSeek.time;
           worldLifeClockJump = performanceSeek.jump;
@@ -3169,8 +3445,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     nightLight = time.hour >= 19.5 || time.hour < 5;
     fillLight.color.set(nightLight ? "#b5ceff" : "#fff1df");
     const weather: SceneWeather = { condition: "clear", timeOfDay: "day", intensity: 0, wind: 0, ...activeWeather, hour: time.hour };
-    const lighting = worldWeather.update(weather, weatherTerrainSize, weatherSceneSize, time);
-    worldCelestials.update(time, weather);
+    const lighting = worldWeather.update(weather, weatherTerrainSize, weatherSceneSize, time, graphics.warmth / 100);
+    worldCelestials.update(time, weather, worldWeather.skyUniforms.solarDirection.value);
     if (!deferShadow) renderer.shadowMap.needsUpdate = true;
     scene.background = new Color(lighting.background);
     const fog = new Fog(lighting.fogColor, lighting.fogNear, lighting.fogFar);
@@ -3194,8 +3470,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     sky.color.set(lighting.skyColor);
     sky.groundColor.set(lighting.groundColor);
     sky.intensity = lighting.skyIntensity;
-    sun.position.copy(toVector(lighting.sunPosition));
-    if (roomObjects.length && sun.shadow.camera.right > 35) sun.position.setLength(sun.shadow.camera.right * 1.65);
+    sun.position.copy(toVector(lighting.sunPosition)).setLength(sun.shadow.camera.far * 0.5).add(sun.target.position);
     renderer.toneMappingExposure = lighting.exposure;
     syncTerrainEnvironment();
     worldWeather.animate(animationTime, toValue(getRenderCamera().position));
@@ -3214,6 +3489,14 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     let animated = (terrainSurface?.animate(seconds) ?? false) || shotAnimated || filmRunning || filmWasRunning || isViewfinderStale();
     filmWasRunning = filmRunning;
     const lifeAnimated = worldLife.animate(seconds, performanceDrawing || !!worldTimePreview || !!performanceSeek, worldTimeSeconds(time), worldLifeClockJump);
+    if (renderedLights?.some(light => light.keys?.length || light.follow || light.effect)) {
+      const now = worldTimeSeconds(time);
+      // 纯布景的循环灯效在没有动画轨道时持续播放。
+      const free = !document.cameras?.length && !worldLife.getPlaybackRange() && !renderedLights.some(light => light.keys?.length);
+      const elapsed = free && lightOrigin !== undefined ? Math.max(0, now - lightOrigin) : getLightSeconds(now);
+      animated = stageLights.animate(elapsed, lightSubject, lightEditor) || animated;
+      movingShadowPending ||= stageLights.shadowMoved();
+    }
     worldLifeClockJump = false;
     lifeStatusPending ||= lifeAnimated || !!document.life?.enabled && Math.floor(worldLife.getTime() * 10) / 10 !== lifeTimePublished;
     if (lifeStatusPending && performance.now() - lifePublishedAt >= 100) publishLifeStatus();
@@ -3243,6 +3526,11 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     if (pendingTerrain && next === JSON.stringify(pendingTerrain)) pendingTerrain = undefined;
     // 空白节点搭景和重新搭景时 terrain 往往始终为空，底板、阴影和远裁面仍需跟随布景刷新。
     const ground = roomObjects.find(item => item.asset.tags?.[1] === "floor");
+    const paving = !ground && document.objects.find(({ asset, visible }) => visible && asset.id.startsWith("brushPaving"));
+    const base = paving && paving.asset.model?.parts[0];
+    const finish = base && surfaceFinish(base.name, paving.asset.name, base.metalness);
+    const margin = finish === "paving" ? "stone" : finish === "earth" ? "earth" : finish === "concrete" || finish === "asphalt" ? "concrete" : undefined;
+    if (margin !== groundMargin) { groundMargin = margin; updateFloorMaterial(); }
     const roomKey = ground ? JSON.stringify([ground.asset.id, ground.scale, ground.asset.model?.parts[0], ground.asset.tags, roomObjects.some(item => item.asset.tags?.[1] === "planet")]) : "";
     if (next === terrainSignature && roomKey === roomFloorSignature) return;
     roomFloorSignature = roomKey;
@@ -3601,7 +3889,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
         if (child instanceof InstancedMesh) modelPartBatches.add(child);
         // createModelGroup 的每个部件只使用一种无贴图材质。
         const source = child.material as Material;
-        if (!materials.has(source)) materials.set(source, source.clone());
+        if (!materials.has(source)) {
+          const copy = source.clone();
+          const finish = surfaceFinishes.get(source);
+          if (finish) surfaceFinishes.set(copy, finish);
+          materials.set(source, copy);
+        }
         child.material = materials.get(source)!;
       });
       return finish(model, box);
@@ -3797,6 +4090,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     } finally {
       loadingObjects = false;
       if (disposed) for (const job of objectLoadQueue.splice(0)) job.resolve();
+      else if (!active) scheduleBufferRelease();
     }
   }
 
@@ -3949,15 +4243,11 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function syncDisplay() {
     // ACT: 成片画幅跟着文档走；变了就重画（机位视锥按画幅缓存，全屏预演画框、监看和取景窗按新比例出图）。
     const aspect = filmAspect;
-    if (options.globalFilmFormat !== false) setFilmFormat(document.film?.format);
+    if (active && options.globalFilmFormat !== false) setFilmFormat(document.film?.format);
     if (aspect !== filmAspect) { viewfinderDrawn.set(0, 0); monitorDrawn.set(0, 0); invalidate(); }
     grid.visible = document.gridVisible;
     axes.visible = document.display?.axesVisible === true;
-    const shadowsEnabled = document.display?.shadowsEnabled !== false;
-    if (renderer.shadowMap.enabled !== shadowsEnabled) {
-      renderer.shadowMap.enabled = shadowsEnabled;
-      renderer.shadowMap.needsUpdate = true;
-    }
+    syncShadows();
   }
   function sync(value: SceneDocument, reuseContent = false) {
     const contentUnchanged = reuseContent && sharesSceneContent(value, document);
@@ -3969,7 +4259,13 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     const timeChanged = nextTimeSource !== worldTimeSource;
     if (timeChanged) {
       const currentTime = getWorldTime();
-      worldLifeClockJump ||= Math.abs(worldTimeSeconds(nextTime) - worldTimeSeconds(currentTime)) > Math.max(0.5, Math.max(currentTime.speed, nextTime.speed) * 0.5);
+      const shift = worldTimeSeconds(nextTime) - worldTimeSeconds(currentTime);
+      worldLifeClockJump ||= Math.abs(shift) > Math.max(0.5, Math.max(currentTime.speed, nextTime.speed) * 0.5);
+      // 改日期或昼夜时平移起点，保持播放头和灯效同步。拖动时间轴已由 seekPerformance 定位。
+      if (worldLifeClockJump) {
+        if (lightOrigin !== undefined) { lightOrigin += shift; lifeStatusPending = true; }
+        if (cameraOrigin !== undefined) { cameraOrigin += shift; lifeStatusPending = true; }
+      }
       worldTimeOrigin = nextTime;
       worldClockOrigin = performance.now();
       worldTimeSource = nextTimeSource;
@@ -3980,14 +4276,18 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     const editedBefore = !!cameraEditingId && !!document.cameras?.some(item => item.id === cameraEditingId);
     // ACT: 机位改动来自宿主刚提交的新文档，此前指定的画面和运镜预览都已过期，统一清掉，由宿主按新文档重新指定。
     if (camerasChanged) { cancelCameraDrag(); cameraOverrides.clear(); }
+    const lightsChanged = document.lights !== value.lights;
     document = value;
+    if (document.lights?.length) lightOrigin ??= cameraOrigin ?? getWorldSeconds();
+    else lightOrigin = undefined;
+    syncStageLights();
     if (!contentUnchanged) roomObjects = value.objects.filter(object => object.asset.tags?.[0] === "referenceRoom");
     if (camerasChanged) moodChanges = filmMoods(document);
     sceneCameras.sync(value.cameras ?? []);
     cameraSignature = nextCameraSignature;
     if (editedBefore && !value.cameras?.some(item => item.id === cameraEditingId)) { setCameraEditing(null); options.onCameraSelect?.(null); }
     if (!value.cameras?.length) { cameraOrigin = undefined; if (filmPreview) setFilmPreview(false); }
-    if (camerasChanged) { publishLifeStatus(); invalidate(); }
+    if (camerasChanged || lightsChanged || timeChanged && lightOrigin !== undefined) { publishLifeStatus(); invalidate(); }
     syncDisplay();
     if (contentUnchanged) {
       if (camerasChanged && roomObjects.length) syncWeather();
@@ -4036,6 +4336,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
       record.object = object;
       if (load) {
         const loading = queueObjectLoad(record, object);
+        frameSample = undefined;
         pendingLoads.add(loading);
         void loading.then(() => pendingLoads.delete(loading), () => pendingLoads.delete(loading));
       }
@@ -4446,13 +4747,81 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return hit ? Math.max(ground, hit.point.y) : ground;
   }
 
-  function handlePointerDown(event: PointerEvent) {
-    if (event.pointerType === "touch") {
-      // 新的主触点说明此前的手指都已离开，清掉可能漏收抬起事件的残留触点。
-      if (event.isPrimary) {
-        touchPoints.clear();
-        if (touchGesture) { touchGesture = undefined; cancelFirstPersonLook(true); }
+  function beginLightDrag(event: PointerEvent) {
+    if (lightDrag) return true;
+    if (transform.object !== lightPivot || !lightEditor?.gizmo || !event.isPrimary || event.button !== 0) return false;
+    if (navigationDrag || firstPersonLook || touchGesture || !canNavigateCamera() || options.canSelect?.() === false) return true;
+    const light = getLiveLight(lightEditor.id);
+    const ray = getRay(event.clientX, event.clientY);
+    if (!light || !ray) return false;
+    // 触摸按下前没有悬停事件，先用本次射线拾取操作轴，未命中仍走普通选取和手势。
+    transform.getRaycaster().ray.copy(ray);
+    transform.pointerHover(null);
+    if (!transform.axis) return false;
+    canvas.focus({ preventScroll: true });
+    canvas.setPointerCapture(event.pointerId);
+    cancelViewTransition();
+    stopNavigation();
+    pointerStart = undefined;
+    lightDrag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, gizmo: lightEditor.gizmo, light };
+    transformHelper.updateMatrixWorld(true);
+    transform.pointerDown(null);
+    updateCursor();
+    return true;
+  }
+
+  function handleLightDrag(event: PointerEvent) {
+    if (!lightDrag) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (lightDrag.pointer !== event.pointerId) return;
+    if (lightDrag.x !== event.clientX || lightDrag.y !== event.clientY) {
+      const ray = getRay(event.clientX, event.clientY);
+      if (ray) {
+        lightDrag.x = event.clientX;
+        lightDrag.y = event.clientY;
+        transform.getRaycaster().ray.copy(ray);
+        transform.pointerMove(null);
       }
+    }
+    if (event.type === "pointerup") finishLightDrag(true);
+  }
+
+  function previewLightDrag(drag: NonNullable<typeof lightDrag>) {
+    const { light, gizmo } = drag;
+    const position = gizmo.mode === "position" ? toValue(lightPivot.position) : light.position;
+    let target = light.kind === "point" ? undefined : light.target;
+    if (gizmo.mode === "target") target = toValue(lightPivot.position);
+    if (gizmo.mode === "rotate" && target) {
+      target = toValue(toVector(target).sub(position).applyQuaternion(lightPivot.quaternion).add(position));
+    }
+    drag.preview = { position, target };
+    gizmo.change(position, target, "preview");
+  }
+
+  function finishLightDrag(commit: boolean) {
+    const drag = lightDrag;
+    if (!drag) return;
+    lightDrag = undefined;
+    transform.pointerUp(null);
+    if (canvas.hasPointerCapture(drag.pointer)) canvas.releasePointerCapture(drag.pointer);
+    updateCursor();
+    if (drag.preview) {
+      const { light, gizmo, preview } = drag;
+      if (commit) gizmo.change(preview.position, preview.target, "commit");
+      else gizmo.change(light.position, light.kind === "point" ? undefined : light.target, "cancel");
+    }
+    invalidate();
+  }
+
+  function handlePointerDown(event: PointerEvent) {
+    // 新的主触点说明此前的手指都已离开，清掉可能漏收抬起事件的残留触点。
+    if (event.pointerType === "touch" && event.isPrimary) {
+      touchPoints.clear();
+      if (touchGesture) { touchGesture = undefined; cancelFirstPersonLook(true); }
+    }
+    if (beginLightDrag(event)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    if (event.pointerType === "touch") {
       touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (touchGesture || touchPoints.size === 2 && beginTouchGesture()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     }
@@ -4947,6 +5316,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function cancelObjectDrag() {
+    if (lightDrag) { finishLightDrag(false); return true; }
     const drag = objectDrag;
     if (!drag) {
       if (!transform.dragging) return false;
@@ -5039,6 +5409,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function handlePointerCancel(event: PointerEvent) {
+    if (lightDrag?.pointer === event.pointerId) { finishLightDrag(false); return; }
     if (navigationDrag?.pointerId === event.pointerId) { endNavigationDrag(); return; }
     if (endTouchPoint(event)) return;
     if (cameraDrag?.pointer === event.pointerId) cancelCameraDrag();
@@ -5154,6 +5525,10 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function onTransformChange() {
+    if (transform.object === lightPivot) {
+      if (lightDrag) previewLightDrag(lightDrag);
+      return;
+    }
     if (dragging && transform.object instanceof Group) {
       const object = document.objects.find(object => object.id === selectedId);
       try { if (object && getObjectGravityEnabled(object)) keepObjectAboveTerrain(transform.object); }
@@ -5168,7 +5543,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function onDraggingChanged(event: { value: unknown }) {
     dragging = event.value === true;
     syncCameraControls();
-    if (disposed) return;
+    if (disposed || transform.object === lightPivot) return;
     if (dragging) { wasDragging = true; return; }
     if (transform.object && selectedId) {
       const object = transform.object;
@@ -5223,6 +5598,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   function focusObjects(ids: string[]) {
     const box = new Box3();
     if (getSelectionBounds(ids, box)) focusBounds(box);
+  }
+
+  function focusLight(light: SceneLight) {
+    const bounds = new Box3().expandByPoint(toVector(light.position));
+    if (light.kind !== "point") bounds.expandByPoint(toVector(light.target));
+    focusBounds(bounds.expandByScalar(1));
   }
 
   function focusTerrainTree(index: number) {
@@ -5282,11 +5663,13 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   function resize() {
-    if (disposed) return;
+    if (disposed || !active || captureBatch) return;
+    frameSample = undefined;
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(1, Math.round(rect.width));
     const height = Math.max(1, Math.round(rect.height));
-    renderer.setSize(width, height, false);
+    displaySize.set(width, height);
+    renderer.setDrawingBufferSize(width, height, displayPixelRatio);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     invalidate();
@@ -5350,24 +5733,33 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
   // ACT: 批量截图（导出逐镜、逐帧）：整批期间编辑用的辅助物一直藏着、像素比停在1、画布停在截图尺寸，主循环不画；
   // 每张截完只还原演绎状态，不再重画主视口/取景窗/监看、不来回改画布尺寸（实测那部分占单张截图约3/4的时间）。结束时整体还原并补画一帧。
-  let captureBatch: { size: Vector2; pixelRatio: number; showOverlays: () => void } | undefined;
+  let captureBatch: { showOverlays: () => void } | undefined;
   function beginCaptureBatch() {
     if (captureBatch || disposed) return;
-    captureBatch = { size: renderer.getSize(new Vector2()), pixelRatio: renderer.getPixelRatio(), showOverlays: hideCaptureOverlays() };
-    renderer.setPixelRatio(1);
+    frameSample = undefined;
+    // 批量导出期间三个预览画面全部停绘，提前释放全尺寸缓冲。
+    cinematic?.release("main");
+    cinematic?.release("viewfinder");
+    cinematic?.release("monitor");
+    captureBatch = { showOverlays: hideCaptureOverlays() };
   }
   function endCaptureBatch() {
     const batch = captureBatch;
     captureBatch = undefined;
     if (!batch || disposed) return;
-    batch.showOverlays();
-    renderer.setPixelRatio(batch.pixelRatio);
-    resize();
+    restorePreview(batch.showOverlays);
+  }
+  function restorePreview(showOverlays?: () => void) {
+    cinematic?.release("capture");
+    showOverlays?.();
+    if (active) resize();
+    else renderer.setDrawingBufferSize(1, 1, displayPixelRatio);
     publishLifeStatus();
     animateWorld(animationTime);
     renderer.shadowMap.needsUpdate = true;
     renderFrame();
     invalidate();
+    if (!active) scheduleBufferRelease();
   }
   const captureSize = new Vector2();
   // ACT: 拍一张成片画面：画到给定画布上（不给就新建），animationSeconds 给定时动画时钟按它走（离线渲染每帧推进1/帧率秒，步态不随渲染快慢变）。
@@ -5377,22 +5769,33 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     return output;
   }
   let layerRenderer: ReturnType<typeof createLayerRenderer> | undefined;
+  let preparingCaptures = 0;
   // ACT: 同一时刻、同一机位渲染几路画面（导出逐帧用）：color 成片画面，normWire、lineArt、depth 见 renderLayers.ts；只渲染给了画布的那几路。
   async function captureLayers(framing: CameraFraming | undefined, width: number, outputs: Partial<Record<CaptureLayer, HTMLCanvasElement>>, animationSeconds?: number) {
-    do { await whenReady(); await waitForTerrainMaterial(); } while (pendingLoads.size);
+    frameSample = undefined;
+    preparingCaptures++;
+    try {
+      do {
+        await whenReady();
+        syncTerrainMaterialVariant();
+        await waitForTerrainMaterial();
+        if (outputs.color) await cinematic?.prepareSurfaces(scene);
+      } while (pendingLoads.size);
+    } finally {
+      preparingCaptures--;
+      if (!active) scheduleBufferRelease();
+    }
     if (disposed || renderer.getContext().isContextLost()) throw new Error("场景渲染器已关闭或上下文已丢失，观察已取消");
     const batch = captureBatch;
-    const size = batch?.size.clone() ?? renderer.getSize(new Vector2());
-    const factor = width / Math.max(1, size.x, size.y);
+    const factor = width / Math.max(1, displaySize.x, displaySize.y);
     const captureAspect = viewportFilmAspect();
     const film = getFilmSize(width, captureAspect);
-    const outputWidth = framing ? film.width : Math.max(1, Math.round(size.x * factor));
-    const outputHeight = framing ? film.height : Math.max(1, Math.round(size.y * factor));
+    const outputWidth = framing ? film.width : Math.max(1, Math.round(displaySize.x * factor));
+    const outputHeight = framing ? film.height : Math.max(1, Math.round(displaySize.y * factor));
     // 逐帧画到同一块画布时尺寸不变就不重设（重设会清空并重新分配画布）。
     for (const output of Object.values(outputs)) if (output.width !== outputWidth || output.height !== outputHeight) { output.width = outputWidth; output.height = outputHeight; }
     const context = outputs.color?.getContext("2d");
     if (outputs.color && !context) throw new Error("无法创建场景观察画布");
-    const pixelRatio = renderer.getPixelRatio();
     const captureCamera = camera.clone();
     const lifeState = worldLife.snapshot();
     const savedLifeClockJump = worldLifeClockJump;
@@ -5401,14 +5804,14 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     captureCamera.updateProjectionMatrix();
     let showOverlays: (() => void) | undefined;
     try {
-      if (!batch) { showOverlays = hideCaptureOverlays(); renderer.setPixelRatio(1); }
+      if (!batch) showOverlays = hideCaptureOverlays();
       const current = renderer.getSize(captureSize);
-      if (!batch || current.x !== outputWidth || current.y !== outputHeight) renderer.setSize(outputWidth, outputHeight, false);
+      if (!batch || renderer.getPixelRatio() !== 1 || current.x !== outputWidth || current.y !== outputHeight) renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
       renderer.setViewport(0, 0, outputWidth, outputHeight);
       animateWorld(animationSeconds ?? animationTime, toValue(captureCamera.position));
       if (context) {
         renderer.shadowMap.needsUpdate = true;
-        renderScene(captureCamera, false, framing);
+        renderScene(captureCamera, false, framing, "capture", animationSeconds ?? 0);
         context.clearRect(0, 0, outputWidth, outputHeight);
         context.drawImage(canvas, 0, 0);
       }
@@ -5421,16 +5824,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     } finally {
       worldLife.restore(lifeState);
       worldLifeClockJump = savedLifeClockJump;
-      if (!batch) {
-        renderer.setPixelRatio(pixelRatio);
-        renderer.setSize(size.x, size.y, false);
-        showOverlays?.();
-        publishLifeStatus();
-        animateWorld(animationTime);
-        renderer.shadowMap.needsUpdate = true;
-        renderFrame();
-        invalidate();
-      }
+      if (!batch) restorePreview(showOverlays);
     }
   }
 
@@ -5478,6 +5872,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   transform.addEventListener("change", invalidate);
   transform.addEventListener("dragging-changed", onDraggingChanged);
   canvas.addEventListener("pointerdown", handlePointerDown, true);
+  canvas.addEventListener("pointermove", handleLightDrag, true);
+  canvas.addEventListener("pointerup", handleLightDrag, true);
   canvas.addEventListener("pointermove", moveTouchGesture, true);
   canvas.addEventListener("pointermove", moveBoxSelection, true);
   canvas.addEventListener("pointermove", moveFirstPersonPointer, true);
@@ -5498,6 +5894,12 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   canvas.addEventListener("contextmenu", preventContextMenu);
   function onContextLost(event: Event) {
     event.preventDefault();
+    finishLightDrag(false);
+    frameSample = undefined;
+    if (cinematic) {
+      setRenderQuality(qualityPresets.standard);
+      options.onQualityFallback?.("3D 渲染上下文已丢失，已切回标准画质");
+    }
     endNavigationDrag();
     cancelFirstPersonLook();
     cancelCameraDrag();
@@ -5531,9 +5933,108 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   ownerDocument.addEventListener("visibilitychange", clearNavigationOnHidden);
   ownerWindow?.addEventListener("keyup", releaseNavigationKey, true);
   ownerWindow?.addEventListener("blur", handleWindowBlur);
-  if (options.autoRender !== false) renderer.setAnimationLoop(time => {
+
+  function sampleFrameRate(time: number, interactive: boolean) {
+    if (!options.onLowFrameRate || frameRateHandled) return;
+    const focus = ownerDocument.activeElement;
+    if (!navigationEnabled || disposed || ownerDocument.hidden || !ownerDocument.hasFocus() || !canvas.isConnected
+      || focus && focus !== ownerDocument.body && !navigationRoot.contains(focus)
+      || (!interactive && (worldTimeOrigin.paused || worldTimeOrigin.speed <= 0)) || worldTimePreview || performanceSeek || filmPreview && !shotPose
+      || terrainContextLost || terrainWarmupTarget || navigationWarmup || preparingCaptures || pendingLoads.size
+      || cinematic?.preparingTextures() || options.canSimulateObjects?.() === false) {
+      frameSample = undefined;
+      return;
+    }
+    const sample = frameSample;
+    if (!sample || time <= sample.start || time - sample.start > 8000) {
+      frameSample = { start: time, warming: true, frames: 0, slowWindows: 0, slowFrames: 0, slowTime: 0 };
+      return;
+    }
+    // 先跳过首帧编译和预热，再按连续三个时间段判断，单次长帧不提醒。
+    const elapsed = time - sample.start;
+    sample.frames++;
+    if (elapsed < (sample.warming ? 1500 : 2000)) return;
+    // 工作区可能只被隐藏或覆盖，在每段结束时才检查布局，避免逐帧触发布局计算。
+    const rect = canvas.getBoundingClientRect();
+    const front = ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (!rect.width || !rect.height || !navigationRoot.contains(front) || navigationRoot.closest("[inert]")) {
+      frameSample = undefined;
+      return;
+    }
+    if (sample.warming || sample.frames * 1000 >= 24 * elapsed) {
+      sample.warming = false;
+      sample.slowWindows = sample.slowFrames = sample.slowTime = 0;
+    } else {
+      sample.slowWindows++;
+      sample.slowFrames += sample.frames;
+      sample.slowTime += elapsed;
+    }
+    sample.start = time;
+    sample.frames = 0;
+    if (sample.slowWindows < 3) return;
+    frameSample = undefined;
+    // 回调中同步换档时，setRenderQuality 会为新档位重新开启提醒。
+    frameRateHandled = true;
+    if (!options.onLowFrameRate(sample.slowFrames * 1000 / sample.slowTime)) frameRateHandled = false;
+  }
+
+  function releaseSceneCaches() {
+    sceneLighting?.dispose();
+    sceneLighting = undefined;
+    layerRenderer?.dispose();
+    layerRenderer = undefined;
+    hallReflection?.geometry.dispose();
+    hallReflection?.dispose();
+    hallReflection = undefined;
+    for (const template of modelTemplates.values()) disposeObject(template.model);
+    modelTemplates.clear();
+  }
+
+  // 快速切回时复用缓冲。批量导出和单次截图结束后再计时，避免逐帧重建。
+  let releaseTimer: number | undefined;
+  function scheduleBufferRelease() {
+    if (releaseTimer !== undefined) ownerWindow?.clearTimeout(releaseTimer);
+    releaseTimer = undefined;
+    if (active || disposed || captureBatch || preparingCaptures) return;
+    releaseTimer = ownerWindow?.setTimeout(() => {
+      releaseTimer = undefined;
+      if (active || disposed || captureBatch || preparingCaptures) return;
+      cinematic?.releaseBuffers();
+      staticBatches.releaseBuffers();
+      releaseSceneCaches();
+      releaseShadow(sun);
+      stageLights.releaseShadows();
+      renderer.shadowMap.needsUpdate = true;
+      renderer.renderLists.dispose();
+      renderer.setDrawingBufferSize(1, 1, displayPixelRatio);
+    }, 2000);
+  }
+
+  // 切到其他标签时冻结播放头并停掉自动绘制，导出和 Agent 仍可主动取帧。
+  function setActive(next: boolean) {
+    if (active === next || disposed) return;
+    if (next) {
+      worldClockOrigin = performance.now();
+      animationOffset = worldClockOrigin / 1000 - animationTime;
+      gravityTime = 0;
+    } else worldTimeOrigin = getWorldTime();
+    active = next;
+    scheduleBufferRelease();
+    if (options.autoRender !== false) renderer.setAnimationLoop(active ? renderLoop : null);
+    if (active) {
+      syncDisplay();
+      resize();
+    } else {
+      cancelRouteStroke();
+      cancelPathEdit();
+      cancelPerformanceDrag();
+      clearNavigationOnHidden();
+    }
+  }
+
+  function renderLoop(time: number) {
     // 批量截图期间画布停在截图尺寸，主循环不画也不推进动画，结束时统一补画。
-    if (disposed || captureBatch) return;
+    if (!active || disposed || captureBatch) return;
     const gravitySeconds = gravityTime ? Math.min(0.05, Math.max(0, (time - gravityTime) / 1000)) : 0;
     gravityTime = time;
     if (navigationEnabled && !ownerDocument.hidden && updateGravity(gravitySeconds)) dirty = true;
@@ -5566,32 +6067,44 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     // 主线程留出余量给界面和输入（实测 240Hz 笔记本上原来每帧都在画，主线程被占满）。镜头/物体交互、视角过渡等置了 dirty 的照常逐帧画。
     const interactive = dirty;
     if (!interactive && time - ambientFrameTime < 13) return;
-    animationTime = time / 1000;
-    if (animateWorld(animationTime)) dirty = true;
-    if (!dirty) return;
+    animationTime = Math.max(animationTime, time / 1000 - animationOffset);
+    if (animateWorld(animationTime) || cinematic?.hasMovingWater()) dirty = true;
+    // 停止交互后只补齐一轮时间采样，暂停的场景不持续占用 GPU。
+    const continuous = dirty;
+    if (continuous) temporalFrames = temporalSamples(graphics) - 1;
+    else {
+      frameSample = undefined;
+      if (temporalFrames <= 0) return;
+      temporalFrames--;
+    }
     if (!interactive) ambientFrameTime = time;
     renderFrame();
     dirty = false;
-  });
+    if (continuous) sampleFrameRate(time, interactive);
+  }
+  if (active && options.autoRender !== false) renderer.setAnimationLoop(renderLoop);
   resize();
   updateTheme();
   sync(document);
+  if (!active) scheduleBufferRelease();
 
   function dispose() {
     if (disposed) return;
+    frameSample = undefined;
     cancelCameraDrag();
     cancelBoxSelection();
     filmPreview = false; shotTransition = undefined; shotLetterbox = 0;
     viewfinder = undefined; cameraOverrides.clear(); cameraEditingId = null;
     disposed = true;
+    if (releaseTimer !== undefined) ownerWindow?.clearTimeout(releaseTimer);
     settleTerrainCaptures(new Error("场景编辑器已关闭，观察已取消"));
     cancelTerrainWarmup();
     cancelObjectLoadFrame?.();
     activeObjectLoad?.resolve();
     for (const job of objectLoadQueue.splice(0)) job.resolve();
+    cinematic?.dispose();
     staticBatches.dispose();
-    filmLens?.dispose();
-    layerRenderer?.dispose();
+    releaseSceneCaches();
     navigationAbort.abort(new Error("场景编辑器已关闭"));
     worldLife.dispose();
     sceneCameras.dispose();
@@ -5611,6 +6124,8 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     canvas.removeEventListener("pointerdown", beginNavigationDrag, true);
     canvas.removeEventListener("pointermove", moveNavigationDrag, true);
     canvas.removeEventListener("pointerdown", handlePointerDown, true);
+    canvas.removeEventListener("pointermove", handleLightDrag, true);
+    canvas.removeEventListener("pointerup", handleLightDrag, true);
     canvas.removeEventListener("pointermove", moveTouchGesture, true);
     canvas.removeEventListener("pointermove", moveBoxSelection, true);
     canvas.removeEventListener("pointermove", moveFirstPersonPointer, true);
@@ -5646,19 +6161,17 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
     transform.removeEventListener("dragging-changed", onDraggingChanged);
     controls.dispose();
     transform.dispose();
-    scene.remove(transformHelper);
+    scene.remove(transformHelper, lightPivot);
     if (terrainSurface) { scene.remove(terrainSurface.group); terrainSurface.dispose(); terrainSurface = undefined; }
     preparedTerrainSurface?.dispose(); preparedTerrainSurface = undefined; preparedTerrain = undefined;
     scene.remove(worldWeather.group);
     worldWeather.dispose();
     scene.remove(worldCelestials.group);
     worldCelestials.dispose();
+    lightEditor = undefined;
+    stageLights.dispose();
     for (const record of records.values()) record.weather?.dispose();
     disposeObject(scene);
-    hallReflection?.geometry.dispose();
-    hallReflection?.dispose();
-    for (const template of modelTemplates.values()) disposeObject(template.model);
-    modelTemplates.clear();
     sun.dispose();
     fillLight.dispose();
     footShade.dispose();
@@ -5675,6 +6188,7 @@ export function createSceneViewport(canvas: HTMLCanvasElement, options: Viewport
   }
 
   return {
+    setActive, setRenderQuality, getQualityProfile: () => detectQualityProfile(renderer, supportsAdvancedRendering()), setLightEditor, focusLight, getLightSeconds, getLiveLight,
     setPerformanceEditing, setPerformanceDraft, cancelPerformanceDrag, focusPerformance,
     beginAssetPlacement, updateAssetPlacement, getAssetPlacement, endAssetPlacement, setSceneBrush, cancelSceneBrush,
     sync, setTool, setHelpersVisible, setObjectDragEnabled, setObjectDragMode, setObjectEditing, setTerrainBrush, cancelTerrainStroke, finishTerrainStroke, cancelObjectDrag, cancelFirstPersonLook, cancelBoxSelection, getObjectPlacements, getObjectHeight, getObjectHeightPerPixel, constrainTransform, setSceneAnchor, setNavigationEnabled, setNavigationMode, handleNavigationKey, select, selectObjects, selectTerrainTree, focus, focusObjects, focusTerrainTree, getBounds, whenReady, capture, captureCanvas, captureLayers, beginCaptureBatch, endCaptureBatch, getTerrainRenderQuality, dispose,

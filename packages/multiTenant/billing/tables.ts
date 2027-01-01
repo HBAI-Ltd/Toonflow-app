@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { BatchPrice } from "./priceConfig";
 import { changed, columnTypes, count, createIndex, engine, flag, fromJson, isDuplicate, like, openModule, sql, toJson } from "@toonflow/multi-tenant-scaffold";
 import type { Flag, Json, ModuleSchema, NullableJson, Selectable, SqlBool, Transaction } from "@toonflow/multi-tenant-scaffold";
 
@@ -25,6 +26,7 @@ type Tables = {
   // id 是客户端幂等号，paymentNo 是本站分配的商户订单号，externalId 是支付服务确认收款后的交易号。
   multiTenantRechargeOrder: {
     id: string; paymentNo: string; userId: string; payMicros: number; creditMicros: number; driver: string; status: "pending" | "paid" | "closed"; externalId: string | null;
+    nextCheckAt: number | null; checkToken: string | null; checkAttempts: number; noticeId: string | null; startUntil: number; startCipher: string | null;
     details: Json; createdAt: number; updatedAt: number;
   };
   // 支付方式：每个支付驱动一行，configuration 是 { config（不含密钥）, secretCipher（密钥的密文） }，按版本号条件保存。
@@ -83,6 +85,12 @@ function transactionKey(scope: string, id: string) {
 }
 function receiptConflict(): never {
   throw Object.assign(new Error("支付交易与已有订单不一致，请核对支付渠道的交易记录"), { status: 409, code: "paymentReceiptConflict" });
+}
+function checkOwnership(current: RechargeOrderRecord, checked: RechargeOrderRecord) {
+  if (!checked.checkToken || checked.checkToken !== current.checkToken || current.nextCheckAt === null) {
+    throw Object.assign(new Error("订单已由其他请求接管，请稍后再查"), { status: 503 });
+  }
+  if (current.details.cancellationProof) receiptConflict();
 }
 
 const schema: ModuleSchema = {
@@ -288,6 +296,34 @@ const schema: ModuleSchema = {
           .$call(engine(dialect)).execute();
       },
     },
+    "0009PaymentReconciliation": {
+      async up(db) {
+        const table = "multiTenantRechargeOrder";
+        const type = columnTypes(dialect);
+        const orders = (await db.introspection.getTables()).find(item => item.name.toLowerCase() === table.toLowerCase());
+        const has = (name: string) => orders?.columns.some(column => column.name.toLowerCase() === name.toLowerCase());
+        // MySQL DDL 可能已单独提交。重入时只补缺失的列和未调度的订单。
+        if (!has("nextCheckAt")) await db.schema.alterTable(table).addColumn("nextCheckAt", "bigint").execute();
+        if (!has("checkAttempts")) await db.schema.alterTable(table).addColumn("checkAttempts", "integer", c => c.notNull().defaultTo(0)).execute();
+        if (!has("noticeId")) await db.schema.alterTable(table).addColumn("noticeId", type.name(128)).execute();
+        if (!has("startUntil")) await db.schema.alterTable(table).addColumn("startUntil", "bigint", c => c.notNull().defaultTo(0)).execute();
+        if (!has("startCipher")) await db.schema.alterTable(table).addColumn("startCipher", type.image).execute();
+        await db.updateTable(table).set({ nextCheckAt: 1 }).where("nextCheckAt", "is", null)
+          .where("driver", "!=", "").where("status", "!=", "paid")
+          .where(sql<SqlBool>`json_extract(${sql.ref("details")}, '$.cancellationProof') is null`).execute();
+        await createIndex(db, "multiTenantRechargeOrderDue", table, ["nextCheckAt", "id"]);
+        await createIndex(db, "multiTenantRechargeOrderCapacity", table, ["userId", "nextCheckAt"]);
+      },
+    },
+    "0010PaymentCheckToken": {
+      async up(db) {
+        const table = "multiTenantRechargeOrder";
+        const orders = (await db.introspection.getTables()).find(item => item.name.toLowerCase() === table.toLowerCase());
+        if (!orders?.columns.some(column => column.name.toLowerCase() === "checktoken")) {
+          await db.schema.alterTable(table).addColumn("checkToken", columnTypes(dialect).varchar(36)).execute();
+        }
+      },
+    },
   }),
 };
 
@@ -304,6 +340,9 @@ export async function openBillingStore(dataDirectory: string) {
   const database = await openModule<Tables>(dataDirectory, schema);
   if (!database) return;
   const { db, mysql, locked } = database;
+  // 资金事务固定只读已提交的数据，避免全局隔离级别影响未核清额度、付款凭证和锁顺序。
+  const moneyTransaction = () => mysql ? db.transaction().setIsolationLevel("read committed") : db.transaction();
+  const paymentClock = () => mysql ? sql<number>`cast(unix_timestamp(current_timestamp(3)) * 1000 as signed)` : sql<number>`${Date.now()}`;
   const insufficientWallet = new Error("余额不足");
   const insufficientSponsor = new Error("队长余额不足");
   const limitExceeded = new Error("成员额度不足");
@@ -311,6 +350,19 @@ export async function openBillingStore(dataDirectory: string) {
   // 付款关系不完整的流水不能当成本人付款，不允许提交、结算或释放。
   const validPayer = sql<SqlBool>`((teamId is null and payerUserId is null) or (teamId is not null and payerUserId is not null and payerUserId <> userId))`;
   const modelCharges = db.selectFrom("multiTenantBillingLedger").where("kind", "=", "model").where(validPayer);
+  async function storePrice(executor: typeof db, routeId: string, type: string, price: Record<string, unknown>, expectedRevision: number) {
+    if (!expectedRevision) {
+      try {
+        await executor.insertInto("multiTenantModelPrice").values({ routeId, type, price: toJson(price), revision: 1 }).execute();
+        return true;
+      } catch (cause) {
+        if (isDuplicate(cause)) return false;
+        throw cause;
+      }
+    }
+    return changed(await executor.updateTable("multiTenantModelPrice").set({ price: toJson(price), revision: expectedRevision + 1 })
+      .where("routeId", "=", routeId).where("type", "=", type).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
+  }
   function updateWallet(executor: Transaction<Tables>, userId: string) {
     return executor.updateTable("multiTenantWallet").where("userId", "=", userId);
   }
@@ -326,8 +378,20 @@ export async function openBillingStore(dataDirectory: string) {
     const insert = executor.insertInto("multiTenantWallet").values({ userId, balanceMicros: 0, reservedMicros: 0 });
     await (mysql ? insert.onDuplicateKeyUpdate({ userId }) : insert.onConflict(conflict => conflict.column("userId").doNothing())).execute();
   }
+  // 持钱包锁读取已提交的未核清单。下单、管理员加款、兑换均须给未核清的充值留足余额空间。
+  async function checkCapacity(trx: Transaction<Tables>, userId: string, amount: number, incomingPayment = false) {
+    await ensureWallet(trx, userId);
+    const wallet = await readWallet(trx, userId);
+    const room = maxWalletMicros - wallet.balanceMicros - amount;
+    if (room < 0) walletBalanceOverflow();
+    // 收到真款时优先记入已付订单，旧库未核清单的合计可能已经超过上限。
+    if (incomingPayment) return;
+    const held = await trx.selectFrom("multiTenantRechargeOrder").where("userId", "=", userId).where("nextCheckAt", "is not", null)
+      .select(eb => eb.fn.sum("creditMicros").as("amount")).executeTakeFirstOrThrow();
+    if (Number(held.amount ?? 0) > room) throw Object.assign(new Error("计入尚未核清的充值后将超过余额上限，请先核对订单"), { status: 409 });
+  }
   // 写入一笔到账流水并增加余额；必须在调用方的事务内执行。所有资金事务先锁请求流水，再锁钱包。
-  async function applyCredit(trx: Transaction<Tables>, record: CreditRecord) {
+  async function applyCredit(trx: Transaction<Tables>, record: CreditRecord, incomingPayment = false) {
     try {
       await trx.insertInto("multiTenantBillingLedger").values({ ...record, details: toJson(record.details), kind: "credit", status: "settled",
         reservedMicros: 0, usage: null, updatedAt: record.createdAt }).execute();
@@ -335,9 +399,7 @@ export async function openBillingStore(dataDirectory: string) {
       if (isDuplicate(error)) return "duplicate" as const;
       throw error;
     }
-    await ensureWallet(trx, record.userId);
-    const wallet = await readWallet(trx, record.userId);
-    if (wallet.balanceMicros > maxWalletMicros - record.amountMicros) walletBalanceOverflow();
+    await checkCapacity(trx, record.userId, record.amountMicros, incomingPayment);
     if (record.amountMicros > 0 && changed(await updateWallet(trx, record.userId).set(eb => ({ balanceMicros: eb("balanceMicros", "+", record.amountMicros) }))
       .where("balanceMicros", "<=", maxWalletMicros - record.amountMicros).executeTakeFirst()) !== 1) walletStateConflict();
     return "created" as const;
@@ -378,6 +440,16 @@ export async function openBillingStore(dataDirectory: string) {
     });
   }
 
+  async function hasUnreconciledPayments(driver?: string, executor: typeof db = db) {
+    let query = executor.selectFrom("multiTenantRechargeOrder").select("id")
+      .where(eb => eb.or([eb("status", "=", "pending"), eb("nextCheckAt", "is not", null)]));
+    if (driver) query = query.where("driver", "=", driver);
+    if (await query.limit(1).executeTakeFirst()) return true;
+    let receipts = executor.selectFrom("multiTenantPaymentReceipt").select("orderId").where("status", "=", "verified");
+    if (driver) receipts = receipts.where("driver", "=", driver);
+    return !!await receipts.limit(1).executeTakeFirst();
+  }
+
   return {
     async walletSnapshot(userId: string) {
       // 一条语句读取余额和最近流水，避免两次读取之间恰好发生入账或扣款。
@@ -409,7 +481,7 @@ export async function openBillingStore(dataDirectory: string) {
     },
     async creditWallet(record: CreditRecord) {
       validateWalletAmount(record.amountMicros);
-      return db.transaction().execute(trx => applyCredit(trx, record));
+      return moneyTransaction().execute(trx => applyCredit(trx, record));
     },
     async reserveWallet(record: ReserveRecord, verify: (transaction: unknown) => Promise<Sponsor | undefined>):
       Promise<"created" | "duplicate" | "insufficient" | "insufficientSponsor" | "limitExceeded"> {
@@ -508,18 +580,23 @@ export async function openBillingStore(dataDirectory: string) {
       const rows = await db.selectFrom("multiTenantModelPrice").selectAll().where("routeId", "in", ids).execute();
       return rows.map(row => ({ ...row, price: fromJson<unknown>(row.price) }));
     },
-    async writeModelPrice(routeId: string, type: string, price: Record<string, unknown>, expectedRevision: number) {
-      if (!expectedRevision) {
-        try {
-          await db.insertInto("multiTenantModelPrice").values({ routeId, type, price: toJson(price), revision: 1 }).execute();
-          return true;
-        } catch (cause) {
-          if (isDuplicate(cause)) return false;
-          throw cause;
+    writeModelPrice(routeId: string, type: string, price: Record<string, unknown>, expectedRevision: number) {
+      return storePrice(db, routeId, type, price, expectedRevision);
+    },
+    async writeModelPrices({ items, expectedUnitRevision }: BatchPrice) {
+      return db.transaction().execute(async trx => {
+        const unit = await locked(trx.selectFrom("multiTenantRecharge").select("revision").where("id", "=", 1)).executeTakeFirst();
+        if ((unit?.revision ?? 0) !== expectedUnitRevision) throw Object.assign(new Error("计费单位或充值设置已变更，请重新读取后再定价"), { status: 409 });
+        // 一次核对所有保留项。任一售价已被修改时整批回滚，避免一部分模型按旧比例出售。
+        const keep = items.filter(item => !("price" in item)).map(item => item.routeId);
+        const current = new Map(keep.length ? (await locked(trx.selectFrom("multiTenantModelPrice").select(["routeId", "type", "revision"])
+          .where("routeId", "in", keep).orderBy("routeId")).execute()).map(row => [row.routeId + ":" + row.type, row.revision] as const) : []);
+        for (const item of [...items].sort((a, b) => a.routeId.localeCompare(b.routeId))) {
+          const { routeId, type, expectedRevision } = item;
+          if ("price" in item ? await storePrice(trx, routeId, type, item.price, expectedRevision) : current.get(routeId + ":" + type) === expectedRevision) continue;
+          throw Object.assign(new Error("模型售价已变更，请重新读取后再定价"), { status: 409 });
         }
-      }
-      return changed(await db.updateTable("multiTenantModelPrice").set({ price: toJson(price), revision: expectedRevision + 1 })
-        .where("routeId", "=", routeId).where("type", "=", type).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
+      });
     },
     async getRecharge() {
       const row = await db.selectFrom("multiTenantRecharge").selectAll().where("id", "=", 1).executeTakeFirst();
@@ -539,14 +616,29 @@ export async function openBillingStore(dataDirectory: string) {
       return changed(await db.updateTable("multiTenantRecharge").set({ configuration: toJson(configuration), revision: expectedRevision + 1 })
         .where("id", "=", 1).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
     },
-    async createRechargeOrder(order: RechargeOrderRecord): Promise<"created" | "duplicate"> {
-      try {
-        await db.insertInto("multiTenantRechargeOrder").values({ ...order, details: toJson(order.details) }).execute();
-        return "created";
-      } catch (error) {
-        if (isDuplicate(error)) return "duplicate";
-        throw error;
-      }
+    async createRechargeOrder(order: RechargeOrderRecord, revision: number, rechargeRevision: number, since: number, limit: number) {
+      return moneyTransaction().execute(async trx => {
+        // 与切换收款商户使用同一行锁。锁内只核对版本、额度和登记订单，提交后才调用渠道。
+        const method = await locked(trx.selectFrom("multiTenantPayment").select(["enabled", "revision"]).where("name", "=", order.driver)).executeTakeFirst();
+        const settings = await locked(trx.selectFrom("multiTenantRecharge").select("revision").where("id", "=", 1)).executeTakeFirst();
+        if (!method?.enabled || method.revision !== revision || settings?.revision !== rechargeRevision) {
+          throw Object.assign(new Error("充值配置已变更，请刷新后重新下单"), { status: 409 });
+        }
+        if (await locked(trx.selectFrom("multiTenantRechargeOrder").select("id").where("id", "=", order.id)).executeTakeFirst()) return "duplicate";
+        await checkCapacity(trx, order.userId, order.creditMicros);
+        const pending = await count(trx.selectFrom("multiTenantRechargeOrder").select(eb => eb.fn.countAll().as("value"))
+          .where("userId", "=", order.userId).where("status", "=", "pending").where("createdAt", ">=", since));
+        if (pending >= limit) throw Object.assign(new Error("还有未支付的充值订单，请完成支付或稍后再提交"), { status: 409 });
+        try {
+          await trx.insertInto("multiTenantRechargeOrder").values({
+            ...order, details: toJson(order.details), nextCheckAt: sql<number>`${paymentClock()} + 5000`,
+          }).execute();
+          return "created";
+        } catch (error) {
+          if (isDuplicate(error)) return "duplicate";
+          throw error;
+        }
+      });
     },
     async getRechargeOrder(id: string) {
       const row = await db.selectFrom("multiTenantRechargeOrder").selectAll().where("id", "=", id).executeTakeFirst();
@@ -576,29 +668,65 @@ export async function openBillingStore(dataDirectory: string) {
       ])).select(eb => eb.fn.countAll().as("value")));
     },
     // 本地关闭只表示停止等待，可能还有迟到付款。仅渠道明确终结的订单可以撤下验签和查单入口。
-    async hasUnreconciledPayments(driver?: string) {
-      let query = db.selectFrom("multiTenantRechargeOrder").select("id")
-        .where(eb => eb.or([eb("status", "=", "pending"), eb.and([
-          eb("status", "=", "closed"), eb("driver", "!=", ""),
-          sql<SqlBool>`json_extract(${sql.ref("details")}, '$.cancellationProof') is null`,
-        ])]));
-      if (driver) query = query.where("driver", "=", driver);
-      if (await query.limit(1).executeTakeFirst()) return true;
-      let pending = db.selectFrom("multiTenantPaymentReceipt").select("orderId").where("status", "=", "verified");
-      if (driver) pending = pending.where("driver", "=", driver);
-      return !!await pending.limit(1).executeTakeFirst();
+    hasUnreconciledPayments,
+    // 自动、成员、管理员共用一份租约。时间用于接管，令牌用于拒绝旧响应，不能用毫秒值辨别持有者。
+    async duePayments(limit: number) {
+      return db.selectFrom("multiTenantRechargeOrder").select("id")
+        .where("nextCheckAt", "<=", paymentClock())
+        .where(eb => eb.or([eb("startUntil", "<=", paymentClock()), eb("noticeId", "is not", null)]))
+        .orderBy("nextCheckAt").orderBy("id").limit(limit).execute();
     },
-    async recordCancellation(order: RechargeOrderRecord, reference: string, at: number) {
+    async claimPaymentCheck(id: string, automatic: boolean) {
+      return moneyTransaction().execute(async trx => {
+        const row = await locked(trx.selectFrom("multiTenantRechargeOrder").selectAll().select(paymentClock().as("now"))
+          .where("id", "=", id)).executeTakeFirstOrThrow();
+        const { now, ...record } = row;
+        if (row.status === "paid" || row.nextCheckAt === null || !row.driver) return;
+        if ((automatic || row.checkToken) && row.nextCheckAt > now) return;
+        if (!row.noticeId && row.startUntil > now) return;
+        const checkToken = randomUUID();
+        await trx.updateTable("multiTenantRechargeOrder").set({ checkToken, nextCheckAt: now + 45000, startUntil: 0 }).where("id", "=", id).execute();
+        return { ...orderOf(record), checkToken };
+      });
+    },
+    async finishPaymentCheck(order: RechargeOrderRecord & { checkToken: string }, delay?: number) {
+      // 手动查单结束后恢复原排期，不能因成员反复查询而推迟补单。
       await db.updateTable("multiTenantRechargeOrder").set({
-        details: toJson({ ...order.details, cancellationProof: reference }), updatedAt: at,
-      }).where("id", "=", order.id).where("status", "=", "closed").execute();
+        checkToken: null,
+        nextCheckAt: delay === undefined ? order.nextCheckAt : sql<number>`${paymentClock()} + ${delay}`,
+        checkAttempts: delay === undefined ? order.checkAttempts : Math.min(order.checkAttempts + 1, 30),
+      }).where("id", "=", order.id).where("checkToken", "=", order.checkToken).execute();
+    },
+    // 只存通过验签且与本地订单匹配的渠道交易号。它不是已核验凭证，不能直接入账。
+    async queuePaymentNotice(id: string, externalId: string) {
+      return moneyTransaction().execute(async trx => {
+        // MySQL 默认行锁等待可能超过支付渠道应答时限。锁竞争交由上层短暂重试，未写入时绝不回复成功。
+        const query = trx.selectFrom("multiTenantRechargeOrder").select(["status", "externalId", "noticeId", "details"]).where("id", "=", id);
+        const order = await (mysql ? query.forUpdate().noWait() : query).executeTakeFirstOrThrow();
+        if (order.noticeId !== null && order.noticeId !== externalId) receiptConflict();
+        // 写凭证也必须先锁本订单，在该行锁下读到的已提交凭证不会被并发改写。
+        const receipt = await trx.selectFrom("multiTenantPaymentReceipt").select(["externalId", "status"]).where("orderId", "=", id).executeTakeFirst();
+        if (receipt && (receipt.status === "conflict" || receipt.externalId !== externalId)) receiptConflict();
+        if (order.status === "paid") {
+          if (order.externalId !== externalId || receipt?.status !== "credited") receiptConflict();
+          return true;
+        }
+        // 渠道已确认终结的订单保留迟到通知供核对，不再占用新商户的查单队列。
+        if (fromJson<Record<string, unknown>>(order.details).cancellationProof) {
+          if (!order.noticeId) await trx.updateTable("multiTenantRechargeOrder").set({ noticeId: externalId }).where("id", "=", id).execute();
+          return "terminal" as const;
+        }
+        if (!order.noticeId) await trx.updateTable("multiTenantRechargeOrder")
+          .set({ noticeId: externalId, checkToken: null, nextCheckAt: 0, checkAttempts: 0 }).where("id", "=", id).execute();
+        return false;
+      });
     },
     async listPayments(): Promise<PaymentRecord[]> {
       const rows = await db.selectFrom("multiTenantPayment").selectAll().execute();
       return rows.map(row => ({ name: row.name, enabled: !!row.enabled, configuration: fromJson<unknown>(row.configuration), revision: row.revision }));
     },
     // 版本号为 0 时新建，否则按版本号条件更新；别人先保存过时返回 false。
-    async writePayment(name: string, record: { enabled: boolean; configuration: Record<string, unknown> }, expectedRevision: number, at: number) {
+    async writePayment(name: string, record: { enabled: boolean; configuration: Record<string, unknown> }, expectedRevision: number, at: number, merchantChanged: boolean) {
       const values = { enabled: flag(record.enabled), configuration: toJson(record.configuration), revision: expectedRevision + 1, updatedAt: at };
       if (expectedRevision === 0) {
         try {
@@ -609,37 +737,51 @@ export async function openBillingStore(dataDirectory: string) {
           throw error;
         }
       }
-      return changed(await db.updateTable("multiTenantPayment").set(values).where("name", "=", name).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
+      return moneyTransaction().execute(async trx => {
+        const current = await locked(trx.selectFrom("multiTenantPayment").select("revision").where("name", "=", name)).executeTakeFirst();
+        if (current?.revision !== expectedRevision) return false;
+        if (merchantChanged && await hasUnreconciledPayments(name, trx)) {
+          throw Object.assign(new Error("仍有未核清的订单，请保留原收款商户和应用配置"), { status: 409 });
+        }
+        return changed(await trx.updateTable("multiTenantPayment").set(values).where("name", "=", name)
+          .where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
+      });
     },
     // 已验签且核过原单的最小凭证独立持久化。进程在到账事务前退出时，不必再持有通知原文或支付密钥。
     async saveReceipt(order: RechargeOrderRecord, externalId: string, scope: string, at: number) {
-      if (order.status === "paid" && order.externalId !== externalId) receiptConflict();
-      const fallback = paymentScope(order.driver);
-      const key = transactionKey(scope, externalId);
-      // 升级前的已到账订单没有商户标识，只能按原驱动保守占用。旧待支付单以本次核验得到的商户范围落凭证。
-      if (scope !== fallback) {
-        const legacy = await db.selectFrom("multiTenantPaymentReceipt").selectAll()
-          .where("transactionKey", "=", transactionKey(fallback, externalId)).executeTakeFirst();
-        if (legacy) {
-          if (legacy.orderId === order.id && legacy.status === "credited" && order.status === "paid"
-            && legacy.driver === order.driver && legacy.externalId === externalId && legacy.payMicros === order.payMicros) return;
-          receiptConflict();
+      return moneyTransaction().execute(async trx => {
+        const current = await locked(trx.selectFrom("multiTenantRechargeOrder").selectAll().where("id", "=", order.id)).executeTakeFirstOrThrow();
+        if (current.status !== "paid") checkOwnership(orderOf(current), order);
+        if (current.noticeId !== null && current.noticeId !== externalId) receiptConflict();
+        if (current.status === "paid" && current.externalId !== externalId) receiptConflict();
+        const fallback = paymentScope(order.driver);
+        const key = transactionKey(scope, externalId);
+        // 升级前的已到账订单没有商户标识，只能按原驱动保守占用。旧待支付单以本次核验得到的商户范围落凭证。
+        if (scope !== fallback) {
+          const legacy = await trx.selectFrom("multiTenantPaymentReceipt").selectAll()
+            .where("transactionKey", "=", transactionKey(fallback, externalId)).executeTakeFirst();
+          if (legacy) {
+            if (legacy.orderId === order.id && legacy.status === "credited" && current.status === "paid"
+              && legacy.driver === order.driver && legacy.externalId === externalId && legacy.payMicros === order.payMicros) return;
+            receiptConflict();
+          }
         }
-      }
-      if (order.status !== "paid") {
-        try {
-          await db.insertInto("multiTenantPaymentReceipt").values({
-            orderId: order.id, driver: order.driver, externalId, transactionKey: key, payMicros: order.payMicros,
-            status: "verified", verifiedAt: at,
-          }).execute();
-          return;
-        } catch (cause) {
-          if (!isDuplicate(cause)) throw cause;
+        if (current.status !== "paid") {
+          try {
+            await trx.insertInto("multiTenantPaymentReceipt").values({
+              orderId: order.id, driver: order.driver, externalId, transactionKey: key, payMicros: order.payMicros,
+              status: "verified", verifiedAt: at,
+            }).execute();
+            await trx.updateTable("multiTenantRechargeOrder").set({ checkToken: null, nextCheckAt: 0, checkAttempts: 0 }).where("id", "=", order.id).execute();
+            return;
+          } catch (cause) {
+            if (!isDuplicate(cause)) throw cause;
+          }
         }
-      }
-      const existing = await db.selectFrom("multiTenantPaymentReceipt").selectAll().where("orderId", "=", order.id).executeTakeFirst();
-      if (!existing || existing.status === "conflict" || existing.transactionKey !== key || existing.driver !== order.driver
-        || existing.externalId !== externalId || existing.payMicros !== order.payMicros) receiptConflict();
+        const existing = await trx.selectFrom("multiTenantPaymentReceipt").selectAll().where("orderId", "=", order.id).executeTakeFirst();
+        if (!existing || existing.status === "conflict" || existing.transactionKey !== key || existing.driver !== order.driver
+          || existing.externalId !== externalId || existing.payMicros !== order.payMicros) receiptConflict();
+      });
     },
     async verifiedReceipts(after: string) {
       return db.selectFrom("multiTenantPaymentReceipt").select(["orderId", "externalId"]).where("status", "=", "verified")
@@ -649,8 +791,11 @@ export async function openBillingStore(dataDirectory: string) {
       return db.selectFrom("multiTenantPaymentReceipt").select("externalId").where("status", "=", "verified")
         .where("orderId", "=", id).executeTakeFirst();
     },
+    async hasPaymentReceipt(id: string) {
+      return !!await db.selectFrom("multiTenantPaymentReceipt").select("orderId").where("orderId", "=", id).executeTakeFirst();
+    },
     async completeRechargeOrder(id: string, completion: RechargeCompletion) {
-      return db.transaction().execute(async trx => {
+      return moneyTransaction().execute(async trx => {
         const order = await locked(trx.selectFrom("multiTenantRechargeOrder").selectAll().where("id", "=", id)).executeTakeFirst();
         const receipt = await locked(trx.selectFrom("multiTenantPaymentReceipt").selectAll().where("orderId", "=", id)).executeTakeFirst();
         if (!order || !receipt || receipt.externalId !== completion.externalId || receipt.payMicros !== order.payMicros
@@ -662,38 +807,71 @@ export async function openBillingStore(dataDirectory: string) {
           if (order.externalId !== receipt.externalId || receipt.status !== "credited") receiptConflict();
           return false;
         }
-        if (receipt.status !== "verified") receiptConflict();
+        if (receipt.status !== "verified" || orderOf(order).details.cancellationProof) receiptConflict();
         validateWalletAmount(order.creditMicros);
-        const paid = await trx.updateTable("multiTenantRechargeOrder").set({ status: "paid", externalId: receipt.externalId, updatedAt: completion.at })
+        if (order.noticeId !== null && order.noticeId !== receipt.externalId) receiptConflict();
+        const paid = await trx.updateTable("multiTenantRechargeOrder").set({ status: "paid", externalId: receipt.externalId, updatedAt: completion.at, nextCheckAt: null, checkToken: null })
           .where("id", "=", id).where("status", "in", ["pending", "closed"]).executeTakeFirst();
         if (changed(paid) !== 1) return false;
         // 订单状态与到账在同一事务提交：订单行锁着、只有从待支付或已关闭改成已到账的那次才写流水，同一订单不会到账两次。
         // 流水编号由这里随机生成，订单编号记在 details.rechargeOrderId：订单编号是客户端给的，
         // 不能拿它当流水编号，否则先被模型请求用掉的编号会让这笔付款永远到不了账。
         if (await applyCredit(trx, { requestId: randomUUID(), userId: order.userId, amountMicros: order.creditMicros,
-          requestHash: completion.requestHash, details: completion.ledgerDetails, createdAt: completion.at }) === "duplicate") walletStateConflict();
+          requestHash: completion.requestHash, details: completion.ledgerDetails, createdAt: completion.at }, true) === "duplicate") walletStateConflict();
         const marked = await trx.updateTable("multiTenantPaymentReceipt").set({ status: "credited" })
           .where("orderId", "=", id).where("status", "=", "verified").executeTakeFirst();
         if (changed(marked) !== 1) receiptConflict();
         return true;
       });
     },
-    // 重试下单可能落在不同实例，只允许首次写入渠道的查单凭据。
-    async setRechargeReference(order: RechargeOrderRecord, reference: string, at: number) {
-      await db.updateTable("multiTenantRechargeOrder").set({ details: toJson({ ...order.details, reference }), updatedAt: at })
-        .where("id", "=", order.id).where("status", "=", "pending")
-        .where(sql<SqlBool>`json_extract(${sql.ref("details")}, '$.reference') is null`).execute();
+    async claimPaymentStart(id: string, duration: number) {
+      return moneyTransaction().execute(async trx => {
+        const order = await locked(trx.selectFrom("multiTenantRechargeOrder").selectAll().select(paymentClock().as("now"))
+          .where("id", "=", id)).executeTakeFirstOrThrow();
+        if (order.status !== "pending" || order.noticeId || order.startCipher || order.startUntil > order.now
+          || order.checkToken && (order.nextCheckAt ?? 0) > order.now) return;
+        if (await locked(trx.selectFrom("multiTenantPaymentReceipt").select("orderId").where("orderId", "=", id)).executeTakeFirst()) return;
+        const startUntil = order.now + duration;
+        await trx.updateTable("multiTenantRechargeOrder").set({ startUntil, checkToken: null }).where("id", "=", id).execute();
+        return startUntil;
+      });
     },
-    async closeRechargeOrder(id: string, details: Record<string, unknown>, at: number) {
-      let query = db.updateTable("multiTenantRechargeOrder").set({ status: "closed", details: toJson(details), updatedAt: at })
-        .where("id", "=", id).where("status", "=", "pending");
-      // 另一实例已发起成功时，不用下单前的旧快照关闭订单并覆盖查单凭据。
-      if (details.reference === undefined) query = query.where(sql<SqlBool>`json_extract(${sql.ref("details")}, '$.reference') is null`);
-      return changed(await query.executeTakeFirst()) === 1;
+    async savePaymentStart(order: RechargeOrderRecord, until: number, cipher: string, reference?: string) {
+      const details = reference ? { ...order.details, reference } : order.details;
+      return changed(await db.updateTable("multiTenantRechargeOrder")
+        .set({ details: toJson(details), startCipher: cipher, startUntil: 0, updatedAt: Date.now() })
+        .where("id", "=", order.id).where("status", "=", "pending").where("startUntil", "=", until)
+        .where("startCipher", "is", null).where("noticeId", "is", null).executeTakeFirst()) === 1;
     },
-    async createRedeemCodes(codes: RedeemCodeRecord[]) {
-      // 一批兑换码要么全部写入，要么都不写入。
-      await db.transaction().execute(trx => trx.insertInto("multiTenantRedeemCode").values(codes).execute());
+    async closeRechargeOrder(checked: RechargeOrderRecord, actor: string, at: number, proof?: string) {
+      const id = checked.id;
+      return moneyTransaction().execute(async trx => {
+        const order = await locked(trx.selectFrom("multiTenantRechargeOrder").selectAll().where("id", "=", id)).executeTakeFirstOrThrow();
+        if (order.status === "paid") return false;
+        if (order.driver) checkOwnership(orderOf(order), checked);
+        const receipt = await locked(trx.selectFrom("multiTenantPaymentReceipt").select("orderId").where("orderId", "=", id)).executeTakeFirst();
+        // 通知可能在查单期间到达。只有在看到该通知之后取得的渠道终态，才可以终止补查。
+        if (receipt || order.noticeId !== checked.noticeId || order.noticeId && !proof) {
+          throw Object.assign(new Error("已收到付款信息，尚待核实，不能关闭订单"), { status: 409 });
+        }
+        if (order.status === "closed" && (!proof || order.nextCheckAt === null)) return true;
+        const details = orderOf(order).details;
+        await trx.updateTable("multiTenantRechargeOrder").set({
+          status: "closed", updatedAt: at, ...(proof ? { nextCheckAt: null, checkToken: null } : {}),
+          details: toJson({ ...details, closedBy: details.closedBy ?? actor, ...proof ? { cancellationProof: proof } : {} }),
+        }).where("id", "=", id).execute();
+        return true;
+      });
+    },
+    async createRedeemCodes(codes: RedeemCodeRecord[], expectedUnitRevision?: number) {
+      // 在整批写入的事务里锁定换算依据，避免校验后另一管理员刚好改了比例。
+      await db.transaction().execute(async trx => {
+        if (expectedUnitRevision !== undefined) {
+          const unit = await locked(trx.selectFrom("multiTenantRecharge").select("revision").where("id", "=", 1)).executeTakeFirst();
+          if (unit?.revision !== expectedUnitRevision) throw Object.assign(new Error("兑换比例或充值设置已更新，请重新确认面额"), { status: 409 });
+        }
+        await trx.insertInto("multiTenantRedeemCode").values(codes).execute();
+      });
     },
     async getRedeemCode(codeHash: string) {
       return db.selectFrom("multiTenantRedeemCode").selectAll().where("codeHash", "=", codeHash).executeTakeFirst();
@@ -721,12 +899,13 @@ export async function openBillingStore(dataDirectory: string) {
     },
     async disableRedeemCodes(ids: string[], at: number) {
       if (!ids.length) return 0;
-      // 状态一定发生变化，命中的行就是改动的行。
+      // 过期码在库里仍是 unused，确认作废时重新核对有效期，只统计本次实际作废的码。
       return changed(await db.updateTable("multiTenantRedeemCode").set({ status: "disabled", updatedAt: at })
-        .where("id", "in", ids).where("status", "=", "unused").executeTakeFirst());
+        .where("id", "in", ids).where("status", "=", "unused")
+        .where(eb => eb.or([eb("expiresAt", "=", 0), eb("expiresAt", ">", at)])).executeTakeFirst());
     },
     async redeemCode(id: string, userId: string, completion: RedeemCompletion) {
-      return db.transaction().execute(async trx => {
+      return moneyTransaction().execute(async trx => {
         const code = await locked(trx.selectFrom("multiTenantRedeemCode").selectAll().where("id", "=", id)).executeTakeFirst();
         // 等锁期间可能跨过有效期，以锁定兑换码后的时间核销并记账。
         const now = Date.now();

@@ -7,8 +7,6 @@ import { singleArtwork } from "./singleArtwork.ts";
 // 简体中文直接使用源文案。保留语言名称供选择器展示，系统语言和已存偏好也只解析为中英。
 function singleLocales(code: string) {
   return code
-    .replace(/^import \w+ from "\.\/locales\/(?!en\.json).*$/gm, "")
-    .replace(/const catalogs: Catalogs = \{[^}]*\};/, "const catalogs: Catalogs = { en };")
     .replace(/  const script = language\.maximize\(\)\.script;[\s\S]*?\n}/, `  if (language.language === "zh") return "zh-CN";
   if (language.language === "en") return "en";
 }`);

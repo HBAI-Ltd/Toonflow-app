@@ -151,7 +151,7 @@ export async function resolveWorkspace(req: Request, path: string) {
   }
   if (getRuntimePlatform().local && (isLocalWorkspaceRequest(req) || isLocalPageRead(req))) return directory;
 
-  if (isMobileLinkRequest(req)) {
+  if (isMobileLinkRequest(req) && !getRuntimePlatform().mobile) {
     for (const root of getMobileLinkConfig().directories) {
       const offset = relative(root, directory);
       if (offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)) return directory;

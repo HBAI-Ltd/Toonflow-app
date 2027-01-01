@@ -1,4 +1,4 @@
-import type { ModelPrice, ModelUsage, PriceRuleCondition } from "./priceConfig";
+import { maxVideoImages, type ModelPrice, type ModelUsage, type PriceRuleCondition } from "./priceConfig";
 
 function invalid(): never {
   throw Object.assign(new Error("模型计价参数无效"), { status: 400 });
@@ -39,8 +39,25 @@ function readField(request: unknown, field: string) {
   return value;
 }
 
-function matches(condition: PriceRuleCondition, request: unknown) {
-  const actual = readField(request, condition.field);
+// 视频报价和预占均使用宿主校验过的原请求。首尾帧是独立图片，提示词引用顺序和 mode 容量不计入数量。
+function videoImageCount(request: unknown) {
+  if (!request || typeof request !== "object" || Array.isArray(request)) return;
+  const images = readField(request, "images");
+  if (images !== undefined && (!Array.isArray(images) || images.length > maxVideoImages - 2)) return;
+  const references: unknown[] = images ? [...images] : [];
+  for (const key of ["firstFrame", "lastFrame"]) {
+    const frame = readField(request, key);
+    if (frame !== undefined) references.push(frame);
+  }
+  for (const reference of references) {
+    const path = readField(reference, "path");
+    const mimeType = readField(reference, "mimeType");
+    if (typeof path !== "string" || !path.trim() || typeof mimeType !== "string" || !/^image\/[a-z0-9.+-]+$/i.test(mimeType)) return;
+  }
+  return references.length;
+}
+
+function matches(condition: PriceRuleCondition, actual: unknown) {
   if (actual == null || typeof actual === "object" || typeof actual === "string" && !actual.trim()) return undefined;
   const { op, value } = condition;
   if (op === "in") return Array.isArray(value) && value.some(item => typeof item === typeof actual) ? value.includes(actual as never) : undefined;
@@ -54,8 +71,10 @@ function matches(condition: PriceRuleCondition, request: unknown) {
 // 规则匹配：按请求参数选出这次的单价，转成按次或按秒；其他方式原样返回。没有任何方案匹配且没有兜底价时拒绝请求。
 export function resolveModelPrice(price: ModelPrice, request: unknown, usage: ModelUsage): Exclude<ModelPrice, { mode: "rule" }> {
   if (price.mode !== "rule") return price;
+  const imageCount = price.plans.some(plan => plan.conditions.some(c => c.field === "imageCount")) ? videoImageCount(request) : undefined;
   const plan = price.plans.find(item => {
-    const results = item.conditions.map(condition => condition.field === "duration" && usage.seconds === undefined ? undefined : matches(condition, request));
+    const results = item.conditions.map(condition => matches(condition, condition.field === "duration" ? usage.seconds
+      : condition.field === "imageCount" ? imageCount : readField(request, condition.field)));
     if (results.includes(false)) return false;
     if (results.includes(undefined)) throw Object.assign(new Error("无法核实计价参数，请检查模型设置后重试"), { status: 400 });
     return true;
@@ -96,6 +115,9 @@ export function calculateModelPrice(price: ModelPrice, usage: ModelUsage, phase:
       if (totalInput <= limit) break;
     }
     return { amount: amount(maximum, 1000000n) };
+  }
+  if (phase === "reserve" && price.mode === "perSecond" && price.reservation !== undefined) {
+    return { amount: amount(priceMicros(price.reservation), 1n) };
   }
   const count = price.mode === "perRequest" ? usage.requests : usage.seconds;
   if (count === undefined || count <= 0) return null;

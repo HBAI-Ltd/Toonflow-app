@@ -42,12 +42,19 @@ async function waitForMetadata<T>(value: Promise<T>, signal?: AbortSignal): Prom
   } finally { if (abort) signal.removeEventListener("abort", abort); }
 }
 
-function probePath(config: string) {
-  if (probeStatus?.config === config && probeStatus.expires > Date.now()) return probeStatus.value;
+export async function canProbeDuration() {
+  return !!await probePath(JSON.stringify(conf.get("settings", {}).ffmpeg ?? {}), true);
+}
+
+function probePath(config: string, fresh = false) {
+  if (probeStatus?.config === config && (probeStatus.expires === Infinity || (!fresh && probeStatus.expires > Date.now()))) return probeStatus.value;
   const entry = { config, expires: Infinity, value: Promise.resolve<string | null>(null) };
-  // ACT: 合并在途版本检查，完成后缓存 10 秒；配置变化立即重查，不触发缺工具安装提示。
-  entry.value = getStatus().then(({ tools }) => tools.ffprobe.error ? null : tools.ffprobe.path).catch(() => null)
-    .finally(() => { entry.expires = Date.now() + 10000; });
+  // 合并在途检查，开通和新请求重新探测；普通元数据读取只缓存成功的检查，补齐工具后可立即复查。
+  entry.value = getStatus().then(({ tools }) => tools.ffprobe.error || !tools.ffprobe.version ? null : tools.ffprobe.path).catch(() => null)
+    .then(path => {
+      entry.expires = path ? Date.now() + 10000 : 0;
+      return path;
+    });
   probeStatus = entry;
   return entry.value;
 }
@@ -128,7 +135,8 @@ async function loadPriceReference(cwd: string, reference: MediaReference, mediaT
   // ACT: 元信息缓存最多 500 项 / 30 秒；每次核对 mtime/ctime/size，不保存素材内容。
   if (references.size >= 500) references.delete(references.keys().next().value!);
   references.set(key, entry);
-  void value.catch(() => { if (references.get(key) === entry) references.delete(key); });
+  const forget = () => { if (references.get(key) === entry) references.delete(key); };
+  void value.then(metadata => { if ((mediaType === "video" || mediaType === "audio") && !metadata.duration) forget(); }, forget);
   return value;
 }
 

@@ -1,5 +1,7 @@
 import { mkdirSync, readFileSync, writeAtomicSync } from "@toonflow/file";
 import { resolve } from "node:path";
+import desktopConfig from "../../../electrobun.config";
+import { runtimeLanguageSource } from "./installerLanguages";
 
 type RuntimeEntry = {
   archiveSize: number;
@@ -35,10 +37,10 @@ export default function prepareRuntime() {
   const archiveUrl = `https://github.com/oven-sh/bun/releases/download/bun-v${catalog.version}/${archiveName}.zip`;
   const mirrorUrl = `https://cdn.npmmirror.com/binaries/bun/bun-v${catalog.version}/${archiveName}.zip`;
   const sources = [
-    { name: "国内镜像（npmmirror）", url: mirrorUrl },
-    { name: "CNPM 备用线路", url: `https://r.cnpmjs.org/-/binary/bun/bun-v${catalog.version}/${archiveName}.zip` },
-    { name: "GitHub 官方源", url: archiveUrl },
-    { name: "SourceForge 镜像", url: `https://downloads.sourceforge.net/project/bun.mirror/bun-v${catalog.version}/${archiveName}.zip` },
+    { name: platform === "windows" ? "npmmirror" : "国内镜像（npmmirror）", url: mirrorUrl },
+    { name: platform === "windows" ? "CNPM" : "CNPM 备用线路", url: `https://r.cnpmjs.org/-/binary/bun/bun-v${catalog.version}/${archiveName}.zip` },
+    { name: platform === "windows" ? "GitHub" : "GitHub 官方源", url: archiveUrl },
+    { name: platform === "windows" ? "SourceForge" : "SourceForge 镜像", url: `https://downloads.sourceforge.net/project/bun.mirror/bun-v${catalog.version}/${archiveName}.zip` },
   ];
   const info = {
     schemaVersion: 1,
@@ -59,6 +61,7 @@ export default function prepareRuntime() {
     const strings = {
       version: info.version,
       architecture: info.arch,
+      uninstallKey: `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${desktopConfig.app.identifier}.stable`,
       officialAddress: info.archiveUrl,
       mirrorAddress: info.mirrorUrl,
       archiveDigest: info.archiveSha256,
@@ -74,6 +77,7 @@ export default function prepareRuntime() {
       `    internal static readonly string[] sourceNames = { ${sources.map(source => JSON.stringify(source.name)).join(", ")} };`,
       `    internal static readonly string[] sourceAddresses = { ${sources.map(source => JSON.stringify(source.url)).join(", ")} };`,
       "}",
+      runtimeLanguageSource(),
       "",
     ].join("\n"));
   }

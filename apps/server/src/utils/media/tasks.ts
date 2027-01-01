@@ -18,6 +18,7 @@ import { cloudStorageRoot } from "@/utils/storage";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { notifyEvent } from "@/utils/multiTenant/registry";
 import { readPriceReference } from "@/utils/media/priceReference";
+export { canProbeDuration } from "@/utils/media/priceReference";
 import { openTaskLog, type TaskLog } from "@/utils/media/taskLog";
 
 const maxRecordSize = 16 * 1024 * 1024;
@@ -52,6 +53,8 @@ const recordSchema = z.strictObject({
   ownerUserId: z.uuid().optional(), modelRouteCipher: z.string().min(1).max(8 * 1024 * 1024).optional(),
   // 只由服务端创建任务时写入。已有记录即使还没写回 chargeId，也不能自动转成平台承担。
   platformFunded: z.boolean().optional(),
+  // 由账务按建任务时的价格决定，恢复时沿用，按次音频无需探测。
+  needsDuration: z.boolean().optional(),
   chargeId: z.string().min(1).max(128).optional(),
   submissionId: z.uuid().optional(),
   chargeStatus: z.enum(["settled", "released", "pendingReview"]).optional(),
@@ -383,7 +386,7 @@ async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = t
   if (!files.length) invalid("媒体任务扣费记录无效", 409);
   const microsPerSecond = 1_000_000;
   let durationMicros = 0;
-  let durationKnown = record.mediaType === "video";
+  let durationKnown = record.mediaType === "video" || (record.mediaType === "audio" && record.needsDuration === true);
   const paths = await Promise.all(files.map(file => resolveWorkspacePath(record.cwd, file.path)));
   const release = lockWorkspaceFiles(paths.map(item => item.path));
   try {
@@ -394,7 +397,7 @@ async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = t
       const bytes = await readPrivateFile(paths[index]!.path, 100 * 1024 * 1024);
       if (!original || createHash("sha256").update(bytes).digest("hex") !== original.hash) invalid("任务结果文件已被修改，不能覆盖", 409);
       if (!record.platformFunded && durationKnown) {
-        const { duration } = await readPriceReference(record.cwd, file, "video", signal);
+        const { duration } = await readPriceReference(record.cwd, file, record.mediaType, signal);
         // ffprobe 输出六位小数秒。逐段还原为整数微秒，避免浮点累加后计价向上取整多收。
         const micros = Math.round((duration ?? 0) * microsPerSecond);
         if (micros <= 0 || !Number.isSafeInteger(durationMicros + micros)) durationKnown = false;
@@ -710,6 +713,7 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
     const task: MediaTask = { key, blobs: [], active: false, record: {
       version: 1, taskId, cwd, mediaType, request: parsed, ...attachment,
       ownerUserId: owner?.role === "user" ? owner.id : undefined, modelRouteCipher: snapshotData?.modelRouteCipher, platformFunded: snapshotData?.platformFunded,
+      needsDuration: snapshotData?.needsDuration,
       state: "running", createdAt: now, updatedAt: now, checkpoint: {},
     } };
     // 另一实例可能抢先创建同一任务或保存了取消意图，必须按原账号和请求复核。
@@ -738,6 +742,23 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
     }
     return snapshot(task, owner);
   });
+}
+
+// 查询停止后的费用或其他画布的进度只读原任务，不能顺带恢复、重发或结算。
+export async function inspect(cwd: string, taskIds: string[], owner?: Identity | null) {
+  requireOwner(owner);
+  cwd = await realpath(cwd);
+  return Promise.all(taskIds.map(taskId => {
+    const key = taskPath(cwd, taskId);
+    return locked(key, async () => {
+      const task = await load(cwd, taskId, key, owner);
+      if (!task) return { taskId };
+      const { nodeId, canvasPath, state, chargeId, ownerUserId } = task.record;
+      if (owner?.role !== "user" || owner.id !== ownerUserId || !chargeId) return { taskId, nodeId, canvasPath, state };
+      const charge = await platformModels().getCharge(chargeId, owner.id);
+      return { taskId, nodeId, canvasPath, state, chargeStatus: charge.status === "reserved" ? "pendingReview" : charge.status };
+    });
+  }));
 }
 
 export async function status(cwd: string, taskIds: string[], resume = false, owner?: Identity | null, assertProject?: ProjectCheck) {

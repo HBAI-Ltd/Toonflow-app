@@ -6,7 +6,8 @@ process.argv.splice(2, 0, "--deploy");
 process.env.NODE_ENV = "production";
 const entry = resolve(import.meta.dirname, import.meta.path.endsWith(".ts") ? "index.ts" : "index.js");
 try {
-  await import(pathToFileURL(entry).href);
+  const { startup } = await import(pathToFileURL(entry).href);
+  await startup;
 } catch (cause) {
   console.error("站点启动失败", cause instanceof Error ? cause.message : "请检查运行环境和站点配置");
   process.exit(1);

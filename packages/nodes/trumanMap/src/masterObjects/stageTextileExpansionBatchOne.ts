@@ -45,7 +45,7 @@ export function clothWeb(name: string, width: number, start: Triple, end: Triple
 }
 
 export function cageMembers(name: string, segments: [Triple, Triple][], width: number, color = material.steel): ModelPart[] {
-  // ACT: 细线与栅杆按方截面合并；每组最多20段、480顶点，保留单mesh的512顶点上限。
+  // 同材质细线与栅杆按方截面合并。
   const faces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
   const corners = [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, .5, -.5], [-.5, .5, -.5], [-.5, -.5, .5], [.5, -.5, .5], [.5, .5, .5], [-.5, .5, .5]];
   const pieces = segments.map(([a, b]) => {
@@ -53,11 +53,11 @@ export function cageMembers(name: string, segments: [Triple, Triple][], width: n
     for (const face of faces) { const offset = vertices.length; for (const index of face) { const point = corners[index]!; vertices.push({ x: point[0]!, y: point[1]!, z: point[2]! }); } indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3); }
     return { ...value, shape: "mesh" as const, vertices, indices };
   });
-  return Array.from({ length: Math.ceil(pieces.length / 20) }, (_, index) => combineMeshes(name, color, pieces.slice(index * 20, index * 20 + 20)));
+  return pieces.length ? [combineMeshes(name, color, pieces)] : [];
 }
 
 function gatheredCurtain(): ModelPart {
-  const columns = 24, rows = 4, count = (columns + 1) * (rows + 1), vertices: NonNullable<ModelPart["vertices"]> = [], indices: number[] = [];
+  const columns = 72, rows = 12, count = (columns + 1) * (rows + 1), vertices: NonNullable<ModelPart["vertices"]> = [], indices: number[] = [];
   for (const side of [-1, 1]) for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
     const u = column / columns, t = row / rows, bottom = .9 + .85 * Math.abs(Math.sin(u * Math.PI * 6));
     vertices.push({ x: (u - .5) * 9, y: bottom + (5.8 - bottom) * t, z: Math.cos(u * Math.PI * 12) * (.16 + (1 - t) * .13) + side * .025 });

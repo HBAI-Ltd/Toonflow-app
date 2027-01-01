@@ -25,6 +25,7 @@ import installDriverDialog from "@/components/drivers/installDriverDialog.vue";
 import businessContact from "@/components/settings/panels/multiTenant/businessContact.vue";
 import helloLayout from "@/pages/hello/helloLayout.vue";
 import http, { loggedOutSinceLoad } from "@/lib/http";
+import saveFile from "@/lib/saveFile";
 import { applySite, brandLogo, currentUser, customLogo, site } from "@/stores/multiTenant";
 import { tenantWeb } from "./modules";
 import { installedAdminModules } from "./router";
@@ -45,7 +46,10 @@ provide(providerTestPanelKey, defineAsyncComponent(() => import("@/components/se
 provide(providerUpgradeKey, providerUpgradeVersion);
 // 模块页面里的可插拔驱动（例如账务模块的支付驱动）用和文件存储、数据库相同的驱动卡片与安装窗口。
 provide(panelKey, adminPanels);
-provide(driverUiKey, { cards: driverCards, install: installDriverDialog });
+provide(driverUiKey, {
+  cards: driverCards, install: installDriverDialog, saveFile,
+  agentDialog: defineAsyncComponent(() => import("@/components/drivers/driverAgentDialog.vue")),
+});
 
 // 后台内重新登录后整页重载，让账号身份与个人偏好重新读取。
 function reload() { window.location.reload(); }
