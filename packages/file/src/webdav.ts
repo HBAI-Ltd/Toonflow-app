@@ -108,6 +108,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
       return !key || ((await propfind(key, 0))[0]?.directory ?? true);
     },
     head,
+    openResponse: open,
     async read(key, range) {
       const response = await open(key, range);
       return await ranged(response, range) ?? new Uint8Array(await response.arrayBuffer());

@@ -70,6 +70,7 @@ function explained(backend: StorageBackend): StorageBackend {
     head: key => backend.head(key).catch(explain),
     read: (key, range) => backend.read(key, range).catch(explain),
     stream: (key, range) => backend.stream(key, range),
+    openResponse: backend.openResponse && ((key, range, signal) => backend.openResponse!(key, range, signal).catch(explain)),
     write: (key, content, options) => backend.write(key, content, options).catch(explain),
     list: (prefix, delimited, limit) => backend.list(prefix, delimited, limit).catch(explain),
     remove: key => backend.remove(key).catch(explain),

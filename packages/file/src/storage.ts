@@ -48,6 +48,8 @@ export type StorageBackend = {
   /** 读取整个对象或其中一段（end 不含）；对象不存在时抛出 code 为 ENOENT 的错误。 */
   read(key: string, range?: { start: number; end?: number }): Promise<Uint8Array>;
   stream(key: string, range?: { start: number; end?: number }): ReadableStream<Uint8Array>;
+  /** 可选。返回同一次 GET 的原始响应，供文件接口验证版本和范围，end 不含。 */
+  openResponse?(key: string, range?: { start: number; end?: number }, signal?: AbortSignal): Promise<Response>;
   /** exclusive 为真而对象已存在时抛出 code 为 EEXIST 的错误。 */
   write(key: string, content: Uint8Array, options?: { exclusive?: boolean }): Promise<void>;
   /** 列出以 prefix 开头的对象；delimited 为真时只列一层，更深的层折叠进 prefixes。limit 是够用即止的提示：结果（对象和目录合计）达到这个数就可以不再往下列。 */
@@ -105,6 +107,13 @@ function storageKey(path: unknown) {
   return offset.split(sep).join("/");
 }
 
+/** 只有能核对实际读取响应的挂载后端，才向文件接口提供强版本标记。 */
+export function openStorageResponse(path: string, range: { start: number; end: number } | undefined, signal: AbortSignal) {
+  const key = storageKey(path);
+  if (key === undefined) return;
+  return mounted!.backend.openResponse?.(key, range, signal);
+}
+
 /** 路径是否落在已挂载的文件存储里。 */
 export function isStoragePath(path: unknown) { return storageKey(path) !== undefined; }
 
@@ -130,7 +139,7 @@ function stats(item: Entry) {
     isFile: () => !item.directory, isDirectory: () => item.directory, isSymbolicLink: () => false,
     isBlockDevice: () => false, isCharacterDevice: () => false, isFIFO: () => false, isSocket: () => false,
   } as unknown as native.Stats;
-  if (item.etag) statEtags.set(result, item.etag);
+  if (item.etag && mounted?.backend.openResponse) statEtags.set(result, item.etag);
   return result;
 }
 

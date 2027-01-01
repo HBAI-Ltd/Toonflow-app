@@ -86,6 +86,15 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return { url: Promise.resolve(url), release() {} };
   }
 
+  // 静态站点可以直接取得授权目录中的 File，浏览器按需解码同一份快照，不必经由 Worker 传回整段视频。
+  const mediaSnapshot = browserOnly ? async (path: string, signal: AbortSignal) => {
+    const directory = getDirectory();
+    const { getBrowserFile, isAtomicTemporary, withFileAccess } = await import("@toonflow2/webHook/file");
+    if (path.split("/").some(part => !part || isAtomicTemporary(part))) throw new Error("工作区内的相对路径无效");
+    const source = directory + "/" + path;
+    return withFileAccess([source], "read", () => getBrowserFile(source), signal);
+  } : undefined;
+
   // 画布缩小显示用的缩略图：最长边不超过 size（档位见 thumbnailSizes），服务端在原文件所在目录生成并保存，地址同样只由目录、路径和档位决定。
   function thumbnailUrl(path: string, size: number) {
     return new URL(`/api/workspaces/files/read?${new URLSearchParams({ directory: getDirectory(), path, thumbnail: String(size) })}`, window.location.origin).href;
@@ -177,5 +186,5 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, read, importImage, cloneProject, exportZip, acquireUrl, mediaSnapshot, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
 }

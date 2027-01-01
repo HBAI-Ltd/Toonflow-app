@@ -11,7 +11,7 @@ import { success } from "@/lib/responseFormat";
 
 const router = Router();
 
-export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional(), thumbnail: z.coerce.number().refine(value => thumbnailSizes.includes(value), "缩略图档位无效").optional(), imageSize: z.enum(["true"]).optional(), digest: z.enum(["true", "content"]).optional() }, "query"), async (req, res, next) => {
+export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional(), thumbnail: z.coerce.number().refine(value => thumbnailSizes.includes(value), "缩略图档位无效").optional(), imageSize: z.enum(["true"]).optional(), digest: z.enum(["true", "content"]).optional(), mediaVersion: z.string().max(1024).optional(), mediaProbe: z.literal("true").optional() }, "query"), async (req, res, next) => {
   const resolved = await u.workspaceFile.resolveWorkspaceFile(req, req.query.directory as string, req.query.path as string);
   let { path } = resolved;
   const file = await lstat(path);

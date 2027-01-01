@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import { extname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { createReadStream, isStoragePath, stat, storageEtag, withFileAccess } from "@toonflow/file";
+import { createReadStream, isStoragePath, openStorageResponse, stat, storageEtag, withFileAccess } from "@toonflow/file";
 
 // 只保留存储原生强 ETag；弱 ETag（W/"..."）和非法头值不作为强版本标记。
 function strongEtag(value?: string) {
@@ -11,6 +11,17 @@ function strongEtag(value?: string) {
   return trimmed.includes("\"") ? undefined : `"${trimmed}"`;
 }
 
+// 上游忽略 Range 时仍按调用方的范围返回数据，读到末尾就关闭上游流。
+async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: number) {
+  let offset = 0;
+  for await (const chunk of body) {
+    const next = offset + chunk.length;
+    if (next > start) yield chunk.subarray(Math.max(0, start - offset), end + 1 - offset);
+    if (next > end) return;
+    offset = next;
+  }
+}
+
 // 文件存储里的文件没有本机路径，不能交给 res.sendFile：这里自己处理协商缓存和范围请求，按需从存储读取一段。
 async function sendStoredFile(res: Response, path: string) {
   const req = res.req;
@@ -18,25 +29,52 @@ async function sendStoredFile(res: Response, path: string) {
   if (!info.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   res.type(extname(path) || "application/octet-stream");
   const etag = strongEtag(storageEtag(info));
-  res.set({ "Accept-Ranges": "bytes", "Last-Modified": new Date(info.mtimeMs).toUTCString() });
-  if (etag) {
-    res.set("ETag", etag);
-    if (req.fresh) { res.status(304).end(); return; }
-  } else {
-    // 存储未提供强 ETag 时，秒级 Last-Modified 与按大小时间拼出的弱 ETag 在同秒等长覆盖下会碰撞，禁用旧缓存复用。
-    res.set("Cache-Control", "no-store");
-  }
-  let start = 0;
-  let end = info.size - 1;
+  const expected = req.query.mediaVersion;
+  if (expected && expected !== etag) { res.status(412).end(); return; }
+  res.set("Accept-Ranges", "bytes");
   const ranges = req.range(info.size, { combine: true });
   if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${info.size}`).end(); return; }
-  if (Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1) {
-    ({ start, end } = ranges[0]!);
-    res.status(206).set("Content-Range", `bytes ${start}-${end}/${info.size}`);
+  const range = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
+  const contentRange = range && `bytes ${range.start}-${range.end}/${info.size}`;
+  const length = range ? range.end - range.start + 1 : info.size;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  res.once("close", cancel);
+  try {
+    // 只有 HEAD 可以直接使用 stat 的标签。GET 必须核对实际返回的那份内容，包括浏览器发出的每个视频分段请求。
+    const head = req.method === "HEAD";
+    const response = head ? undefined : await openStorageResponse(path, range && { start: range.start, end: range.end + 1 }, controller.signal);
+    const actual = head ? etag : strongEtag(response?.headers.get("etag") ?? undefined);
+    const actualLength = response?.headers.get("content-length");
+    const partial = response?.status === 206;
+    if ((response && info.size && !response.body) || (expected && expected !== actual) || (partial && response.headers.get("content-range") !== contentRange)
+      || (actualLength != null && Number(actualLength) !== (partial ? length : info.size))) {
+      await response?.body?.cancel();
+      res.status(412).end();
+      return;
+    }
+    if (actual) {
+      res.set("ETag", actual);
+      if (req.fresh) { await response?.body?.cancel(); res.status(304).end(); return; }
+    } else res.set("Cache-Control", "no-store");
+    const modified = head ? new Date(info.mtimeMs).toUTCString() : response?.headers.get("last-modified");
+    if (modified) res.set("Last-Modified", modified);
+    if (range && response && !partial && req.query.mediaProbe === "true") {
+      // 不支持分段的存储不能为了读取文件尾而下载完整视频。
+      await response.body?.cancel();
+      res.status(416).end();
+      return;
+    }
+    if (contentRange) res.status(206).set("Content-Range", contentRange);
+    res.set("Content-Length", String(length));
+    if (head || !info.size) { await response?.body?.cancel(); res.end(); return; }
+    const body = response?.body;
+    if (range && body && !partial) await pipeline(sliceBody(body, range.start, range.end), res);
+    else await pipeline(body ?? createReadStream(path, range), res);
+  } finally {
+    res.off("close", cancel);
+    cancel();
   }
-  res.set("Content-Length", String(end - start + 1));
-  if (req.method === "HEAD" || info.size === 0) { res.end(); return; }
-  await pipeline(createReadStream(path, { start, end }), res);
 }
 
 export async function sendFile(res: Response, path: string, options: Parameters<Response["sendFile"]>[1] = {}, callback?: (error?: Error) => void) {
@@ -64,7 +102,9 @@ export async function sendFile(res: Response, path: string, options: Parameters<
       // 本机磁盘补充含 inode 与纳秒级 mtime/ctime 的精确变化标记，避免弱 ETag 在等长同秒覆盖下碰撞，且不读取文件内容。
       const localInfo = await stat(stored, { bigint: true }).catch(() => undefined);
       if (!req.aborted && !res.destroyed && !res.headersSent && localInfo?.isFile()) {
-        res.set("X-Toonflow-File-Version", `local:${localInfo.dev.toString(16)}-${localInfo.ino.toString(16)}-${localInfo.size.toString(16)}-${localInfo.mtimeNs.toString(16)}-${localInfo.ctimeNs.toString(16)}`);
+        const version = `local:${localInfo.dev.toString(16)}-${localInfo.ino.toString(16)}-${localInfo.size.toString(16)}-${localInfo.mtimeNs.toString(16)}-${localInfo.ctimeNs.toString(16)}`;
+        if (req.query.mediaVersion && req.query.mediaVersion !== version) { res.status(412).end(); return; }
+        res.set("X-Toonflow-File-Version", version);
       }
       await new Promise<void>((done, reject) => {
         if (req.aborted || res.destroyed) return done();

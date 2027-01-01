@@ -57,10 +57,10 @@ async function fetchMediaPreview(source: string, kind: MediaPreviewKind, signal:
   signal.throwIfAborted();
   if (!preview.size) throw new Error("生成的兼容预览为空");
   const digest = response.headers.get("x-toonflow-source-digest")?.trim() ?? "";
-  // 优先使用转码接口对实际转码字节计算的摘要，防止 stat 与开流窗口把旧 ETag 错标到新字节预览上。
+  // 挂载存储使用实际 GET 返回的强标签。本机及弱版本存储继续按转码字节的摘要匹配。
   const sourceVersion = source.startsWith("blob:")
     ? source
-    : (/^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "");
+    : mediaVersionFromHeaders(original.headers) || (/^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "");
   return { blob: preview, sourceVersion };
 }
 

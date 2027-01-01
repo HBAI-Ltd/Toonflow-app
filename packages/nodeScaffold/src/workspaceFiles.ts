@@ -5,6 +5,8 @@ import { useNodePreviewReady } from "./useNodePreviewReady";
 export interface WorkspaceFiles {
   list(path?: string): Promise<{ directory: string; entries: { name: string; path: string; type: "file" | "directory" }[] }>;
   read(path: string): Promise<ArrayBuffer>;
+  /** 浏览器本地工作区的文件快照，供详情按需读取同一版本的尺寸和时长。 */
+  mediaSnapshot?(path: string, signal: AbortSignal): Promise<File>;
   acquireUrl?(path: string, mimeType: string): { url: Promise<string>; release(): void };
   /** 画布缩略图的地址：最长边不超过 size 的图片（视频为封面帧），由宿主保存在原文件所在目录；宿主不支持时不提供。 */
   thumbnailUrl?(path: string, size: number): string;

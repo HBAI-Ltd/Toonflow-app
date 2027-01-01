@@ -91,6 +91,7 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
 
   return {
     head,
+    openResponse: open,
     async read(key, range) {
       const response = await open(key, range);
       return await ranged(response, range) ?? new Uint8Array(await response.arrayBuffer());

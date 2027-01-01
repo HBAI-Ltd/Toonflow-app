@@ -23,6 +23,8 @@ type StorageBackend = {
   read(key: string, range?: { start: number; end?: number }): Promise<Uint8Array>;
   /** 同步返回一个读取流；请求放到流里去发。 */
   stream(key: string, range?: { start: number; end?: number }): ReadableStream<Uint8Array>;
+  /** 可选。返回同一次 GET 的原始响应，供文件接口验证版本和范围，end 不含。 */
+  openResponse?(key: string, range?: { start: number; end?: number }, signal?: AbortSignal): Promise<Response>;
   /** 整份写入；exclusive 为真而对象已存在时抛出 code 为 "EEXIST" 的错误。 */
   write(key: string, content: Uint8Array, options?: { exclusive?: boolean }): Promise<void>;
   /** 列出以 prefix 开头的对象；delimited 为真时只列一层，更深的层折叠进 prefixes。limit 是够用即止的提示：结果（对象和目录合计）达到这个数就可以不再往下列。 */
