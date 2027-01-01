@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import axios from "axios";
 import saveFile from "@/lib/saveFile";
@@ -149,8 +149,8 @@ async function createMoveFolder() {
   const root = member?.path ?? remoteRoot(entry.path);
   closeMenu();
   try {
-    const message = member ? `新文件夹将创建在“${member.name}”的素材库中`
-      : root ? `新文件夹将创建在远端文件夹“${root}”中` : "新文件夹将创建在素材库根目录";
+    const message = member ? t`新文件夹将创建在“${member.name}”的素材库中`
+      : root ? t`新文件夹将创建在远端文件夹“${root}”中` : t`新文件夹将创建在素材库根目录`;
     const { value } = await ElMessageBox.prompt(message, "新建文件夹", {
       inputValue: "新建文件夹",
       inputPattern: /^[^\\/]+$/,

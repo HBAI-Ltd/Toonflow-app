@@ -1,8 +1,8 @@
 <template>
-  <remakeComposer v-show="visible" ref="composer" :project="project" :brief="followup ?? brief" :active="active && visible"
+  <remakeComposer ref="composer" :project="project" :brief="followup ?? brief"
     :busy="busy || frozen" :reviewing="reviewing" :disabled="!canPlan || saveError" :selecting="showScope"
     :submitLabel="reviewing ? '调整方案' : '生成改编方案'"
-    @files="pick" @preview="emit('preview')" @play="emit('play')" @submit="plan" @change="update" @flush="emit('flush')">
+    @files="pick" @preview="emit('preview')" @submit="plan" @change="update" @flush="emit('flush')">
     <template #scope>
       <el-button v-if="project.shots.length" text size="small" :disabled="busy || frozen || reviewing" :aria-expanded="showScope"
         @click="showScope = !showScope">{{ showScope ? "完成选择" : scope.length === project.shots.length ? '全部镜头' : '已选 ' + scope.length + ' 镜' }}
@@ -24,19 +24,19 @@
     <ol v-if="!showScope && (project.history?.length || turns.length)" class="history" aria-label="改编记录">
       <li v-for="(entry, index) in project.history" :key="index">
         <p>{{ entry.request }}</p>
-        <span><studioIcon name="check" />{{ modeLabels[entry.mode] }} · 已应用至 {{ entry.shots.length }} 个镜头</span>
+        <span><studioIcon name="check" />已应用至 {{ entry.shots.length }} 个镜头</span>
       </li>
       <li v-for="(entry, index) in turns" :key="'turn' + index">
         <p>{{ entry.request }}</p>
-        <span><studioIcon name="magic" />{{ modeLabels[entry.mode] }} · 本轮调整 {{ entry.shots.length }} 个镜头</span>
+        <span><studioIcon name="magic" />本轮调整 {{ entry.shots.length }} 个镜头</span>
       </li>
     </ol>
     <template #hint>
       <template v-if="frozen">按当前镜头设置制作。<el-button link type="primary" @click="emit('preview')">返回整片创作</el-button></template>
       <template v-else-if="busy && status">{{ status }} <el-button link type="primary" @click="emit('stop')">停止</el-button></template>
       <template v-else-if="brief.images.some(item => !item.name.trim())">请填写每张图片的用途。</template>
-      <template v-else-if="!project.shots.length">上传参考视频后自动拆镜。</template>
-      <template v-else>
+      <template v-else-if="!project.shots.length && !busy">{{ project.source ? "已导入参考视频，点击「开始拆镜」继续。" : "上传参考视频后自动拆镜。" }}</template>
+      <template v-else-if="project.shots.length">
         <p v-if="scopeNotice" class="scopeNotice">{{ scopeNotice }}</p>
         {{ costHint }}
       </template>
@@ -68,7 +68,6 @@
               <p>{{ change.after }}</p>
             </div>
           </div>
-          <p v-if="row.draft.mode === 'video' && row.draft.targetVideo">使用目标视频提供人物和场景</p>
           <details>
             <summary>查看生成提示词 · {{ row.plan.reference }}</summary>
             <p>{{ row.plan.prompt }}</p>
@@ -88,7 +87,7 @@
 import { computed, nextTick, ref, shallowReactive, watch } from "vue";
 import { ElButton, ElCheckbox, ElCheckboxGroup, ElMessageBox } from "element-plus";
 import { usePanel } from "@toonflow/panel-scaffold/runtime";
-import { changed, elementLabels, modeLabels, type ShotElement } from "./elements";
+import { changed, elementLabels, type ShotElement } from "./elements";
 import { generationPlan, reversePrompt, type AnalysisCache } from "./generation";
 import { planAdaptation } from "./adaptation";
 import { maxBriefImages, maxProjectNameLength, type Manifest, type RemakeBrief, type Shot } from "./projects";
@@ -99,23 +98,22 @@ import remakeComposer from "./remakeComposer.vue";
 import studioIcon from "./studioIcon.vue";
 
 const props = defineProps<{
-  project: Manifest; active: boolean; run: ReturnType<typeof useRemake>["run"];
-  busy: boolean; frozen: boolean; visible: boolean; saveError: boolean;
+  project: Manifest; run: ReturnType<typeof useRemake>["run"];
+  busy: boolean; frozen: boolean; saveError: boolean;
 }>();
 const emit = defineEmits<{
   stop: []; change: []; typing: []; flush: []; apply: [shots: Shot[], makeMovie: boolean, analyses: AnalysisCache];
-  analyze: [source: File]; preview: []; play: []; plan: [];
+  analyze: [source: File]; preview: []; plan: [];
 }>();
 const { ai, files } = usePanel();
 const workspace = files.getWorkspaceFiles();
 const directory = files.directory.value!;
-const brief = ref<RemakeBrief>(props.project.brief ?? { mode: "edit", request: "", images: [] });
+const brief = ref<RemakeBrief>(props.project.brief ?? { request: "", images: [] });
 const followup = ref<RemakeBrief>();
 const turns = ref<NonNullable<Manifest["history"]>>([]);
 const composer = ref<InstanceType<typeof remakeComposer>>();
 const changes = ref<HTMLElement>();
 const showScope = ref(false);
-watch(() => brief.value.mode, () => { showScope.value = false; });
 watch(() => props.frozen, frozen => { if (frozen) showScope.value = false; });
 const status = ref("");
 const available = computed(() => props.project.shots.filter(item => !item.pending));
@@ -189,24 +187,20 @@ function update(typing = false) {
   else emit("change");
 }
 
-function pick(kind: "source" | "images" | "video", incoming: File[]) {
+function pick(kind: "source" | "images", incoming: File[]) {
   if (!incoming.length || props.frozen || (reviewing.value && kind !== "images") || props.busy) return;
   if (kind === "source" && incoming.length === 1) return emit("analyze", incoming[0]);
-  const video = kind === "video";
   void props.run("replace", async signal => {
-    if (kind === "source" || (video && incoming.length !== 1)) throw new Error("请一次选择一个视频");
-    if (!video && incoming.length + brief.value.images.length > maxBriefImages) {
+    if (kind === "source") throw new Error("请一次选择一个视频");
+    if (incoming.length + brief.value.images.length > maxBriefImages) {
       throw new Error(`每份改编方案最多添加 ${maxBriefImages} 张图片`);
     }
     for (const [index, file] of incoming.entries()) {
       status.value = `正在导入素材 · ${index + 1}/${incoming.length}`;
-      const path = await saveReplacement(workspace, file, video, signal);
+      const path = await saveReplacement(workspace, file, signal);
       signal.throwIfAborted();
-      if (video) brief.value.targetVideo = path;
-      else {
-        const name = file.name.replace(/\.[^.]*$/, "").slice(0, maxProjectNameLength);
-        brief.value.images.push({ name, path });
-      }
+      const name = file.name.replace(/\.[^.]*$/, "").slice(0, maxProjectNameLength);
+      brief.value.images.push({ name, path });
       update();
     }
   }).finally(() => { status.value = ""; });
@@ -218,14 +212,10 @@ function describe(item: ShotElement) {
 }
 
 function review(draft: Shot, current: Shot) {
-  const custom = !!current.elements?.some(item => changed(item) || item.keep) || !!current.instruction?.trim() || !!current.targetVideo
-    || !!current.useFrames || !!current.mode && current.mode !== "edit";
+  const custom = !!current.elements?.some(changed) || !!current.instruction?.trim() || !!current.useFrames;
   const changes = draft.elements!.flatMap((item, i) => {
     const old = current.elements![i];
-    if (old.image === item.image && old.text === item.text) {
-      if (item.keep && !old.keep) return [{ ...item, before: "", after: "保留原设定 · " + describe(item) }];
-      return [];
-    }
+    if (old.image === item.image && old.text === item.text) return [];
     return [{ ...item, before: describe(old), after: describe(item) }];
   });
   const plan = generationPlan(draft);
@@ -240,7 +230,6 @@ function plan() {
   brief.value.scopeBefore = undefined;
   update();
   emit("plan");
-  composer.value?.pause();
   void props.run("plan", async signal => {
     const targets = selected.value;
     const inputs = new Map<string, Shot>();
@@ -278,7 +267,7 @@ function plan() {
       if (old) row.selected = old.selected;
       return [row];
     });
-    turns.value.push({ request, mode: brief.value.mode, shots: drafts.map(item => item.index) });
+    turns.value.push({ request, shots: drafts.map(item => item.index) });
     followup.value = { ...brief.value, request: "" };
     showScope.value = false;
     await nextTick();
@@ -320,7 +309,7 @@ function apply(makeMovie: boolean) {
   emit("apply", drafts, makeMovie, analyses);
 }
 
-defineExpose({ reviewing, confirmDiscard, pause: () => composer.value?.pause() });
+defineExpose({ reviewing, confirmDiscard });
 </script>
 
 <style scoped lang="scss">

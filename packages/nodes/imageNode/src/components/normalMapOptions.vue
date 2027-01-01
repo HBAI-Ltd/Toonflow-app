@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { ElRadioButton, ElRadioGroup, ElSlider } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
+import { markMessages, translate } from "@toonflow/i18n/vue";
 import type { MediaTool } from "@toonflow/node-shared/mediaTools";
 
 const props = defineProps<{ tool: MediaTool; values: Record<string, string | number> }>();
@@ -38,7 +38,7 @@ const strength = computed(() => props.tool.fields?.find(field => field.key === "
 const convention = computed(() => props.tool.fields?.find(field => field.key === "convention"));
 const strengths = computed(() => {
   const base = Number(strength.value?.value ?? 1);
-  return [{ label: "柔和", value: base / 2 }, { label: "标准", value: base }, { label: "明显", value: base * 2 }];
+  return markMessages([{ label: "柔和", value: base / 2 }, { label: "标准", value: base }, { label: "明显", value: base * 2 }]);
 });
 </script>
 

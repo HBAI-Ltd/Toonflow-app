@@ -7,8 +7,10 @@
     <slot />
     <div v-if="notice?.stopped.value" class="stoppedNotice nodrag nopan" role="status" @pointerdown.stop @click.stop @dblclick.stop>
       <span>已停止等待</span>
-      <button v-if="notice.charge.value" type="button" :disabled="notice.checking.value" title="查询原任务费用，不会重新生成"
-        @click="notice.review()">{{ notice.checking.value ? '正在查询…' : notice.charge.value }}</button>
+      <el-tooltip v-if="notice.canRetrieve.value" content="原任务已完成时直接取回结果，仍在生成时继续等待。不会重复提交。"
+        :trigger="['hover', 'focus']" :persistent="false" :popperStyle="detailStyle">
+        <button type="button" :disabled="retrieveDisabled" @click="notice.retrieve()">查询并取回结果</button>
+      </el-tooltip>
     </div>
     <el-tooltip v-if="referenceNotice" :content="referenceNotice" :trigger="['hover', 'focus', 'click']" :persistent="false"
       :popperStyle="detailStyle" @show="highlightChanges(true)" @hide="highlightChanges(false)">
@@ -24,7 +26,7 @@ import { generationNoticeKey, referenceChangesKey } from "../generationChanges";
 
 const detailStyle = { maxWidth: "min(360px, 80vw)", maxHeight: "40vh", overflow: "auto", overflowWrap: "anywhere", whiteSpace: "pre-wrap" } as const;
 // 原图或视频加载后报告它的像素尺寸，由节点用 useMediaSize 的 remember 记住；缩略图不经过这里。
-const props = defineProps<{ src: string; hideReferenceNotice?: boolean }>();
+const props = defineProps<{ src: string; hideReferenceNotice?: boolean; retrieveDisabled?: boolean }>();
 const emit = defineEmits<{ size: [width: number, height: number, preview: boolean] }>();
 const references = inject(referenceChangesKey, undefined);
 const notice = inject(generationNoticeKey, undefined);
@@ -60,15 +62,28 @@ function readSize(event: Event) {
     left: 6px;
     top: 6px;
     z-index: 1;
+    max-width: calc(100% - 36px);
+    box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 4px 7px;
+    align-items: center;
+    gap: 0 6px;
+    padding: 2px 7px;
     border-radius: 6px;
     background: var(--el-bg-color-overlay);
     color: var(--el-text-color-regular);
     font-size: 12px;
-    button { border: 0; padding: 0; background: none; color: var(--el-color-primary); cursor: pointer; font: inherit; }
+    button {
+      min-height: 24px;
+      border: 0;
+      padding: 0;
+      background: none;
+      color: var(--el-color-primary);
+      cursor: pointer;
+      font: inherit;
+      &:enabled:hover, &:focus-visible { text-decoration: underline; }
+      &:disabled { color: var(--el-text-color-disabled); cursor: not-allowed; }
+    }
   }
   .referenceMark {
     position: absolute;

@@ -37,15 +37,40 @@ internal static class checkRunning
         }
     }
 
+    private static FileAttributes plainAttributes(string path)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Installation path contains a link: " + path);
+        return attributes;
+    }
+
+    // 直接覆盖安装前沿目录树检查链接，同时收集需要检查的可执行文件，不跟随联接点。
+    private static void collectExecutables(string directory, HashSet<string> processNames)
+    {
+        foreach (string path in Directory.EnumerateFileSystemEntries(directory))
+        {
+            if ((plainAttributes(path) & FileAttributes.Directory) != 0)
+                collectExecutables(path, processNames);
+            else if (String.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
+                processNames.Add(Path.GetFileNameWithoutExtension(path));
+        }
+    }
+
     private static int Main(string[] args)
     {
         try
         {
             if (args.Length != 1) throw new ArgumentException("Expected the installation directory.");
-            string appDirectory = Path.Combine(Path.GetFullPath(args[0]), "app");
+            string root = Path.GetFullPath(args[0]).TrimEnd('\\', '/');
+            if (root.Length <= 3 || root[1] != ':' || root[2] != '\\')
+                throw new IOException("Expected a local installation directory below the drive root.");
+            for (string path = root; path != null; path = Path.GetDirectoryName(path))
+                plainAttributes(path);
+            string appDirectory = Path.Combine(root, "app");
             try
             {
-                if ((File.GetAttributes(appDirectory) & FileAttributes.Directory) == 0)
+                if ((plainAttributes(appDirectory) & FileAttributes.Directory) == 0)
                     throw new IOException("The app path is not a directory.");
             }
             catch (FileNotFoundException) { return 0; }
@@ -53,8 +78,7 @@ internal static class checkRunning
 
             string appPrefix = getFinalPath(appDirectory) + "\\";
             HashSet<string> processNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string file in Directory.EnumerateFiles(appDirectory, "*.exe", SearchOption.AllDirectories))
-                processNames.Add(Path.GetFileNameWithoutExtension(file));
+            collectExecutables(appDirectory, processNames);
 
             foreach (string processName in processNames)
             {

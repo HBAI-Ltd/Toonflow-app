@@ -59,7 +59,8 @@ export default defineConfig(({ command, mode }) => ({
   },
   // 组件代码统一预构建，样式按需直载，避免首次打开懒加载页面时重建依赖缓存。
   optimizeDeps: command === "serve" ? {
-    include: ["element-plus/es"],
+    // 显式预构建画布依赖，让开发环境使用安装时应用了连线补丁的同一份 Vue Flow。
+    include: ["element-plus/es", "@vue-flow/core"],
     exclude: elementPlusStyleImports(),
   } : undefined,
   server: {

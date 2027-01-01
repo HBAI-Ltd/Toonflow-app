@@ -1,0 +1,11 @@
+{
+  "采样格式": "Sample na format",
+  "采样率（Hz）": "Dalas ng pagsa-sample (Hz)",
+  "声道": "Mga channel",
+  "正在读取…": "Binabasa…",
+  "PCM 预览失败": "Nabigo ang preview ng PCM",
+  "单声道": "Mono",
+  "媒体读取失败": "Hindi mabasa ang media",
+  "双声道": "Stereo",
+  "PCM 不包含格式信息，请按文件实际参数设置。多声道数据按交错排列读取。": "Walang impormasyon ng format ang PCM. Gamitin ang mga aktuwal na parameter ng file. Salitan ang pagbasa ng mga channel."
+}

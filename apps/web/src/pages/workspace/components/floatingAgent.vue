@@ -67,7 +67,7 @@ const emit = defineEmits<{ resize: [space: { width: number; height: number }] }>
 const panelElement = ref<HTMLElement>();
 const chat = ref<InstanceType<typeof agent>>();
 defineExpose({ panelElement, attention: computed(() => chat.value?.attention) });
-const docked = ref(true);
+const docked = ref(false);
 const expanded = ref(false);
 // 面板只在标题栏下方的区域里摆放：高度扣掉标题栏，样式里再整体下移同样的距离，下面的坐标都以这块区域为准。
 const zoom = computed(() => interfaceZoom(uiSettings.value));

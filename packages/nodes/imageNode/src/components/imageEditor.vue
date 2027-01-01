@@ -1,7 +1,7 @@
 <template>
   <div class="imageEditor" :class="{ editing: mode, previewUnavailable: preparingPreview || previewError }" :style="{ '--imageRatio': displayRatio }" :aria-busy="preparingPreview" @pointerenter="hovering = true" @pointerleave="hovering = false">
     <!-- 画布上的原图按低优先级读取（须写在 src 之前才生效），大量图片同时加载时不排在普通接口前面。 -->
-    <img v-if="originalWanted" ref="sourceImage" :class="{ thumbnailSource: thumbnailVisible }" fetchpriority="low" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
+    <img v-if="originalWanted" ref="sourceImage" :class="{ thumbnailSource: thumbnailVisible }" fetchpriority="low" decoding="async" :src="previewSrc" :alt="alt" draggable="false" @load="imageLoaded" @error="handleError" />
     <div v-if="thumbnailVisible" class="thumbnail" role="img" :aria-label="alt" :style="thumbnailImage ? { backgroundImage: `url('${thumbnailImage.src}')` } : undefined" />
     <div v-if="preparingPreview || previewError" class="previewStatus" role="status">{{ preparingPreview ? "正在生成兼容预览…" : previewFailure }}</div>
     <canvas
@@ -206,10 +206,20 @@ async function loadOriginal() {
   return image.naturalWidth ? image : undefined;
 }
 
-function imageLoaded(event: Event) {
+async function imageLoaded(event: Event) {
   const image = event.target as HTMLImageElement;
-  if (image.currentSrc !== previewSrc.value) return;
-  handleLoaded(event);
+  const src = previewSrc.value;
+  if (image.currentSrc !== src || sourceImage.value !== image) return;
+  // load 只代表文件到达。原图解码期间继续显示缩略图，解码结束时可能已缩回、换图或卸载。
+  if (thumbnailImage.value && image.decode) {
+    try { await image.decode(); }
+    catch {
+      if (sourceImage.value === image && previewSrc.value === src && image.currentSrc === src) handleError(event);
+      return;
+    }
+    if (sourceImage.value !== image || !originalWanted.value || previewSrc.value !== src || image.currentSrc !== src) return;
+  }
+  if (!handleLoaded(event)) return;
   originalLoaded.value = true;
   if (image.naturalWidth && image.naturalHeight) imageRatio.value = image.naturalWidth / image.naturalHeight;
 }

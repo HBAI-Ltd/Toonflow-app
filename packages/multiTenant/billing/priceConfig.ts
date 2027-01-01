@@ -26,7 +26,10 @@ export const modelPriceSchema = z.discriminatedUnion("mode", [
         : tier.upTo !== null && (index === 0 || tier.upTo > tiers[index - 1]!.upTo!)), "阶梯须按输入 Token 上限从小到大排列，最后一档不设上限"),
   }),
   z.strictObject({ mode: z.literal("perRequest"), amount: modelAmountSchema }),
-  z.strictObject({ mode: z.literal("perSecond"), amount: modelAmountSchema }),
+  // 音频在交付前没有可信时长，单独冻结每次预占额。视频按请求时长预占。
+  z.strictObject({ mode: z.literal("perSecond"), amount: modelAmountSchema, reservation: modelAmountSchema.optional() })
+    .refine(({ amount, reservation }) => reservation === undefined || (Number(amount) === 0) === (Number(reservation) === 0),
+      { path: ["reservation"], message: "按秒收费时请设置大于零的单次上限，免费时上限也应为零。" }),
   z.strictObject({
     mode: z.literal("rule"),
     // 从上到下取第一条全部条件都满足的方案；都不满足时用 fallback，没有 fallback 就拒绝请求。
@@ -104,7 +107,8 @@ function supportsPrice(type: ProductType, price: ModelPrice) {
   if (type === "text") return price.mode === "perMillionTokens" || price.mode === "tieredTokens";
   if (price.mode === "rule") return type === "video" || price.unit === "perRequest"
     && !price.plans.some(plan => plan.conditions.some(condition => condition.field === "imageCount"));
-  return price.mode === "perRequest" || type === "video" && price.mode === "perSecond";
+  if (price.mode === "perSecond") return price.reservation === undefined ? type === "video" : type === "audio";
+  return price.mode === "perRequest";
 }
 export const storedPriceSchema = z.strictObject({
   routeId: z.uuid(), type: productTypeSchema, price: pricePlanSchema, expectedRevision: z.number().int().min(0).max(2147483646),
@@ -201,5 +205,7 @@ export function formatModelPrice(price: ModelPrice, translate: (value: string, v
   if (price.mode === "rule") {
     return translate("{0} {1}/{2} 起", { 0: lowestRuleAmount(price), 1: priceUnit, 2: translate(price.unit === "perRequest" ? "次" : "秒") });
   }
-  return `${price.amount} ${priceUnit}/${translate(price.mode === "perRequest" ? "次" : "秒")}`;
+  const label = `${price.amount} ${priceUnit}/${translate(price.mode === "perRequest" ? "次" : "秒")}`;
+  if (price.mode !== "perSecond" || price.reservation === undefined) return label;
+  return label + " · " + translate("每次最多收取 {0} {1}", { 0: price.reservation, 1: priceUnit });
 }

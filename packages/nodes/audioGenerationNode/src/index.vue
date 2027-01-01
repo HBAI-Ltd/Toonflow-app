@@ -12,6 +12,9 @@
     :fullscreenVisible="false"
     style="width: 360px">
     <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" /></template>
+    <template #statusMask>
+      <generationFailure v-if="failureReason" :message="failureReason" @close="generationState.dismissFailure" />
+    </template>
     <template #topActions>
       <mediaHistory mediaType="audio" :current="outputFile" :disabled="busy" @select="outputs.audio = { dataType: 'AUDIO', value: $event }" />
       <el-button :icon="IconTextRecognition" :loading="transcribing" :disabled="busy || !outputFile" text title="语音转文字" aria-label="语音转文字" @click.stop="transcribe">语音转文字</el-button>
@@ -21,11 +24,10 @@
       <el-button :icon="IconReplace" :loading="uploading" :disabled="busy" text title="替换音频" aria-label="替换音频" @click.stop="toolMenu?.replaceSource('替换音频')">替换音频</el-button>
       <mediaToolMenu ref="toolMenu" :tools="actions?.audioSourceTools ?? []" :source="outputFile" sourceKind="audio" :importSource="setAudioFile" :disabled="busy" @select="actions?.openTool($event)" />
     </template>
-    <mediaNodePreview :src="previewUrl" :inert="running || !!failureReason" class="audioContent nopan">
+    <mediaNodePreview :src="previewUrl" :inert="running || !!failureReason" :retrieveDisabled="busy" class="audioContent nopan">
       <audioPlayer v-if="previewUrl" ref="player" v-model:pcmOptions="pcmOptions" class="audioPreview" :src="previewUrl" :mimeType="outputFile?.mimeType" @loadedmetadata="updateNodeInternals" />
       <div v-else class="audioEmpty" role="img" aria-label="暂无生成音频"><icon-music-bolt :size="48" stroke="1.25" aria-hidden="true" /></div>
     </mediaNodePreview>
-    <generationFailure v-if="failureReason && !uploading" :message="failureReason" @close="generationState.dismissFailure" />
     <template #bottom>
       <generationCard :editor="promptEditor">
         <template #header>

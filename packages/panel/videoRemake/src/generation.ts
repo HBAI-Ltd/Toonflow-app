@@ -1,5 +1,5 @@
 import type { PanelAi, PanelModelChoice } from "@toonflow/panel-scaffold/runtime";
-import { changed, composePrompt, elementAnalysis, modeLabels, parseAnalysis } from "./elements";
+import { changed, composePrompt, elementAnalysis, parseAnalysis } from "./elements";
 import type { Shot } from "./projects";
 
 export type ShotInput = { start: number; end: number; image: string; samples: { path: string; time: number }[] };
@@ -71,13 +71,9 @@ function videoFormat(ai: PanelAi, model: VideoModel, choice: PanelModelChoice, s
 }
 
 export function generationPlan(shot: Shot) {
-  const mode = shot.mode ?? "edit";
   const elements = shot.elements ?? [];
-  const modified = elements.filter(changed);
-  const adapted = mode !== "edit" || modified.length > 0;
-  const instruction = shot.instruction?.trim() ?? "";
-  const targetVideo = mode === "video" ? shot.targetVideo : undefined;
-  const videos = mode === "edit" ? 0 : targetVideo ? 2 : 1;
+  const modified = elements.filter(changed).length;
+  const adapted = modified > 0;
   const images: NonNullable<VideoRequest["images"]> = [];
   for (const { image } of elements) {
     if (!image) continue;
@@ -85,32 +81,25 @@ export function generationPlan(shot: Shot) {
     images.push({ path: image, mimeType });
   }
   // 原提示词和采样帧仅用于未改编的镜头，元素改动后不带回原外观。
-  const prompt = adapted ? composePrompt(elements, mode, instruction, !!targetVideo) : shot.prompt.trim();
+  const prompt = adapted ? composePrompt(elements, shot.instruction ?? "") : shot.prompt.trim();
   const useFrames = !adapted && !!shot.useFrames;
-  const reference = adapted
-    ? [modeLabels[mode], videos && `${videos} 段视频`, images.length && `${images.length} 张图片`].filter(Boolean).join(" · ")
-    : useFrames ? "原片采样帧" : "纯文本";
+  const reference = useFrames ? "原片采样帧" : images.length ? `文字和 ${images.length} 张替换图` : "纯文本";
   let reason = "";
   if (!adapted && !prompt) reason = "请先反推、填写视频提示词或编辑元素";
-  else if (mode === "motion" && !instruction && !modified.some(item => (item.kind === "character" || item.kind === "object")
-    && (item.image || item.text.trim()))) {
-    reason = "请替换动作主体的图片或描述，或在补充要求中写明目标主体";
-  } else if (adapted && !instruction && !targetVideo && !modified.length) {
-    reason = "请先修改元素、添加替换素材或填写补充要求";
-  } else if (!prompt || prompt.length > 100000) reason = "生成提示词不能为空且不能超过 10 万字";
+  else if (!prompt || prompt.length > 100000) reason = "生成提示词不能为空且不能超过 10 万字";
   else if (/\{\{ref\s+\d+\}\}/i.test(prompt)) reason = "请移除提示词中的内部引用标记，使用元素绑定素材";
-  return { images, videos, targetVideo, prompt, reference, reason, adapted, useFrames, modified: modified.length };
+  return { images, prompt, reference, reason, adapted, useFrames, modified };
 }
 
 export type AnalysisCache = Map<string, Awaited<ReturnType<typeof reversePrompt>>>;
 
 export function needsReverse(shot: Shot) {
-  return !shot.prompt.trim() && !shot.elements?.length && (shot.mode ?? "edit") === "edit";
+  return !shot.prompt.trim() && !shot.elements?.length;
 }
 
-// 参考图按实际发送顺序记录，同名元素换图后即使文字没变，也要提示重做。
+// 图文版本的输入签名按固定位置记录采样、时长、空视频位和有序图片，避免未变更的镜头重复计费。
 function inputKey(shot: Shot, plan: ReturnType<typeof generationPlan>) {
-  return JSON.stringify([shot.mode ?? "edit", plan.useFrames, shot.targetDuration, plan.targetVideo, ...plan.images.map(item => item.path)]);
+  return JSON.stringify(["edit", plan.useFrames, shot.targetDuration, null, ...plan.images.map(item => item.path)]);
 }
 
 export function isOutdated(shot: Shot) {
@@ -121,23 +110,19 @@ export function isOutdated(shot: Shot) {
     || (shot.targetDuration !== undefined && current.duration !== shot.targetDuration);
 }
 
-function referenceMode(model: VideoModel, images: number, videos: number): VideoRequest["mode"] {
+function referenceMode(model: VideoModel, images: number): VideoRequest["mode"] {
   const modes = model.mode ?? [];
-  if (!videos && !images) {
+  if (!images) {
     if (modes.includes("text")) return "text";
     if (!modes.length) return;
     throw new Error("当前模型不支持文生视频，请添加替换图或选择支持文生视频的模型");
   }
-  // 素材数量必须同时满足同一档混合参考。替换图描述元素，不能自动拿来锁定首尾画面。
-  const mixed = modes.find(mode => {
-    if (!Array.isArray(mode)) return false;
-    const limit = (kind: string) => Number(mode.find(entry => entry.startsWith(kind + "Reference:"))?.split(":")[1] ?? 0);
-    return limit("image") >= images && limit("video") >= videos;
-  });
+  // 替换图描述元素，不能自动拿来锁定首尾画面。
+  const mixed = modes.find(mode => Array.isArray(mode) && mode.some(entry =>
+    entry.startsWith("imageReference:") && Number(entry.split(":")[1]) >= images));
   if (mixed) return mixed as VideoRequest["mode"];
-  if (!videos && images === 1 && modes.includes("singleImage")) return "singleImage";
-  const need = [videos && `${videos} 段视频`, images && `${images} 张图片`].filter(Boolean).join("和");
-  throw new Error(`当前模型不支持${need}作为参考，请调整替换素材或选择支持对应参考的模型`);
+  if (images === 1 && modes.includes("singleImage")) return "singleImage";
+  throw new Error(`当前模型不支持 ${images} 张图片作为参考，请调整替换素材或选择支持对应参考的模型`);
 }
 
 // 只有手动勾选原片参考时，才按原有模型能力选择首尾帧或单图。
@@ -157,23 +142,16 @@ function sampleInput(model: VideoModel, shot: ShotInput): { reference: string; f
   if (modes.includes("startFrameOptional")) {
     return { reference: "尾帧", fields: { mode: "startFrameOptional", lastFrame: frame, referenceOrder: [{ type: "lastFrame" }] } };
   }
-  const mode = modes.length ? referenceMode(model, 1, 0) : undefined;
+  const mode = modes.length ? referenceMode(model, 1) : undefined;
   return { reference: "分镜图", fields: { mode, images: [frame], referenceOrder: [{ type: "image", index: 0 }] } };
 }
 
-async function videoReferences(model: VideoModel, shot: Shot, plan: ReturnType<typeof generationPlan>, getClip: () => Promise<string>) {
+function imageReferences(model: VideoModel, shot: Shot, plan: ReturnType<typeof generationPlan>) {
   if (plan.useFrames) return sampleInput(model, shot);
-  const { images, targetVideo, reference } = plan;
-  const mode = referenceMode(model, images.length, plan.videos);
-  const videos: NonNullable<VideoRequest["videos"]> = [];
-  if (plan.videos) videos.push({ path: await getClip(), mimeType: "video/mp4" });
-  if (targetVideo) videos.push({ path: targetVideo, mimeType: "video/mp4" });
+  const { images, reference } = plan;
   return { reference, fields: {
-    mode, images: images.length ? images : undefined, videos: videos.length ? videos : undefined,
-    referenceOrder: [
-      ...images.map((_, index) => ({ type: "image" as const, index })),
-      ...videos.map((_, index) => ({ type: "video" as const, index })),
-    ],
+    mode: referenceMode(model, images.length), images: images.length ? images : undefined,
+    referenceOrder: images.map((_, index) => ({ type: "image" as const, index })),
   } };
 }
 
@@ -217,8 +195,7 @@ export async function resolveModel(ai: PanelAi, model: PanelModelChoice, signal:
   return selected;
 }
 
-export async function prepareShot(ai: PanelAi, directory: string, model: PanelModelChoice, selected: VideoModel, shot: Shot,
-  signal: AbortSignal, getClip: () => Promise<string>) {
+export function prepareShot(ai: PanelAi, directory: string, model: PanelModelChoice, selected: VideoModel, shot: Shot, signal: AbortSignal) {
   signal.throwIfAborted();
   checkShot(shot);
   const plan = generationPlan(shot);
@@ -226,8 +203,7 @@ export async function prepareShot(ai: PanelAi, directory: string, model: PanelMo
   const { prompt } = plan;
   const { providerId, modelId } = model;
   const format = videoFormat(ai, selected, model, shot.end - shot.start, shot.targetDuration);
-  const { reference, fields } = await videoReferences(selected, shot, plan, getClip);
-  signal.throwIfAborted();
+  const { reference, fields } = imageReferences(selected, shot, plan);
   const request: VideoRequest = {
     directory, outputDirectory: "assets/videos", providerId, modelId, prompt, ...format, ...fields,
     generateAudio: selected.audio === "optional" ? false : selected.audio,
@@ -236,7 +212,7 @@ export async function prepareShot(ai: PanelAi, directory: string, model: PanelMo
   return { request, settings };
 }
 
-export type PreparedShot = Awaited<ReturnType<typeof prepareShot>>;
+export type PreparedShot = ReturnType<typeof prepareShot>;
 
 export async function submitShot(ai: PanelAi, directory: string, prepared: PreparedShot, signal: AbortSignal,
   onPending: (task: VideoTask) => Promise<void>): Promise<VideoVersion[]> {

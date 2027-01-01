@@ -33,11 +33,14 @@
 
     <article ref="pageBody" class="releasePage" tabindex="0" aria-label="更新内容">
       <section class="releaseCategory performanceIntro">
-        <h3>{{ translate(performanceHighlights.title) }}</h3>
-        <p>{{ translate(performanceHighlights.text) }}</p>
-        <ul class="noteList">
-          <li v-for="item in performanceHighlights.items" :key="item">{{ translate(item) }}</li>
-        </ul>
+        <h3><performanceText :text="performanceHighlights.title" /></h3>
+        <p><performanceText :text="performanceHighlights.text" /></p>
+        <dl>
+          <template v-for="item in performanceHighlights.items" :key="item.label">
+            <dt>{{ translate(item.label) }}</dt>
+            <dd><performanceText :text="item.text" /></dd>
+          </template>
+        </dl>
       </section>
       <section v-for="category in releaseCategories" :key="category.title" class="releaseCategory">
         <h3>{{ translate(category.title) }}</h3>
@@ -59,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, h, ref, watch } from "vue";
 import { translate } from "@toonflow/i18n/vue";
 import { performanceHighlights, releaseCategories } from "./updateNotes";
 
@@ -67,6 +70,11 @@ const visible = defineModel<boolean>({ default: false });
 const { version, buildCode } = defineProps<{ version: string; buildCode: string }>();
 const emit = defineEmits<{ dismiss: [] }>();
 const pageBody = ref<HTMLElement>();
+
+function performanceText({ text }: { text: string }) {
+  return translate(text).split(/(\d+(?:[.,]\d+)?(?:%| 秒| 倍)?)/).map((part, index) =>
+    index % 2 ? h("strong", part) : part);
+}
 
 const buildTiles = computed(() => {
   // ACT: 构建码仅用于生成稳定的装饰图案，不作为完整性校验。
@@ -186,8 +194,22 @@ function dismiss() {
           line-height: 1.7;
         }
         &.performanceIntro {
-          > h3 { font-size: clamp(16px, 5vw, 18px); text-wrap: balance; }
-          > p { margin: 0; }
+          > h3, > p { text-wrap: balance; }
+          > h3 { font-size: clamp(16px, 5vw, 18px); }
+          > p { margin: 0; font-size: 14px; }
+          strong {
+            color: var(--el-text-color-primary);
+            font-weight: 750;
+            white-space: nowrap;
+          }
+          > dl {
+            display: grid;
+            grid-template-columns: fit-content(26%) minmax(0, 1fr);
+            gap: 6px 16px;
+            margin: 14px 0 0;
+            dt { color: var(--el-text-color-primary); font-weight: 600; }
+            dd { margin: 0; }
+          }
         }
         .noteList {
           margin: 6px 0;

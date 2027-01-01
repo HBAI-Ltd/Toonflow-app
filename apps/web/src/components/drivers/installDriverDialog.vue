@@ -97,7 +97,7 @@ const agentVisible = ref(false);
 const agentOptions = shallowRef<Record<string, unknown>>();
 let agentOpening: AbortController | undefined;
 const source = computed(() => activeTab.value === "file" ? fileSource.value : code.value);
-const message = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : translate(fallback);
+const message = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
 watch(activeTab, () => { formError.value = ""; });
 watch(agentVisible, open => {
@@ -130,7 +130,7 @@ async function readSourceFile(event: Event) {
     fileName.value = file.name;
   } catch (cause) {
     fileSource.value = fileName.value = "";
-    formError.value = message(cause, "读取文件失败");
+    formError.value = message(cause, t`读取文件失败`);
   }
 }
 
@@ -147,7 +147,7 @@ async function openAgent() {
     agentVisible.value = true;
   } catch (cause) {
     if (controller.signal.aborted) return;
-    formError.value = message(cause, "打开生成助手失败");
+    formError.value = message(cause, t`打开生成助手失败`);
     if (askingFirst.value) {
       ElMessage.error(formError.value);
       visible.value = false;
@@ -181,7 +181,7 @@ async function install() {
     visible.value = false;
     ElMessage.success(translate("驱动已安装"));
   } catch (cause) {
-    if (cause !== "cancel" && cause !== "close") formError.value = message(cause, "安装失败，请重试");
+    if (cause !== "cancel" && cause !== "close") formError.value = message(cause, t`安装失败，请重试`);
   } finally { saving.value = false; }
 }
 

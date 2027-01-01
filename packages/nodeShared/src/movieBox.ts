@@ -21,6 +21,7 @@ export async function readMovieBox(src: string, size: number, signal: AbortSigna
   const url = new URL(src, document.baseURI);
   if (url.pathname !== "/api/workspaces/files/read") return;
   url.searchParams.set("mediaProbe", "true");
+  let fileType: Uint8Array<ArrayBuffer> | undefined;
   let start = 0;
   let offset = 0;
   let bytes: Uint8Array<ArrayBuffer> | undefined;
@@ -40,11 +41,21 @@ export async function readMovieBox(src: string, size: number, signal: AbortSigna
       if (length < 16) return;
     }
     if (length < 8 || length > size - offset) return;
+    if (header.getUint32(4) === 0x66747970 && length <= header.byteLength) { // ftyp
+      fileType = bytes.slice(offset - start, offset - start + length);
+    }
     if (header.getUint32(4) === 0x6d6f6f76) { // moov
       if (length > maxMovieBytes) return;
       // 跨段时重新读取整个块，避免把不同版本的片段拼到一起。
-      return length <= header.byteLength ? bytes.slice(offset - start, offset - start + length)
-        : readRange(url, size, offset, length, signal);
+      const movie = length <= header.byteLength ? bytes.slice(offset - start, offset - start + length)
+        : await readRange(url, size, offset, length, signal);
+      if (!movie) return;
+      // 整个 moov 来自同一次范围响应。跨段重取时确认路径上的文件仍然在同一位置存放索引。
+      const actual = new DataView(movie.buffer);
+      if (actual.getUint32(4) !== 0x6d6f6f76 || actual.getUint32(0) !== header.getUint32(0)) return;
+      if (actual.getUint32(0) === 1 && Number(actual.getBigUint64(8)) !== length) return;
+      if (!actual.getUint32(0)) actual.setUint32(0, length);
+      return new Blob(fileType ? [fileType, movie] : [movie], { type: "video/mp4" });
     }
     offset += length;
   }

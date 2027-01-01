@@ -180,7 +180,6 @@ declare module 'vue' {
     MentionThumbnail: typeof import('./../components/agent/mentionThumbnail.vue')['default']
     Menu: typeof import('./../components/agent/menu.vue')['default']
     MenuPreview: typeof import('./../components/updateBox/menuPreview.vue')['default']
-    MessageActions: typeof import('./../components/agent/conversation/messageActions.vue')['default']
     MessageInput: typeof import('./../components/agent/conversation/messageInput.vue')['default']
     MessageList: typeof import('./../components/agent/conversation/messageList.vue')['default']
     MessageMarkdown: typeof import('./../components/messageMarkdown.vue')['default']

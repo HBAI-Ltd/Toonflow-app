@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Migração concluída: {0} Total de tabelas {1} O serviço deve ser reiniciado para que o resultado seja efetivo; todas as operações de gravação serão suspensas até que o serviço seja reiniciado.",
   "确认只保存连接": "Confirme que apenas a conexão está salva",
   "收起其他驱动": "Recolher outras unidades",
-  "系统": "Sistema",
-  "系统设置": "Configurações do sistema",
   "先测试连接，确认目标库是否为空。": "O primeiro passo é testar a conexão para verificar se a biblioteca de destino está vazia.",
   "卸载数据库驱动": "Desinstalar o driver de banco de dados",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "Ao selecionar uma unidade, você pode testar a conexão e decidir se deseja apenas alternar conexões ou migrar dados existentes.",

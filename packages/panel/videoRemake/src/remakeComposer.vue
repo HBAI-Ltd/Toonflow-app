@@ -1,42 +1,25 @@
 <template>
-  <section class="composer" :class="{ moreAssets: brief.mode === 'video' || brief.images.length }" aria-label="复刻创作">
+  <section class="composer" :class="{ moreAssets: brief.images.length }" aria-label="复刻创作">
     <div ref="scrollArea" class="materials">
       <header>
-        <h2><studioIcon name="magic" />{{ project ? "整片改编" : "新建复刻" }}</h2>
+        <h2><studioIcon name="magic" />整片改编</h2>
         <slot name="scope" />
       </header>
       <div v-show="!selecting" ref="uploads" class="uploads">
         <input ref="sourcePicker" type="file" hidden accept="video/*,.mkv,.m4v,.ts" @change="pick($event, 'source')" />
         <input ref="imagePicker" type="file" hidden multiple accept="image/jpeg,image/png,image/webp" @change="pick($event, 'images')" />
-        <input ref="videoPicker" type="file" hidden accept="video/mp4,.mp4" @change="pick($event, 'video')" />
-        <button type="button" class="upload" :class="{ dragging: dragging === 'source', loaded: hasSource }"
-          :disabled="busy || reviewing" @click="project?.shots.length ? emit('preview') : sourcePicker?.click()"
+        <button type="button" class="upload" :class="{ dragging: dragging === 'source', loaded: project.source }"
+          :disabled="busy || reviewing" @click="project.shots.length ? emit('preview') : sourcePicker?.click()"
           @dragover.prevent="drag('source')" @dragleave="dragging = undefined" @drop.prevent="drop($event, 'source')">
-          <mediaView v-if="project?.shots.length" :path="project.shots[0].image" label="" />
+          <mediaView v-if="project.shots.length" :path="project.shots[0].image" label="" />
           <span v-else class="icon"><studioIcon name="film" /></span>
           <span class="caption">
-            <strong>{{ hasSource ? '参考视频' : '上传参考视频' }}</strong>
-            <small v-if="project?.shots.length">{{ project.shots.length }} 个镜头 · {{ Number(project.duration.toFixed(2)) }} 秒</small>
-            <small v-else>{{ sourceName || (project?.source ? "重新选择视频" : "点击或拖入视频 · 最多 " + maxMb + " MB") }}</small>
+            <strong>{{ project.source ? '参考视频' : '上传参考视频' }}</strong>
+            <small v-if="project.shots.length">{{ project.shots.length }} 个镜头 · {{ Number(project.duration.toFixed(2)) }} 秒</small>
+            <small v-else>{{ project.source ? "重新选择视频" : "点击或拖入视频 · 最多 " + maxMb + " MB" }}</small>
           </span>
-          <studioIcon :name="project?.shots.length ? 'video' : hasSource ? 'upload' : 'plus'" />
+          <studioIcon :name="project.shots.length ? 'video' : project.source ? 'upload' : 'plus'" />
         </button>
-        <template v-if="brief.mode === 'video'">
-          <button ref="videoUpload" type="button" class="upload" :class="{ dragging: dragging === 'video' }"
-            :disabled="busy || reviewing" @click="videoPicker?.click()" @dragover.prevent="drag('video')"
-            @dragleave="dragging = undefined" @drop.prevent="drop($event, 'video')">
-            <span class="icon"><studioIcon name="video" /></span>
-            <span class="caption"><strong>{{ brief.targetVideo ? "更换目标视频" : "添加目标视频" }}</strong>
-              <small>{{ brief.targetVideo && typeof brief.targetVideo !== "string" ? brief.targetVideo.name : "完整 MP4，包含音轨 · 选填" }}</small>
-            </span>
-            <studioIcon name="plus" />
-          </button>
-          <div v-if="brief.targetVideo" class="target">
-            <mediaView v-if="typeof brief.targetVideo === 'string'" ref="target" video :path="brief.targetVideo"
-              :active="active && !selecting" label="目标视频" @play="emit('play')" />
-            <el-button link :disabled="busy || reviewing" @click="brief.targetVideo = undefined; emit('change')">移除目标视频</el-button>
-          </div>
-        </template>
         <button type="button" class="upload" :class="{ dragging: dragging === 'images' }"
           :disabled="busy || brief.images.length >= maxBriefImages" @click="imagePicker?.click()"
           @dragover.prevent="drag('images')" @dragleave="dragging = undefined" @drop.prevent="drop($event, 'images')">
@@ -47,9 +30,8 @@
           </span>
           <studioIcon name="plus" />
         </button>
-        <div v-for="(item, index) in brief.images" :key="'path' in item ? item.path : previews[index]" class="asset">
-          <mediaView v-if="'path' in item" :path="item.path" :label="item.name" />
-          <img v-else :src="previews[index]" :alt="item.name" />
+        <div v-for="(item, index) in brief.images" :key="item.path" class="asset">
+          <mediaView :path="item.path" :label="item.name" />
           <div>
             <div class="row">
               <label :for="requestId + index">图片 {{ index + 1 }} · 用途</label>
@@ -63,8 +45,6 @@
       <slot />
     </div>
     <div class="message">
-      <el-segmented v-model="brief.mode" :options="modeOptions" aria-label="整片改编方式" :disabled="busy || reviewing" @change="emit('change')" />
-      <p v-if="brief.mode !== 'edit'" class="hint">{{ brief.mode === 'motion' ? '保留参考动作和节奏，指定新的角色或物品。' : '保留构图、运镜和节奏，可用目标视频提供人物和场景。' }}</p>
       <div class="inputBox">
         <label :for="requestId">{{ reviewing ? "继续调整方案" : "你想怎么改？" }}</label>
         <el-input :id="requestId" v-model="brief.request" type="textarea" :rows="3" resize="none" :maxlength="maxBriefLength"
@@ -72,7 +52,7 @@
         <div class="row">
           <span class="limit">{{ brief.request.length }} / {{ maxBriefLength }}</span>
           <el-button ref="submitButton" type="primary" :disabled="busy || disabled || !brief.images.every(item => item.name.trim())"
-            @click="submit">
+            @click="emit('submit')">
             {{ submitLabel }}<studioIcon name="send" />
           </el-button>
         </div>
@@ -83,91 +63,41 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from "vue";
-import { ElButton, ElInput, ElSegmented } from "element-plus";
+import { ref, useId, watch } from "vue";
+import { ElButton, ElInput } from "element-plus";
 import { usePanel } from "@toonflow/panel-scaffold/runtime";
-import { maxBriefImages, maxBriefLength, maxProjectNameLength, type Manifest, type NewRemake, type RemakeBrief } from "./projects";
-import { modeOptions } from "./elements";
+import { maxBriefImages, maxBriefLength, maxProjectNameLength, type Manifest, type RemakeBrief } from "./projects";
 import mediaView from "./mediaView.vue";
 import studioIcon from "./studioIcon.vue";
 
-type UploadKind = "source" | "images" | "video";
+type UploadKind = "source" | "images";
 const props = defineProps<{
-  brief: RemakeBrief | NewRemake; project?: Manifest; active?: boolean; busy: boolean; disabled: boolean;
+  brief: RemakeBrief; project: Manifest; busy: boolean; disabled: boolean;
   submitLabel: string; reviewing?: boolean; selecting?: boolean;
 }>();
 const emit = defineEmits<{
-  change: [typing?: boolean]; flush: []; submit: [trigger: HTMLElement]; files: [kind: UploadKind, files: File[]]; preview: []; play: [];
+  change: [typing?: boolean]; flush: []; submit: []; files: [kind: UploadKind, files: File[]]; preview: [];
 }>();
 const { media } = usePanel();
 const maxMb = (media?.maxSourceBytes ?? 100 * 1024 * 1024) / 1024 / 1024;
-const sourceName = computed(() => "source" in props.brief ? props.brief.source?.name : "");
-const hasSource = computed(() => !!(props.project?.source || sourceName.value));
 const sourcePicker = ref<HTMLInputElement>();
 const imagePicker = ref<HTMLInputElement>();
-const videoPicker = ref<HTMLInputElement>();
-const videoUpload = ref<HTMLButtonElement>();
 const dragging = ref<UploadKind>();
-const target = ref<InstanceType<typeof mediaView>>();
 const submitButton = ref<InstanceType<typeof ElButton>>();
 const requestId = useId();
 const scrollArea = ref<HTMLElement>();
 const uploads = ref<HTMLElement>();
-const previews = ref<string[]>([]);
-watch(() => props.brief.images.map(item => "file" in item ? item.file : undefined), (files, _, onCleanup) => {
-  const urls = files.map(file => file ? URL.createObjectURL(file) : "");
-  previews.value = urls;
-  onCleanup(() => urls.forEach(url => { if (url) URL.revokeObjectURL(url); }));
-}, { immediate: true });
 
-watch(() => props.selecting, async selecting => {
-  // 等 v-show 恢复素材区后再测量，隐藏时播放器的边界为零。
-  await nextTick();
-  if (props.selecting !== selecting) return;
-  if (!selecting && target.value) revealAsset(target.value.$el);
-  else scrollArea.value?.scrollTo({ top: 0 });
-});
+watch(() => props.selecting, () => scrollArea.value?.scrollTo({ top: 0 }), { flush: "post" });
 watch(() => props.brief.images.length, (count, old) => {
-  if (count > old) revealAsset(uploads.value?.lastElementChild);
-}, { flush: "post" });
-watch([() => props.brief.mode, () => props.brief.targetVideo], ([mode]) => {
-  if (mode === "video") revealAsset(target.value?.$el ?? videoUpload.value);
-}, { flush: "post" });
-
-// 转屏后仍让正在查看的目标视频露出控制栏；已经滚去看其他素材时不抢回位置。
-watch(target, (player, _, onCleanup) => {
   const box = scrollArea.value;
-  const media: HTMLElement | undefined = player?.$el;
-  if (!box || !media) return;
-  let controlsVisible = true;
-  const trackScroll = () => {
-    const bounds = box.getBoundingClientRect();
-    const rect = media.getBoundingClientRect();
-    controlsVisible = rect.bottom > bounds.top && rect.bottom <= bounds.bottom + 1;
-  };
-  const observer = new ResizeObserver(() => {
-    if (controlsVisible && props.active && !props.selecting && media.clientHeight) revealAsset(media);
-  });
-  box.addEventListener("scroll", trackScroll);
-  observer.observe(box);
-  observer.observe(media);
-  onCleanup(() => {
-    box.removeEventListener("scroll", trackScroll);
-    observer.disconnect();
-  });
+  if (!box || count <= old || props.selecting || !uploads.value) return;
+  const overflow = uploads.value.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+  if (overflow > 0) box.scrollBy({ top: overflow + 8 });
 }, { flush: "post" });
-
-function revealAsset(element?: Element | null) {
-  const box = scrollArea.value;
-  if (!box || !element) return;
-  const asset = element.getBoundingClientRect();
-  const bounds = box.getBoundingClientRect();
-  if (asset.bottom > bounds.bottom) box.scrollBy({ top: asset.bottom - bounds.bottom + 8 });
-  else if (asset.top < bounds.top && asset.height <= bounds.height) box.scrollBy({ top: asset.top - bounds.top - 4 });
-}
 
 function canUpload(kind: UploadKind) {
-  return !props.busy && (!props.reviewing || kind === "images") && !(kind === "source" && props.project?.shots.length);
+  return !props.busy && (!props.reviewing || kind === "images") && !(kind === "source" && props.project.shots.length);
 }
 
 function drag(kind: UploadKind) {
@@ -189,10 +119,6 @@ function pick(event: Event, kind: UploadKind) {
   if (files.length && canUpload(kind)) emit("files", kind, files);
 }
 
-function submit(event: MouseEvent) {
-  if (event.currentTarget instanceof HTMLElement) emit("submit", event.currentTarget);
-}
-
 function shortcut(event: Event | KeyboardEvent) {
   if (!(event instanceof KeyboardEvent) || event.key !== "Enter" || event.isComposing || event.shiftKey || event.altKey || event.repeat) return;
   event.preventDefault();
@@ -204,7 +130,7 @@ function scrollLatest() {
   if (box) box.scrollTop = box.scrollHeight;
 }
 
-defineExpose({ pause: () => target.value?.pause(), scrollLatest });
+defineExpose({ scrollLatest });
 </script>
 
 <style scoped lang="scss">
@@ -292,19 +218,8 @@ defineExpose({ pause: () => target.value?.pause(), scrollLatest });
         grid-template-columns: 64px minmax(0, 1fr);
         align-items: center;
         gap: 12px;
-        > img, .mediaView { width: 64px; height: 64px; border-radius: var(--ui-radius); object-fit: contain; }
+        .mediaView { width: 64px; height: 64px; border-radius: var(--ui-radius); object-fit: contain; }
         .row { margin-bottom: 4px; font-size: 13px; }
-      }
-      .target {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-        .mediaView {
-          width: 100%;
-          aspect-ratio: 16 / 9;
-          @container studio (max-width: 880px) { max-height: max(112px, calc(45dvh - 24px)); }
-        }
       }
     }
   }
@@ -314,7 +229,6 @@ defineExpose({ pause: () => target.value?.pause(), scrollLatest });
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 14px 20px 18px;
-    .el-segmented { width: 100%; font-size: 13px; }
     .hint {
       margin: 0;
       line-height: 1.6;
@@ -361,7 +275,64 @@ defineExpose({ pause: () => target.value?.pause(), scrollLatest });
   @container composer (max-width: 355px) {
     .materials, .message { padding-inline: 12px; }
     .materials .uploads .upload { padding-inline: 10px; gap: 8px; }
-    .message .el-segmented { font-size: 12px; }
+  }
+  @container studio (max-width: 650px) {
+    .materials {
+      flex: none;
+      min-height: 0;
+      max-height: 40dvh;
+      padding: 0 10px 10px;
+      header { padding-block: 8px; }
+      .uploads {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        .upload {
+          min-height: 56px;
+          gap: 8px;
+          padding: 6px 8px;
+          .icon, .mediaView { width: 36px; height: 36px; }
+          .caption { gap: 2px; }
+        }
+        .asset { grid-column: 1 / -1; }
+      }
+    }
+    .message {
+      order: 1;
+      position: sticky;
+      bottom: 0;
+      z-index: 3;
+      flex: none;
+      gap: 5px;
+      padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+      background: var(--el-bg-color);
+      border-top: 1px solid var(--el-border-color-lighter);
+      .inputBox {
+        padding: 8px 10px;
+        :deep(.el-textarea__inner) { height: 3.8em; padding: 4px 0; }
+      }
+      .hint { max-height: 4.8em; overflow: auto; }
+    }
+  }
+  @container studio (max-width: 480px) {
+    .materials .uploads .upload > svg { display: none; }
+  }
+  @container desk (max-width: 650px) and (max-height: 570px) {
+    .message .inputBox {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 8px;
+      .row {
+        grid-area: 1 / 2 / 3 / 3;
+        flex-direction: column;
+        justify-content: space-between;
+        align-items: flex-end;
+      }
+      :deep(.el-textarea__inner) { height: 3.6em; padding-block: 2px; }
+      .el-button { padding-inline: 8px; }
+    }
+  }
+  @container desk (max-height: 390px) {
+    .message { position: static; }
   }
 }
 </style>

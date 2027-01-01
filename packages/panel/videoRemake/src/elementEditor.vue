@@ -35,8 +35,6 @@
             <span v-if="item.image">图片{{ images.indexOf(item) + 1 }}</span>
             <span v-else-if="item.text !== item.original">{{ item.text.trim() ? "已修改" : "已移除" }}</span>
             <div class="entryTools">
-              <el-checkbox v-if="!changed(item) && item.original && optionalReference(shot.mode ?? 'edit', !!shot.targetVideo, item.kind)"
-                v-model="item.keep" :disabled="disabled" size="small" @change="emit('change')">保留原设定</el-checkbox>
               <el-button v-if="changed(item) && targets.length" link size="small" type="primary" :disabled="disabled" @click="chooseTargets(item)">
                 应用到其他镜头
               </el-button>
@@ -77,7 +75,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCheckbox, ElCheckboxGroup, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox } from "element-plus";
-import { canUseImage, changed, elementLabels, maxElements, maxElementTextLength, optionalReference, type ShotElement, type ElementKind } from "./elements";
+import { canUseImage, changed, elementLabels, maxElements, maxElementTextLength, type ShotElement, type ElementKind } from "./elements";
 import type { RemakeBrief, Shot } from "./projects";
 import mediaView from "./mediaView.vue";
 import studioIcon from "./studioIcon.vue";
@@ -280,7 +278,7 @@ function apply() {
           span { font-size: 12px; color: var(--el-color-primary); }
           .entryTools {
             display: flex;
-              flex-wrap: wrap;
+            flex-wrap: wrap;
             align-items: center;
             gap: 8px;
             margin-inline-start: auto;

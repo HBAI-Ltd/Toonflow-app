@@ -2,9 +2,9 @@ import { t } from "@toonflow/server/i18n";
 import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { PATHS, Tray, Utils, type MenuItemConfig } from "electrobun/main";
+import { PATHS, Tray, type MenuItemConfig } from "electrobun/main";
 
-type CloseBehavior = "tray" | "quit" | "ask";
+export type CloseBehavior = "tray" | "quit" | "ask";
 
 export async function hasLinuxTrayHost() {
   // AppIndicator 创建成功不代表桌面有显示图标的面板。关窗前检查，避免没有托盘的会话丢失窗口。
@@ -24,7 +24,8 @@ export default function createTray(options: {
   hide: () => void;
   quit: () => void;
   getCloseBehavior: () => CloseBehavior;
-  setCloseBehavior?: (value: CloseBehavior) => void;
+  setCloseBehavior: (value: CloseBehavior) => void;
+  watchTraySettings: (refresh: () => void) => () => void;
 }) {
   const tray = new Tray({
     title: process.platform === "darwin" ? "" : "Toonflow",
@@ -35,19 +36,18 @@ export default function createTray(options: {
   if (!tray.id || !tray.visible) return;
 
   function setMenu() {
+    const behavior = options.getCloseBehavior();
     const menu: MenuItemConfig[] = [
       { type: "normal", label: t`显示主窗口`, action: "show" },
       { type: "normal", label: t`隐藏主窗口`, action: "hide" },
-    ];
-    if (options.setCloseBehavior) {
-      const behavior = options.getCloseBehavior();
-      menu.push({ type: "normal", label: t`关闭主窗口时`, submenu: [
+      { type: "normal", label: t`关闭主窗口时`, submenu: [
         { type: "normal", label: t`最小化到托盘`, action: "tray", checked: behavior === "tray" },
         { type: "normal", label: t`退出程序`, action: "quit", checked: behavior === "quit" },
         { type: "normal", label: t`每次询问`, action: "ask", checked: behavior === "ask" },
-      ] });
-    }
-    menu.push({ type: "separator" }, { type: "normal", label: t`退出 Toonflow`, action: "exit" });
+      ] },
+      { type: "separator" },
+      { type: "normal", label: t`退出 Toonflow`, action: "exit" },
+    ];
     tray.setMenu(menu);
   }
 
@@ -58,17 +58,19 @@ export default function createTray(options: {
       if (action === "show") options.show();
       else if (action === "hide") options.hide();
       else if (action === "exit") options.quit();
-      else if (options.setCloseBehavior && (action === "tray" || action === "quit" || action === "ask")) {
-        try {
-          options.setCloseBehavior(action);
-          setMenu();
-        } catch (error) {
-          console.error("修改关闭行为失败：", error);
-          void Utils.showMessageBox({ type: "error", title: t`关闭主窗口时`, message: t`关闭行为保存失败，请稍后重试` });
-        }
-      }
+      else if (action === "tray" || action === "quit" || action === "ask") options.setCloseBehavior(action);
     });
-    return tray;
+    const stopWatching = options.watchTraySettings(() => {
+      try { setMenu(); }
+      catch (error) { console.error("刷新托盘菜单失败：", error); }
+    });
+    return {
+      get visible() { return tray.visible; },
+      remove() {
+        stopWatching();
+        tray.remove();
+      },
+    };
   } catch (error) {
     tray.remove();
     throw error;

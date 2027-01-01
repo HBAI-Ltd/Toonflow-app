@@ -1,7 +1,5 @@
 {
   "0 表示不限制": "0 Không giới hạn",
-  "保存后立即应用于所有使用默认上限的账号。填 0 表示不限制。超出上限后无法新建项目、上传文件或发起生成。": "Sau khi lưu, nó sẽ được áp dụng ngay lập tức cho tất cả các tài khoản sử dụng giới hạn mặc định.Tìm 0 không giới hạn.Không thể xây dựng dự án mới, tải lên tệp hoặc khởi động sản xuất sau khi vượt quá giới hạn.",
-  "不含回收站里的项目；用量每 30 秒统计一次。": "Không chứa các sản phẩm trong các trạm tái chế; liều lượng được tính toán một lần mỗi 30 giây.",
   "不限制": "Không giới hạn",
   "撤销修改": "Hủy sửa đổi",
   "单独上限（MB）": "Tỷ lệ tối đa riêng biệt ( MB )",
@@ -20,13 +18,11 @@
   "默认空间上限已更新": "Mức độ tối đa không gian mặc định đã được cập nhật",
   "默认配额": "Quỹ mặc định",
   "默认上限": "Lượng tối đa",
-  "默认项目空间上限（MB）": "Mức tối đa không gian dự án mặc định (MB )",
   "上限": "giới hạn",
   "设置个人空间上限": "Thiết lập giới hạn không gian cá nhân",
   "设置默认空间上限": "Thiết lập giới hạn không gian mặc định",
   "设置默认上限": "Thiết lập giới hạn mặc định",
   "使用默认": "Sử dụng mặc định",
-  "项目空间": "không gian dự án",
   "项目与空间": "Dự án và không gian",
   "已恢复默认上限": "Đã khôi phục được giới hạn mặc định",
   "已用": "đã sử dụng",
@@ -36,5 +32,8 @@
   "账号空间": "Không gian tài khoản",
   "账号空间上限已更新": "Tính khoản tài khoản đã được cập nhật",
   "重新读取默认上限": "Đọc lại giới hạn mặc định",
-  "重新读取上限": "Đọc lại giới hạn"
+  "重新读取上限": "Đọc lại giới hạn",
+  "默认账号空间上限（MB）": "Hạn mức dung lượng tài khoản mặc định (MB)",
+  "项目和个人素材库共用账号空间。填 0 表示不限制。保存后立即应用于所有使用默认上限的账号。达到上限后无法新建项目、上传文件或发起生成。": "Dự án và thư viện cá nhân dùng chung dung lượng tài khoản. Nhập 0 để không giới hạn. Sau khi lưu, thay đổi áp dụng ngay cho mọi tài khoản dùng hạn mức mặc định. Khi hết dung lượng, bạn không thể tạo dự án, tải tệp lên hoặc yêu cầu tạo nội dung.",
+  "用量包含本人项目和个人素材库，不含回收站里的项目。": "Mức sử dụng bao gồm dự án và thư viện cá nhân của bạn, không tính dự án trong thùng rác."
 }

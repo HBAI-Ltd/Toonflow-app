@@ -16,7 +16,8 @@
     </header>
     <p v-if="item.upstreamPrice || item.officialQuote" class="sourcePrice">
       {{ translate("供应商报价") }} · {{ quoteLabel(item) }}
-      <small v-if="item.upstreamPrice?.mode === 'bySize' && !canMarkUp(item, unitsPerYuan)">{{ translate("请手动设置各尺寸的售价。") }}</small>
+      <small v-if="item.base">{{ referenceFee(item) || translate("成员按设置的价格付费，供应商按实际用量结算，盈亏可能变化。") }}</small>
+      <small v-else-if="item.upstreamPrice?.mode === 'bySize' && !canMarkUp(item, unitsPerYuan)">{{ translate("请手动设置各尺寸的售价。") }}</small>
       <small v-else-if="item.upstreamPrice?.mode === 'byResolution' && !canMarkUp(item, unitsPerYuan)">{{ translate("无法为所有分辨率自动定价，请手动设置售价。") }}</small>
       <small v-else-if="item.upstreamPrice">{{ t`同步于 ${new Date(item.upstreamPrice.syncedAt).toLocaleString()}` }}</small>
       <small v-else-if="!canMarkUp(item, unitsPerYuan)">{{ manualPriceReason(item) }}</small>
@@ -68,7 +69,7 @@ import { modelIcon } from "@toonflow/model-icons";
 import { manualPriceReason } from "./officialPrice";
 import { unitsPerYuan } from "../unit";
 import { savePriceSchema, storedPriceSchema, type PricePlan } from "../priceConfig";
-import { blankRate, canMarkUp, category, freeRate, markedPrice, missingCache, quoteLabel, resolutionPrice, specQuote, type Adjustment, type Entry } from "./setupRates";
+import { blankRate, canMarkUp, category, freeRate, markedPrice, missingCache, quoteLabel, referenceFee, resolutionPrice, specQuote, type Adjustment, type Entry } from "./setupRates";
 import { trimPricePlan } from "./trimPrice";
 import priceSchedule from "./priceSchedule.vue";
 import setupQuote from "./setupQuote.vue";

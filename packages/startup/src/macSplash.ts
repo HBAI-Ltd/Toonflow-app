@@ -19,7 +19,6 @@ export function showMacSplash(assetDir: string, onClose: () => void, onError: (e
   let player: ReturnType<typeof createSplashPlayer> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let isClosed = false;
-  const { promise: finished, resolve: finishAnimation } = Promise.withResolvers<void>();
 
   function close() {
     if (isClosed) return;
@@ -27,7 +26,6 @@ export function showMacSplash(assetDir: string, onClose: () => void, onError: (e
     clearInterval(timer);
     player?.close();
     if (window) library.symbols.closeNativeSplash(window);
-    finishAnimation();
   }
 
   try {
@@ -41,7 +39,7 @@ export function showMacSplash(assetDir: string, onClose: () => void, onError: (e
     const startedAt = performance.now();
 
     function draw() {
-      const isEnded = player!.draw(performance.now() - startedAt);
+      player!.draw(performance.now() - startedAt);
       const status = library.symbols.presentNativeSplash(window, ptr(pixels));
       if (status === 1) {
         close();
@@ -49,28 +47,19 @@ export function showMacSplash(assetDir: string, onClose: () => void, onError: (e
         return;
       }
       if (status !== 0) throw new Error("macOS 启动画面绘制失败");
-      if (isEnded) {
-        clearInterval(timer);
-        finishAnimation();
-      }
     }
 
-    draw();
-    if (!isClosed) timer = setInterval(() => {
+    function tick() {
       try {
         draw();
       } catch (error) {
         onError(error);
         close();
       }
-    }, 1000 / 60);
-    return {
-      finish() {
-        if (!isClosed) player!.finish(performance.now() - startedAt);
-        return finished;
-      },
-      close,
-    };
+    }
+    draw();
+    if (!isClosed) timer = setInterval(tick, 1000 / 60);
+    return { close };
   } catch (error) {
     close();
     throw error;

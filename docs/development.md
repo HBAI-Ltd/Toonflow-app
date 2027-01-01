@@ -258,7 +258,7 @@ DEB 不内置 Bun 二进制。`preinst` 在首次安装、重装或升级的解�
 2. 填写完整标签名，例如 `v2.0.0`，确认标签指向要发布的提交。
 3. 在左侧标签列表右键这个新标签，选择 **推送标签**，目标选择正式仓库 `origin`。只推送本次标签，不勾选“推送所有标签”。
 
-推送标签会一并上传它所引用的提交，无需创建或推送发布分支。GitHub Actions 会自动运行 **Release Toonflow**，构建六种桌面目标与 Android ARM64，全部成功后创建对应 GitHub Release。
+推送标签会一并上传它所引用的提交，无需创建或推送发布分支。GitHub Actions 会自动运行 **Release Toonflow**，构建六种桌面目标、Android ARM64 和一份在线预览 HTML。全部构建成功且预览页上传成功后，工作流才会创建对应的 GitHub Release。
 
 也可在仓库终端执行下面两条命令（将 `2.0.0` 换成本次版本）：
 
@@ -290,6 +290,17 @@ git push --no-follow-tags origin refs/tags/v2.0.0:refs/tags/v2.0.0
 构建固定使用 GitHub Releases 的 `releases/latest/download` 读取上一版清单及完整包，用于生成补丁。GitHub Actions 使用当前工作流仓库（`GITHUB_SERVER_URL` / `GITHUB_REPOSITORY`），本机构建默认使用 `HBAI-Ltd/Toonflow-app`。此地址写入 SDK 的构建配置，不受客户端设置影响；客户端运行时在“设置 → 关于”选择更新源，默认使用官方源 `https://api.toonflow.net/version/desktopUpdates`，也可切换到 GitHub Releases。开发者选项可保存一个自定义更新文件目录地址，保存后会出现在“关于”的更新源下拉框。Release 工作流会上传安装包和更新文件到 GitHub Release，再通过配置的托管接口登记六个桌面目标；使用独立更新服务时按下方命令单独同步。
 
 [Debug 工作流](../.github/workflows/debug.yml) 可单独选择平台或全部平台，产物保留 7 天，不创建 Release。默认只打完整包，勾选 `generatePatch` 可验证增量构建。CI 构建和归档检查不等于已验证真实安装、GUI 启动或 macOS Gatekeeper。
+
+**在线预览**
+
+正式发版时，Linux x64 任务使用本次版本号运行一次 `bun run build:html`，单独归档 `build/html/index.html`。发布任务复用 `TFROUTER_UPLOAD_KEY`，将 `TFROUTER_UPLOAD_PUT_URL` 末尾的 `/uploadTf/upload` 换成 `/uploadTf/uploadHtml`，直接上传 HTML。预览页不作为 GitHub Release 附件，也不走安装包签名流程。
+
+上传失败或未返回有效的 `data.htmlPath` 时，工作流停止发布。上传成功后，工作流将原地址作为顶层 `htmlPath` 与六个桌面目标一起登记。官网入口在稳定版登记成功后才会更新。
+
+如果所有平台均已打包成功，但预览上传失败，可在产物过期前从 `master` 手动运行 Release Toonflow。填写原版本号，留空 `ref`，将原标签构建链接中 `/actions/runs/` 后的数字填入 `artifactRunId`。工作流会校验原构建与标签指向同一提交。补发分两步，均复用同一次标签构建的运行 ID。
+
+1. 尚未创建 GitHub Release 时，保持 `desktopUpdatesOnly` 未勾选，只发布 GitHub Release。
+2. GitHub Release 已公开且更新托管网站尚未登记该版本时，勾选 `desktopUpdatesOnly`，只发布六个桌面更新。登记请求只包含版本、授权和平台数据，不传 `htmlPath`。在线预览需单独手动上传。
 
 **Windows 代码签名**
 

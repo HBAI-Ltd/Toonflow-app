@@ -3,14 +3,14 @@ import type { SetupProduct, SetupSelection } from "@toonflow/multi-tenant-scaffo
 import { amount, micros } from "../config";
 import { rateConfigured, unitsPerYuan } from "../unit";
 import { officialCost, officialPrice, officialQuoteLabel } from "./officialPrice";
+import { specAmount, type BaseRates } from "./baseRates";
 import { tokenSchedule } from "./tokenSchedule";
-import { resolveModelPrice } from "../pricing";
 import { activeModelPrice, formatModelPrice, lowestRuleAmount, modelAmountSchema, modelPriceSchema, type ModelPrice, type PricePlan, type ProductPrice, type ProductType, type VideoSpec } from "../priceConfig";
 
 export type RateChoice = "default" | "keep" | "custom" | "markup" | "free" | "group";
-export type Entry = SetupProduct & { saved?: ProductPrice };
+export type Entry = SetupProduct & { saved?: ProductPrice; base?: BaseRates };
 export type Adjustment = { mode: RateChoice; percent: string; plan: PricePlan; route: SetupSelection };
-export type Sale = { item: Entry; price?: PricePlan; selected: boolean; pinned: boolean };
+export type Sale = { item: Entry; price?: PricePlan; selected: boolean; pinned: boolean; usesBase: boolean };
 export const categories: ProductType[] = ["text", "image", "video", "audio"];
 export function category(type: ProductType) {
   return translate({ text: "文本模型", image: "图片模型", video: "视频模型", audio: "音频模型" }[type]);
@@ -59,6 +59,13 @@ export function specQuote(item: SetupProduct, scale = (value: string) => value):
 }
 export function referenceFee(item: SetupProduct) {
   const quote = item.upstreamPrice;
+  const extras = item.officialQuote?.rule?.extra;
+  const extra = extras?.length === 1 ? extras[0] : undefined;
+  if (item.type === "image" && !item.multiple && extra?.field === "images" && extra.source === "request"
+    && extra.calcMethod === "count" && !extra.filterOp && (extra.divisor ?? 1) === 1 && extra.unitPrice > 0) {
+    return extra.freeCount ? t`前 ${extra.freeCount} 张参考图免费，之后每张增加 ${money(extra.unitPrice)} 成本`
+      : t`每张参考图另加 ${money(extra.unitPrice)} 成本`;
+  }
   if (item.type !== "image" || item.multiple || quote?.mode !== "bySize" || quote.currency !== "CNY") return "";
   const fee = Number(quote.referenceImageCost);
   return fee > 0 ? t`每张参考图另加 ${money(fee)} 成本` : "";
@@ -70,10 +77,10 @@ export function missingCache(item: SetupProduct) {
   if (billing?.type === 5) return billing.idleCacheRead == null || billing.idleCacheWrite == null;
   return price?.mode === "perMillionTokens" && (price.cacheRead == null || price.cacheWrite == null);
 }
-export function canMarkUp(item: SetupProduct, unitsPerYuan: string) {
+export function canMarkUp(item: Entry, unitsPerYuan: string) {
   return !!markedPrice(item, unitsPerYuan, "0");
 }
-export function markedPrice(item: SetupProduct, unitsPerYuan: string, percent: string): PricePlan | undefined {
+export function markedPrice(item: Entry, unitsPerYuan: string, percent: string): PricePlan | undefined {
   const quote = quoteFor(item);
   if (item.multiple || (!item.upstreamPrice && !item.officialQuote) || !validPercent(percent)) return;
   // 图片参考费取决于实际输入张数，不能只按基础价自动开通。
@@ -87,6 +94,11 @@ export function markedPrice(item: SetupProduct, unitsPerYuan: string, percent: s
     return amount((numerator + denominator - 1n) / denominator);
   }
   if (!quote) {
+    if (item.base) {
+      const { cost } = item.base;
+      const plans = cost.plans.map(row => ({ ...row, amount: scale(row.amount) }));
+      return modelPriceSchema.safeParse({ ...cost, plans }).data;
+    }
     const plan = item.officialQuote ? officialPrice(item, scale) : modelPriceSchema.safeParse(specQuote(item, scale)).data;
     // 缺档时仍能核对手填售价的成本，但不自动替管理员关闭任何规格。
     const field = specField(item);
@@ -124,8 +136,14 @@ export function yuanPrice(price: ModelPrice) {
   const rate = yuanEquivalent(amount) + "/" + translate(unit === "perSecond" ? "秒" : "次");
   return price.mode === "rule" ? translate("{0} 起", { 0: rate }) : rate;
 }
-export function quoteLabel(item: SetupProduct) {
+export function quoteLabel(item: Entry) {
   const price = item.upstreamPrice;
+  if (item.base) {
+    const { labels, cost, note } = item.base;
+    const suffix = translate(cost.unit === "perSecond" ? "元/秒" : "元/次");
+    const label = cost.plans.map((plan, i) => labels[i] + " " + plan.amount + " " + suffix).join(" · ");
+    if (label.length + note.length < 505) return label + " · " + note;
+  }
   if (!price && item.multiple) return translate("成本取决于实际调用的模型");
   if (!price && item.officialQuote) return officialQuoteLabel(item);
   if (!price && item.officialBillingType === 3) return translate("Toonflow 按输入和输出用量分档收费");
@@ -194,6 +212,7 @@ function gainRange(pairs: { revenue: number; cost: number }[]) {
 
 function costPlan(item: Entry): PricePlan | undefined {
   if (item.multiple) return;
+  if (item.base) return item.base.cost;
   if (item.officialQuote) return officialCost(item);
   const quote = quoteFor(item);
   if (quote?.mode === "perMillionTokens") return { ...quote, cacheRead: quote.cacheRead ?? quote.input, cacheWrite: quote.cacheWrite ?? quote.input };
@@ -210,19 +229,15 @@ function bySpec(price: ReturnType<typeof currentQuote>, field: SpecField): price
     && price.plans.every(row => row.conditions.every(c => c.field === field));
 }
 
-function specAmount(price: Rule, field: SpecField, value: string) {
-  try {
-    const rate = resolveModelPrice(price, { [field]: value }, {});
-    if ("amount" in rate) return rate.amount;
-  } catch (cause) {
-    // 未命中且没有兜底价的规格不能借用其他档的价格。
-    if ((cause as { status?: number }).status !== 400) throw cause;
-  }
-}
-
 function specRates(item: Entry, price: ModelPrice, quote: ReturnType<typeof currentQuote>) {
   const field = specField(item);
   if (!field || price.mode === "perMillionTokens" || price.mode === "tieredTokens") return;
+  const base = item.base;
+  if (base && price.mode === "rule" && price.unit === base.cost.unit && price.plans.length === base.cost.plans.length
+    && price.plans.every((p, i) => JSON.stringify(p.conditions) === JSON.stringify(base.cost.plans[i]!.conditions))) {
+    const rows = price.plans.map((p, i) => ({ label: base.labels[i]!, amount: p.amount, cost: base.cost.plans[i]!.amount }));
+    return { basis: translate(price.unit === "perSecond" ? "每秒" : "每次"), rows, note: base.note };
+  }
   if (price.mode === "rule" ? !bySpec(price, field) : !bySpec(quote, field)) return;
   const specs = new Set(modelSpecs(item));
   if (!specs.size) {
@@ -245,8 +260,8 @@ function specRates(item: Entry, price: ModelPrice, quote: ReturnType<typeof curr
       : quote && "amount" in quote ? quote.amount : undefined;
     return { label, amount, cost };
   });
-  const note = referenceFee(item);
-  const basis = note ? translate("每次 · 无参考图") : translate(unit === "perSecond" ? "每秒" : "每次");
+  const note = base?.note ?? referenceFee(item);
+  const basis = note && !base ? translate("每次 · 无参考图") : translate(unit === "perSecond" ? "每秒" : "每次");
   return { basis, rows, note };
 }
 
@@ -288,7 +303,7 @@ export function unitGain(item: Entry, price: ModelPrice, perYuan: string, now: n
     const open = specs.rows.filter(row => row.amount !== undefined);
     if (!open.length || open.some(row => row.cost === undefined)) return;
     const values = gainRange(open.map(row => ({ revenue: Number(row.amount) / rate, cost: Number(row.cost) })));
-    return { basis: specs.basis, fields: [{ label: "", values }] };
+    return { basis: item.base ? specs.basis + " · " + item.base.note : specs.basis, fields: [{ label: "", values }] };
   }
   const unit = quote.mode === "rule" ? quote.unit : quote.mode;
   if ((price.mode === "rule" ? price.unit : price.mode) !== unit && !freeRate(price)) return;
@@ -303,7 +318,9 @@ export function unitGain(item: Entry, price: ModelPrice, perYuan: string, now: n
   const pairs = Array.from({ length: Math.max(sales.length, costs.length) }, (_, i) => ({
     revenue: Number(sales[i] ?? sales[0]) / rate, cost: Number(costs[i] ?? costs[0]),
   }));
-  return { basis: translate(unit === "perSecond" ? "每秒" : "每次"), fields: [{ label: "", values: gainRange(pairs) }] };
+  const basis = price.mode === "perSecond" && price.reservation !== undefined && !freeRate(price)
+    ? translate("每秒（封顶前）") : translate(unit === "perSecond" ? "每秒" : "每次");
+  return { basis, fields: [{ label: "", values: gainRange(pairs) }] };
 }
 
 export function cardPrice(item: Entry, plan: PricePlan, now: number, unit: string) {
@@ -341,7 +358,9 @@ export function cardPrice(item: Entry, plan: PricePlan, now: number, unit: strin
   const gain = unitGain(item, active, unitsPerYuan.value, now, quote);
   const free = freeRate(active);
   const byRule = active.mode === "rule";
-  const note = gain ? "" : item.officialQuote || quote ? translate("盈亏取决于实际用量") : translate("暂无可用成本价");
+  const note = active.mode === "perSecond" && active.reservation !== undefined && !free
+    ? t`按成品时长结算，每次最多收 ${active.reservation} ${unit}`
+    : gain ? "" : item.officialQuote || quote ? translate("盈亏取决于实际用量") : translate("暂无可用成本价");
   if (free && !gain) return { basis: translate(plan.mode === "scheduled" ? "当前时段免费" : "成员免费"), groups: [], note };
   function field(value: string, label = "", index = 0) {
     const price = value + " " + unit;

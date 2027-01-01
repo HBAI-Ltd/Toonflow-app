@@ -2,7 +2,7 @@
   <div class="homePanel">
     <section class="creationPanel" aria-label="创建项目">
       <div class="brand">
-        <el-image class="brandLogo" :class="{ customLogo }" :src="brandLogo" fit="contain" :alt="brandName" />
+        <img class="brandLogo" :class="{ customLogo }" :src="brandLogo" :alt="brandName" />
         <h1>今天要做点什么？</h1>
       </div>
       <div v-if="agentAvailable" class="promptArea">
@@ -60,7 +60,7 @@
 
 <script setup lang="ts">
 import { locale, translate } from "@toonflow/i18n/vue";
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
 import { getReadableFileMimeType, readableFileAccept } from "@toonflow/contracts/documentFormats";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
@@ -81,8 +81,8 @@ import http from "@/lib/http";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 import projectGrid from "../projects/projectGrid.vue";
 import exploreCard from "../explore/exploreCard.vue";
-import exploreDetail from "../explore/exploreDetail.vue";
 
+const exploreDetail = defineAsyncComponent(() => import("../explore/exploreDetail.vue"));
 const props = defineProps<{ disabled: boolean; loading: boolean }>();
 const agentLimit = disabledReason("agent");
 const emit = defineEmits<{
@@ -335,6 +335,7 @@ async function restoreAttachment(index: number) {
         flex-shrink: 0;
         width: clamp(28px, 4cqw, 36px);
         height: clamp(28px, 4cqw, 36px);
+        object-fit: contain;
 
         .dark &:not(.customLogo) {
           filter: invert(1);

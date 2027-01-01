@@ -18,7 +18,7 @@ const filters = new Set([
   "areverse", "asegment", "asetnsamples", "asetpts", "asetrate", "asplit", "atempo", "atrim", "bass", "equalizer", "highpass",
   "loudnorm", "lowpass", "sidechaincompress", "silencedetect", "treble", "volume", "chromakey", "color", "colorbalance",
   "concat", "crop", "deflicker", "delogo", "despill", "drawbox", "eq", "fade", "format", "fps", "gblur", "geq", "hflip",
-  "hstack", "null", "overlay", "pad", "reverse", "scale", "setpts", "setsar", "showinfo", "showwaves", "split", "tmedian",
+  "hstack", "interleave", "null", "overlay", "pad", "reverse", "scale", "select", "setpts", "setsar", "showinfo", "showwaves", "split", "tmedian",
   "tpad", "transpose", "trim", "unsharp", "vflip", "vstack", "xfade",
 ]);
 

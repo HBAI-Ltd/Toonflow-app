@@ -1,0 +1,11 @@
+{
+  "采样格式": "Định dạng lấy mẫu",
+  "采样率（Hz）": "Tần số lấy mẫu (Hz)",
+  "声道": "Kênh",
+  "正在读取…": "Đang đọc...",
+  "PCM 预览失败": "Không thể xem trước PCM",
+  "单声道": "Đơn âm",
+  "媒体读取失败": "Không đọc được nội dung đa phương tiện",
+  "双声道": "Âm thanh nổi",
+  "PCM 不包含格式信息，请按文件实际参数设置。多声道数据按交错排列读取。": "PCM không chứa thông tin định dạng. Hãy đặt theo thông số thực của tệp. Dữ liệu nhiều kênh được đọc xen kẽ."
+}

@@ -14,6 +14,10 @@
         </span>
         <span class="memberBill" :class="{ freeModel: item.free }">
           <small v-if="item.periods?.length">{{ item.bill }} · {{ translate("北京时间") }}</small>
+          <template v-else-if="!item.free && item.price.mode === 'perSecond' && item.price.reservation !== undefined">
+            <strong>{{ ruleRate(item.price.mode, item.price.amount) }}</strong>
+            <small>{{ t`每次最多收取 ${item.price.reservation} ${unit}` }}</small>
+          </template>
           <strong v-else>{{ item.bill }}</strong>
         </span>
         <icon-chevron-down v-if="item.expandable" class="disclosure" :size="15" aria-hidden="true" />
@@ -116,7 +120,7 @@ function ruleRate(mode: "perSecond" | "perRequest", amount: string) {
 function priceLines(price: Exclude<ModelPrice, { mode: "rule" }>) {
   const unit = props.unit;
   if (freeRate(price)) return [translate("免费")];
-  if (price.mode === "perRequest" || price.mode === "perSecond") return [ruleRate(price.mode, price.amount)];
+  if (price.mode === "perRequest" || price.mode === "perSecond") return [formatModelPrice(price, translate, unit)];
   const heading = t`每百万 Token 的价格（${unit}）`;
   if (price.mode === "perMillionTokens") return [heading, tokenLine(price)];
   return [heading, translate("按本次输入量（含缓存）分档"), ...price.tiers.map((tier, index) => {

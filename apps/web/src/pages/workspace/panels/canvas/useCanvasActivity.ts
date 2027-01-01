@@ -50,7 +50,7 @@ export function provideCanvasActivity(directory: string, active: () => string, p
     tasks: panel.getMentionNodes().flatMap(node => {
       const value = (node.data as { mediaTask?: unknown } | undefined)?.mediaTask;
       return (Array.isArray(value) ? value : [value]).flatMap(task => {
-        if (typeof task?.taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(task.taskId) || task.directory !== directory) return [];
+        if (typeof task?.taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(task.taskId) || task.directory !== directory || task.waitingStopped) return [];
         if (publicWeb.value && (!user || task.peer !== user)) return [];
         return [{ id: task.taskId as string, state: task.state as string, applied: !!task.applied }];
       });

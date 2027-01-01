@@ -22,7 +22,6 @@
   "修改注册开关": "Mga pagbabago ng mga setting ng registration",
   "已关闭自助注册": "Ang mga self-service na pagsusuri ay mag-atake",
   "已开放自助注册": "Ang mga self-service na pagsusuri ay may open",
-  "用户": "Mga User",
   "用户管理": "Pamamahala ng user",
   "用户与团队": "Mga Mga Mga Mga Umatay at Mga Team",
   "允许注册": "Payagan ang pagpaparehistro",
@@ -34,5 +33,15 @@
   "重置账号密码": "Pag-aalis ang account password",
   "注册设置": "Mga Registro ng Settings",
   "自助注册": "Ang Self-Service Registration",
-  "最近登录": "Huling pag-sign in"
+  "最近登录": "Huling pag-sign in",
+  "成员账号": "Ang mga tagang account number",
+  "成员怎么加入？": "Paano sasali ang mga miyembro?",
+  "成员自行注册": "Sariling pagrehistro",
+  "管理员添加": "Idaragdag ng admin",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Para lang sa pamamahala ng site ang admin account. Kailangan mo at ng team ng mga account ng miyembro para makapasok sa lugar ng paggawa.",
+  "仅管理员能创建账号": "Admin lang ang puwedeng gumawa ng account",
+  "请新增一个成员账号，或允许成员自行注册。": "Magdagdag ng account ng miyembro o payagan silang magrehistro.",
+  "已有可登录的成员账号。": "May magagamit nang account ng miyembro.",
+  "允许成员自行注册吗？": "Payagang magrehistro ang mga miyembro?",
+  "在登录页注册账号": "Magrehistro sa pahina ng pag-sign in"
 }

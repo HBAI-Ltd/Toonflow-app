@@ -136,7 +136,7 @@ async function loadPriceReference(cwd: string, reference: MediaReference, mediaT
   if (references.size >= 500) references.delete(references.keys().next().value!);
   references.set(key, entry);
   const forget = () => { if (references.get(key) === entry) references.delete(key); };
-  void value.then(metadata => { if (mediaType === "video" && !metadata.duration) forget(); }, forget);
+  void value.then(metadata => { if ((mediaType === "video" || mediaType === "audio") && !metadata.duration) forget(); }, forget);
   return value;
 }
 

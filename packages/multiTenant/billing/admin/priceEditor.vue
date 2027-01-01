@@ -55,6 +55,19 @@
       <el-button class="addRow" text :icon="IconPlus" :disabled="disabled || price.tiers.length >= 10" @click="addTier">{{ translate("添加一档") }}</el-button>
     </div>
 
+    <template v-else-if="price.mode === 'perSecond' && price.reservation !== undefined">
+      <div class="rateGrid">
+        <label class="rateField">
+          <span>{{ translate("每秒收取") }}</span>
+          <priceInput v-model="price.amount" :disabled="disabled" />
+        </label>
+        <label class="rateField">
+          <span>{{ translate("每次最多收取") }}</span>
+          <priceInput v-model="price.reservation" :disabled="disabled" />
+        </label>
+      </div>
+      <p class="modeHint">{{ translate("先预占单次上限，生成后按成品时长结算，剩余金额自动退回。") }}</p>
+    </template>
     <label v-else-if="price.mode === 'perRequest' || price.mode === 'perSecond'" class="amountField">
       <span>{{ price.mode === "perRequest" ? translate("每次收取") : translate("每秒收取") }}</span>
       <priceInput v-model="price.amount" :disabled="disabled" inline />
@@ -121,7 +134,7 @@ function currentMode(): EditorMode {
 const modes = computed<EditorMode[]>(() => {
   if (props.type === "text") return ["perMillionTokens", "tieredTokens"];
   if (props.type === "image") return ["perRequest", "rule"];
-  if (props.type === "audio") return ["perRequest"];
+  if (props.type === "audio") return ["perRequest", "perSecond"];
   return resolutionTemplate.value ? ["resolution", "perSecond", "perRequest", "rule"] : ["perSecond", "perRequest", "rule"];
 });
 const editorMode = ref<EditorMode>(currentMode());
@@ -168,6 +181,7 @@ function emptyCondition(): PriceRuleCondition {
 }
 function emptyPrice(mode: EditorMode): ModelPrice {
   if (mode === "resolution") return resolutionPrice(props.videoSpecs, price.value.mode === "perSecond" ? price.value.amount : "")!;
+  if (mode === "perSecond" && props.type === "audio") return { mode, amount: "", reservation: "" };
   if (mode === "perMillionTokens") return { mode, ...tokenRates() };
   if (mode === "tieredTokens") return { mode, tiers: [{ upTo: 32000, ...tokenRates() }, { upTo: null, ...tokenRates() }] };
   if (mode === "advanced" && price.value.mode === "rule") {
@@ -176,9 +190,10 @@ function emptyPrice(mode: EditorMode): ModelPrice {
   }
   if (mode === "rule" || mode === "advanced") {
     const current = price.value;
-    const fallback = mode === "advanced" && (current.mode === "perSecond" || current.mode === "perRequest") && current.amount.trim()
+    const bySecond = props.type === "video" && (current.mode === "perSecond" || current.mode === "rule" && current.unit === "perSecond");
+    const fallback = mode === "advanced" && (current.mode === "perSecond" && bySecond || current.mode === "perRequest") && current.amount.trim()
       ? current.amount : null;
-    const unit = current.mode === "perSecond" || current.mode === "rule" && current.unit === "perSecond" ? "perSecond" : "perRequest";
+    const unit = bySecond ? "perSecond" : "perRequest";
     return { mode: "rule", unit, plans: [{ conditions: [emptyCondition()], amount: "" }], fallback };
   }
   return { mode, amount: "" };

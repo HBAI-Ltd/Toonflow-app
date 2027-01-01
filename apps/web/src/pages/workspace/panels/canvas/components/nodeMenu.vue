@@ -121,6 +121,7 @@ import { getSelectionConnections } from "../selectionConnections";
 import { deleteCanvasNodes, getSelectionRoots, getSelectionTree } from "../selectionNodes";
 import { canConnectNode, mountRemoteNode } from "../useDeferredNodes";
 import { arrangeSelection } from "../arrangeSelection";
+import { isPlainEdge, plainEdgeElement } from "../useWebglEdges";
 import {
   IconClipboard,
   IconCopy,
@@ -333,7 +334,8 @@ flow.onConnectEnd((event) => {
   const point = "changedTouches" in event ? event.changedTouches[0] : event;
   if (!point) return;
   const target = document.elementFromPoint(point.clientX, point.clientY);
-  if (!target?.classList.contains("vue-flow__pane") || !flow.vueFlowRef.value?.contains(target)) return;
+  if (!target || target.closest(".vue-flow") !== flow.vueFlowRef.value) return;
+  if (!target.classList.contains("vue-flow__pane") && !plainEdgeElement(flow, target)) return;
   void openMenu(event, true, [], { node, id: handle.id, type: handle.type, start: { ...handle } });
 });
 
@@ -368,6 +370,9 @@ async function openMenu(event: MouseEvent | TouchEvent, nodesOnly = false, selec
 }
 
 onPaneContextMenu(openMenu);
+flow.onEdgeContextMenu(({ event, edge }) => {
+  if (event instanceof MouseEvent && isPlainEdge(edge, flow.defaultEdgeOptions.value?.class)) flow.emits.paneContextMenu(event);
+});
 onSelectionContextMenu(({ event, nodes }) => openMenu(event, false, nodes));
 onPaneClick(() => menu.value?.handleClose());
 onMoveStart(() => menu.value?.handleClose());

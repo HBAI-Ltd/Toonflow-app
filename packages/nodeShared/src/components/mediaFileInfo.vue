@@ -80,11 +80,12 @@ const resolutionLabel = computed(() => {
   return resolutionTiers[`${Math.max(width, height)}x${Math.min(width, height)}`];
 });
 
-type HeadSnapshot = { ok: boolean; size: number | null; strongVersion: string; localVersion: string };
+type HeadSnapshot = { ok: boolean; size: number | null; strongVersion: string; localVersion: string; modified: string | null };
 const maxProbeAttempts = 3;
 const maxDigestBytes = 100 * 1024 * 1024;
 const maxContentVerifyBytes = 10 * 1024 * 1024;
 const localVersionPattern = /^local:[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+$/i;
+const browserSnapshot = shallowRef<File>();
 const committedHead = shallowRef<HeadSnapshot>();
 
 function withVersion(src: string, version: string) {
@@ -107,9 +108,9 @@ async function readHead(src: string, signal: AbortSignal): Promise<HeadSnapshot>
     const rawLocal = response.ok ? (response.headers.get("x-toonflow-file-version")?.trim() ?? "") : "";
     const localVersion = localVersionPattern.test(rawLocal) ? rawLocal : "";
     await response.body?.cancel();
-    return { ok: response.ok, size, strongVersion, localVersion };
+    return { ok: response.ok, size, strongVersion, localVersion, modified: response.headers.get("last-modified") };
   } catch {
-    return { ok: false, size: null, strongVersion: "", localVersion: "" };
+    return { ok: false, size: null, strongVersion: "", localVersion: "", modified: null };
   }
 }
 
@@ -160,7 +161,7 @@ async function readSnapshot(src: string, signal: AbortSignal) {
   }
 }
 
-function probeVideo(probeSrc: string, signal: AbortSignal) {
+function probeVideo(probeSrc: string, signal: AbortSignal, indexOnly = false) {
   return new Promise<{ dimensions: { width: number; height: number } | null; duration: number | null }>(resolve => {
     const slot = acquireMediaLoad();
     const video = document.createElement("video");
@@ -189,6 +190,7 @@ function probeVideo(probeSrc: string, signal: AbortSignal) {
       if (event.type === "loadedmetadata") metadataLoaded = true;
       if (video.videoWidth && video.videoHeight) dimensions = { width: video.videoWidth, height: video.videoHeight };
       if (Number.isFinite(video.duration) && video.duration > 0) durationValue = video.duration;
+      if (indexOnly && metadataLoaded && !durationValue) { finish(); return; }
       if (durationValue && (dimensions || (metadataLoaded && (!video.videoWidth || !video.videoHeight)))) finish();
     }
 
@@ -196,7 +198,8 @@ function probeVideo(probeSrc: string, signal: AbortSignal) {
     signal.addEventListener("abort", finish, { once: true });
     void slot.granted.then(() => {
       if (settled || signal.aborted) { finish(); return; }
-      timer = setTimeout(finish, 15000);
+      // 独立索引不含媒体分片，浏览器无法从后续帧补齐时长。
+      timer = setTimeout(finish, indexOnly ? 1500 : 15000);
       video.preload = "metadata";
       video.addEventListener("loadedmetadata", readVideo, { signal: inner.signal });
       video.addEventListener("durationchange", readVideo, { signal: inner.signal });
@@ -220,6 +223,7 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
   onCleanup(() => controller.abort());
 
   committedHead.value = undefined;
+  browserSnapshot.value = undefined;
   snapshotVersion.value = "";
   if (!src) {
     commitResult(null, null, null, "");
@@ -244,11 +248,13 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
       } else {
         const file = await mediaSnapshot!(path, signal);
         if (signal.aborted) return;
-        objectUrl = URL.createObjectURL(file);
+        browserSnapshot.value = file;
+        const mime = getMediaMimeType({ name: file.name, type: props.file.mimeType });
+        objectUrl = URL.createObjectURL(file.type || !mime ? file : file.slice(0, file.size, mime));
         blobSize = file.size;
       }
       const result = await measure(objectUrl ?? src, signal);
-      if (!signal.aborted) commitResult(blobSize, result.dimensions, result.duration, src);
+      if (!signal.aborted) commitResult(blobSize, result.dimensions, result.duration, blobUrl ? src : "");
     } catch {
       if (!signal.aborted) commitResult(null, null, null, "");
     } finally {
@@ -266,7 +272,7 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
     if (!before.ok) break;
 
     let snapshot: Awaited<ReturnType<typeof readSnapshot>>;
-    let movie: Uint8Array<ArrayBuffer> | undefined;
+    let movie: Blob | undefined;
     const version = trustedHeaderVersion(before);
     const source = version ? withVersion(src, version) : src;
     if (!version && before.size !== null && before.size > maxContentVerifyBytes
@@ -280,11 +286,11 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
       commitResult(before.size, null, null, "");
       return;
     }
-    const blob = movie ? new Blob([movie], { type: "video/mp4" }) : snapshot?.blob;
+    const blob = movie ?? snapshot?.blob;
     const probeSrc = blob ? URL.createObjectURL(blob) : source;
     let measured: Awaited<ReturnType<typeof probeVideo>>;
     try {
-      measured = await measure(probeSrc, signal, before.localVersion ? path : undefined);
+      measured = movie ? await probeVideo(probeSrc, signal, true) : await measure(probeSrc, signal, before.localVersion ? path : undefined);
     } finally {
       if (blob) URL.revokeObjectURL(probeSrc);
     }
@@ -301,20 +307,12 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
       commitResult(after.size, measured.dimensions, measured.duration, after.strongVersion, after);
       return;
     }
-    if (movie && after.ok && after.size && before.size === after.size) {
-      const current = await readMovieBox(src, after.size, signal).catch(() => undefined);
-      if (signal.aborted) return;
-      if (current && current.length === movie.length && movie.every((byte, index) => current[index] === byte)) {
-        commitResult(after.size, measured.dimensions, measured.duration, "");
-        return;
-      }
-    } else if (snapshot && after.ok && snapshot.blob.size === after.size) {
-      const digest = await readFileDigest(src, signal);
-      if (signal.aborted) return;
-      if (digest === snapshot.version) {
-        commitResult(snapshot.blob.size, measured.dimensions, measured.duration, digest);
-        return;
-      }
+    // 无强版本时，尺寸和时长来自同一份内容或同一个完整索引。大小也由本次响应确认。
+    // 前后检查仅用于发现读取期间的变化，不能据此复用上次的结果或匹配兼容预览。
+    if ((snapshot || movie) && after.ok && !trustedHeaderVersion(after) && before.modified === after.modified
+      && before.size === after.size && (!snapshot || snapshot.blob.size === after.size)) {
+      commitResult(after.size, measured.dimensions, measured.duration, snapshot?.version ?? "");
+      return;
     }
     if (after.ok) cachedHead = after;
   }
@@ -322,13 +320,23 @@ watch([() => props.file.url, () => props.src], async ([path, src], _previous, on
 }, { immediate: true });
 
 // 兼容预览和原片探测可按任意顺序完成，两者就绪后统一核对转码使用的实际内容。
-watch([() => props.previewSourceVersion, committedHead], async ([expected, head], _previous, onCleanup) => {
+watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedDimensions, probedDuration], async ([expected, head, file], _previous, onCleanup) => {
   const src = props.src;
-  if (!expected?.startsWith("sha256:") || snapshotVersion.value || !head || !trustedHeaderVersion(head) || !src || src.startsWith("blob:")) return;
-  if (head.size === null || head.size > maxDigestBytes) return;
+  if (!expected?.startsWith("sha256:") || snapshotVersion.value || !src || src.startsWith("blob:")) return;
   if (probedDimensions.value !== null && (props.mediaType !== "video" || probedDuration.value !== null)) return;
   const controller = new AbortController();
   onCleanup(() => controller.abort());
+  if (file) {
+    if (file.size > maxDigestBytes || !crypto.subtle) return;
+    try {
+      const bytes = await file.arrayBuffer();
+      if (controller.signal.aborted) return;
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      if (!controller.signal.aborted) snapshotVersion.value = "sha256:" + new Uint8Array(digest).toHex();
+    } catch { /* 文件在读取时已被替换，保留原片探测结果。 */ }
+    return;
+  }
+  if (!head || !trustedHeaderVersion(head) || head.size === null || head.size > maxDigestBytes) return;
   const digest = await readFileDigest(src, controller.signal);
   if (controller.signal.aborted || !digest) return;
   const after = await readHead(src, controller.signal);

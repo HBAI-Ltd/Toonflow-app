@@ -1,7 +1,5 @@
 {
   "0 表示不限制": "0 indicates no restriction",
-  "保存后立即应用于所有使用默认上限的账号。填 0 表示不限制。超出上限后无法新建项目、上传文件或发起生成。": "After saving, it will be applied immediately to all accounts using the default limit. Fill in 0 for no limit. You cannot create new projects, upload files, or initiate generations after the limit is exceeded.",
-  "不含回收站里的项目；用量每 30 秒统计一次。": "Items in the recycle bin are excluded; usage is counted every 30 seconds.",
   "不限制": "No limitation",
   "撤销修改": "Cancellation of amendments",
   "单独上限（MB）": "Individual ceiling (MB)",
@@ -20,13 +18,11 @@
   "默认空间上限已更新": "Default space limits have been updated",
   "默认配额": "Default quota",
   "默认上限": "Default upper limit",
-  "默认项目空间上限（MB）": "Default Project Space Limit (MB)",
   "上限": "Upper limit",
   "设置个人空间上限": "Set personal space limits",
   "设置默认空间上限": "Set the default space limit",
   "设置默认上限": "Set the default upper limit",
   "使用默认": "Use default",
-  "项目空间": "Project space",
   "项目与空间": "Projects and space",
   "已恢复默认上限": "Restored to default ceiling",
   "已用": "Used",
@@ -36,5 +32,8 @@
   "账号空间": "Account space",
   "账号空间上限已更新": "Account space limits updated",
   "重新读取默认上限": "Reread the default upper limit",
-  "重新读取上限": "Reread the upper limit"
+  "重新读取上限": "Reread the upper limit",
+  "默认账号空间上限（MB）": "Default account storage limit (MB)",
+  "项目和个人素材库共用账号空间。填 0 表示不限制。保存后立即应用于所有使用默认上限的账号。达到上限后无法新建项目、上传文件或发起生成。": "Projects and personal assets share account storage. Enter 0 for unlimited storage. Saving immediately updates all accounts using the default limit. At the limit, users cannot create projects, upload files or start generation.",
+  "用量包含本人项目和个人素材库，不含回收站里的项目。": "Usage includes your projects and personal assets, excluding projects in the trash."
 }

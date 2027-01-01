@@ -83,7 +83,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
 
   async function open(key: string, range?: ByteRange, signal?: AbortSignal) {
     const response = await fetch(address(key), {
-      headers: { ...headers, ...(range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : {}) },
+      headers: { ...headers, "Accept-Encoding": "identity", ...(range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : {}) },
       signal,
     });
     if (signal?.aborted) {

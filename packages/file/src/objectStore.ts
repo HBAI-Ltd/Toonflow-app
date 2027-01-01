@@ -57,7 +57,7 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
   const failed = (response: Response) => objectStoreError(options.label, response);
 
   async function head(key: string) {
-    const response = await options.send({ method: "HEAD", key: base + key });
+    const response = await options.send({ method: "HEAD", key: base + key, headers: { "Accept-Encoding": "identity" } });
     if (response.status === 404) return undefined;
     if (!response.ok) return failed(response);
     const etag = response.headers.get("etag")?.trim() || undefined;
@@ -72,7 +72,7 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
   async function open(key: string, range?: { start: number; end?: number }, signal?: AbortSignal) {
     const response = await options.send({
       method: "GET", key: base + key,
-      headers: range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : undefined,
+      headers: { "Accept-Encoding": "identity", ...(range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : {}) },
       signal,
     });
     if (signal?.aborted) {

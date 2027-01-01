@@ -155,7 +155,7 @@ export function useRemake() {
       data.width = result.width;
       data.height = result.height;
       data.shots = result.scenes.map(scene => ({ ...scene, id: crypto.randomUUID(), prompt: "", versions: [] }));
-      (data.brief ??= { mode: "edit", images: [], request: "" }).scope = data.shots.map(item => item.id);
+      (data.brief ??= { images: [], request: "" }).scope = data.shots.map(item => item.id);
       await save();
     });
   }
@@ -190,34 +190,18 @@ export function useRemake() {
     });
   }
 
-  function replaceAsset(item: Shot, file: File, element?: ShotElement) {
+  function replaceAsset(item: Shot, file: File, element: ShotElement) {
     if (item.pending || item !== shot.value) return;
-    if (element && (!item.elements?.includes(element) || !canUseImage(element.kind))) return;
+    if (!item.elements?.includes(element) || !canUseImage(element.kind)) return;
     return run("replace", async signal => {
       workingShot.value = item.id;
-      progress.value = element ? "正在导入替换图" : "正在导入目标视频";
-      const path = await saveReplacement(workspace, file, !element, signal);
+      progress.value = "正在导入替换图";
+      const path = await saveReplacement(workspace, file, signal);
       signal.throwIfAborted();
-      if (element) {
-        if (element.text === element.original) element.text = "";
-        element.image = path;
-      } else item.targetVideo = path;
+      if (element.text === element.original) element.text = "";
+      element.image = path;
       await save();
     });
-  }
-
-  async function getClip(item: Shot, signal: AbortSignal) {
-    if (item.referenceClip) return item.referenceClip;
-    if (!media?.clipVideo) throw new Error("当前宿主不支持截取镜头视频，请更新 Toonflow 后重试");
-    const { source, sourceVideoOffset } = project.value!;
-    progress.value = `正在截取镜头 ${item.index} 的参考视频`;
-    const clip = await media.clipVideo({
-      source, start: item.start + sourceVideoOffset, end: item.end + sourceVideoOffset, signal,
-    });
-    signal.throwIfAborted();
-    item.referenceClip = clip.path;
-    await save();
-    return clip.path;
   }
 
   async function renderShot(item: Shot, signal: AbortSignal, prepared?: PreparedShot) {
@@ -261,7 +245,7 @@ export function useRemake() {
       if (!model) throw new Error("请选择视频模型");
       progress.value = `镜头 ${item.index} · 正在准备视频`;
       const selected = await resolveModel(ai, model, signal);
-      const prepared = await prepareShot(ai, directory, model, selected, item, signal, () => getClip(item, signal));
+      const prepared = prepareShot(ai, directory, model, selected, item, signal);
       if (!await ai.confirmMediaCost({ ...prepared.request, mediaType: "video" }, signal)) return;
       progress.value = `镜头 ${item.index} · 正在生成视频`;
       await renderShot(item, signal, prepared);
@@ -289,7 +273,7 @@ export function useRemake() {
           await save();
         }
         progress.value = `正在准备镜头 ${item.index} · ${index + 1}/${targets.length}`;
-        prepared.set(item.id, await prepareShot(ai, directory, videoModel, selected, item, signal, () => getClip(item, signal)));
+        prepared.set(item.id, prepareShot(ai, directory, videoModel, selected, item, signal));
       } catch (cause) {
         throw new Error(`镜头 ${item.index}，${message(cause)}`, { cause });
       }

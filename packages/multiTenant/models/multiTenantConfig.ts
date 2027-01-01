@@ -2,7 +2,7 @@ import { createMultiTenantConfig } from "@toonflow/multi-tenant-scaffold/build";
 
 export default createMultiTenantConfig({
   name: "models",
-  version: "1.6.2",
+  version: "1.6.4",
   dataVersion: { writeVersion: 2, readRange: "1-2" },
   displayName: "模型服务",
   setupPrompt: { order: 40, afterLogin: true, steps: ["text", "media", "routes"] },

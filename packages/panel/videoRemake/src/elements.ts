@@ -2,21 +2,12 @@ export const elementLabels = {
   character: "角色", scene: "场景", object: "物品", action: "动作", camera: "镜头", style: "风格",
 } as const;
 export type ElementKind = keyof typeof elementLabels;
-export const modeLabels = { edit: "元素改编", motion: "动作迁移", video: "视频迁移" } as const;
-export type RemakeMode = keyof typeof modeLabels;
-export const modeOptions = Object.entries(modeLabels).map(([value, label]) => ({ value, label }));
-export const modeHints = {
-  edit: "用修改后的元素和替换图生成视频，不用原片画面作生成参考。",
-  motion: "用当前镜头的无声片段驱动新主体，只参考动作和节奏。请指定目标角色或物品。",
-  video: "参考当前镜头的无声片段，保留构图、运镜和节奏。可改元素或添加目标视频。",
-};
 export type ShotElement = {
   kind: ElementKind;
   name: string;
   original: string;
   text: string;
   image?: string;
-  keep?: boolean;
 };
 
 export const maxElements = 24;
@@ -26,10 +17,6 @@ export const imagePath = /^assets\/replacements\/[\da-f]{8}-[\da-f]{4}-[\da-f]{4
 
 export function canUseImage(kind: ElementKind) {
   return kind !== "action" && kind !== "camera";
-}
-
-export function optionalReference(mode: RemakeMode, targetVideo: boolean, kind: ElementKind) {
-  return mode === "motion" && kind !== "action" || mode === "video" && targetVideo && canUseImage(kind);
 }
 
 function validText(text: unknown): text is string {
@@ -46,7 +33,6 @@ function validDescription(item: unknown): item is Pick<ShotElement, "kind" | "na
 export function validElements(value: unknown): value is ShotElement[] {
   return Array.isArray(value) && value.length <= maxElements && value.every(item =>
     validDescription(item) && "original" in item && validText(item.original)
-    && (!("keep" in item) || item.keep === undefined || typeof item.keep === "boolean")
     && (!("image" in item) || item.image === undefined || canUseImage(item.kind) && typeof item.image === "string" && imagePath.test(item.image)))
     && new Set(value.map(item => item.kind + "/" + item.name.trim())).size === value.length;
 }
@@ -104,22 +90,13 @@ export function parseAnalysis(text: string, existing: string) {
   return { prompt, elements };
 }
 
-const directions = {
-  edit: "按下列元素重新创作一个连贯镜头。",
-  motion: "视频1 只提供动作与节奏。按位置对应各主体，迁移动作顺序、姿势、视线和速度变化。人物外观、服装、道具、环境和画风以新设定为准，未指定的外观重新设计。",
-  video: "以 视频1 为运镜和构图参考。按下列设定改编画面，保留未指定修改的景别变化、主体位置关系、分屏布局和时间节奏。替换的元素在整个镜头中保持一致。",
-};
-
-export function composePrompt(elements: ShotElement[], mode: RemakeMode, prompt: string, targetVideo: boolean) {
+export function composePrompt(elements: ShotElement[], instruction: string) {
   const lines: string[] = [];
-  if (targetVideo) lines.push("视频2 提供目标人物、场景、物品和画风，不沿用视频1的原外观。下列替换图和用户修改优先。");
   let imageIndex = 0;
   for (const element of elements) {
     const { kind, name, original, image } = element;
     const text = element.text.trim();
     const changed = text !== original.trim();
-    const optional = optionalReference(mode, targetVideo, kind);
-    if (!image && !changed && optional && !element.keep) continue;
     const label = `${elementLabels[kind]}「${name.trim()}」`;
     if (!image && !text) {
       if (changed) lines.push(`不保留原${label}。`);
@@ -128,14 +105,12 @@ export function composePrompt(elements: ShotElement[], mode: RemakeMode, prompt:
     if (image) {
       // 参考图替换外观后，原描述只用于编辑对照，避免生成时重新锁定原主体。
       lines.push(`${label}采用 图片${++imageIndex} 的${elementLabels[kind]}特征${changed && text ? "，" + text : ""}`);
-    } else if (optional && !changed && element.keep) {
-      lines.push(`保留${label}的原设定，${text}`);
     } else {
       lines.push(`${label}${changed ? "改为" : "为"}${text}`);
     }
   }
-  if (prompt.trim()) lines.push(prompt.trim());
+  if (instruction.trim()) lines.push(instruction.trim());
   if (!lines.length) return "";
   const priority = imageIndex ? "优先使用新设定和各自对应的参考图，避免混入原有外观。" : "以新设定为准。";
-  return [directions[mode], ...lines, priority + "不添加原片字幕、水印或叠加文字。"].join("\n");
+  return ["按下列元素重新创作一个连贯镜头。", ...lines, priority + "不添加原片字幕、水印或叠加文字。"].join("\n");
 }

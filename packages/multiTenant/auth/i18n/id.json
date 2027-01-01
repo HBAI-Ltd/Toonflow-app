@@ -22,7 +22,6 @@
   "修改注册开关": "Mengubah daftar",
   "已关闭自助注册": "Pendaftaran bantuan diri ditutup.",
   "已开放自助注册": "Pendaftaran Bantuan Diri Terbuka",
-  "用户": "Pengguna",
   "用户管理": "Manajemen pengguna",
   "用户与团队": "Pengguna dan Tim",
   "允许注册": "Izinkan pendaftaran",
@@ -34,5 +33,15 @@
   "重置账号密码": "Mengembalikan kata sandi akun",
   "注册设置": "Pendaftaran Seting",
   "自助注册": "Pendaftaran Bantuan Diri",
-  "最近登录": "Login terakhir"
+  "最近登录": "Login terakhir",
+  "成员账号": "Akun anggota",
+  "成员怎么加入？": "Bagaimana cara anggota bergabung?",
+  "成员自行注册": "Anggota mendaftar sendiri",
+  "管理员添加": "Ditambahkan oleh admin",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Akun admin hanya bisa mengelola situs. Anda dan anggota tim harus masuk ke ruang kreasi dengan akun anggota.",
+  "仅管理员能创建账号": "Hanya admin yang bisa membuat akun",
+  "请新增一个成员账号，或允许成员自行注册。": "Tambahkan akun anggota atau izinkan anggota mendaftar sendiri.",
+  "已有可登录的成员账号。": "Sudah ada akun anggota yang bisa digunakan untuk masuk.",
+  "允许成员自行注册吗？": "Izinkan anggota mendaftar sendiri?",
+  "在登录页注册账号": "Daftarkan akun di halaman masuk"
 }

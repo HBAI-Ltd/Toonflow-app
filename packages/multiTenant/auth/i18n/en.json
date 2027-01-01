@@ -22,7 +22,6 @@
   "修改注册开关": "Change registration setting",
   "已关闭自助注册": "Self-service registration has been closed",
   "已开放自助注册": "Self-service registration is open",
-  "用户": "Users",
   "用户管理": "User management",
   "用户与团队": "Users and Teams",
   "允许注册": "Allow registration",
@@ -34,5 +33,15 @@
   "重置账号密码": "Reset account password",
   "注册设置": "Registration settings",
   "自助注册": "Self-service registration",
-  "最近登录": "Last login"
+  "最近登录": "Last login",
+  "成员账号": "Member Account Number",
+  "成员怎么加入？": "How do members join?",
+  "成员自行注册": "Members sign up themselves",
+  "管理员添加": "Admins add members",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Admin accounts can only manage the site. You and your team need member accounts to sign in to the creative workspace.",
+  "仅管理员能创建账号": "Only admins can create accounts",
+  "请新增一个成员账号，或允许成员自行注册。": "Add a member account or allow members to sign up themselves.",
+  "已有可登录的成员账号。": "A member account is available for sign-in.",
+  "允许成员自行注册吗？": "Allow members to sign up themselves?",
+  "在登录页注册账号": "Sign up on the login page"
 }

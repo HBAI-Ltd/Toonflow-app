@@ -116,6 +116,9 @@ export function calculateModelPrice(price: ModelPrice, usage: ModelUsage, phase:
     }
     return { amount: amount(maximum, 1000000n) };
   }
+  if (phase === "reserve" && price.mode === "perSecond" && price.reservation !== undefined) {
+    return { amount: amount(priceMicros(price.reservation), 1n) };
+  }
   const count = price.mode === "perRequest" ? usage.requests : usage.seconds;
   if (count === undefined || count <= 0) return null;
   if (price.mode === "perRequest" && !Number.isSafeInteger(count)) invalid();

@@ -209,6 +209,11 @@
         <el-switch :modelValue="generalSettings.canvasCompositingEnabled" aria-label="画布合成优化"
           @change="value => changeCanvasCompositing(value === true)" />
       </settingRow>
+      <settingRow v-if="!draft" title="WebGL 连线渲染" titleId="canvasWebglEdgesTitle" :icon="IconVectorBezier2"
+        description="使用 WebGL2 绘制普通连线，减少大量连线时的页面元素。设备不支持或渲染失败时自动切回 SVG。">
+        <el-switch :modelValue="generalSettings.canvasWebglEdgesEnabled" aria-label="WebGL 连线渲染"
+          @change="value => updateGeneralSettings({ canvasWebglEdgesEnabled: value === true })" />
+      </settingRow>
     </settingGroup>
 
     <extensionAssociationsDialog v-if="!publicWeb" v-model="associationsVisible" />
@@ -272,7 +277,7 @@ const { uiSettings, generalSettings, updateGeneralSettings, updateUiSettings } =
 const canSetCloseBehavior = computed(() => actualPlatform.isLocalDesktop && !browserOnly && !publicWeb.value && !draft.value);
 const closeBehavior = computed(() => {
   const value = settings.value.desktopCloseBehavior;
-  return value === "quit" || value === "ask" ? value : "tray";
+  return value === "quit" || value === "tray" ? value : "ask";
 });
 const savingCloseBehavior = ref(false);
 

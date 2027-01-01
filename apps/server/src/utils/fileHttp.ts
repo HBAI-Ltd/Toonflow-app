@@ -52,7 +52,9 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
     const head = req.method === "HEAD";
     const response = head ? undefined : await openStorageResponse(path, range && { start: range.start, end: range.end + 1 }, controller.signal);
     const actual = head ? etag : strongEtag(response?.headers.get("etag") ?? undefined);
-    const actualLength = response?.headers.get("content-length");
+    // Bun 自动解压响应体，但保留压缩前的传输头。仅对未编码的响应比较字节数。
+    const encoding = response?.headers.get("content-encoding");
+    const actualLength = encoding && encoding !== "identity" ? null : response?.headers.get("content-length");
     const partial = response?.status === 206;
     if ((response && info.size && !response.body) || (mediaVersion && mediaVersion !== actual) || (partial && response.headers.get("content-range") !== contentRange)
       || (actualLength != null && Number(actualLength) !== (partial ? length : info.size))) {

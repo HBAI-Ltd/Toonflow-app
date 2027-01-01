@@ -56,7 +56,7 @@ export function useMediaPrice(
     const inputs = getInputs();
     const requests: NodeMediaPriceRequest[] = keys.map((item, index) => ({ ...JSON.parse(item), outputDirectory: inputs[index]!.outputDirectory }));
     const directory = requests[0]?.directory;
-    state.value = { supported, loading: !!directory, price: null, error: requests.length && !directory ? "请先选择工作目录" : "" };
+    state.value = { supported, loading: !!directory, price: null, error: requests.length && !directory ? t`请先选择工作目录` : "" };
     if (!directory) return;
     const controller = new AbortController();
     let started = false;
@@ -66,7 +66,7 @@ export function useMediaPrice(
       void Promise.all(requests.map(request => ai.getMediaPrice(request, controller.signal))).then(prices => {
         if (!controller.signal.aborted) state.value = { supported, loading: false, price: sumMediaPrices(prices), error: "" };
       }, failure => {
-        if (!controller.signal.aborted) state.value = { supported, loading: false, price: null, error: failure instanceof Error && failure.message || "价格查询失败" };
+        if (!controller.signal.aborted) state.value = { supported, loading: false, price: null, error: failure instanceof Error && failure.message || t`价格查询失败` };
       });
     };
     current = { keys, start };

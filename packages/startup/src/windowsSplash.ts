@@ -54,8 +54,6 @@ export function showWindowsSplash(assetDir: string, iconPath: string, onClose: (
   let bitmap = 0n;
   let previousBitmap = 0n;
   let isClosed = false;
-  let isEnded = false;
-  const { promise: finished, resolve: finishAnimation } = Promise.withResolvers<void>();
 
   function close() {
     if (isClosed) return;
@@ -69,7 +67,6 @@ export function showWindowsSplash(assetDir: string, iconPath: string, onClose: (
     for (const icon of icons) native.DestroyIcon(icon);
     user32.close();
     gdi32.close();
-    finishAnimation();
   }
 
   try {
@@ -130,12 +127,12 @@ export function showWindowsSplash(assetDir: string, iconPath: string, onClose: (
     const message = new Uint8Array(48);
     const messageView = new DataView(message.buffer);
     let grabX = 0, grabY = 0;
-    const startedAt = performance.now();
+    // 与 Windows 启动器一致，从羽笔轮廓已经可见的位置起播。
+    const startedAt = performance.now() - 220;
 
     function draw() {
-      isEnded = player!.draw(performance.now() - startedAt);
+      player!.draw(performance.now() - startedAt);
       if (!native.UpdateLayeredWindow(window, 0, ptr(position), ptr(size), dc, ptr(origin), 0, ptr(blend), 2)) throw new Error("透明启动画面绘制失败");
-      if (isEnded) finishAnimation();
     }
 
     // 先准备首帧，再显示；避免启动器 SW_HIDE 影响首次 ShowWindow。
@@ -165,19 +162,13 @@ export function showWindowsSplash(assetDir: string, iconPath: string, onClose: (
           onClose();
           return;
         }
-        if (!isEnded) draw();
+        draw();
       } catch (error) {
         console.error("原生启动动画失败：", error);
         close();
       }
     }, 1000 / 60);
-    return {
-      finish() {
-        if (!isClosed) player!.finish(performance.now() - startedAt);
-        return finished;
-      },
-      close,
-    };
+    return { close };
   } catch (error) {
     close();
     throw error;

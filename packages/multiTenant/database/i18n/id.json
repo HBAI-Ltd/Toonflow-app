@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Migrasi selesai: {0} tabel, {1} baris, telah disalin dan disahkan.Sila buka kembali layanan dan masuk ke dalamnya setelah memulai kembali; semua penulisan sebelum memulai kembali akan ditangguhkan.",
   "确认只保存连接": "Mengesahkan hanya menyimpan koneksi",
   "收起其他驱动": "Mengambil pemacu lainnya",
-  "系统": "Sistem",
-  "系统设置": "Sistem pengaturan",
   "先测试连接，确认目标库是否为空。": "Pertama, periksa koneksi untuk mengkonfirmasi apakah perpustakaan sasaran kosong.",
   "卸载数据库驱动": "Menghapus database drive",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "Pilih drive untuk menguji koneksi, kemudian memutuskan untuk hanya menukar koneksi atau memindahkan data yang ada.",

@@ -1,4 +1,5 @@
 import { IconBrush, IconGridDots, IconHandStop, IconLayersSubtract, IconMountain, IconWand } from "@tabler/icons-vue";
+import { markMessages } from "@toonflow/i18n/vue";
 import { runMediaModelJob } from "@toonflow/node-shared/mediaModelJob";
 import type { MediaTool, MediaToolContext } from "@toonflow/node-shared/mediaTools";
 import { readImageBitmap } from "./imageCanvas";
@@ -7,7 +8,7 @@ import { texturePixels } from "./texturePixels";
 import productionImageEditor from "./components/productionImageEditor.vue";
 
 const general = { sourceMimeTypes: imageTypes, editor: productionImageEditor };
-export const imageProductionTools: MediaTool[] = [
+export const imageProductionTools = markMessages<MediaTool[]>([
   { ...general, id: "lineArt", modelId: "teed", label: "图片转线稿", group: "绘画参考", icon: IconBrush,
     fields: [{ key: "ink", label: "线稿颜色", type: "select", value: "black", options: [{ value: "black", label: "白底黑线" }, { value: "white", label: "黑底白线" }] }] },
   { ...general, id: "animeMask", modelId: "animeFace", label: "制作动漫人物选区", group: "抠图", icon: IconLayersSubtract,
@@ -20,7 +21,7 @@ export const imageProductionTools: MediaTool[] = [
     fields: [{ key: "band", label: "边缘过渡宽度（%）", type: "number", value: 12, min: 1, max: 50 }] },
   { ...general, id: "removeMatte", label: "清除抠图白边或黑边", group: "抠图", icon: IconWand,
     fields: [{ key: "matte", label: "要清除的边缘颜色", type: "select", value: "white", options: [{ value: "white", label: "白边" }, { value: "black", label: "黑边" }] }] },
-];
+]);
 
 export async function runProductionImage(tool: MediaTool, context: MediaToolContext) {
   const { id } = tool;

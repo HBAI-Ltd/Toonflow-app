@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import { IconPlus, IconSearch } from "@tabler/icons-vue";
 import type { ExploreCategory, ExplorePage, ExploreProject } from "@toonflow/contracts/channel";
@@ -39,9 +39,9 @@ import http from "@/lib/http";
 import { useTenantPolicy } from "@/pages/multiTenant/tenantUi";
 import { usePublication } from "./publication";
 import exploreCard from "./exploreCard.vue";
-import exploreDetail from "./exploreDetail.vue";
 import publishWorkDialog from "./publishWorkDialog.vue";
 
+const exploreDetail = defineAsyncComponent(() => import("./exploreDetail.vue"));
 const props = defineProps<{ scrollElement?: HTMLElement }>();
 const tools = useTenantPolicy("community.tools");
 const publication = usePublication(tools);

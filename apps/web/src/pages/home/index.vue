@@ -9,7 +9,7 @@
     <aside id="homeSidebar" class="homeSidebar" data-theme-part="sidebar" aria-label="首页侧栏">
       <div class="sidebarHeader">
         <div class="sidebarBrand">
-          <el-image class="sidebarLogo" :class="{ customLogo }" :src="brandLogo" fit="contain" :alt="brandName" />
+          <img class="sidebarLogo" :class="{ customLogo }" :src="brandLogo" :alt="brandName" />
           <span class="brandName" :title="brandName">{{ brandName }}</span>
         </div>
         <button class="sidebarToggle" type="button" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :aria-expanded="!sidebarCollapsed" aria-controls="homeSidebar" @click="sidebarCollapsed = !sidebarCollapsed">
@@ -75,7 +75,7 @@
               <projectCover v-if="typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)" :directory="id" />
             </template>
           </component>
-          <explorePage v-if="communityAvailable" v-show="activeSection === 'explore'" :scrollElement="pageScroll?.wrapRef" />
+          <explorePage v-if="communityAvailable && exploreVisited" v-show="activeSection === 'explore'" :scrollElement="pageScroll?.wrapRef" />
           <panelPage v-for="panel in mountedPanels" :key="panel.id + panel.revision" :panel="panel"
             :active="pageActive && activeSection === panel.id" :workspaceTarget="workspaceTarget"
             @back="activeSection !== panel.id && showSection(panel.id)" @close="activeSection === panel.id && showSection('home')" />
@@ -90,7 +90,7 @@
       </div>
     </el-scrollbar>
     <!-- 素材库自带内部滚动，需要确定高度，所以与滚动区占同一格，而不放进滚动区。 -->
-    <assetsPage v-show="activeSection === 'assets'" :active="pageActive && !activePanelTab && activeSection === 'assets'" />
+    <assetsPage v-if="assetsVisited" v-show="activeSection === 'assets'" :active="pageActive && !activePanelTab && activeSection === 'assets'" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <mobileConnect v-if="!publicWeb" v-model="mobileConnectVisible" />
     <workspacePicker ref="relocationPicker" hideTrigger />
@@ -124,8 +124,6 @@ import homeAccount from "./homeAccount.vue";
 import homePage from "./pages/home/index.vue";
 import projectsPage from "./pages/projects/index.vue";
 import projectCover from "./pages/projects/projectCover.vue";
-import explorePage from "./pages/explore/index.vue";
-import assetsPage from "./pages/assets/index.vue";
 import type trumanMapPage from "./pages/trumanMap/index.vue";
 import { useHomePanels } from "./panels";
 
@@ -145,6 +143,11 @@ const pluginsExpanded = ref(true);
 const pageScroll = ref<ScrollbarInstance>();
 const backgroundScrollTop = ref(0);
 const activeSection = ref("home");
+// 首次进入才加载完整列表和素材库，切换栏目时保留已挂载的页面。
+const explorePage = defineAsyncComponent(() => import("./pages/explore/index.vue"));
+const assetsPage = defineAsyncComponent(() => import("./pages/assets/index.vue"));
+const exploreVisited = ref(false);
+const assetsVisited = ref(false);
 const switchingSection = ref(false);
 const panelPage = defineAsyncComponent(() => import("./panelPage.vue"));
 const workspaceTarget = ref<HTMLElement>();
@@ -181,7 +184,9 @@ watch(trumanAvailable, available => {
 });
 watch(() => site.value.announcement, () => { if (publicWeb.value) void loadAdvertisements(); });
 watch(communityAvailable, available => {
-  if (!available && activeSection.value === "explore") showSection("home");
+  if (available) return;
+  exploreVisited.value = false;
+  if (activeSection.value === "explore") showSection("home");
 });
 const homeSections = computed(() => [
   { id: "home", label: "首页", icon: IconHome },
@@ -354,6 +359,8 @@ async function activateAdvertisement(advertisement: HomeAdvertisement) {
 
 function showSection(section: string) {
   const next = section === "explore" && !communityAvailable.value ? "home" : section;
+  if (next === "explore") exploreVisited.value = true;
+  if (next === "assets") assetsVisited.value = true;
   switchingSection.value = next !== activeSection.value;
   activeSection.value = next;
   pageScroll.value?.setScrollTop(0);
@@ -583,6 +590,7 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
           flex-shrink: 0;
           width: 30px;
           height: 30px;
+          object-fit: contain;
           transition: opacity var(--sidebarFade) ease;
 
           .dark &:not(.customLogo) { filter: invert(1); }

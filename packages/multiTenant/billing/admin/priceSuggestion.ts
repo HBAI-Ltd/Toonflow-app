@@ -2,7 +2,7 @@ import { translate } from "@toonflow/i18n/vue";
 import { specificationPlan, type PriceAction, type PriceSuggestion } from "../priceAssistant";
 import { activeModelPrice, savePriceSchema, type PricePlan } from "../priceConfig";
 import { billingUnit, unitsPerYuan } from "../unit";
-import { videoSpecLabel } from "./priceRuleLabel";
+import { ruleLabel } from "./priceRuleLabel";
 import { blankRate, markedPrice, priceLabel, unitGain, type Adjustment, type Entry, type Sale, type UnitGain } from "./setupRates";
 
 export type ProposedRate = {
@@ -33,7 +33,7 @@ function detail(plan: PricePlan, now: number) {
   if (plan.mode !== "rule") return label;
   const suffix = unit + "/" + translate(plan.unit === "perSecond" ? "秒" : "次");
   const rates = plan.plans.map(rate => {
-    const spec = videoSpecLabel(rate.conditions) || String(rate.conditions[0]!.value);
+    const spec = ruleLabel(rate.conditions, true);
     return spec + " · " + rate.amount + " " + suffix;
   });
   return [...rates, plan.fallback === null ? translate("其他规格不可用") : translate("其他规格") + " " + plan.fallback + " " + suffix].join("\n");

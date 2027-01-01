@@ -298,6 +298,8 @@ nodeTools.register({
 
 提供 `#processingMask="{ text }"` 插槽时，骨架在有进度文字时用该插槽替换默认遮罩。插槽位于卡片内容区外，保留原有的锁定和取消行为。只传 `true` 的上传等操作仍使用默认遮罩。
 
+预览就绪且没有处理任务时，`#statusMask` 可显示错误等状态。两个遮罩插槽各使用单个根元素，由骨架负责淡入淡出。退出中的遮罩不接收交互。
+
 ```vue
 <template>
   <nodeSkeleton v-model:topVisible="topVisible" v-model:bottomVisible="bottomVisible" :bottomWidth="480">

@@ -13,7 +13,7 @@ type Payer = NonNullable<ModelGatewayOptions<ModelUpstreams, ModelCapabilities, 
 function currentBilling() {
   if (!hasCapability("wallet.service")) return undefined;
   const billing = getCapability<{ modelBilling: ModelBilling }>("wallet.service")?.modelBilling;
-  if (!billing || [billing.terms, billing.quote, billing.before, billing.claimSubmission, billing.after, billing.getCharge, billing.assertNoReservations].some(method => typeof method !== "function")) {
+  if (!billing || [billing.terms, billing.needsDuration, billing.quote, billing.before, billing.claimSubmission, billing.after, billing.getCharge, billing.assertNoReservations].some(method => typeof method !== "function")) {
     throw Object.assign(new Error("账务服务暂不可用，请联系管理员"), { status: 503 });
   }
   return billing;

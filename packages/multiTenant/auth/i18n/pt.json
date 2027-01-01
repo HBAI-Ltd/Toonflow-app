@@ -22,7 +22,6 @@
   "修改注册开关": "Alterar o parâmetro de registo",
   "已关闭自助注册": "O registo está encerrado",
   "已开放自助注册": "Registro de autoatendimento aberto",
-  "用户": "Utilizadores",
   "用户管理": "Gerenciamento de usuários",
   "用户与团队": "Usuários e equipes",
   "允许注册": "Permitir cadastro",
@@ -34,5 +33,15 @@
   "重置账号密码": "Redefinir a senha da conta",
   "注册设置": "Configurações de registro",
   "自助注册": "Registo de auto-atendimento",
-  "最近登录": "Último login"
+  "最近登录": "Último login",
+  "成员账号": "Conta de membro",
+  "成员怎么加入？": "Como os membros entram?",
+  "成员自行注册": "Cadastro pelo próprio membro",
+  "管理员添加": "Inclusão pelo administrador",
+  "管理员账号只能管理站点。你和团队成员都需要用成员账号登录创作端。": "Contas de administrador apenas gerenciam o site. Você e sua equipe precisam de contas de membro para acessar a área de criação.",
+  "仅管理员能创建账号": "Só administradores podem criar contas",
+  "请新增一个成员账号，或允许成员自行注册。": "Adicione uma conta de membro ou permita o cadastro direto.",
+  "已有可登录的成员账号。": "Já existe uma conta de membro com acesso.",
+  "允许成员自行注册吗？": "Permitir que os membros se cadastrem?",
+  "在登录页注册账号": "Cadastrar-se na página de login"
 }

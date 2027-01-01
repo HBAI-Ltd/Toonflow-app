@@ -9,9 +9,9 @@ export function groupTitleScale(zoom: number) {
   return Math.min(3, Math.max(1, 10 / (12 * zoom)));
 }
 
-// 标题高 22px，距组框 8px。只补上超出选区顶部的部分。
-export function selectionTitleSpace(nodes: GraphNode[], zoom: number) {
-  if (!nodes.some(node => node.type === "canvasGroup")) return 0;
+// 分组顶部相对选区的位置与视口无关，平移和缩放时复用。
+export function selectionGroupOffset(nodes: GraphNode[]) {
+  if (!nodes.some(node => node.type === "canvasGroup")) return Infinity;
   let top = Infinity;
   let groupTop = Infinity;
   for (const node of nodes) {
@@ -19,7 +19,7 @@ export function selectionTitleSpace(nodes: GraphNode[], zoom: number) {
     top = Math.min(top, y);
     if (node.type === "canvasGroup") groupTop = Math.min(groupTop, y);
   }
-  return Math.max(0, 8 + 22 * groupTitleScale(zoom) - (groupTop - top));
+  return groupTop - top;
 }
 
 // 协作合并和撤销快照都可能只保留分组的子节点。沿旧父链换算到仍存在的最近祖先。

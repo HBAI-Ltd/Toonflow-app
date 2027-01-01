@@ -1,7 +1,10 @@
 <template>
   <div class="generationMask" role="timer">
     <!-- content-visibility 隐藏后样式可能延迟更新，直接卸载色层以释放动画。 -->
-    <div v-if="active" class="glassColors" :class="{ animated: !crowded, paused: !crowded && (moving || paneDragging) }" aria-hidden="true" />
+    <transition v-if="colorMode" v-bind="colorTransition">
+      <div :key="colorMode" class="glassColors" aria-hidden="true"
+        :class="{ animated: colorMode === 'flowing', paused: colorMode === 'flowing' && (moving || paneDragging) }" />
+    </transition>
     <div class="glassSurface">
       <span>{{ label }}</span>
     </div>
@@ -56,10 +59,10 @@ const clock = host[clockKey] ??= createClock();
 </script>
 
 <script setup lang="ts">
-import { computed, inject, onScopeDispose, watch, type Ref } from "vue";
+import { computed, inject, onScopeDispose, watch, watchPostEffect, type Ref } from "vue";
 import { useNodeId, useVueFlow } from "@vue-flow/core";
 import type { NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
-import { useZoomLevel } from "@toonflow/nodes-scaffold/runtime";
+import { useMaskTransition, useZoomLevel } from "@toonflow/nodes-scaffold/runtime";
 import { useNodeInViewport } from "../mediaThumbnail";
 import { formatElapsed } from "../useNodeGeneration";
 
@@ -76,6 +79,12 @@ onScopeDispose(clock.observePage());
 // 文档里显示的是传送后的节点，不受原画布位置影响。只暂停显示，不干预后台任务。
 const active = computed(() => clock.pageVisible.value &&
   ((canvasActive?.value !== false && inViewport.value) || !!(id && nodeDocument?.targets.has(id))));
+const colorTransition = useMaskTransition(() => active.value);
+// 等同一批遮罩登记完再选色层，避免前 48 个先挂载动画又立即退场。
+const colorMode = shallowRef<"still" | "flowing">();
+watchPostEffect(() => {
+  colorMode.value = active.value ? (crowded.value ? "still" : "flowing") : undefined;
+});
 
 watch(active, (visible, _, cleanup) => {
   if (visible) cleanup(clock.showMask());
@@ -117,6 +126,8 @@ const label = computed(() => {
       &.animated::before,
       &.animated::after { animation: glassFlow 8s ease-in-out infinite; }
       &.animated::after { animation-delay: -3.5s; }
+      &[inert]::before,
+      &[inert]::after,
       &.paused::before,
       &.paused::after { animation-play-state: paused; }
     }

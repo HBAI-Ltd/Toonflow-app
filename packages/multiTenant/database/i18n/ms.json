@@ -19,8 +19,6 @@
   "迁移完成：复制了 {0} 张表，共 {1} 行，已核对。请重新启动服务，重启后生效；重启前所有写操作都会暂停。": "Migrasi selesai: duplikat {0} Total lembaran {1} Ya, disemak. sila mulakan semula perkhidmatan untuk kesan; semua operasi penulisan akan ditangguhkan sehingga reboot.",
   "确认只保存连接": "Mengesahkan bahawa hanya menyimpan sambungan",
   "收起其他驱动": "Kerosakan pemacu lain",
-  "系统": "Sistem",
-  "系统设置": "Sistem Pengaturan",
   "先测试连接，确认目标库是否为空。": "Uji sambungan terlebih dahulu untuk mengesahkan bahawa perpustakaan sasaran kosong.",
   "卸载数据库驱动": "Menghapuskan pemacu pangkalan data",
   "选择驱动后可测试连接，再决定只切换连接或迁移现有数据。": "Selepas memilih cakera, sambungan boleh diuji sebelum memutuskan untuk menukar sambungan sahaja atau memindahkan data yang sedia ada.",

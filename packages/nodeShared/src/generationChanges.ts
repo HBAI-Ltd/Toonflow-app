@@ -14,9 +14,8 @@ export const referenceChangesKey: InjectionKey<{
 export const generationNoticeKey: InjectionKey<{
   failures: Ref<{ taskId: string; message: string }[]>;
   stopped: Readonly<Ref<boolean>>;
-  charge: Ref<string>;
-  checking: Ref<boolean>;
-  review(): Promise<void>;
+  canRetrieve: Readonly<Ref<boolean>>;
+  retrieve(): Promise<void>;
 }> = Symbol("generationNotice");
 
 export function compareReferences(previous: ReferenceSnapshot[], current: ReferenceSnapshot[]) {

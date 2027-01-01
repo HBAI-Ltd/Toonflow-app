@@ -15,8 +15,12 @@ export function compressNode(): Plugin {
       if (!chunk || chunk.type !== "chunk") throw new Error("未生成 TrumanMap 节点脚本");
       const source = chunk.code;
       const raw = Buffer.from(source, "utf8");
-      // zstd 22 级单帧（窗口覆盖整份脚本、帧头写入原长）：跨模块的重复几何代码比 gzip 32KB 窗口多压约两成；Node/Bun 内置编码，浏览器在 Worker 内解码。
-      const compressed = zstdCompressSync(raw, { params: { [constants.ZSTD_c_compressionLevel]: 22, [constants.ZSTD_c_contentSizeFlag]: 1 } });
+      // Worker 使用的 fzstd 最多支持 32 MiB 回溯距离。内联多语言素材后脚本超过此大小，须显式限制窗口。
+      const compressed = zstdCompressSync(raw, { params: {
+        [constants.ZSTD_c_compressionLevel]: 22,
+        [constants.ZSTD_c_windowLog]: 25,
+        [constants.ZSTD_c_contentSizeFlag]: 1,
+      } });
       const encoded: string[] = [];
       let buffer = 0;
       let bits = 0;

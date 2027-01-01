@@ -18,6 +18,9 @@
     :bottomWidth="660"
     :mediaAspect="displayFile ? videoAspect : 0">
     <template #processingMask="{ text }"><generationMask :text="text" :startedAt="startedAt" :stage="!!data.retake" /></template>
+    <template #statusMask>
+      <generationFailure v-if="failureReason" :message="failureReason" @close="generationState.dismissFailure" />
+    </template>
     <template #titleActions>
       <el-button v-if="logPath" :icon="IconInfoCircle" text title="视频详细信息" aria-label="视频详细信息" @click.stop="openGenerationInfo" />
       <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" :previewSourceVersion="outputPreviewVersion" />
@@ -44,6 +47,7 @@
       </el-dropdown>
     </template>
     <mediaNodePreview :src="displayUrl" :inert="running || !!failureReason"
+      :retrieveDisabled="toolbarDisabled || player?.capturing"
       :hideReferenceNotice="previewMode !== 'result'" class="videoContent nopan" @size="rememberSize">
       <videoPlayer
         v-if="displayUrl"
@@ -60,7 +64,6 @@
         <icon-camera-ai :size="48" stroke="1.25" aria-hidden="true" />
       </div>
     </mediaNodePreview>
-    <generationFailure v-if="failureReason && !uploading" :message="failureReason" @close="generationState.dismissFailure" />
     <template #bottom>
       <generationCard :editor="promptEditor">
         <template #header>
@@ -153,7 +156,7 @@
             <el-button text :disabled="cancelling || deleting || uploading || actionsBusy"
               @click="generationState.cancel().catch(error => showNodeError(error, '放弃拼接失败'))">放弃拼接</el-button>
             <el-button :disabled="cancelling || deleting || uploading || actionsBusy"
-              @click="generationState.resume().catch(error => reportError(error, '视频拼接失败'))">重试拼接</el-button>
+              @click="generationState.resume().catch(error => reportError(error, t`视频拼接失败`))">重试拼接</el-button>
           </div>
           <div v-else class="generationActions">
             <mediaPrice v-if="priceInput && !running && !pendingRecovery" :quote="mediaQuote" />
@@ -183,7 +186,8 @@
 import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
-import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
+import { locale, msg, t, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
+import { refreshedMediaUrl, useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { computed, inject, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
 import { ElButton, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
@@ -567,35 +571,44 @@ const mediaCounts = computed(() => ({
 const matchingModes = computed(() => getMatchingModes(selectedModel.value));
 
 function getMatchingModes(choice?: NodeMediaModel, counts = mediaCounts.value) {
-  return (choice?.mode ?? []).filter(mode => !getModeDisabledReason(mode, counts));
+  return (choice?.mode ?? []).filter(mode => !getModeIssue(mode, counts));
 }
 
-// 下拉提示、自动切换和提交校验使用同一套引用规则，文本不占媒体名额。
-function getModeDisabledReason(mode: string | string[], counts = mediaCounts.value) {
+function getModeDisabledReason(mode: string | string[]) {
+  return getModeIssue(mode, mediaCounts.value)?.() ?? "";
+}
+
+function formatMediaTypes(labels: string[], type: "conjunction" | "disjunction") {
+  const names = labels.map(label => translate(label));
+  if (typeof Intl.ListFormat !== "function") return names.join(type === "disjunction" ? " / " : " + ");
+  return new Intl.ListFormat(locale.value, { type }).format(names);
+}
+
+// 下拉提示、自动切换和提交校验共用引用规则。仅在显示提示时取译文，避免切换语言触发模式选择。
+function getModeIssue(mode: string | string[], counts: typeof mediaCounts.value) {
   const { image, video, audio } = counts;
   if (Array.isArray(mode)) {
     const supported: string[] = [];
     let maxCount = 0;
     for (const [type, label] of [["image", "图片"], ["video", "视频"], ["audio", "音频"]] as const) {
       const limit = Number(mode.find(item => item.startsWith(`${type}Reference:`))?.split(":")[1] ?? 0);
-      if (!Number.isInteger(limit) || limit < 0) return "当前模式的参考数量配置无效";
+      if (!Number.isInteger(limit) || limit < 0) return () => t`当前模式的参考数量配置无效`;
       if (limit) supported.push(label);
       maxCount += limit;
-      if (counts[type] > limit) return limit ? `最多连接${label}节点（${limit}个）` : `请断开${label}节点`;
+      if (counts[type] > limit) return () => limit ? t`最多连接${translate(label)}节点（${limit}个）` : t`请断开${translate(label)}节点`;
     }
-    if (image || video || audio) return "";
-    if (!supported.length) return "当前模式未配置可用的参考素材";
-    if (maxCount === 1) return `需要连接${supported[0]}节点（1个）`;
-    const types = supported.length === 1 ? supported[0] : `${supported.slice(0, -1).join("、")}或${supported.at(-1)}`;
-    return `需要连接${types}节点（至少1个）`;
+    if (image || video || audio) return;
+    if (!supported.length) return () => t`当前模式未配置可用的参考素材`;
+    if (maxCount === 1) return () => t`需要连接${translate(supported[0]!)}节点（1个）`;
+    return () => t`需要连接${formatMediaTypes(supported, "disjunction")}节点（至少1个）`;
   }
-  const extra = [mode === "text" && image && "图片", video && "视频", audio && "音频"].filter(Boolean);
-  if (extra.length) return `请断开${extra.join("、")}节点`;
-  if (mode === "text") return "";
-  if (mode === "singleImage") return image === 1 ? "" : "需要连接图片节点（1个）";
-  if (mode === "startEndRequired") return image === 2 ? "" : "需要连接图片节点（2个）";
-  if (mode === "endFrameOptional" || mode === "startFrameOptional") return image >= 1 && image <= 2 ? "" : "需要连接图片节点（1至2个）";
-  return "暂不支持此生成模式";
+  const extra = [mode === "text" && image && "图片", video && "视频", audio && "音频"].filter(item => typeof item === "string");
+  if (extra.length) return () => t`请断开${formatMediaTypes(extra, "conjunction")}节点`;
+  if (mode === "text") return;
+  if (mode === "singleImage") return image === 1 ? undefined : () => t`需要连接图片节点（1个）`;
+  if (mode === "startEndRequired") return image === 2 ? undefined : () => t`需要连接图片节点（2个）`;
+  if (mode === "endFrameOptional" || mode === "startFrameOptional") return image >= 1 && image <= 2 ? undefined : () => t`需要连接图片节点（1至2个）`;
+  return () => t`暂不支持此生成模式`;
 }
 
 function getDurations(choice: NodeMediaModel) {
@@ -729,24 +742,24 @@ const toolbarDisabled = computed(() => actionsBusy.value || generating.value || 
 const submissionInputs = computed(() => data.value.retake ? retakeInputs.value : [generationInput.value]);
 function inputError(choice: NodeMediaModel) {
   if (data.value.retake && choice.providerId === "multiTenant") {
-    if (trackClips.value.length > maxRetakeClips) return `一次最多重拍 ${maxRetakeClips} 个片段`;
+    if (trackClips.value.length > maxRetakeClips) return t`一次最多重拍 ${maxRetakeClips} 个片段`;
     if (trackClips.value.some((clip, index, clips) => index > 0 && clip.start < clips[index - 1]!.start + clips[index - 1]!.length - 0.000001)) {
-      return "重拍片段不能互相重叠，请调整选区";
+      return t`重拍片段不能互相重叠，请调整选区`;
     }
   }
-  if (data.value.retake && !retakeReady.value) return "请连接一个原视频，选择不超出原片的 4–30 秒片段，并为每个片段填写提示词";
+  if (data.value.retake && !retakeReady.value) return t`请连接一个原视频，选择不超出原片的 4–30 秒片段，并为每个片段填写提示词`;
   const unsupported = data.value.retake ? trackClips.value.find(clip => requestDuration(clip.length, choice) === undefined) : undefined;
-  if (unsupported) return `当前模型不支持 ${tenth(unsupported.length)} 秒片段四舍五入后的 ${Math.round(unsupported.length)} 秒，请调整片段时长`;
+  if (unsupported) return t`当前模型不支持 ${tenth(unsupported.length)} 秒片段四舍五入后的 ${Math.round(unsupported.length)} 秒，请调整片段时长`;
   const inputs = submissionInputs.value;
-  if (!inputs.every(Boolean)) return "提示词引用的素材已失效，请重新选择引用";
-  if (inputs.some(input => !input!.prompt)) return "请输入生成提示词";
+  if (!inputs.every(Boolean)) return t`提示词引用的素材已失效，请重新选择引用`;
+  if (inputs.some(input => !input!.prompt)) return t`请输入生成提示词`;
   const missing = refList.value.findIndex(item => item.value === undefined);
-  if (missing >= 0) return `参考 ${missing + 1} 暂无内容，请先补充引用内容`;
+  if (missing >= 0) return t`参考 ${missing + 1} 暂无内容，请先补充引用内容`;
   for (const match of inputs.flatMap(input => [...input!.prompt.matchAll(/\{\{ref (\d+)\}\}/g)])) {
     const reference = refList.value[Number(match[1]) - 1];
-    if (reference?.dataType === "STRING" && !reference.value?.trim()) return `参考 ${match[1]} 的文本为空，请补充内容或移除提示词中的引用`;
+    if (reference?.dataType === "STRING" && !reference.value?.trim()) return t`参考 ${match[1]} 的文本为空，请补充内容或移除提示词中的引用`;
   }
-  if (choice.mode?.length && !matchingModes.value.length) return "当前模型没有适合这些参考素材的生成模式，请更换模型或调整引用";
+  if (choice.mode?.length && !matchingModes.value.length) return t`当前模型没有适合这些参考素材的生成模式，请更换模型或调整引用`;
   return "";
 }
 const generationDisabled = computed(() => {
@@ -756,13 +769,13 @@ const generationDisabled = computed(() => {
   return inputError(choice);
 });
 // 重拍从点击开始到拼接完成都遮罩节点并说明当前阶段；遮罩时底部面板隐藏，改由标题栏停止。
-const retakeStage = ref("");
-watch(generating, value => { if (!value) retakeStage.value = ""; });
+const retakeStage = shallowRef<MessageDescriptor>();
+watch(generating, value => { if (!value) retakeStage.value = undefined; });
 const nodeProcessing = computed(() => {
   if (!data.value.retake || !generating.value) return generationText.value || uploading.value;
-  if (generationState.remoteLocked.value) return { text: "其他成员正在重拍片段…" };
+  if (generationState.remoteLocked.value) return { text: t`其他成员正在重拍片段…` };
   return {
-    text: retakeStage.value || "正在重拍片段…",
+    text: retakeStage.value ? translate(retakeStage.value) : t`正在重拍片段…`,
     cancelling: cancelling.value,
     cancel: generationState.requestStop,
   };
@@ -820,15 +833,17 @@ const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? ou
 const logPath = computed(() => outputFile.value && getGenerationLogPath(outputFile.value.url));
 // 复用两个 files.useFileUrl 槽位：平时只占一个；打开详情期间若节点切换历史视频，另一槽位接管新输出，原视频待关窗后自动释放。
 const slotFiles = [shallowRef<NodeMediaValue>(), shallowRef<NodeMediaValue>()] as const;
+const slotRevisions = [ref(0), ref(0)] as const;
 const slotFailed = [false, false];
 const activeSlot = ref<0 | 1>(0);
 const pinnedSlot = ref<0 | 1>();
 function useSlotUrl(slot: 0 | 1) {
-  return files.useFileUrl(slotFiles[slot], error => {
+  const src = files.useFileUrl(slotFiles[slot], error => {
     slotFailed[slot] = true;
     if (activeSlot.value === slot) showNodeError(error, "视频读取失败");
     else console.error("读取视频详情失败", error);
   });
+  return computed(() => refreshedMediaUrl(src.value, slotRevisions[slot].value));
 }
 const slotUrls = [useSlotUrl(0), useSlotUrl(1)] as const;
 const previewUrl = computed(() => slotUrls[activeSlot.value].value);
@@ -847,6 +862,7 @@ function syncOutputSlot(next: NodeMediaValue | undefined, refresh = false) {
   const target: 0 | 1 = pinned === current ? (current === 0 ? 1 : 0) : current;
   activeSlot.value = target;
   slotFailed[target] = false;
+  slotRevisions[target].value = refresh ? Date.now() : 0;
   slotFiles[target].value = next ? { ...next } : undefined;
 }
 
@@ -854,7 +870,7 @@ watch(outputFile, next => syncOutputSlot(next), { immediate: true });
 
 function selectHistoryOutput(value: NodeMediaValue) {
   const next = { ...value };
-  if (outputFile.value?.url === next.url) (node.data as { mediaSize?: unknown }).mediaSize = undefined;
+  if (outputFile.value?.url === next.url) invalidate();
   outputs.value.video = { dataType: "VIDEO", value: next };
   syncOutputSlot(next, true);
 }
@@ -906,7 +922,7 @@ const outputDuration = computed(() => player.value?.sourceSrc() === previewUrl.v
 const outputDurationPreview = computed(() => outputDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
 const outputPreviewVersion = computed(() => player.value?.sourceSrc() === previewUrl.value ? player.value.previewSourceVersion : "");
 // 节点记住正在显示的视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
-const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(displayFile);
+const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize, invalidate } = useMediaSize(displayFile);
 watch(videoAspect, async () => {
   await nextTick();
   updateNodeInternals();
@@ -1074,7 +1090,7 @@ async function startGeneration(choice = selectedModel.value) {
       return result;
     }
     // 每个片段截取后单独提交；全部完成后再替换回原片对应区间。
-    retakeStage.value = `正在截取 ${retake.clips.length} 个片段…`;
+    retakeStage.value = msg`正在截取 ${retake.clips.length} 个片段…`;
     const workspace = getPlatformName() ? undefined : files.getWorkspaceFiles();
     const engine = workspace ? await ffmpeg(controller.signal) : undefined;
     if (workspace) {
@@ -1095,7 +1111,7 @@ async function startGeneration(choice = selectedModel.value) {
       }
       items.push({ input: { ...inputs[index]!, videos: [{ path: videoPath, mimeType: "video/mp4" }], directory }, recoveryData: { source: retake.source, ...clip, duration } });
     }
-    retakeStage.value = `正在生成 ${items.length} 个片段…`;
+    retakeStage.value = msg`正在生成 ${items.length} 个片段…`;
     const results = await generationState.generateBatch("video", items, controller.signal);
     const [result] = await applyRetake(directory, results, items.map(item => item.recoveryData), controller.signal);
     controller.signal.throwIfAborted();
@@ -1118,7 +1134,7 @@ async function applyRetake(directory: string, results: NodeMediaResult[][], clip
     return { start, end, duration, path: result.path };
   });
   const videoPath = `assets/${id}/retake${crypto.randomUUID()}.mp4`;
-  retakeStage.value = "正在拼接视频…";
+  retakeStage.value = msg`正在拼接视频…`;
   if (getPlatformName()) {
     await runMediaJob<void>("/api/workspaces/processMedia", {
       directory, source, output: videoPath, options: { action: "splice", replacements },
