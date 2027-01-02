@@ -27,6 +27,32 @@
 
     <div class="rcBody">
       <details class="exampleSection" open>
+        <summary><strong>官方锚定角色库</strong><span>{{ officialRoles.length }} 个官方角色文字设定 · 登记后写入项目角色资产记录</span></summary>
+        <div class="officialRoleGrid">
+          <article v-for="role in officialRoles" :key="role.id" class="officialRoleCard">
+            <div class="officialRoleHead">
+              <strong>{{ role.name }}</strong>
+              <el-tag size="small" type="info">{{ role.genre }} · {{ role.style }}</el-tag>
+            </div>
+            <p>{{ role.appearance }}</p>
+            <p class="officialRoleMeta">{{ role.personality }}</p>
+            <div class="officialRoleTags">
+              <el-tag v-for="tag in role.tags" :key="tag" size="small">{{ tag }}</el-tag>
+            </div>
+            <div class="officialRoleFooter">
+              <span>音色建议：{{ role.voiceHint }}</span>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="officialSavingId === role.id"
+                :disabled="isOfficialRegistered(role.id)"
+                @click="registerOfficialRole(role)">{{ isOfficialRegistered(role.id) ? "已登记" : "登记角色资产" }}</el-button>
+            </div>
+          </article>
+        </div>
+      </details>
+
+      <details class="exampleSection" open>
         <summary><strong>角色示例</strong><span>{{ exampleRoles.length }} 个虚构角色 · 每人含立绘、三视图和 6 张独立表情 · 仅界面展示，不写入项目</span></summary>
         <div class="exampleToolbar">
           <span class="exampleFilterLabel">题材</span>
@@ -187,6 +213,7 @@ import { addBusinessRecord, readBusinessRecords, type BusinessRecord } from "@/l
 import type { VisualAssetEntry } from "@toonflow/world-state";
 import exampleRoleCard from "@/components/exampleRoleCard.vue";
 import { exampleRoles, exampleRoleGenres } from "@/lib/exampleRoles";
+import { officialRoles, type OfficialRole } from "@/lib/officialRoles";
 import assetCoverage from "./assetCoverage.vue";
 import lockDialog from "./lockDialog.vue";
 
@@ -196,6 +223,40 @@ const assetRecords = ref<BusinessRecord[]>([]);
 const assetTitle = ref("");
 const assetError = ref("");
 const assetSaving = ref(false);
+const officialSavingId = ref("");
+
+function isOfficialRegistered(roleId: string) {
+  return assetRecords.value.some(record => record.fields.officialRoleId === roleId);
+}
+
+async function registerOfficialRole(role: OfficialRole) {
+  const directory = workspace.project?.directory;
+  if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
+  if (isOfficialRegistered(role.id)) { ElMessage.info("该官方角色已登记"); return; }
+  officialSavingId.value = role.id;
+  try {
+    await addBusinessRecord(directory, "character", {
+      title: role.name,
+      fields: {
+        source: "officialAnchor",
+        officialRoleId: role.id,
+        genre: role.genre,
+        style: role.style,
+        appearance: role.appearance,
+        personality: role.personality,
+        tags: role.tags,
+        voiceHint: role.voiceHint,
+        sampleLine: role.sampleLine,
+      },
+    });
+    await loadAssets();
+    ElMessage.success(`已登记官方角色：${role.name}`);
+  } catch (error) {
+    ElMessage.error(`登记官方角色失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    officialSavingId.value = "";
+  }
+}
 
 async function loadAssets() {
   const directory = workspace.project?.directory;
@@ -700,4 +761,47 @@ watch(() => workspace.project?.directory, async directory => {
 
 .stubTag { margin-left: 4px; }
 .hashText { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; }
+
+.officialRoleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  padding: 10px 12px 12px;
+
+  .officialRoleCard {
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    padding: 10px;
+    background: var(--el-bg-color);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+
+    .officialRoleHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 14px;
+    }
+
+    p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--el-text-color-regular); }
+    .officialRoleMeta { color: var(--el-text-color-secondary); }
+
+    .officialRoleTags { display: flex; gap: 4px; flex-wrap: wrap; }
+
+    .officialRoleFooter {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px dashed var(--el-border-color-lighter);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+
+      span { font-size: 11px; color: var(--el-text-color-secondary); }
+    }
+  }
+}
 </style>

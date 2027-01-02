@@ -3,6 +3,10 @@
     <div class="exampleViewTabs" role="tablist" :aria-label="`${role.name}示例视图`">
       <button v-for="view in characterViews" :key="view.value" type="button" role="tab" :aria-selected="activeView === view.value" :class="{ active: activeView === view.value }" @click="activeView = view.value">{{ view.label }}</button>
     </div>
+    <div class="galleryActions">
+      <el-button size="small" text type="primary" :loading="exporting" @click="handleExport">导出长图</el-button>
+      <el-button size="small" text type="primary" :loading="sharing" @click="handleShare">分享</el-button>
+    </div>
 
     <button v-if="activeView !== 'expressions'" type="button" class="exampleMainImage" :aria-label="`放大查看${role.name}的${viewLabel}`" @click="previewImage(activeImage, `${role.name} · ${viewLabel}`)">
       <img :src="activeImage" :alt="`${role.name}的 AI 示例${viewLabel}`" loading="lazy" decoding="async" />
@@ -24,7 +28,9 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { ElMessage } from "element-plus";
 import type { ExampleRole } from "@/lib/exampleRoles";
+import { downloadRoleGalleryLongImage, shareRoleGalleryLongImage } from "@/lib/roleGalleryExport";
 
 const props = defineProps<{ role: ExampleRole }>();
 
@@ -39,6 +45,34 @@ const activeView = ref<CharacterView>("image");
 const previewVisible = ref(false);
 const previewSrc = ref("");
 const previewTitle = ref("");
+const exporting = ref(false);
+const sharing = ref(false);
+
+async function handleExport() {
+  exporting.value = true;
+  try {
+    const result = await downloadRoleGalleryLongImage(props.role);
+    ElMessage.success(result.fromCache ? "已导出长图（来自 7 天缓存）" : "角色设定长图已导出");
+  } catch (error) {
+    ElMessage.error(`导出长图失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    exporting.value = false;
+  }
+}
+
+async function handleShare() {
+  sharing.value = true;
+  try {
+    const result = await shareRoleGalleryLongImage(props.role);
+    if (result === "shared") ElMessage.success("已调起系统分享");
+    else if (result === "copied") ElMessage.success("已复制角色设定，可粘贴分享");
+    else if (result === "downloaded") ElMessage.success("当前环境不支持系统分享，已下载长图");
+  } catch (error) {
+    ElMessage.error(`分享失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    sharing.value = false;
+  }
+}
 
 const viewLabel = computed(() => characterViews.find(view => view.value === activeView.value)?.label ?? "立绘");
 const activeImage = computed(() => activeView.value === "threeView" ? props.role.threeView : props.role.image);
@@ -70,6 +104,13 @@ function previewImage(src: string, title: string) {
     &.active { color: var(--el-color-primary); background: var(--el-color-primary-light-9); font-weight: 600; }
     &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 1px; }
   }
+}
+
+.galleryActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px 8px 0;
 }
 
 .exampleMainImage {

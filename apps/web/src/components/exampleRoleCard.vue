@@ -7,15 +7,54 @@
       <p class="examplePersonality">{{ role.personality }}</p>
       <div class="exampleTags"><span v-for="tag in role.tags" :key="tag">{{ tag }}</span></div>
       <div class="exampleProfile"><span>正面 / 侧面 / 背面</span><span>{{ role.expressions.length }} 张独立表情</span></div>
+      <div class="exampleActions">
+        <el-button size="small" text type="primary" @click="previewVoice">语音试配</el-button>
+        <el-button size="small" text type="primary" @click="applyToStoryboard">代入分镜</el-button>
+      </div>
     </div>
   </article>
 </template>
 
 <script setup lang="ts">
+import { inject } from "vue";
+import { ElMessage } from "element-plus";
 import type { ExampleRole } from "@/lib/exampleRoles";
 import exampleRoleGallery from "@/components/exampleRoleGallery.vue";
 
-defineProps<{ role: ExampleRole }>();
+const props = defineProps<{ role: ExampleRole }>();
+const switchWorkspacePanel = inject<((panel: string, tab?: string) => Promise<boolean>) | undefined>("switchWorkspacePanel", undefined);
+
+function previewVoice() {
+  const text = `${props.role.name}，${props.role.personality}`;
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) { ElMessage.warning("当前环境不支持文本朗读"); return; }
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "zh-CN";
+    utterance.rate = 1;
+    window.speechSynthesis.speak(utterance);
+    ElMessage.info(`正在试配音色：${props.role.name}`);
+  } catch (error) {
+    ElMessage.warning(`语音试配失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function applyToStoryboard() {
+  try {
+    localStorage.setItem("storyboard_role_apply", JSON.stringify({
+      name: props.role.name,
+      appearance: props.role.appearance,
+      personality: props.role.personality,
+      tags: props.role.tags,
+      at: Date.now(),
+    }));
+  } catch {
+    ElMessage.error("无法写入角色代入数据，请检查浏览器存储权限");
+    return;
+  }
+  ElMessage.success(`已代入分镜：${props.role.name}`);
+  await switchWorkspacePanel?.("storyboard");
+}
 </script>
 
 <style scoped lang="scss">
@@ -58,5 +97,14 @@ defineProps<{ role: ExampleRole }>();
   border-top: 1px solid var(--el-border-color-lighter);
 
   span { background: transparent; border: 1px solid var(--el-border-color-lighter); }
+}
+
+.exampleActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
 }
 </style>

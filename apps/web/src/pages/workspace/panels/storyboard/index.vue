@@ -167,8 +167,13 @@
         <el-table-column label="角色" width="120">
           <template #default="{ row }"><el-input v-model="row.character" size="small" :aria-label="`第 ${rowIndex(row) + 1} 镜角色`" /></template>
         </el-table-column>
-        <el-table-column label="对白" min-width="180">
-          <template #default="{ row }"><el-input v-model="row.dialogue" size="small" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }" :aria-label="`第 ${rowIndex(row) + 1} 镜对白`" /></template>
+        <el-table-column label="对白" min-width="200">
+          <template #default="{ row }">
+            <div class="dialogueCell">
+              <el-input v-model="row.dialogue" size="small" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }" :aria-label="`第 ${rowIndex(row) + 1} 镜对白`" />
+              <el-button size="small" text type="primary" :disabled="!canSpeakDialogue(row.dialogue)" @click="speakDialogue(row)">试听</el-button>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="时长(秒)" width="100">
           <template #default="{ row }">
@@ -217,6 +222,45 @@
     </section>
 
     <div v-if="rows.length" class="sbColumns">
+      <section class="sbSection">
+        <div class="sectionHeader">
+          <h3>角色卡</h3>
+          <span class="sceneNote">{{ characterCards.length }} 个角色</span>
+        </div>
+        <div v-if="characterCards.length" class="sbCardGrid">
+          <article v-for="card in characterCards" :key="card.name" class="sbCard">
+            <div class="sbCardHead">
+              <strong>{{ card.name }}</strong>
+              <el-tag size="small">{{ card.shots }} 镜</el-tag>
+            </div>
+            <p class="sbCardMeta">音色：{{ card.voice || "未映射" }}</p>
+            <p class="sbCardMeta">场景：{{ card.scenes.length ? card.scenes.join("、") : "未分配" }}</p>
+            <p class="sbCardMeta">情绪：{{ card.emotions.length ? card.emotions.join("、") : "未标注" }}</p>
+            <p class="sbCardLine">{{ card.sampleDialogue || "暂无对白" }}</p>
+          </article>
+        </div>
+        <p v-else class="sceneNote">分镜表中填写角色后自动生成角色卡。</p>
+      </section>
+
+      <section class="sbSection">
+        <div class="sectionHeader">
+          <h3>场景卡</h3>
+          <span class="sceneNote">{{ sceneCards.length }} 个场景</span>
+        </div>
+        <div v-if="sceneCards.length" class="sbCardGrid">
+          <article v-for="card in sceneCards" :key="card.id" class="sbCard">
+            <div class="sbCardHead">
+              <strong>{{ card.name }}</strong>
+              <el-tag size="small">{{ card.shots }} 镜</el-tag>
+            </div>
+            <p class="sbCardMeta">角色：{{ card.characters.length ? card.characters.join("、") : "未标注" }}</p>
+            <p class="sbCardMeta">状态：{{ card.hasSceneAsset ? "已有场景图" : "缺少场景图" }}</p>
+            <p class="sbCardLine">{{ card.sampleContent || "暂无画面内容" }}</p>
+          </article>
+        </div>
+        <p v-else class="sceneNote">为镜头分配场景或填写画面内容后自动生成场景卡。</p>
+      </section>
+
       <section class="sbSection">
         <h3>情绪曲线</h3>
         <div class="emotionCurve">
@@ -387,7 +431,10 @@
         </div>
         <p class="previewField"><strong>角色：</strong>{{ previewRow.character || "—" }}</p>
         <p class="previewContent">{{ previewRow.content || "（无画面内容）" }}</p>
-        <p class="previewField"><strong>对白：</strong>{{ previewRow.dialogue || "无" }}</p>
+        <p class="previewField">
+          <strong>对白：</strong>{{ previewRow.dialogue || "无" }}
+          <el-button v-if="canSpeakDialogue(previewRow.dialogue)" size="small" text type="primary" @click="speakDialogue(previewRow)">试听对白</el-button>
+        </p>
       </template>
       <template #footer>
         <el-button size="small" :disabled="previewIndex <= 0" aria-label="上一镜" @click="stepPreview(-1)">上一镜</el-button>
@@ -596,6 +643,126 @@ const recommendedScenes = computed(() => builtinScenes
   .slice(0, 4));
 
 const projectScenes = ref<{ id: string; name: string; hasSceneAsset: boolean }[]>([]);
+const voiceMap = ref<Record<string, string>>({});
+
+interface CharacterCard {
+  name: string;
+  shots: number;
+  voice: string;
+  scenes: string[];
+  emotions: string[];
+  sampleDialogue: string;
+}
+
+interface SceneCard {
+  id: string;
+  name: string;
+  shots: number;
+  characters: string[];
+  hasSceneAsset: boolean;
+  sampleContent: string;
+}
+
+function splitCharacters(value: string) {
+  return value
+    .split(/[、,，/;；\s]+/)
+    .map(item => item.trim())
+    .filter(item => item && !["无", "—", "-"].includes(item));
+}
+
+function canSpeakDialogue(value: string) {
+  const text = String(value ?? "").trim();
+  return Boolean(text) && !["无", "—", "-", "（无）"].includes(text);
+}
+
+function speakDialogue(row: unknown) {
+  const dialogue = String((row as ShotRow).dialogue ?? "").trim();
+  if (!canSpeakDialogue(dialogue)) { ElMessage.warning("当前镜头没有可试听的对白"); return; }
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) { ElMessage.warning("当前环境不支持文本朗读"); return; }
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(dialogue);
+    utterance.lang = "zh-CN";
+    utterance.rate = 1;
+    window.speechSynthesis.speak(utterance);
+    ElMessage.info("正在试听当前对白");
+  } catch (error) {
+    ElMessage.warning(`试听失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+const characterCards = computed<CharacterCard[]>(() => {
+  const map = new Map<string, { name: string; shots: number; scenes: Set<string>; emotions: Set<string>; sampleDialogue: string }>();
+  const sceneNames = new Map(projectScenes.value.map(scene => [scene.id, scene.name]));
+  for (const row of rows.value) {
+    const dialogue = String(row.dialogue ?? "").trim();
+    let names = splitCharacters(String(row.character ?? ""));
+    if (!names.length && canSpeakDialogue(dialogue)) names = ["旁白"];
+    const sceneName = row.sceneId ? sceneNames.get(row.sceneId) ?? row.sceneId : "未分配场景";
+    for (const name of names) {
+      const card = map.get(name) ?? { name, shots: 0, scenes: new Set<string>(), emotions: new Set<string>(), sampleDialogue: "" };
+      card.shots += 1;
+      card.scenes.add(sceneName);
+      if (row.emotion?.trim()) card.emotions.add(row.emotion.trim());
+      if (!card.sampleDialogue && canSpeakDialogue(dialogue)) card.sampleDialogue = dialogue;
+      map.set(name, card);
+    }
+  }
+  return [...map.values()].map(card => ({
+    name: card.name,
+    shots: card.shots,
+    voice: voiceMap.value[card.name] ?? "",
+    scenes: [...card.scenes],
+    emotions: [...card.emotions],
+    sampleDialogue: card.sampleDialogue,
+  }));
+});
+
+const sceneCards = computed<SceneCard[]>(() => {
+  const map = new Map<string, { id: string; name: string; shots: number; characters: Set<string>; hasSceneAsset: boolean; sampleContent: string }>();
+  const projectMap = new Map(projectScenes.value.map(scene => [scene.id, scene]));
+  for (const row of rows.value) {
+    const id = row.sceneId || "unassigned";
+    const scene = id === "unassigned" ? undefined : projectMap.get(id);
+    const name = id === "unassigned" ? "未分配场景" : scene?.name ?? id;
+    const card = map.get(id) ?? { id, name, shots: 0, characters: new Set<string>(), hasSceneAsset: Boolean(scene?.hasSceneAsset), sampleContent: "" };
+    card.shots += 1;
+    for (const character of splitCharacters(String(row.character ?? ""))) card.characters.add(character);
+    if (!card.sampleContent && row.content?.trim()) card.sampleContent = row.content.trim();
+    map.set(id, card);
+  }
+  for (const scene of projectScenes.value) {
+    if (map.has(scene.id)) continue;
+    map.set(scene.id, { id: scene.id, name: scene.name, shots: 0, characters: new Set<string>(), hasSceneAsset: scene.hasSceneAsset, sampleContent: "" });
+  }
+  return [...map.values()].map(card => ({
+    id: card.id,
+    name: card.name,
+    shots: card.shots,
+    characters: [...card.characters],
+    hasSceneAsset: card.hasSceneAsset,
+    sampleContent: card.sampleContent,
+  }));
+});
+
+async function loadVoiceMap() {
+  const directory = workspace.project?.directory;
+  if (!directory) { voiceMap.value = {}; return; }
+  try {
+    const records = await readBusinessRecords(directory, "audio");
+    if (workspace.project?.directory !== directory) return;
+    const next: Record<string, string> = {};
+    for (const record of records) {
+      if (record.fields.kind !== "voiceMap") continue;
+      const role = String(record.fields.role ?? "").trim();
+      const voice = String(record.fields.voice ?? "").trim();
+      if (role && voice) next[role] = voice;
+    }
+    voiceMap.value = next;
+  } catch {
+    if (workspace.project?.directory === directory) voiceMap.value = {};
+  }
+}
 
 /** 只读读取项目 World State 的场景，用于替换内置参考；不创建或写入文件。 */
 async function loadProjectScenes() {
@@ -622,6 +789,7 @@ async function refreshProjectScenes() {
   sceneRefreshing.value = true;
   try {
     await loadProjectScenes();
+    await loadVoiceMap();
     ElMessage.success(projectScenes.value.length ? `已刷新 ${projectScenes.value.length} 个场景` : "当前项目还没有场景");
   } finally {
     sceneRefreshing.value = false;
@@ -1728,6 +1896,30 @@ async function deleteHistoryRecord(record: BusinessRecord) {
   }
 }
 
+function consumeRoleApply() {
+  try {
+    const raw = localStorage.getItem("storyboard_role_apply");
+    if (!raw) return;
+    localStorage.removeItem("storyboard_role_apply");
+    const data = JSON.parse(raw) as { name?: unknown; appearance?: unknown; personality?: unknown; sampleLine?: unknown };
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    if (!name) return;
+    addShot();
+    const row = rows.value[rows.value.length - 1];
+    if (!row) return;
+    row.character = name;
+    row.content = [data.appearance, data.personality]
+      .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+      .join(" ")
+      .trim();
+    row.dialogue = typeof data.sampleLine === "string" && data.sampleLine.trim() ? data.sampleLine.trim() : "无";
+    row.shot = String(rows.value.length);
+    ElMessage.success(`已将角色「${name}」代入分镜`);
+  } catch {
+    // 角色代入数据格式异常时忽略，不影响分镜初始化。
+  }
+}
+
 async function applyExternalStory(event: Event) {
   const detail = (event as CustomEvent<{ story?: string; recordId?: string; title?: string; origin?: string }>).detail;
   if (!detail?.story) return;
@@ -1772,6 +1964,7 @@ onBeforeUnmount(() => {
   shotController = undefined;
   if (autosaveTimer) clearTimeout(autosaveTimer);
   if (historyTimer) clearTimeout(historyTimer);
+  window.speechSynthesis?.cancel();
   const directory = workspace.project?.directory;
   if (directory && dirty.value && rows.value.length) {
     void persistDraft(directory).catch(() => undefined);
@@ -1829,7 +2022,9 @@ watch(() => workspace.project?.directory, async (directory, previous) => {
   loadPromptTemplate();
   if (directory) await loadLatest();
   await loadProjectScenes();
+  await loadVoiceMap();
   hydrating = false;
+  consumeRoleApply();
 }, { immediate: true });
 </script>
 
@@ -2044,6 +2239,54 @@ watch(() => workspace.project?.directory, async (directory, previous) => {
   }
 
   .emotionLabel { font-size: 10px; color: var(--el-text-color-secondary); }
+}
+
+.dialogueCell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.sbCardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.sbCard {
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  .sbCardHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .sbCardMeta {
+    margin: 0;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+    line-height: 1.5;
+  }
+
+  .sbCardLine {
+    margin: 4px 0 0;
+    padding-top: 6px;
+    border-top: 1px dashed var(--el-border-color-lighter);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-text-color-regular);
+    word-break: break-word;
+  }
 }
 
 .sceneList {

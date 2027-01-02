@@ -54,6 +54,30 @@
       <div v-if="!filteredRoleExamples.length && !filteredAssetExamples.length" class="exampleEmpty">该分类暂无示例，请切换其他分类。</div>
     </details>
 
+    <details class="exampleSection" open>
+      <summary><strong>内置图像素材库</strong><span>{{ builtinAssets.length }} 条（26 角色 · 27 场景 · 1 封面）· 不进入真实台账</span></summary>
+      <div class="exampleToolbar">
+        <span class="exampleFilterLabel">分类</span>
+        <div class="exampleFilters">
+          <button v-for="category in builtinCategories" :key="category.value" type="button" class="exampleFilterButton" :class="{ active: builtinCategory === category.value }" :aria-pressed="builtinCategory === category.value" @click="builtinCategory = category.value">{{ category.label }}</button>
+        </div>
+      </div>
+      <div class="assetExampleGrid">
+        <article v-for="asset in filteredBuiltinAssets" :key="asset.id" class="assetExampleCard">
+          <button type="button" class="examplePortrait" :aria-label="`放大查看${asset.name}`" @click="previewBuiltinAsset(asset)">
+            <img :src="asset.image" :alt="`${asset.name}的内置图像素材`" loading="lazy" decoding="async" />
+            <span class="exampleFormat">{{ asset.kind }}</span>
+            <span class="exampleBadge">点击放大</span>
+          </button>
+          <div class="exampleCardBody">
+            <div class="exampleTitle"><strong>{{ asset.name }}</strong><span>{{ asset.genre }}</span></div>
+            <p>{{ asset.description }}</p>
+            <div class="exampleTags"><span v-for="tag in asset.tags" :key="tag">{{ tag }}</span></div>
+          </div>
+        </article>
+      </div>
+    </details>
+
     <div v-if="viewMode === 'ledger'" class="ledgerContent">
       <div v-if="filteredLedger.length === 0" class="emptyWrap">
         <el-empty description="暂无资产调用记录">
@@ -136,6 +160,7 @@ import { IconLink, IconVideo, IconPlus as Plus } from "@tabler/icons-vue";
 import { countAssetReferences, summarizeAssetCalls } from "@toonflow/world-state";
 import { useWorldStateStore } from "@/stores/worldState";
 import { exampleRoles } from "@/lib/exampleRoles";
+import { builtinAssets, builtinAssetCategoryLabels, type BuiltinAsset, type BuiltinAssetCategory } from "@/lib/builtinAssets";
 import cityAlleyScene from "@/assets/examples/cityAlleySceneValid.jpg";
 import qingyunMountainScene from "@/assets/examples/qingyunMountainScene.jpg";
 import silentEvidenceCover from "@/assets/examples/silentEvidenceCover.jpg";
@@ -277,11 +302,22 @@ const filteredAssetExamples = computed(() => assetCategory.value === "all"
 const assetPreviewVisible = ref(false);
 const assetPreviewImage = ref("");
 const assetPreviewTitle = ref("");
+const builtinCategories = (Object.keys(builtinAssetCategoryLabels) as ("all" | BuiltinAssetCategory)[]).map(value => ({ label: builtinAssetCategoryLabels[value], value }));
+const builtinCategory = ref<"all" | BuiltinAssetCategory>("all");
+const filteredBuiltinAssets = computed(() => builtinCategory.value === "all"
+  ? builtinAssets
+  : builtinAssets.filter(asset => asset.category === builtinCategory.value));
 
 function previewAsset(asset: AssetExample) {
   if (!asset.image) return;
   assetPreviewImage.value = asset.image;
   assetPreviewTitle.value = `${asset.name}（AI 示例）`;
+  assetPreviewVisible.value = true;
+}
+
+function previewBuiltinAsset(asset: BuiltinAsset) {
+  assetPreviewImage.value = asset.image;
+  assetPreviewTitle.value = `${asset.name}（内置图像素材）`;
   assetPreviewVisible.value = true;
 }
 
