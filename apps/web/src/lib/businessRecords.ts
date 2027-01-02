@@ -15,6 +15,7 @@ export const businessModules = {
   agentCommand: "Agent 指挥",
   insight: "智能驾驶舱",
   storyboard: "分镜生成",
+  storyboardScript: "分镜剧本",
   worldState: "世界状态",
   character: "角色资产",
   assetLibrary: "资产库",

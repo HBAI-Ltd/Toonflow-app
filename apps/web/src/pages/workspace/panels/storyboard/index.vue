@@ -23,6 +23,7 @@
         <el-button size="small" :icon="FolderOpened" :loading="saving" :disabled="!rows.length || syncing || saving" @click="saveToWorkspace">保存草稿</el-button>
         <el-button size="small" :disabled="!rows.length || syncing || saving" @click="saveAsVersion">另存版本</el-button>
         <el-button size="small" :icon="Send" :loading="syncing" :disabled="!rows.length || syncing" @click="openSyncDialog">同步到导演中枢</el-button>
+        <el-button size="small" :icon="Refresh" :loading="scriptSyncLoading" :disabled="!rows.length || syncing || saving" @click="openScriptSyncPreview">同步到分镜剧本</el-button>
         <el-button v-if="running" size="small" type="danger" @click="stop">停止</el-button>
       </div>
     </header>
@@ -67,6 +68,14 @@
         <el-button size="small" text type="primary" :loading="running" @click="generate">重试 AI 生成</el-button>
       </div>
     </el-alert>
+    <el-alert
+      v-if="scriptStore.status.message"
+      :title="scriptStore.status.message"
+      :type="scriptStatusAlertType"
+      :closable="false"
+      show-icon
+      class="streamNote"
+    />
 
     <section v-if="rows.length" class="sbSection">
       <div class="tableHeader">
@@ -255,6 +264,14 @@
       </section>
     </div>
 
+    <syncPreviewDialog
+      v-model="scriptSyncDialogVisible"
+      :preview="scriptSyncPreview"
+      :loading="scriptSyncLoading"
+      title="同步到分镜剧本"
+      @confirm="confirmScriptSync"
+    />
+
     <el-dialog v-model="syncDialogVisible" title="同步到导演中枢" width="min(760px, calc(100vw - 32px))" :close-on-click-modal="false">
       <el-alert v-for="notice in syncNotices" :key="notice" :title="notice" type="warning" :closable="false" show-icon class="syncNotice" />
       <p class="syncSummary">共 {{ rows.length }} 镜，分配到 {{ syncSceneCount }} 个场景</p>
@@ -404,10 +421,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconWand as Wand, IconDownload as Download, IconFolderOpen as FolderOpened, IconSend as Send, IconHistory as History, IconFileText as FileText, IconArrowBackUp as UndoIcon, IconArrowForwardUp as RedoIcon } from "@tabler/icons-vue";
+import { IconWand as Wand, IconDownload as Download, IconFolderOpen as FolderOpened, IconSend as Send, IconHistory as History, IconFileText as FileText, IconArrowBackUp as UndoIcon, IconArrowForwardUp as RedoIcon, IconRefresh as Refresh } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { useWorldStateStore } from "@/stores/worldState";
 import { usePipelineStore } from "@/stores/pipeline";
+import { useStoryboardScriptStore } from "@/stores/storyboardScript";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { readWorldState } from "@/lib/worldStateFile";
 import { requestAgentText, parseMarkdownTable, downloadTextFile, copyText } from "@/lib/agentText";
@@ -417,8 +435,10 @@ import {
   buildStoryboardCsv,
   buildStoryboardJson,
   buildStoryboardMarkdown,
+  createShotRowId,
   defaultStoryboardPromptTemplate,
   diffStoryboardRows,
+  ensureShotRowIds,
   groupShotsByScene,
   normalizeShotRows,
   renderStoryboardPrompt,
@@ -429,6 +449,8 @@ import {
   type StoryboardDiff,
   type StoryboardShot,
 } from "@/lib/storyboardScript";
+import type { StoryboardScriptPreview } from "@/lib/storyboardScriptSync";
+import syncPreviewDialog from "../storyboardScript/syncPreviewDialog.vue";
 import { shotCardSchema } from "@toonflow/world-state";
 
 type ShotRow = StoryboardShot;
@@ -461,6 +483,7 @@ const builtinScenes = [
 ];
 
 const workspace = useWorkspaceStore();
+const scriptStore = useStoryboardScriptStore();
 const story = ref("");
 const genre = ref("都市");
 const platform = ref("红果");
@@ -476,6 +499,15 @@ const lastSource = ref<"ai" | "localRule">("ai");
 const syncDialogVisible = ref(false);
 const syncSceneOptions = ref<{ id: string; name: string }[]>([]);
 const syncNotices = ref<string[]>([]);
+const scriptSyncDialogVisible = ref(false);
+const scriptSyncLoading = ref(false);
+const scriptSyncPreview = ref<StoryboardScriptPreview>({ changes: [], conflicts: [], added: 0, modified: 0, removed: 0, preserved: 0, hasChanges: false });
+const scriptStatusAlertType = computed<"success" | "error" | "warning" | "info">(() => {
+  if (scriptStore.status.state === "success") return "success";
+  if (scriptStore.status.state === "error") return "error";
+  if (scriptStore.status.state === "conflict") return "warning";
+  return "info";
+});
 const historyVisible = ref(false);
 const historyLoading = ref(false);
 const historyRecords = ref<BusinessRecord[]>([]);
@@ -683,6 +715,7 @@ function parseRows(text: string): ShotRow[] {
     .filter(cells => !/^镜号$/.test((cells[0] ?? "").trim()))
     .slice(0, 40)
     .map((cells, index) => ({
+      rowId: createShotRowId(),
       shot: cells[0] || String(index + 1),
       shotSize: cells[1] || "中景",
       camera: cells[2] || "固定",
@@ -701,6 +734,7 @@ function buildLocalRows(note: string) {
   const emotions = ["平静", "期待", "紧张", "温馨", "悬疑", "热血", "反转", "感动"];
   const count = targetShots();
   rows.value = Array.from({ length: count }, (_, index) => ({
+    rowId: createShotRowId(),
     shot: String(index + 1),
     shotSize: shotSizeCycle[index % shotSizeCycle.length]!,
     camera: index % 4 === 0 ? "推" : index % 5 === 0 ? "跟" : "固定",
@@ -784,6 +818,7 @@ function renumberShotNumbers() {
 
 function addShot(index = rows.value.length) {
   rows.value.splice(index, 0, {
+    rowId: createShotRowId(),
     shot: String(rows.value.length + 1),
     shotSize: "中景",
     camera: "固定",
@@ -806,6 +841,7 @@ function duplicateShot(index: number) {
   if (!source) return;
   rows.value.splice(index + 1, 0, {
     ...source,
+    rowId: createShotRowId(),
     shot: String(rows.value.length + 1),
     sceneId: source.sceneId ?? "",
   });
@@ -1156,7 +1192,7 @@ async function regenerateShot(index: number) {
     const text = await requestAgentText(prompt, { signal: taskController.signal });
     const parsed = parseRows(text);
     if (!parsed.length) throw new Error("AI 未返回可解析的镜头");
-    rows.value[index] = { ...parsed[0]!, sceneId: row.sceneId ?? "" };
+    rows.value[index] = { ...parsed[0]!, rowId: row.rowId ?? createShotRowId(), sceneId: row.sceneId ?? "" };
     ElMessage.success("镜头已重生成");
   } catch (error) {
     if (!(error instanceof Error && error.name === "AbortError")) {
@@ -1246,6 +1282,7 @@ async function persistDraftNow(directory: string) {
       currentTitle.value = title;
       dirty.value = false;
       lastSavedAt.value = Date.now();
+      await autoSyncScript(directory, currentRecordId.value);
       return;
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("记录不存在")) throw error;
@@ -1257,6 +1294,27 @@ async function persistDraftNow(directory: string) {
   currentTitle.value = title;
   dirty.value = false;
   lastSavedAt.value = Date.now();
+  await autoSyncScript(directory, record.id);
+}
+
+/** 已关联分镜剧本时，分镜生成保存后自动更新分镜剧本关联字段并保留自定义备注。 */
+async function autoSyncScript(directory: string, storyboardRecordId: string | null) {
+  if (!storyboardRecordId || !rows.value.length) return;
+  if (workspace.project?.directory !== directory) return;
+  try {
+    await scriptStore.ensureLoaded(directory);
+    if (!scriptStore.isLinkedToStoryboard(storyboardRecordId)) return;
+    if (!scriptStore.previewFromStoryboard(rows.value).hasChanges) return;
+    await scriptStore.syncFromStoryboard(directory, rows.value, {
+      sourceRecordId: storyboardRecordId,
+      silent: true,
+    });
+    window.dispatchEvent(new CustomEvent("toonflow:storyboard-script-sync", {
+      detail: { directory, at: Date.now(), source: "auto" },
+    }));
+  } catch {
+    // 同步状态由 store 记录，草稿保存不因分镜剧本同步失败而回滚。
+  }
 }
 
 async function saveToWorkspace() {
@@ -1367,6 +1425,53 @@ watch(rows, () => {
 watch(sceneGroups, groups => {
   if (sceneFilter.value && !groups.some(group => group.id === sceneFilter.value)) sceneFilter.value = "";
 });
+
+async function openScriptSyncPreview() {
+  const directory = workspace.project?.directory;
+  if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
+  if (!rows.value.length) { ElMessage.warning("请先生成分镜"); return; }
+  if (scriptSyncLoading.value || syncing.value || saving.value) return;
+  scriptSyncLoading.value = true;
+  try {
+    const normalized = ensureShotRowIds(rows.value);
+    if (normalized !== rows.value) rows.value = normalized;
+    await scriptStore.load(directory);
+    scriptSyncPreview.value = scriptStore.previewFromStoryboard(rows.value);
+    scriptSyncDialogVisible.value = true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    scriptStore.setStatus("error", `生成同步预览失败：${message}`);
+    ElMessage.error(`生成同步预览失败：${message}`);
+  } finally {
+    scriptSyncLoading.value = false;
+  }
+}
+
+async function confirmScriptSync(skipConflicts: boolean) {
+  const directory = workspace.project?.directory;
+  if (!directory) { scriptSyncDialogVisible.value = false; return; }
+  if (scriptSyncLoading.value) return;
+  scriptSyncLoading.value = true;
+  try {
+    const result = await scriptStore.syncFromStoryboard(directory, rows.value, {
+      sourceRecordId: currentRecordId.value,
+      skipConflicts,
+    });
+    scriptSyncDialogVisible.value = false;
+    if (result.preview.conflicts.length) {
+      ElMessage.warning(`同步完成，存在 ${result.preview.conflicts.length} 处冲突，已保留自定义备注`);
+    } else {
+      ElMessage.success(scriptStore.status.message || "分镜剧本同步成功");
+    }
+    window.dispatchEvent(new CustomEvent("toonflow:storyboard-script-sync", {
+      detail: { directory, at: Date.now(), source: "storyboard" },
+    }));
+  } catch (error) {
+    ElMessage.error(`同步失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    scriptSyncLoading.value = false;
+  }
+}
 
 async function openSyncDialog() {
   const directory = workspace.project?.directory;
@@ -1501,7 +1606,7 @@ async function confirmSync() {
 
 async function applyRecord(record: BusinessRecord) {
   hydrating = true;
-  rows.value = normalizeShotRows(record.fields.rows);
+  rows.value = ensureShotRowIds(normalizeShotRows(record.fields.rows));
   story.value = String(record.fields.story ?? "");
   const savedGenre = String(record.fields.genre ?? "");
   if (genres.includes(savedGenre)) genre.value = savedGenre;
@@ -1709,6 +1814,8 @@ watch(() => workspace.project?.directory, async (directory, previous) => {
   aiLabel.value = true;
   dirty.value = false;
   syncDialogVisible.value = false;
+  scriptSyncDialogVisible.value = false;
+  scriptStore.reset();
   historyVisible.value = false;
   selectedIndices.value = [];
   batchShotSize.value = "";

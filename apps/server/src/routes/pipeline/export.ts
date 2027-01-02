@@ -46,12 +46,14 @@ export default router.post("/", validateFields({
       modelId: z.string().min(1).max(256),
       voice: z.string().min(1).max(256).optional(),
       language: z.string().min(1).max(64).optional(),
+      speed: z.number().min(0.8).max(1.2).optional(),
     }).optional(),
     narrationTts: z.strictObject({
       providerId: z.string().min(1).max(96),
       modelId: z.string().min(1).max(256),
       voice: z.string().min(1).max(256).optional(),
       language: z.string().min(1).max(64).optional(),
+      speed: z.number().min(0.8).max(1.2).optional(),
     }).optional(),
   }).optional(),
 }), async (req, res) => {
@@ -67,10 +69,13 @@ export default router.post("/", validateFields({
       subtitleScale?: number;
       subtitlePosition?: "top" | "middle" | "bottom";
       subtitleColor?: string;
-      tts?: { providerId: string; modelId: string; voice?: string; language?: string };
-      narrationTts?: { providerId: string; modelId: string; voice?: string; language?: string };
+      tts?: { providerId: string; modelId: string; voice?: string; language?: string; speed?: number };
+      narrationTts?: { providerId: string; modelId: string; voice?: string; language?: string; speed?: number };
     };
   };
+  // 成片导出可能因 TTS/FFmpeg 耗时较长而超出默认请求时限，允许自动顺延，不强制中断。
+  req.setTimeout(0);
+  res.setTimeout(0);
 
   if (options?.format === "video" && !exportVideoEnabled()) {
     res.status(409).json(error(

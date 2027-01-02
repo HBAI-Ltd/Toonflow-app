@@ -49,12 +49,15 @@
         </el-button>
       </div>
       <div class="oneClickActions">
-        <el-button type="primary" size="large" :icon="Promotion" :loading="pipeline.anyGenerating" @click="startOneClick">
+        <el-button type="primary" size="large" :icon="Promotion" :loading="oneClickRunning || pipeline.anyGenerating" @click="startOneClick">
           {{ translate("一键成片") }}
         </el-button>
-        <el-button size="large" text :disabled="!quickMode" :loading="pipeline.anyGenerating" @click="generateIdea">
+        <el-button size="large" text :disabled="!quickMode || oneClickRunning" :loading="pipeline.anyGenerating" @click="generateIdea">
           {{ translate("一键生成创意") }}
         </el-button>
+        <span v-if="oneClickRunning" class="oneClickProgress" role="status">
+          {{ currentChainStep ? translate("正在执行：{0}", { 0: stepLabelOf(currentChainStep) }) : translate("正在准备一键成片…") }}
+        </span>
         <span v-if="seedTruncated" class="seedTruncated">{{ translate("已截断到上限") }}</span>
       </div>
       <div class="oneClickConfig">
@@ -420,6 +423,9 @@
         <el-button size="large" :icon="FolderOpened" @click="act('archive', -1)">{{ translate("生成项目档案") }}</el-button>
       </div>
       <p class="exportFormatHint">{{ translate("导出档位：物料包 / 成片视频；成片使用 FFmpeg 顺序拼接已生成镜头，缺失镜头会阻止合成") }}</p>
+      <p v-if="videoExporting" class="exportFormatHint exportElapsedHint" role="status">
+        {{ translate("成片导出已耗时 {0}s，耗时较长会自动顺延，不会强制中断", { 0: exportElapsed }) }}
+      </p>
       <div class="bgmRow">
         <span>{{ translate("BGM 文件") }}</span>
         <el-input
@@ -470,6 +476,15 @@
           <el-option v-for="voice in ttsVoices" :key="voice.voice" :label="voice.title || voice.voice" :value="voice.voice" />
         </el-select>
         <span>{{ translate("旁白在对白结束后自动顺延；无对白时从镜头起点开始") }}</span>
+      </div>
+      <div class="bgmRow">
+        <span>{{ translate("配音语速") }}</span>
+        <el-select v-model="speechRate" size="small" class="speechRateSelect" :disabled="!ttsEnabled && !narrationEnabled" @change="rememberSpeechRate">
+          <el-option :label="translate('舒缓 0.9×')" :value="0.9" />
+          <el-option :label="translate('自然 1.0×')" :value="1" />
+          <el-option :label="translate('稍快 1.1×')" :value="1.1" />
+        </el-select>
+        <span>{{ translate("默认自然语速；语音播报超出镜头时长时自动顺延镜头，不截断播报") }}</span>
       </div>
       <div class="bgmRow">
         <span>{{ translate("配音音量") }}</span>
@@ -778,6 +793,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("beforeunload", handleBeforeUnload);
   if (metaTimer) clearTimeout(metaTimer);
+  if (exportElapsedTimer) { window.clearInterval(exportElapsedTimer); exportElapsedTimer = undefined; }
   clearVideoPreview();
   // 仅在存在未保存草稿时按快照落盘，避免卸载时把旧项目字段写到已切换的新目录。
   if (pendingMetaSnapshot) void flushMeta();
@@ -967,64 +983,112 @@ function conceptHints() {
 }
 
 const oneClickChain = ["concept", "script", "storyboard", "art", "audio", "packaging", "distribution"] as const;
+const oneClickRunning = ref(false);
+const currentChainStep = ref<PipelineStepKey | "">("");
+
+function stepLabelOf(key: PipelineStepKey) {
+  return steps.value.find(step => step.key === key)?.label ?? translate("步骤 {0}", { 0: key });
+}
+
+function stepFailureMessage(key: PipelineStepKey) {
+  const error = pipeline.steps[key]?.error;
+  const label = stepLabelOf(key);
+  return error
+    ? translate("「{0}」执行失败：{1}", { 0: label, 1: error })
+    : translate("「{0}」未能完成，一键成片已停止", { 0: label });
+}
 
 async function runOneClickChain() {
+  if (oneClickRunning.value) return;
   const startedDirectory = workspace.project?.directory;
-  for (const key of oneClickChain) {
-    const result = await pipeline.runFromStep(key, {
-      seed: key === "concept" ? seedText.value : undefined,
-      regenerate: true,
-      allowPendingConfirm: true,
-      canvasCall: canvasCallOf(),
-      ...conceptHints(),
-    });
-    if (!result.ok) return;
-    const status = pipeline.steps[key]?.status;
-    if (status === "pendingConfirm") {
-      const confirmation = await pipeline.confirmStep(key);
-      if (!confirmation.ok) {
-        ElMessage.warning(confirmation.reason === "manualNodesPending"
-          ? translate("仍有生成节点待人工执行，一键成片已停止")
-          : translate("当前产物确认失败，一键成片已停止"));
+  if (!startedDirectory) return;
+  oneClickRunning.value = true;
+  currentChainStep.value = "";
+  try {
+    for (const key of oneClickChain) {
+      if (workspace.project?.directory !== startedDirectory) {
+        ElMessage.info(translate("项目已切换，一键成片已停止"));
+        return;
+      }
+      currentChainStep.value = key;
+      const result = await pipeline.runFromStep(key, {
+        seed: key === "concept" ? seedText.value : undefined,
+        regenerate: true,
+        allowPendingConfirm: true,
+        autoExtendBudget: true,
+        canvasCall: canvasCallOf(),
+        ...conceptHints(),
+      });
+      if (!result.ok) {
+        ElMessage.error(stepFailureMessage(key));
+        return;
+      }
+      const status = pipeline.steps[key]?.status;
+      if (status === "pendingConfirm") {
+        const confirmation = await pipeline.confirmStep(key);
+        if (!confirmation.ok) {
+          ElMessage.warning(confirmation.reason === "manualNodesPending"
+            ? translate("「{0}」仍有生成节点待人工执行，一键成片已停止", { 0: stepLabelOf(key) })
+            : translate("「{0}」产物确认失败，一键成片已停止", { 0: stepLabelOf(key) }));
+          return;
+        }
+      }
+      if (pipeline.steps[key]?.status !== "done") {
+        ElMessage.error(stepFailureMessage(key));
         return;
       }
     }
-    if (pipeline.steps[key]?.status !== "done") return;
-  }
-  // P0: 成片方案完成后把镜头清单落成视频任务，补上流水线与视频制作之间的断点。
-  if (workspace.project?.directory !== startedDirectory) return;
-  const entries = worldState.timelineShotEntries;
-  if (!entries.length) {
-    ElMessage.warning(translate("成片方案已完成，但分镜时间线为空，未创建视频任务"));
-    return;
-  }
-  const created = worldState.createShotVideoTasks(entries);
-  // P0: 画布已有产物时顺带回读；没有产物则保持待生成，不伪造结果。
-  let readbackText = "";
-  const canvasContext = getCanvasContext();
-  if (canvasContext?.readNodeCandidates) {
-    const candidates = await listNodeCandidates(canvasContext);
-    // 回读等待期间切换项目时，不把旧画布产物写入新项目。
-    if (workspace.project?.directory !== startedDirectory) return;
-    const matched = candidates.length ? worldState.matchShotVideoCandidates(candidates) : [];
-    if (matched.length) {
-      const readback = worldState.applyShotVideoReadback(matched);
-      readbackText = translate("，已回读 {0} 个镜头产物", { 0: readback.generated });
+    // P0: 成片方案完成后把镜头清单落成视频任务，补上流水线与视频制作之间的断点。
+    if (workspace.project?.directory !== startedDirectory) {
+      ElMessage.info(translate("项目已切换，一键成片已停止"));
+      return;
     }
-  }
-  const taskText = created > 0
-    ? translate("已创建 {0} 个镜头视频任务", { 0: created })
-    : translate("镜头视频任务已存在");
-  // 导出接口直接读取 worldState.json，镜头任务与回读路径必须先落盘。
-  try {
-    await worldState.saveNow();
+    const entries = worldState.timelineShotEntries;
+    if (!entries.length) {
+      ElMessage.warning(translate("成片方案已完成，但分镜时间线为空，未创建视频任务"));
+      return;
+    }
+    const created = worldState.createShotVideoTasks(entries);
+    // P0: 画布已有产物时顺带回读；没有产物则保持待生成，不伪造结果。
+    let readbackText = "";
+    const canvasContext = getCanvasContext();
+    if (canvasContext?.readNodeCandidates) {
+      const candidates = await listNodeCandidates(canvasContext);
+      // 回读等待期间切换项目时，不把旧画布产物写入新项目。
+      if (workspace.project?.directory !== startedDirectory) {
+        ElMessage.info(translate("项目已切换，一键成片已停止"));
+        return;
+      }
+      const matched = candidates.length ? worldState.matchShotVideoCandidates(candidates) : [];
+      if (matched.length) {
+        const readback = worldState.applyShotVideoReadback(matched);
+        readbackText = translate("，已回读 {0} 个镜头产物", { 0: readback.generated });
+      }
+    }
+    const taskText = created > 0
+      ? translate("已创建 {0} 个镜头视频任务", { 0: created })
+      : translate("镜头视频任务已存在");
+    // 导出接口直接读取 worldState.json，镜头任务与回读路径必须先落盘。
+    try {
+      await worldState.saveNow();
+    } catch (error) {
+      ElMessage.warning(translate("镜头任务保存失败：{0}", { 0: error instanceof Error ? error.message : String(error) }));
+    }
+    ElMessage.success(`${translate("成片方案已完成")}：${taskText}${readbackText}，${translate("请到「视频制作」继续")}`);
   } catch (error) {
-    ElMessage.warning(translate("镜头任务保存失败：{0}", { 0: error instanceof Error ? error.message : String(error) }));
+    if (error instanceof Error && error.name === "AbortError") {
+      ElMessage.info(translate("一键成片已停止"));
+    } else {
+      ElMessage.error(translate("一键成片执行异常：{0}", { 0: error instanceof Error ? error.message : String(error) }));
+    }
+  } finally {
+    oneClickRunning.value = false;
+    currentChainStep.value = "";
   }
-  ElMessage.success(`${translate("成片方案已完成")}：${taskText}${readbackText}，${translate("请到「视频制作」继续")}`);
 }
 
 async function startOneClick() {
+  if (oneClickRunning.value) return;
   const directory = workspace.project?.directory;
   if (!directory) { ElMessage.warning(translate("请先选择工作目录")); return; }
   const text = seedText.value.trim();
@@ -1063,6 +1127,7 @@ function selectGenre(tag: string) {
 }
 
 async function generateIdea() {
+  if (oneClickRunning.value) return;
   if (!quickMode.value) { ElMessage.info(translate("开启快速模式后使用")); return; }
   const directory = workspace.project?.directory;
   if (!directory) { ElMessage.warning(translate("请先选择工作目录")); return; }
@@ -1949,7 +2014,7 @@ async function identifyGenre() {
       `请从下列题材中选出最匹配的一个：${genreTags.join("、")}。`,
       "只返回 JSON：{\"genre\":\"题材名\"}，不要解释。",
       `内容：${text.slice(0, 2000)}`,
-    ].join("\n"), { signal: AbortSignal.timeout(30_000) });
+    ].join("\n"));
     const parsed = extractJsonBlock(answer) as { genre?: unknown };
     const ai = detectGenre({ text, aiJson: parsed });
     detectedGenre.value = ai.genre;
@@ -2051,6 +2116,8 @@ function exportDistribution() {
 const manifestExporting = ref(false);
 const manifestReady = ref(false);
 const videoExporting = ref(false);
+const exportElapsed = ref(0);
+let exportElapsedTimer: number | undefined;
 const videoReady = ref("");
 const videoPreviewUrl = ref("");
 let videoPreviewRelease: (() => void) | null = null;
@@ -2125,6 +2192,16 @@ function readVolume(key: string, fallback: number) {
 
 const ttsVolume = ref(readVolume("toonflow:pipelineTtsVolume", 1));
 const narrationVolume = ref(readVolume("toonflow:pipelineNarrationVolume", 1));
+const speechRate = ref((() => {
+  try {
+    const stored = Number(localStorage.getItem("toonflow:pipelineSpeechRate"));
+    return Number.isFinite(stored) && stored >= 0.8 && stored <= 1.2 ? stored : 1;
+  } catch { return 1; }
+})());
+
+function rememberSpeechRate() {
+  try { localStorage.setItem("toonflow:pipelineSpeechRate", String(speechRate.value)); } catch { /* 忽略存储失败 */ }
+}
 
 function rememberTtsVolume() {
   try { localStorage.setItem("toonflow:pipelineTtsVolume", String(ttsVolume.value)); } catch { /* 忽略存储失败 */ }
@@ -2257,6 +2334,8 @@ async function exportManifest() {
       method: "POST",
       url: "/api/pipeline/export",
       data: { directory: project.directory, projectRef: project.name, options: { format: "manifest" } },
+      // 镜头较多时物料包生成可能较慢，允许自动顺延，不因固定超时中断。
+      timeout: 0,
     });
     if (workspace.project?.directory !== project.directory) {
       taskCenter.finish(taskId, "done", { detail: result.manifestPath });
@@ -2290,6 +2369,9 @@ async function exportVideo() {
   }
   videoExporting.value = true;
   exportError.value = null;
+  exportElapsed.value = 0;
+  if (exportElapsedTimer) window.clearInterval(exportElapsedTimer);
+  exportElapsedTimer = window.setInterval(() => { exportElapsed.value += 1; }, 1000);
   const taskId = `export:video:${Date.now()}`;
   taskCenter.start({ id: taskId, kind: "export", title: `导出成片视频：${project.name}`, target: { panel: "pipeline" } });
   try {
@@ -2319,6 +2401,7 @@ async function exportVideo() {
             tts: {
               providerId: ttsModel.providerId,
               modelId: ttsModel.modelId,
+              speed: speechRate.value,
               ...(ttsVoice.value ? { voice: ttsVoice.value } : {}),
             },
             ttsVolume: ttsVolume.value,
@@ -2327,13 +2410,15 @@ async function exportVideo() {
             narrationTts: {
               providerId: ttsModel.providerId,
               modelId: ttsModel.modelId,
+              speed: speechRate.value,
               ...(narrationVoice.value ? { voice: narrationVoice.value } : {}),
             },
             narrationVolume: narrationVolume.value,
           } : {}),
         },
       },
-      timeout: 10 * 60 * 1000,
+      // 成片导出可能因 TTS/FFmpeg 耗时较长而超过预设时长，自动顺延不强制中断。
+      timeout: 0,
     });
     // 导出期间切换项目时，结果仍属于导出时的目录，不覆盖当前项目的展示。
     if (workspace.project?.directory !== project.directory) {
@@ -2365,6 +2450,7 @@ async function exportVideo() {
     ElMessage.error(`${translate("成片导出失败")}：${message}`);
   } finally {
     videoExporting.value = false;
+    if (exportElapsedTimer) { window.clearInterval(exportElapsedTimer); exportElapsedTimer = undefined; }
   }
 }
 

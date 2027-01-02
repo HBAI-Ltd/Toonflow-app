@@ -287,6 +287,7 @@ const moduleTargets: Record<BusinessModuleKey, ModuleTarget> = {
   agentCommand: { kind: "action", action: "openAssistant" },
   insight: { kind: "panel", panel: "businessHub", tab: "insight" },
   storyboard: { kind: "panel", panel: "storyboard" },
+  storyboardScript: { kind: "panel", panel: "storyboardScript" },
   worldState: { kind: "panel", panel: "worldState" },
   character: { kind: "panel", panel: "roleCenter" },
   assetLibrary: { kind: "panel", panel: "assetLibrary" },

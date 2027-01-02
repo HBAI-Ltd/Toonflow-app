@@ -3,6 +3,9 @@ import { extname } from "node:path";
 import { readFile, rename, stat, unlink, writeFile } from "@toonflow/file";
 import { generateMedia } from "@/utils/media/generation";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
+import { defaultSpeechSpeed, normalizeSpeechSpeed } from "./composeTimeline";
+
+export { defaultSpeechSpeed, normalizeSpeechSpeed };
 
 // ACT: 对白 TTS 逐镜合成并按文本/模型/音色缓存到 assets/tts。
 // 同一句对白重复导出不会重复计费；缓存命中只复用真实存在的文件。
@@ -12,6 +15,8 @@ export interface DialogueTtsOptions {
   modelId: string;
   voice?: string;
   language?: string;
+  /** 语速倍率；默认 1.0（自然语速），限制在 0.85-1.15 避免过快或过慢。 */
+  speed?: number;
   signal?: AbortSignal;
 }
 
@@ -30,8 +35,13 @@ export type DialogueTtsKind = "dialogue" | "narration";
 const audioExtensions = [".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus"];
 
 function cacheBase(shotId: string, text: string, options: DialogueTtsOptions) {
+  const speed = normalizeSpeechSpeed(options.speed);
+  const parts = [options.providerId, options.modelId, options.voice ?? "", options.language ?? ""];
+  // 默认 1.0 倍速不写入缓存键，兼容既有自然语速缓存。
+  if (speed !== defaultSpeechSpeed) parts.push(String(speed));
+  parts.push(text);
   const hash = createHash("sha1")
-    .update([options.providerId, options.modelId, options.voice ?? "", options.language ?? "", text].join("\u0000"))
+    .update(parts.join("\u0000"))
     .digest("hex")
     .slice(0, 12);
   const safeShotId = shotId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60) || "shot";
@@ -75,6 +85,7 @@ export async function synthesizeDialogue(
         providerId: options.providerId,
         modelId: options.modelId,
         prompt: item.text,
+        speed: normalizeSpeechSpeed(options.speed),
         ...(options.voice ? { voice: options.voice } : {}),
         ...(options.language ? { language: options.language } : {}),
         outputDirectory: "assets/tts",

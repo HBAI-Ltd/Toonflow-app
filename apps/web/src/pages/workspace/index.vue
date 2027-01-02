@@ -59,6 +59,9 @@
     <storyboardPanel
       v-if="activePanel === 'storyboard'"
       class="sbPanelRoot" />
+    <storyboardScriptPanel
+      v-if="activePanel === 'storyboardScript'"
+      class="ssPanelRoot" />
     <novelPanel
       v-if="activePanel === 'novel'"
       class="nvPanelRoot" />
@@ -317,6 +320,7 @@ const workbenchPanel = createAsyncPanel(() => import("./panels/workbench/index.v
 const inspectPanel = createAsyncPanel(() => import("./panels/inspect/index.vue"));
 const guidePanel = createAsyncPanel(() => import("./panels/guide/index.vue"));
 const storyboardPanel = createAsyncPanel(() => import("./panels/storyboard/index.vue"));
+const storyboardScriptPanel = createAsyncPanel(() => import("./panels/storyboardScript/index.vue"));
 const novelPanel = createAsyncPanel(() => import("./panels/novel/index.vue"));
 const promptPanel = createAsyncPanel(() => import("./panels/prompt/index.vue"));
 const complianceHubPanel = createAsyncPanel(() => import("./panels/complianceHub/index.vue"));
@@ -382,6 +386,7 @@ const secondaryPanelOptions = [
   { label: "向导", value: "guide", icon: IconCompass },
   { label: "体检", value: "inspect", icon: IconStethoscope },
   { label: "分镜", value: "storyboard", icon: IconMovie },
+  { label: "分镜剧本", value: "storyboardScript", icon: IconMovie },
   { label: "小说改剧", value: "novel", icon: IconBook2 },
   { label: "提示词", value: "prompt", icon: IconWand },
   { label: "Harness", value: "harness", icon: IconCpu },

@@ -173,8 +173,18 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     return !!artifacts.value[key]?.text.trim();
   }
 
-  function assertStepBudget(key: PipelineStepKey) {
-    assertBudget(harness.budget, estimateTask(stepBudgets[key]), harness.budgetConfirmed);
+  function assertStepBudget(key: PipelineStepKey, autoExtendBudget = false) {
+    const estimate = estimateTask(stepBudgets[key]);
+    if (autoExtendBudget) {
+      const minutesExceeded = harness.budget.maxMinutes > 0
+        && harness.budget.spentMinutes + estimate.seconds / 60 > harness.budget.maxMinutes;
+      if (minutesExceeded) {
+        // ACT: 一句话成片等连续流程耗时超出预设时长限制时自动顺延时间上限，不强制中断；费用上限仍按原规则校验。
+        harness.budget = { ...harness.budget, maxMinutes: 0 };
+        ElMessage.info(translate("执行耗时超出预设时长限制，已自动顺延，不中断流程"));
+      }
+    }
+    assertBudget(harness.budget, estimate, harness.budgetConfirmed);
   }
 
   function chargeStepBudget(key: PipelineStepKey) {
@@ -453,7 +463,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
   }
 
   // ============ Step 1: 创意立项 ============
-  async function runConcept(promptSeed?: string, hints?: { genreHint?: string; preferenceHint?: string; feedbackHint?: string }) {
+  async function runConcept(promptSeed?: string, hints?: { genreHint?: string; preferenceHint?: string; feedbackHint?: string; autoExtendBudget?: boolean }) {
     const snapshot = projectSnapshot();
     if (!snapshot.directory) { ElMessage.error("请先选择工作目录"); return; }
     if (!worldState.hasState) {
@@ -472,7 +482,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     let streamed = "";
 
     try {
-      assertStepBudget("concept");
+      assertStepBudget("concept", hints?.autoExtendBudget);
       const result = await callAgentForStructuredOutput(
         `${buildConceptPrompt(ws.projectName, promptSeed, hints)}${quickPromptTail()}`,
         {
@@ -522,7 +532,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
   }
 
   // ============ Step 2: 剧本大纲 ============
-  async function runScript(promptSeed?: string, feedbackHint?: string) {
+  async function runScript(promptSeed?: string, feedbackHint?: string, autoExtendBudget = false) {
     const snapshot = projectSnapshot();
     if (!snapshot.directory) { ElMessage.error("请先选择工作目录"); return; }
     if (!worldState.hasState) { await worldState.load(); }
@@ -539,7 +549,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     let streamed = "";
 
     try {
-      assertStepBudget("script");
+      assertStepBudget("script", autoExtendBudget);
       const context = buildStepContext("script");
       const contextBlock = context.text ? `\n\n【前置步骤产物】\n${context.text}` : "";
       const result = await callAgentForStructuredOutput(
@@ -605,7 +615,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
   }
 
   // ============ Step 3: 分镜脚本（AI 驱动镜头时间轴 → TrumanMap timeline）============
-  async function runStoryboard(promptSeed?: string) {
+  async function runStoryboard(promptSeed?: string, autoExtendBudget = false) {
     const snapshot = projectSnapshot();
     if (!snapshot.directory) { ElMessage.error("请先选择工作目录"); return; }
     if (!worldState.hasState) { await worldState.load(); }
@@ -630,7 +640,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     let streamed = "";
 
     try {
-      assertStepBudget("storyboard");
+      assertStepBudget("storyboard", autoExtendBudget);
       const context = buildStepContext("storyboard");
       const contextBlock = context.text ? `\n\n【前置步骤产物】\n${context.text}` : "";
       const result = await callAgentForStructuredOutput(
@@ -811,6 +821,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
 
   async function runHarnessStep(stepKey: PipelineStepKey, options: {
     canvasCall?: (request: { name: string; args: Record<string, unknown> }, signal?: AbortSignal) => Promise<unknown>;
+    autoExtendBudget?: boolean;
   } = {}) {
     const snapshot = projectSnapshot();
     if (!snapshot.directory) { ElMessage.error("请先选择工作目录"); return; }
@@ -822,7 +833,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     let streamed = "";
 
     try {
-      assertStepBudget(stepKey);
+      assertStepBudget(stepKey, options.autoExtendBudget);
       if (!harness.runtime?.graph || !harnessGraphCoversScenes()) {
         await harness.buildFromWorldState();
       }
@@ -912,10 +923,11 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     genreHint?: string;
     preferenceHint?: string;
     feedbackHint?: string;
+    autoExtendBudget?: boolean;
   } = {}) {
     if (key === "concept") await runConcept(seed, options);
-    else if (key === "script") await runScript(seed, options.feedbackHint);
-    else if (key === "storyboard") await runStoryboard(seed);
+    else if (key === "script") await runScript(seed, options.feedbackHint, options.autoExtendBudget);
+    else if (key === "storyboard") await runStoryboard(seed, options.autoExtendBudget);
     else await runHarnessStep(key, options);
   }
 
@@ -1007,6 +1019,7 @@ const generatingStep = computed<PipelineStepKey | undefined>(() => {
     genreHint?: string;
     preferenceHint?: string;
     feedbackHint?: string;
+    autoExtendBudget?: boolean;
   } = {}): Promise<RunOutcome> {
     const snapshot = projectSnapshot();
     // 质量门控只在显式开启时生效，默认不阻断。

@@ -130,8 +130,9 @@ export function useNodeToolsContext(flow = useVueFlow()) {
     get version() { return index.version; },
     list,
     async call({ nodeId, name, args }, signal) {
-      const timeout = AbortSignal.timeout(120000);
-      const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      // ACT: 节点函数可能执行图片/视频/音频生成等长耗时任务，执行时间超出预设时长时自动顺延，
+      // 不设固定超时强制中断；仅响应调用方传入的用户停止或切换信号。
+      const callSignal = signal ?? new AbortController().signal;
       callSignal.throwIfAborted();
       const key = `${nodeId}:${name}`;
       const entry = registry.get(key);

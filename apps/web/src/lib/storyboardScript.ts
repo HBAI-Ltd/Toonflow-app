@@ -8,6 +8,26 @@ export interface StoryboardShot {
   duration: string;
   emotion: string;
   sceneId?: string;
+  /** 稳定的行标识，用于分镜剧本双向同步；旧数据可缺省。 */
+  rowId?: string;
+}
+
+let shotRowSeq = 0;
+
+export function createShotRowId() {
+  shotRowSeq += 1;
+  return `shot-${Date.now().toString(36)}-${shotRowSeq}`;
+}
+
+/** 为缺少稳定标识的旧镜头行补齐 rowId；已有标识的行保持原对象。 */
+export function ensureShotRowIds(rows: StoryboardShot[]): StoryboardShot[] {
+  let changed = false;
+  const next = rows.map(row => {
+    if (row.rowId) return row;
+    changed = true;
+    return { ...row, rowId: createShotRowId() };
+  });
+  return changed ? next : rows;
 }
 
 function clampDuration(value: unknown) {
@@ -33,6 +53,7 @@ export function normalizeShotRows(raw: unknown, limit = 40): StoryboardShot[] {
         duration: clampDuration(row.duration),
         emotion: String(row.emotion ?? "平静"),
         sceneId: typeof row.sceneId === "string" ? row.sceneId : "",
+        ...(typeof row.rowId === "string" && row.rowId ? { rowId: row.rowId } : {}),
       };
     });
 }

@@ -85,8 +85,8 @@ export function useCanvasTools(options: {
       async call(request, signal) {
         if (redirected) return redirected.call(request, signal);
         const changesCanvas = request.name === "addCanvas" || request.name === "switchCanvas" || request.name === "renameCanvas";
-        // ACT: 转写按音频时长运行，复用 ASR 的停滞与收尾超时，不套用画布操作的总时限。
-        const callSignal = AbortSignal.any([workspaceSignal, ...(changesCanvas ? [] : [canvasSignal]), ...(request.name === "transcribeAudio" ? [] : [AbortSignal.timeout(request.name === "developPlugin" ? 360000 : 120000)]), ...(signal ? [signal] : [])]);
+        // ACT: 生成、转写、插件开发等长耗时操作按实际执行时长自动顺延，不设固定总时限；仅在用户停止或画布/工作区切换时取消。
+        const callSignal = AbortSignal.any([workspaceSignal, ...(changesCanvas ? [] : [canvasSignal]), ...(signal ? [signal] : [])]);
         let cancel = () => {};
         try {
           canvasSignal.throwIfAborted();

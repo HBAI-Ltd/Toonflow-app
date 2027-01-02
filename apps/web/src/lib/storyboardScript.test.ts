@@ -6,6 +6,7 @@ import {
   buildStoryboardMarkdown,
   defaultStoryboardPromptTemplate,
   diffStoryboardRows,
+  ensureShotRowIds,
   groupShotsByScene,
   markdownCell,
   normalizeShotRows,
@@ -53,6 +54,17 @@ describe("normalizeShotRows", () => {
     expect(normalizeShotRows([{ duration: "0" }])[0]!.duration).toBe("1");
     expect(normalizeShotRows([{ duration: "99" }])[0]!.duration).toBe("30");
     expect(normalizeShotRows([{ duration: "abc" }])[0]!.duration).toBe("3");
+  });
+
+  test("保留已有的稳定行标识，缺失时补齐且不改动已有行", () => {
+    expect(normalizeShotRows([{ shot: "1", rowId: "row-1" }])[0]!.rowId).toBe("row-1");
+    const withoutId = normalizeShotRows([{ shot: "1" }])[0]!;
+    expect(withoutId.rowId).toBeUndefined();
+    const withId = { ...withoutId, rowId: "keep-me" };
+    const ensured = ensureShotRowIds([withId, withoutId]);
+    expect(ensured[0]).toBe(withId);
+    expect(ensured[1]!.rowId).toBeTruthy();
+    expect(ensured[1]!.rowId).not.toBe("keep-me");
   });
 });
 

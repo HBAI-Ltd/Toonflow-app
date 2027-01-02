@@ -5,6 +5,7 @@ import { collectExportWarnings, type ExportManifestWarning } from "@toonflow/har
 import { readWorldState } from "@/utils/worldState";
 import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { synthesizeDialogue, type DialogueTtsOptions } from "@/utils/pipeline/dialogueTts";
+import { planComposeTimeline, type SubtitleCue } from "./composeTimeline";
 
 // ACT: 成片合成 = 镜头视频顺序拼接 + 统一编码 + 字幕/AIGC 标识烧录 + 可选 BGM 混音。
 // 输入不齐时明确缺镜，不用部分镜头、占位画面或无来源音频冒充成片。
@@ -64,12 +65,6 @@ interface ShotClip {
   /** 字幕文本：对白优先，缺失时用旁白 */
   text: string;
   plannedDurationMs?: number;
-}
-
-interface SubtitleCue {
-  startMs: number;
-  endMs: number;
-  text: string;
 }
 
 function even(value: number) {
@@ -259,22 +254,11 @@ export async function composeEpisodeVideo(directory: string, options: ComposeVid
   const paths = await prepareWorkspaceFfmpeg(options.signal);
   options.signal?.throwIfAborted();
 
-  const durations: number[] = [];
+  const videoDurations: number[] = [];
   for (const clip of clips) {
     const measured = await readDurationMs(paths.ffprobe, join(directory, clip.path), options.signal);
-    durations.push(measured > 0 ? measured : (clip.plannedDurationMs ?? 0));
+    videoDurations.push(measured > 0 ? measured : (clip.plannedDurationMs ?? 0));
   }
-  const totalMs = durations.reduce((sum, duration) => sum + duration, 0);
-
-  const cues: SubtitleCue[] = [];
-  const shotStarts = new Map<string, number>();
-  let cursor = 0;
-  clips.forEach((clip, index) => {
-    shotStarts.set(clip.shotId, cursor);
-    const duration = durations[index];
-    if (clip.text && duration > 0) cues.push({ startMs: cursor, endMs: cursor + duration, text: clip.text });
-    cursor += duration;
-  });
 
   // 对白 TTS：只合成有 dialogue 的镜头，按文本/模型/音色缓存到 assets/tts。
   const ttsClips = options.tts
@@ -295,13 +279,22 @@ export async function composeEpisodeVideo(directory: string, options: ComposeVid
     )
     : [];
   const voiceClips = [...ttsClips, ...narrationClips];
-  const narrationOffsets = new Map<string, number>();
-  for (const clip of narrationClips) {
-    const dialogue = ttsClips.find(item => item.shotId === clip.shotId);
-    if (!dialogue) continue;
-    const dialogueDurationMs = await readDurationMs(paths.ffprobe, join(directory, dialogue.path), options.signal);
-    if (dialogueDurationMs > 0) narrationOffsets.set(clip.shotId, dialogueDurationMs);
-  }
+  const measureVoiceDurations = async (items: typeof ttsClips) => {
+    const durations: Record<string, number> = {};
+    for (const clip of items) {
+      const measured = await readDurationMs(paths.ffprobe, join(directory, clip.path), options.signal);
+      if (measured > 0) durations[clip.shotId] = measured;
+    }
+    return durations;
+  };
+  const dialogueDurations = await measureVoiceDurations(ttsClips);
+  const narrationDurations = await measureVoiceDurations(narrationClips);
+  // 语音播报超出原镜头时长时自动顺延镜头，避免尾部语音被成片时长裁剪。
+  const timeline = planComposeTimeline(clips, videoDurations, dialogueDurations, narrationDurations);
+  const totalMs = timeline.totalMs;
+  const cues = timeline.cues;
+  const shotStarts = timeline.shotStartsMs;
+  const narrationOffsets = timeline.narrationOffsetsMs;
 
   const outputDirectory = join(directory, "output");
   await mkdir(outputDirectory, { recursive: true });
@@ -321,9 +314,12 @@ export async function composeEpisodeVideo(directory: string, options: ComposeVid
 
   const fontsDir = process.platform === "win32" ? "C\\:/Windows/Fonts" : process.platform === "darwin" ? "/System/Library/Fonts" : "/usr/share/fonts";
   const totalSeconds = Math.max(0.1, totalMs / 1000);
-  const filters = clips.map((_, index) =>
-    `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,`
-    + `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},setpts=PTS-STARTPTS[v${index}]`);
+  const filters = clips.map((_, index) => {
+    const extraMs = timeline.extraDurationsMs[index] ?? 0;
+    const extend = extraMs > 0 ? `,tpad=stop_mode=clone:stop_duration=${(extraMs / 1000).toFixed(3)}` : "";
+    return `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,`
+      + `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},setpts=PTS-STARTPTS${extend}[v${index}]`;
+  });
   filters.push(`${clips.map((_, index) => `[v${index}]`).join("")}concat=n=${clips.length}:v=1:a=0[outv]`);
   filters.push(`[outv]subtitles=${assRelative}:fontsdir='${fontsDir}'[finalv]`);
 
