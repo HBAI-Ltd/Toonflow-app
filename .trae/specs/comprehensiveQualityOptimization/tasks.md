@@ -325,7 +325,7 @@
 
 ## Task 11: 生产环境部署与上线准备
 
-- **Status**: `completed`（上线准备与本地生产构建验证完成；发布候选已提交 `02d4bb4`、推送 fork 分支并创建 PR #2，PR #2 已 Squash 合并（合并提交 `32a0bfdc`）；后续 `docs`/`test`/`feat` 提交推送并创建 PR #3，PR #3 已 Squash 合并（合并提交 `3094f0ba`）；后续 PR #3 记录文档 `49ef0f1b` 推送并创建 PR #4，PR #4 已 Squash 合并（合并提交 `e1adefdc`）；未执行上游推送、外部生产部署或 Docker 镜像构建）
+- **Status**: `completed`（上线准备与本地生产构建验证完成；发布候选已提交 `02d4bb4`、推送 fork 分支并创建 PR #2，PR #2 已 Squash 合并（合并提交 `32a0bfdc`）；后续 `docs`/`test`/`feat` 提交推送并创建 PR #3，PR #3 已 Squash 合并（合并提交 `3094f0ba`）；后续 PR #3 记录文档 `49ef0f1b` 推送并创建 PR #4，PR #4 已 Squash 合并（合并提交 `e1adefdc`）；2027-01-02 更新 WSL 至 3.0.1.0 并验证本机便携 FFmpeg 9.1 成片合成，Docker 镜像构建仍受固件虚拟化未启用阻塞；未执行上游推送、外部生产部署或 Docker 镜像构建）
 - **Priority**: `high`
 - **Depends On**: Task 10
 - **Description**: 验证生产独立构建与运行产物，检查部署配置、安全、备份与回滚项，形成上线准备清单；不执行未授权的线上部署与数据操作。
@@ -343,7 +343,9 @@
   - 部署配置检查：`Dockerfile` 基于 `oven/bun:1.4.3`，安装 FFmpeg，以 `bun` 非 root 用户运行并设置 `TOONFLOW_DATA_DIR=/app/data`；`compose.yaml` 仅绑定 `127.0.0.1:3000`、数据卷 `toonflowData:/app/data`、`restart: unless-stopped`；`.dockerignore` 已忽略 `.git`、`node_modules`、`build`、`data`、`.env*`、日志与私钥等。
   - 上线准备文档：已补充安全访问控制（无内置登录鉴权，禁止公网直连 3000，使用带认证反向代理）、数据备份与恢复、回滚步骤、上线前/后检查清单与未执行外部项。
   - Docker 跟进验证（2027-01-01）：`docker compose config` 退出码 0，确认 `toonflow` 仅绑定 `127.0.0.1:3000`、卷 `toonflowData:/app/data`、`restart: unless-stopped`、`init: true`；尝试启动 Docker Desktop 4.95.0 时后端日志显示 `WSL update required`，`docker buildx build --call=check .` 因守护进程不可用失败，镜像构建与容器运行仍未执行；已关闭本次启动的 Docker Desktop 进程，未修改系统 WSL/服务配置。解除步骤已写入 `deployment.md`。
-  - 未执行/外部边界：镜像构建/容器运行受宿主机 WSL 未就绪阻塞；Task 11 当时未执行 Git 提交/推送，后续 2027-01-02 已提交 `02d4bb4` 并推送 fork 分支、创建 PR #2 且已 Squash 合并（合并提交 `32a0bfdc`），后续 docs/test/feat 提交推送并创建 PR #3 且已 Squash 合并（合并提交 `3094f0ba`），后续 PR #3 记录文档推送并创建 PR #4 且已 Squash 合并（合并提交 `e1adefdc`；上游推送因 403 未执行）；未执行实际生产部署、域名/TLS/反向代理、任何线上 OSS/数据库/用户数据删除；真实模型/FFmpeg/多浏览器/真机/MySQL/多实例未验证。详细清单见 `deployment.md`。
+  - Docker 与 WSL 复查（2027-01-02）：执行 `wsl --update` 成功（WSL 3.0.1.0、内核 6.18.40.1-1、默认版本 2）；再次启动 Docker Desktop 4.95.0 后，WSL2 创建发行版报 `Wsl/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED`；系统状态 `VirtualMachinePlatform`、`Microsoft-Hyper-V-All` 已启用，`HypervisorPlatform` 未启用，`VirtualizationFirmwareEnabled=False`、`HypervisorPresent=False`，根因为 CPU 硬件虚拟化在 BIOS/UEFI 未启用；Docker 镜像构建/容器冒烟仍被阻塞，解除条件已更新到 `deployment.md`。
+  - 本机便携 FFmpeg 成片合成验证（2027-01-02）：下载 gyan.dev `ffmpeg 9.1-essentials`（119,467,219 字节）到临时目录；隔离服务（Bun 1.4.3、端口 3210、临时数据目录）下 `GET /api/ffmpeg/status` 识别 ffmpeg/ffprobe 为 `origin: "download"`、版本 9.1-essentials、无错误；`POST /api/pipeline/export`（`format: "video"`、2 镜头 + BGM + 字幕、无 TTS）HTTP 200、耗时 26.68 秒，返回 1080×1920 30fps 4.0 秒成片、2 条字幕、`aigcLabel: true`、`bgmPath: assets/bgm.m4a`、`warnings: []`；`ffprobe` 校验 h264+aac 均 4.0 秒（624,768 字节），SRT 时间轴正确、ASS 已清理；抽帧 0.5s/2.5s 确认 AIGC 标识与两条字幕烧录可见；验证后停止隔离服务、清理临时目录，真实 3000 服务保持 200；未调用真实模型/TTS，Docker/生产服务器上的 FFmpeg 仍未确认。
+  - 未执行/外部边界：镜像构建/容器运行受宿主机固件虚拟化未启用阻塞；Task 11 当时未执行 Git 提交/推送，后续 2027-01-02 已提交 `02d4bb4` 并推送 fork 分支、创建 PR #2 且已 Squash 合并（合并提交 `32a0bfdc`），后续 docs/test/feat 提交推送并创建 PR #3 且已 Squash 合并（合并提交 `3094f0ba`），后续 PR #3 记录文档推送并创建 PR #4 且已 Squash 合并（合并提交 `e1adefdc`；上游推送因 403 未执行）；未执行实际生产部署、域名/TLS/反向代理、任何线上 OSS/数据库/用户数据删除；真实模型/TTS 未验证，FFmpeg 成片合成已在本机便携 FFmpeg + 隔离服务下验证（见上），Docker 镜像/生产环境 FFmpeg 与多浏览器/真机/MySQL/多实例未验证。详细清单见 `deployment.md`。
 
 ## 首轮执行顺序与暂停点
 
