@@ -34,7 +34,7 @@
           class="messageRow"
           :style="{ transform: `translateY(${row.start}px)` }"
           :class="{ userMessage: item.role === 'user', editingMessage: editingId === item.id }">
-          <chat-item :role="item.role" :variant="item.role === 'user' ? 'base' : 'text'" :textLoading="!!item.streaming && !compacting && !item.parts?.some(part => part.type === 'tool' || part.content)" animation="moving" @vue:updated="measureMessage($event.el?.parentElement ?? null)">
+          <chat-item :role="item.role" :variant="item.role === 'user' ? 'base' : 'text'" :textLoading="!!item.streaming && !compacting && !item.parts?.some(part => part.type === 'tool' || part.content)" @vue:updated="measureMessage($event.el?.parentElement ?? null)">
             <template #content>
               <div class="messageContent">
                 <span v-if="item.role === 'user' && item.delivery?.mode === 'steer'" class="steeringLabel" title="当前任务的补充引导，已完成的操作不会撤销"><icon-corner-down-right :size="14" aria-hidden="true" />引导</span>
@@ -92,8 +92,8 @@ import logoUrl from "@toonflow/assets/logo.svg";
 import browserPanel from "@toonflow/tool-browser/panel";
 import { isBrowserTool } from "@toonflow/tool-browser/client";
 import type { AgentToolCall } from "@toonflow/server/agent/types";
-import chatItem from "@tdesign-vue-next/chat/es/chat-item";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
+import chatItem from "./chatItem.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import attachmentList from "../attachmentList.vue";
 import mentionContent from "../mentionContent.vue";

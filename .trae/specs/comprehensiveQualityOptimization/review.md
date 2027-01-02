@@ -163,3 +163,33 @@ Q-004、Q-006、Q-007、Q-008 的最终构建运行时回归均已通过（4/4�
 ### R5 结论
 
 Chromium 与 Firefox 下恢复副本首页与工作区 UI 验证通过，关闭了“浏览器 UI 打开恢复项目”和 Firefox 可执行文件缺失两项边界；新发现 WebKit 工作区面板持续加载的 P2 兼容性问题（F-8），作为下一阶段候选修复项登记，不宣称 WebKit/Safari 通过。
+
+## Review R6：F-8 WebKit 工作区加载修复与三浏览器回归（2027-01-02）
+
+### 根因定位
+
+- `messageList.vue` 直接导入 `@tdesign-vue-next/chat/es/chat-item`；该组件静态引入 `chat-content`（`highlight.js` 全量语言包、`marked`、`marked-highlight`）与 `@tdesign/web-components-chat/chat-message`（omi/Prism/CodeMirror 等），使 `agent` 异步 chunk 体积达到 4,151,575 字节。
+- 打开工作区时 `floatingAgent` 加载 `agent` chunk，WebKit 主线程模块求值耗时约 17 秒（同机对照：Chromium 约 3.9 秒、Firefox 约 11.4 秒），期间向导面板与 AI 对话停在“正在加载面板…”/“正在加载 AI 对话…”；等待 60 秒可完成，属于主线程阻塞而非死锁。
+- 直接动态导入验证：`agent` chunk 在 WebKit 中 4 秒超时、60 秒内返回 `resolved`（约 17.2 秒）；其 81 个静态依赖单独导入均正常，确认阻塞来自该 chunk 自身求值体积。
+
+### 修复
+
+- 新增自有轻量组件 `apps/web/src/components/agent/conversation/chatItem.vue`：复刻消息列表使用的 `.t-chat__inner` / `.t-chat__content` / `.t-chat__detail` DOM 结构与 `textLoading` 状态（三点加载动画，支持 `prefers-reduced-motion`）。
+- `messageList.vue` 改用 `./chatItem.vue` 并移除 `@tdesign-vue-next/chat/es/chat-item` 静态导入；保留 `chat-reasoning` 与 TDesign 样式引用。
+
+### 验证结果
+
+| 验证项 | 结果 | 证据 |
+| --- | --- | --- |
+| 前端构建 | PASS | `apps/web` `bun run build` 成功（4 分 23 秒）；`agent` chunk 4,151,575 → 200,196 字节（约 -95.2%），chunk 内 `hljs`/`Prism`/`CodeMirror`/`katex` 标记均为 0；`build/web` 已重建。 |
+| 类型检查与单测 | PASS | `apps/web` `bun run typecheck` 通过；`bun test` 42 pass / 0 fail（127 个断言）。 |
+| Chromium 160.0.8195.19 | PASS | 隔离恢复副本：首页 3 个项目、横向溢出 0；点击 `myProject` 进入 `#/workspace`，向导面板与 AI 欢迎语渲染完成约 3.42 秒，`.t-chat__inner.assistant.t-chat__text--variant--text` 结构存在，横向溢出 0，无 `pageerror`/本地请求失败/4xx5xx（favicon 404 除外）。 |
+| Firefox 162.0 | PASS | 同一流程通过，渲染完成约 4.59 秒，其余检查同上。 |
+| WebKit 27.2 | PASS | 同一流程通过，渲染完成约 4.16 秒（修复前等待 10 秒仍停留加载态）；向导面板与 AI 欢迎语均渲染，结构检查与溢出/错误检查同上。 |
+
+- 截图保存在本地 `.screenshots/multibrowser-20270102-fixed/`（未提交）；真实 `3000` 服务全程保持 HTTP 200，隔离服务与临时目录验证后已停止/清理。
+
+### 边界
+
+- F-8 状态更新为已修复（Playwright WebKit 27.2 回归通过）；未在真实 Safari/macOS/iOS/Android 验证。
+- WebKit 回归覆盖首页与空会话欢迎态；未在 WebKit 中触发真实模型对话流、工具消息、思考折叠与流式加载态的实际交互；未验证桌面安装包、屏幕阅读器与大画布性能。
