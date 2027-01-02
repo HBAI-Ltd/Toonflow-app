@@ -325,7 +325,7 @@
 
 ## Task 11: 生产环境部署与上线准备
 
-- **Status**: `completed`（上线准备与本地生产构建验证完成；发布候选已提交 `02d4bb4`、推送 fork 分支并创建 PR #2，PR #2 已 Squash 合并（合并提交 `32a0bfdc`）；未执行上游推送、外部生产部署或 Docker 镜像构建）
+- **Status**: `completed`（上线准备与本地生产构建验证完成；发布候选已提交 `02d4bb4`、推送 fork 分支并创建 PR #2，PR #2 已 Squash 合并（合并提交 `32a0bfdc`）；后续 `docs`/`test`/`feat` 提交推送并创建 PR #3，PR #3 已 Squash 合并（合并提交 `3094f0ba`）；未执行上游推送、外部生产部署或 Docker 镜像构建）
 - **Priority**: `high`
 - **Depends On**: Task 10
 - **Description**: 验证生产独立构建与运行产物，检查部署配置、安全、备份与回滚项，形成上线准备清单；不执行未授权的线上部署与数据操作。
@@ -337,11 +337,12 @@
   - 独立生产构建：`bun run build:server` 退出码 0，生成 `build/`（约 288 MB），包含 `build/nodes`、`build/tools`、`build/ext`、`build/web`、`build/server`、`build/mcp`、`build/skills`；本机 Bun 为 1.4.5，仓库固定版本为 1.4.3，已在部署清单中提示发布前用固定版本重建。
   - 固定 Bun 1.4.3 重建发布候选（2027-01-02）：从 npm registry 下载 `@oven/bun-windows-x64@1.4.3` 解压到独立临时目录（`bun --version` 为 `1.4.3`），前置 `PATH` 覆盖全局 1.4.5 后执行 `bun run build:server`，退出码 0（00:58–01:08）；产物 `build/` 约 288 MB（nodes 10、tools 12、ext 5、skills 34 文件、mcp、web、server `index.js` 33,267,812 字节）；构建标识为提交 `1b18baeb8765687cd48059face9aa037de5949dd` 加未提交工作区改动；用 1.4.3 运行重建产物在隔离端口 3210 复验 `GET /` 200（2341 字节）、`GET /api/settings/get` 200（隔离项目 `rc143Smoke`）、Chromium 首页→项目→工作区→资产库面板正常、横向溢出 0、无 `pageerror`；验证后隔离服务停止、临时目录清理，真实 3000 服务保持 200。详细记录见 `deployment.md`。
   - 发布候选提交与 PR（2027-01-02）：提交 `02d4bb415cd62e9928efda4f993887f8bea6a294`（`build: 固定 Bun 1.4.3 重建发布候选产物并记录`，1876 个文件，含本次 build 产物与 `deployment.md`、`tasks.md`，不含 `build/web.prev-20261201`、`build/verify_web` 及前序未提交改动）；推送至 fork `https://github.com/Qq765819273/MDMJ-app.git` 分支 `rc/bun-1.4.3-20270102`，并推送 `rc-base`（指向 `1b18bae`）作为 PR base；创建 PR #2：`https://github.com/Qq765819273/MDMJ-app/pull/2`（`rc/bun-1.4.3-20270102` → `rc-base`），合并前状态 Open、1 提交 / 1876 文件，Chromium 已打开并验证页面显示（标题、`#2 Open`、`Commits 1`、`Files changed 1876`，无 `pageerror`）；2027-01-02T01:04:23Z 以 Squash and merge 合并为 `Merged`，合并提交 `32a0bfdc770091e803312b180334741d92765abc`（原 2 个提交 / 1876 个文件），`rc-base` 已指向该合并提交，合并后 Chromium 打开页面确认 `#2 Merged`（无 `pageerror`）；上游 `HBAI-Ltd/Toonflow-app` 推送因凭据无写权限（403）未执行。
+  - PR #3（2027-01-02）：`81a710e0`（docs 同步）及剩余改动拆分提交 `5ecbaf47`（docs）、`c2da0f7f`（test）、`29a8b2be`（feat，341 文件）推送至 fork 分支 `rc/bun-1.4.3-20270102`（远程指向 `29a8b2be`）并创建 PR #3：`https://github.com/Qq765819273/MDMJ-app/pull/3`（`rc/bun-1.4.3-20270102` → `rc-base`，标题 `feat: 完善多语言与工作台业务能力并补充测试和文档`）；初次检查为 `mergeable dirty`（`deployment.md`、`tasks.md` add/add 冲突），本地合并 `rc-base`（`32a0bfdc`）并保留本地最新文档版本（merge 提交 `b1a68514`）后推送，复查 `mergeable clean`（7 提交 / 352 文件 / +28,990 -2,127）；Chromium 验证页面显示 `#3 Open`（`wants to merge 7 commits into rc-base`）与合并后 `#3 Merged`（无 `pageerror`）；2027-01-02T03:46:22Z 以 Squash and merge 合并，合并提交 `3094f0ba214c29cc60deaededb52f1f1d912cbe2`，`rc-base` 已指向该合并提交；无 CI 检查与审阅记录。`bun test`（apps/web）42 pass / 0 fail；未创建 perf 提交（Task 8 记录无修改文件）；排除未提交 `tmp/`、`workspaces.zip`、`packages/i18n/废物觉醒！金紫双气炸裂宗门1.md`。
   - 生产产物隔离冒烟：`NODE_ENV=production TOONFLOW_SERVER_PORT=3210 TOONFLOW_DATA_DIR=<临时目录> bun build/server/index.js` 启动成功；`GET /` 返回 200（HTML 2341 字节），`GET /api/settings/get` 返回 200 并读取隔离项目配置；浏览器首页项目页→工作区→资产库面板正常，整页横向溢出 0、无 `pageerror`；真实 `3000` 服务保持运行（HTTP 200），验证后隔离服务停止、临时目录清理。
   - 部署配置检查：`Dockerfile` 基于 `oven/bun:1.4.3`，安装 FFmpeg，以 `bun` 非 root 用户运行并设置 `TOONFLOW_DATA_DIR=/app/data`；`compose.yaml` 仅绑定 `127.0.0.1:3000`、数据卷 `toonflowData:/app/data`、`restart: unless-stopped`；`.dockerignore` 已忽略 `.git`、`node_modules`、`build`、`data`、`.env*`、日志与私钥等。
   - 上线准备文档：已补充安全访问控制（无内置登录鉴权，禁止公网直连 3000，使用带认证反向代理）、数据备份与恢复、回滚步骤、上线前/后检查清单与未执行外部项。
   - Docker 跟进验证（2027-01-01）：`docker compose config` 退出码 0，确认 `toonflow` 仅绑定 `127.0.0.1:3000`、卷 `toonflowData:/app/data`、`restart: unless-stopped`、`init: true`；尝试启动 Docker Desktop 4.95.0 时后端日志显示 `WSL update required`，`docker buildx build --call=check .` 因守护进程不可用失败，镜像构建与容器运行仍未执行；已关闭本次启动的 Docker Desktop 进程，未修改系统 WSL/服务配置。解除步骤已写入 `deployment.md`。
-  - 未执行/外部边界：镜像构建/容器运行受宿主机 WSL 未就绪阻塞；Task 11 当时未执行 Git 提交/推送，后续 2027-01-02 已提交 `02d4bb4` 并推送 fork 分支、创建 PR #2 且已 Squash 合并（合并提交 `32a0bfdc`；上游推送因 403 未执行）；未执行实际生产部署、域名/TLS/反向代理、任何线上 OSS/数据库/用户数据删除；真实模型/FFmpeg/多浏览器/真机/MySQL/多实例未验证。详细清单见 `deployment.md`。
+  - 未执行/外部边界：镜像构建/容器运行受宿主机 WSL 未就绪阻塞；Task 11 当时未执行 Git 提交/推送，后续 2027-01-02 已提交 `02d4bb4` 并推送 fork 分支、创建 PR #2 且已 Squash 合并（合并提交 `32a0bfdc`），后续 docs/test/feat 提交推送并创建 PR #3 且已 Squash 合并（合并提交 `3094f0ba`；上游推送因 403 未执行）；未执行实际生产部署、域名/TLS/反向代理、任何线上 OSS/数据库/用户数据删除；真实模型/FFmpeg/多浏览器/真机/MySQL/多实例未验证。详细清单见 `deployment.md`。
 
 ## 首轮执行顺序与暂停点
 
