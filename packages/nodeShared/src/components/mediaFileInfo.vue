@@ -29,17 +29,18 @@ import { getMediaMimeType, mediaMimeTypes } from "../mediaTypes";
 const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; detached?: boolean; playerVersion?: string | File; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
 const { node } = useNode();
 const { getWorkspaceFiles } = useNodeFiles();
+let files: ReturnType<typeof getWorkspaceFiles> | undefined;
 const size = ref<number | null>();
 const snapshotVersion = ref("");
 const probedDuration = ref<number | null>();
 const probedDimensions = ref<{ width: number; height: number } | null>();
 // 节点切换历史输出后会覆盖 node.data.mediaSize；组件按当前文件保留最后一次有效尺寸，换文件时重置。
-const saved = computed<{ url: string; width: number; height: number; preview?: boolean } | undefined>(previous => {
+const saved = computed<{ url: string; width: number; height: number; preview?: boolean; version?: string } | undefined>(previous => {
   const path = props.file.url;
   const retained = previous?.url === path ? previous : undefined;
   const current = props.detached ? undefined : savedMediaSize(node.data, path);
   if (!current) return retained;
-  if (retained?.preview === false && current.preview !== false) return retained;
+  if (current.preview && current.version && current.version !== props.previewSourceVersion) return retained;
   return { url: path, ...current };
 });
 // 仅在兼容预览明确来自本次打开的同一文件版本时，才允许回退到兼容预览尺寸与时长。
@@ -52,7 +53,8 @@ const metadata = computed<{ width: number; height: number; preview?: boolean } |
   if (probedDimensions.value) return probedDimensions.value;
   // 探测期间就记录预览尺寸，防止异步读取完成前节点已切到另一条历史结果。
   const preview = saved.value;
-  if (probedDimensions.value === null && previewMatched.value && preview?.preview === true) return preview;
+  if (probedDimensions.value === null && previewMatched.value && preview?.preview === true
+    && (!preview.version || preview.version === props.previewSourceVersion)) return preview;
   return probedDimensions.value;
 });
 const duration = computed<{ value: number; preview?: boolean } | null | undefined>(() => {
@@ -100,13 +102,14 @@ function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot, snapshot
       : (before.size === null || before.size === snapshotSize) && (after.size === null || after.size === snapshotSize));
 }
 
-async function readFileDigest(path: string, signal: AbortSignal) {
+async function readFileDigest(path: string, expectedSize: number, signal: AbortSignal) {
   try {
-    const url = getWorkspaceFiles().mediaReadUrl?.(path, { digest: "true" });
+    const url = files?.mediaReadUrl?.(path, { digest: "true" });
     if (!url) return "";
     const response = await nodeFetch(url, { cache: "no-store", signal });
     if (!response.ok) { await response.body?.cancel(); return ""; }
-    const payload = await response.json().catch(() => null) as { data?: { digest?: string } } | null;
+    const payload = await response.json().catch(() => null) as { data?: { digest?: string; size?: number } } | null;
+    if (payload?.data?.size !== expectedSize) return "";
     const digest = payload?.data?.digest?.trim() ?? "";
     return /^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "";
   } catch {
@@ -117,7 +120,7 @@ async function readFileDigest(path: string, signal: AbortSignal) {
 // 没有可靠版本号时只探测这次读取的字节，避免路径在两次检查之间被换走又恢复。
 async function readSnapshot(path: string, signal: AbortSignal) {
   try {
-    const url = getWorkspaceFiles().mediaReadUrl?.(path, { digest: "content" });
+    const url = files?.mediaReadUrl?.(path, { digest: "content" });
     if (!url) return;
     const response = await nodeFetch(url, { cache: "no-store", signal });
     const digest = response.headers.get("x-toonflow-source-digest") ?? "";
@@ -223,7 +226,8 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
   probedDuration.value = props.mediaType === "video" ? undefined : null;
 
   const blobUrl = src.startsWith("blob:");
-  const mediaSnapshot = blobUrl ? undefined : getWorkspaceFiles().mediaSnapshot;
+  files = blobUrl ? undefined : getWorkspaceFiles();
+  const mediaSnapshot = files?.mediaSnapshot;
   if (blobUrl || mediaSnapshot) {
     let objectUrl: string | undefined;
     try {
@@ -250,7 +254,7 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
     return;
   }
 
-  const files = getWorkspaceFiles();
+  if (!files) return;
   let cachedHead: HeadSnapshot | undefined;
   let retriedSameVersion = false;
   for (let attempt = 0; attempt < maxProbeAttempts; attempt++) {
@@ -278,7 +282,7 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
       if (signal.aborted) return;
       const after = dimensions ? await readHead(src, signal) : before;
       if (signal.aborted) return;
-      if (dimensions && !unchangedProperties(before, after)) {
+      if (dimensions && !unchangedProperties(before, after, dimensions.totalSize)) {
         cachedHead = after;
         continue;
       }
@@ -357,7 +361,7 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
   if (!head || head.size === null || head.size > maxDigestBytes) return;
   // 弱版本的索引与随后按路径取得的摘要可能分属两份等长文件，不能拼接各自的字段。
   if (!trustedHeaderVersion(head) && (probedDimensions.value || probedDuration.value)) return;
-  const digest = await readFileDigest(props.file.url, controller.signal);
+  const digest = await readFileDigest(props.file.url, head.size, controller.signal);
   if (controller.signal.aborted || !digest) return;
   const after = await readHead(src, controller.signal);
   if (controller.signal.aborted || committedHead.value !== head) return;
@@ -368,7 +372,7 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
 async function measure(src: string, signal: AbortSignal, localPath?: string) {
   if (props.mediaType === "video") return probeVideo(src, signal);
   // 仅本机文件先用宿主读文件头。挂载存储和浏览器快照直接解码已锁定版本的原图。
-  const size = localPath ? await getWorkspaceFiles().imageSize?.(localPath, false, signal).catch(() => null) : null;
+  const size = localPath ? await files?.imageSize?.(localPath, false, signal).catch(() => null) : null;
   if (size && size.width > 0 && size.height > 0) return { dimensions: size, duration: null };
   return { dimensions: await decodeImage(src, signal), duration: null };
 }

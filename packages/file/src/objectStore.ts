@@ -1,4 +1,4 @@
-import { objectError, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
+import { objectError, objectSize, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
 
 /** 发给对象存储的一个请求；key 是对象在桶里的完整键，不给 key 表示对桶本身的请求（如列举）。 */
 export type ObjectRequest = {
@@ -63,7 +63,7 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
     const etag = response.headers.get("etag")?.trim() || undefined;
     return {
       key,
-      size: Number(response.headers.get("content-length") ?? 0),
+      ...objectSize(response.headers.get("content-length")),
       modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0,
       ...(etag ? { etag } : {}),
     };

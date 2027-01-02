@@ -2,24 +2,24 @@ import type { Response } from "express";
 import { createHash } from "node:crypto";
 import { extname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { createReadStream, isStoragePath, openStorageResponse, stat, storageEtag, withFileAccess } from "@toonflow/file";
+import { createReadStream, isStoragePath, openStorageResponse, stat, storageEtag, storageSize, withFileAccess } from "@toonflow/file";
 
 // 供兼容预览及无可信版本存储核对原文件内容，流式计算摘要并限制实际读取字节数，客户端断开时立即中止。
 export async function readMediaDigest(res: Response, path: string, size: number, includeContent: boolean) {
   const req = res.req;
+  if (req.aborted || res.destroyed) return;
   const chunks: Buffer[] | undefined = includeContent ? [] : undefined;
   const maxDigestBytes = (chunks ? 10 : 100) * 1024 * 1024;
   if (size > maxDigestBytes) throw Object.assign(new Error("文件过大，无法校验内容摘要"), { status: 413 });
   const hash = createHash("sha256");
   const stream = createReadStream(path);
-  let aborted = req.aborted || res.destroyed;
+  let aborted = false;
   const cancel = () => {
     aborted = true;
     stream.destroy();
   };
   req.once("aborted", cancel);
   res.once("close", cancel);
-  if (aborted) cancel();
   let total = 0;
   try {
     for await (const chunk of stream) {
@@ -41,7 +41,7 @@ export async function readMediaDigest(res: Response, path: string, size: number,
     stream.destroy();
   }
   if (aborted || req.aborted || res.destroyed) return;
-  return { digest: hash.digest("hex"), bytes: chunks && Buffer.concat(chunks, total) };
+  return { digest: hash.digest("hex"), size: total, bytes: chunks && Buffer.concat(chunks, total) };
 }
 
 // 只保留存储原生强 ETag；弱 ETag（W/"..."）和非法头值不作为强版本标记。
@@ -68,46 +68,61 @@ async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: 
   }
 }
 
+function matchesRange(header: string | null, range: { start: number; end: number } | undefined, size: number | undefined) {
+  const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(header ?? "");
+  return !!range && !!match && Number(match[1]) === range.start && Number(match[2]) === range.end
+    && (match[3] === "*" || Number(match[3]) === size);
+}
+
 type MediaOptions = { mediaVersion?: string; mediaProbe?: boolean };
 
 // 文件存储里的文件没有本机路径，不能交给 res.sendFile：这里自己处理协商缓存和范围请求，按需从存储读取一段。
 async function sendStoredFile(res: Response, path: string, { mediaVersion, mediaProbe }: MediaOptions) {
   const req = res.req;
+  if (req.aborted || res.destroyed) return;
   const info = await stat(path);
+  if (req.aborted || res.destroyed) return;
+  const size = storageSize(info);
   if (!info.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   res.type(extname(path) || "application/octet-stream");
   const storedTag = storageEtag(info);
   const etag = strongEtag(storedTag);
   // 只在普通整文件读取时沿用上游的弱缓存标记。分段读取和媒体校验仍要求强版本。
-  const allowWeak = !mediaProbe && !mediaVersion && !req.get("Range");
+  const policy = res.get("Cache-Control");
+  const allowCache = !policy?.split(",").some(item => item.trim().toLowerCase() === "no-store");
+  const allowWeak = allowCache && !mediaProbe && !mediaVersion && !req.get("Range");
   const cacheTag = etag ?? (allowWeak ? weakEtag(storedTag) : undefined);
   if (mediaVersion && mediaVersion !== etag) { res.status(412).end(); return; }
-  res.set("Accept-Ranges", "bytes");
+  if (size !== undefined) res.set("Accept-Ranges", "bytes");
+  else if (mediaProbe) { res.status(416).end(); return; }
   // 缓存命中时没有正文，直接用存储的当前标签复核。未命中则只向客户端发送实际 GET 的标签。
-  if (cacheTag && req.get("If-None-Match")) {
+  if (allowCache && cacheTag && req.get("If-None-Match")) {
     res.set("ETag", cacheTag);
     if (req.fresh) { res.status(304).end(); return; }
     res.removeHeader("ETag");
   }
-  const ranges = req.range(info.size, { combine: true });
-  if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${info.size}`).end(); return; }
+  const ranges = size === undefined ? undefined : req.range(size, { combine: true });
+  if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${size}`).end(); return; }
   const range = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
-  const contentRange = range && `bytes ${range.start}-${range.end}/${info.size}`;
-  const length = range ? range.end - range.start + 1 : info.size;
+  const contentRange = range && `bytes ${range.start}-${range.end}/${size}`;
+  const length = range ? range.end - range.start + 1 : size;
   const controller = new AbortController();
   const cancel = () => controller.abort();
+  req.once("aborted", cancel);
   res.once("close", cancel);
   try {
     // 每个返回正文的请求都核对实际版本，包括浏览器的视频分段请求。
     const head = req.method === "HEAD";
     const response = head ? undefined : await openStorageResponse(path, range && { start: range.start, end: range.end + 1 }, controller.signal);
+    if (controller.signal.aborted) { await response?.body?.cancel(); return; }
     const actual = head ? etag : strongEtag(response?.headers.get("etag") ?? undefined);
     // Bun 自动解压响应体，但保留压缩前的传输头。仅对未编码的响应比较字节数。
     const encoding = response?.headers.get("content-encoding");
     const actualLength = encoding && encoding !== "identity" ? null : response?.headers.get("content-length");
     const partial = response?.status === 206;
-    if ((response && info.size && !response.body) || (mediaVersion && mediaVersion !== actual) || (partial && response.headers.get("content-range") !== contentRange)
-      || (actualLength != null && Number(actualLength) !== (partial ? length : info.size))) {
+    const expectedLength = partial ? length : size;
+    if ((response && size !== 0 && !response.body) || (mediaVersion && mediaVersion !== actual) || (partial && !matchesRange(response.headers.get("content-range"), range, size))
+      || (actualLength != null && expectedLength !== undefined && Number(actualLength) !== expectedLength)) {
       await response?.body?.cancel();
       res.status(412).end();
       return;
@@ -115,8 +130,8 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
     const responseTag = head ? cacheTag : actual ?? (allowWeak ? weakEtag(response?.headers.get("etag") ?? undefined) : undefined);
     if (responseTag) {
       res.set("ETag", responseTag);
-      if (!actual) res.set("Cache-Control", "no-cache");
-      if (req.fresh) { await response?.body?.cancel(); res.status(304).end(); return; }
+      if (!policy && !actual) res.set("Cache-Control", "no-cache");
+      if (allowCache && req.fresh) { await response?.body?.cancel(); res.status(304).end(); return; }
     } else res.set("Cache-Control", "no-store");
     const modified = head ? new Date(info.mtimeMs).toUTCString() : response?.headers.get("last-modified");
     if (modified) res.set("Last-Modified", modified);
@@ -127,12 +142,13 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
       return;
     }
     if (contentRange) res.status(206).set("Content-Range", contentRange);
-    res.set("Content-Length", String(length));
-    if (head || !info.size) { await response?.body?.cancel(); res.end(); return; }
+    if (length !== undefined) res.set("Content-Length", String(length));
+    if (head || size === 0) { await response?.body?.cancel(); res.end(); return; }
     const body = response?.body;
     if (range && body && !partial) await pipeline(sliceBody(body, range.start, range.end), res);
     else await pipeline(body ?? createReadStream(path, range), res);
   } finally {
+    req.off("aborted", cancel);
     res.off("close", cancel);
     cancel();
   }

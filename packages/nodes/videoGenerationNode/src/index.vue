@@ -923,7 +923,7 @@ const outputDuration = computed(() => player.value?.sourceSrc() === previewUrl.v
 const outputDurationPreview = computed(() => outputDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
 const outputPreviewVersion = computed(() => player.value?.sourceSrc() === previewUrl.value ? player.value.previewSourceVersion : "");
 // 节点记住正在显示的视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
-const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize, invalidate } = useMediaSize(displayFile);
+const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize, invalidate } = useMediaSize(displayFile, () => player.value?.previewSourceVersion || player.value?.originalVersion);
 watch(videoAspect, async () => {
   await nextTick();
   updateNodeInternals();

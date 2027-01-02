@@ -174,7 +174,7 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
  * 图片的尺寸在节点靠近视口后向宿主查询一次。视频、宿主不提供查询或查询不到时 unknown 为 true，
  * 调用方加载原文件，并在读到尺寸后调用 remember。
  */
-export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
+export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>, videoVersion?: () => string | File | undefined) {
   const { node } = useNode();
   const { getWorkspaceFiles } = useNodeFiles();
   const collab = useNodeCollab();
@@ -186,7 +186,7 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
     revision.value++;
   }
   const querying = ref(false);
-  const measured = shallowRef<{ url: string; width: number; height: number; preview?: boolean }>();
+  const measured = shallowRef<{ url: string; width: number; height: number; preview?: boolean; version?: string }>();
   const size = computed(() => {
     const path = toValue(file)?.url;
     return savedMediaSize(node.data, path) ?? (measured.value?.url === path ? measured.value : undefined);
@@ -194,11 +194,13 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
   function remember(width: number, height: number, preview = false) {
     const path = toValue(file)?.url;
     if (!path || !(width > 0) || !(height > 0)) return;
-    // 已有明确标记为原文件的尺寸时，不被兼容预览的转码尺寸覆盖。
-    if (preview && size.value?.preview === false) return;
-    if (size.value?.width === width && size.value.height === height && size.value.preview === preview) return;
+    // 只有同一版视频才优先保留原片尺寸。临时地址和浏览器 File 不能随画布保存。
+    const source = videoVersion?.();
+    const version = typeof source === "string" && source && !source.startsWith("blob:") ? source : undefined;
+    if (preview && size.value?.preview === false && (!videoVersion || !source || (version && size.value.version === version))) return;
+    if (size.value?.width === width && size.value.height === height && size.value.preview === preview && size.value.version === version) return;
     // 换素材的一方保存尺寸。接收方可能先解码完成，不能因为补齐尺寸回发整份节点。
-    const next = { url: path, width, height, preview };
+    const next = { url: path, width, height, preview, ...(version ? { version } : {}) };
     if (collab?.isRemoteChange?.(node.id)) measured.value = next;
     else (node.data as { mediaSize?: unknown }).mediaSize = next;
   }
@@ -236,9 +238,9 @@ export function refreshedMediaUrl(src: string, revision: number) {
 
 /** 节点记住的当前文件的像素尺寸（见 useMediaSize），记的不是这个文件或没有记时为 undefined。 */
 export function savedMediaSize(data: unknown, path: string | undefined) {
-  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown; preview?: unknown } }).mediaSize;
+  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown; preview?: unknown; version?: unknown } }).mediaSize;
   return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && Number.isSafeInteger(saved.width) && Number.isSafeInteger(saved.height) && saved.width > 0 && saved.height > 0
-    ? { width: saved.width, height: saved.height, preview: typeof saved.preview === "boolean" ? saved.preview : undefined } : undefined;
+    ? { width: saved.width, height: saved.height, version: typeof saved.version === "string" ? saved.version : undefined, preview: typeof saved.preview === "boolean" ? saved.preview : undefined } : undefined;
 }
 
 // ACT: 页面上同时加载的原文件（原图、视频本身）按估算的内存合计不超过这么多：原图按解码后每像素 4 字节算，视频按 originalVideoCost 算，

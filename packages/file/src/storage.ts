@@ -35,7 +35,7 @@ export function storageStream(open: (signal: AbortSignal) => Promise<Response>, 
 }
 
 /** 文件存储后端里的一个对象；键是相对存储根、以 / 分隔的路径。 */
-export type StorageObject = { key: string; size: number; modifiedAt: number; etag?: string };
+export type StorageObject = { key: string; size: number; sizeUnknown?: boolean; modifiedAt: number; etag?: string };
 /**
  * 文件存储后端。本机磁盘不实现它：没有挂载后端时，本包的读写原样走本机。
  * 后端只提供对象级操作，目录、改名等文件语义由本文件在其上实现。
@@ -85,14 +85,25 @@ export type StorageDriver = {
   describe?(config: Record<string, unknown>): string;
 };
 
-type Entry = { directory: boolean; size: number; modifiedAt: number; etag?: string };
+type Entry = { directory: boolean; size: number; sizeUnknown?: boolean; modifiedAt: number; etag?: string };
 // 存储里没有真正的目录。空目录靠目录里的一个空标记对象存在；列目录时不显示它。
 const marker = ".toonflowDirectory";
 const statEtags = new WeakMap<native.Stats, string>();
+const unknownSizes = new WeakSet<native.Stats>();
 let mounted: { root: string; backend: StorageBackend } | undefined;
 
 /** 取出挂载存储 stat 结果里保留的原生 ETag；本机磁盘或未提供原生 ETag 时返回 undefined。 */
 export function storageEtag(info: native.Stats) { return statEtags.get(info); }
+
+// 兼容需要数值的 stat 调用方，同时区分空文件和存储未提供长度的文件。
+export function objectSize(length: string | null | undefined) {
+  const size = Number(length);
+  return length && /^\d+$/.test(length.trim()) && Number.isSafeInteger(size) ? { size } : { size: 0, sizeUnknown: true };
+}
+
+export function storageSize(info: native.Stats) {
+  return unknownSizes.has(info) ? undefined : info.size;
+}
 
 /** 挂载文件存储：root 下面的路径从此交给 backend，其余路径仍是本机磁盘。进程内只挂载一次。 */
 export function mountStorage(root: string, backend: StorageBackend) {
@@ -139,6 +150,7 @@ function stats(item: Entry) {
     isFile: () => !item.directory, isDirectory: () => item.directory, isSymbolicLink: () => false,
     isBlockDevice: () => false, isCharacterDevice: () => false, isFIFO: () => false, isSocket: () => false,
   } as unknown as native.Stats;
+  if (item.sizeUnknown) unknownSizes.add(result);
   if (item.etag && mounted?.backend.openResponse) statEtags.set(result, item.etag);
   return result;
 }
@@ -153,7 +165,7 @@ function bytes(data: unknown, syscall: string, path: unknown) {
 async function entry(backend: StorageBackend, key: string): Promise<Entry | undefined> {
   if (key === "") return { directory: true, size: 0, modifiedAt: 0 };
   const object = await backend.head(key);
-  if (object) return { directory: false, size: object.size, modifiedAt: object.modifiedAt, etag: object.etag };
+  if (object) return { directory: false, size: object.size, sizeUnknown: object.sizeUnknown, modifiedAt: object.modifiedAt, etag: object.etag };
   const below = await backend.list(`${key}/`, false, 1);
   return below.objects.length ? { directory: true, size: 0, modifiedAt: below.objects[0]!.modifiedAt } : undefined;
 }

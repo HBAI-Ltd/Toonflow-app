@@ -1,4 +1,4 @@
-import { objectError, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
+import { objectError, objectSize, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
 
 export type WebdavStorageOptions = {
   /** 存放文件的目录地址，例如 http://192.168.1.10:5005/toonflow；路径里的中文和空格须已按网址编码。 */
@@ -7,7 +7,7 @@ export type WebdavStorageOptions = {
   password: string;
 };
 
-type Entry = { path: string; name: string; directory: boolean; size: number; modifiedAt: number; etag?: string };
+type Entry = { path: string; name: string; directory: boolean; size: number; sizeUnknown?: boolean; modifiedAt: number; etag?: string };
 type ByteRange = { start: number; end?: number };
 
 const propfindBody = `<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>`;
@@ -52,7 +52,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
       const etag = decodeEntities(etagPattern.exec(body)?.[1]?.trim() ?? "") || undefined;
       return [{
         path, name: path.slice(path.lastIndexOf("/") + 1), directory: collectionPattern.test(body),
-        size: Number(lengthPattern.exec(body)?.[1]) || 0, modifiedAt: Date.parse(modifiedPattern.exec(body)?.[1] ?? "") || 0,
+        ...objectSize(lengthPattern.exec(body)?.[1]), modifiedAt: Date.parse(modifiedPattern.exec(body)?.[1] ?? "") || 0,
         ...(etag ? { etag } : {}),
       }];
     });
@@ -60,7 +60,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
 
   async function head(key: string) {
     const [entry] = await propfind(key, 0);
-    return entry && !entry.directory ? { key, size: entry.size, modifiedAt: entry.modifiedAt, ...(entry.etag ? { etag: entry.etag } : {}) } : undefined;
+    return entry && !entry.directory ? { key, size: entry.size, sizeUnknown: entry.sizeUnknown, modifiedAt: entry.modifiedAt, ...(entry.etag ? { etag: entry.etag } : {}) } : undefined;
   }
 
   // 目录（空，或以 / 结尾）的直接成员，文件排在前面；目录不存在时是空的。
@@ -145,7 +145,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
           const key = directory + entry.name;
           if (!entry.directory) {
             if (!collect) return true;
-            objects.push({ key, size: entry.size, modifiedAt: entry.modifiedAt });
+            objects.push({ key, size: entry.size, sizeUnknown: entry.sizeUnknown, modifiedAt: entry.modifiedAt });
             found = true;
           } else if (collect && delimited) {
             if (await walk(`${key}/`, false)) { prefixes.push(`${key}/`); found = true; }

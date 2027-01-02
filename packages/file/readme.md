@@ -36,7 +36,8 @@ await writeAtomic(join(storageRoot, "projects", id, "画布1.json"), content, { 
 ```
 
 - 后端只需实现对象级的六个操作（`head`、`read`、`stream`、`write`、`list`、`remove`），目录、改名、复制等文件语义由 `storage.ts` 在其上实现。现成的后端：`@toonflow/file/objectStore` 是对象存储的六个操作，只认 HTTP 语义，签名和列举接口由调用方按那家服务的文档提供（`createObjectStore({ label, prefix, send, listPage, exclusiveHeaders })`，另导出 `percentEncode`、`xmlElements`、`decodeXml`、`objectStoreError`）；`@toonflow/file/s3` 在它之上实现 S3 协议，自己在请求头里签第 4 版签名；`@toonflow/file/webdav` 是 WebDAV 后端，给 NAS 用。后端报告“对象不存在”“对象已存在”用 `storage.ts` 的 `objectError`，其余错误直接抛出。
-- `readFilePrefix(path, length, signal?)` 最多读取开头指定字节。HTTP 响应必须符合请求的范围，允许分块传输和未知总长。范围不符或数据不完整时返回 `undefined`。
+- `readFilePrefix(path, length, signal?)` 最多读取开头指定字节。HTTP 响应必须符合请求的范围，允许分块传输和未知总长。范围不符或数据不完整时返回 `undefined`。`readFilePrefixWithSize` 另附本次分段响应声明的总长度 `totalSize`，未知时为 `undefined`。
+- 驱动未取得文件大小时用 `size: 0, sizeUnknown: true` 表示。`storageSize(info)` 对这类 stat 结果返回 `undefined`，实际空文件返回 `0`。
 - 支持 HTTP 的后端还可提供 `openResponse(key, range, signal)`，返回实际读取的响应，范围结束位置不含在内。宿主用响应的强 ETag 校验本次内容，取消请求时中止读取。缺少这个方法的后端沿用流式读取。
 - 宿主不直接认识某一家云，而是通过驱动（`StorageDriver`）取得后端。驱动是一个独立模块，写法与工具插件一致：声明配置项（form-create 规则，密码输入项视为密钥）、校验配置、创建后端。接入一家新的云只需要写一个驱动：
 

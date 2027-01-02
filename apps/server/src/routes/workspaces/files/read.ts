@@ -24,7 +24,7 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
       // 摘要和返回内容来自同一次读取，供缺少版本标记的存储探测媒体信息。
       res.set({ "X-Toonflow-Source-Digest": digest, "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" })
         .type("application/octet-stream").send(bytes);
-    } else res.json(success({ digest }));
+    } else res.json(success({ digest, size: result.size }));
     return;
   }
   // 只要图片的像素尺寸：画布节点据此排版和显示分辨率，不必把原图读到页面里。

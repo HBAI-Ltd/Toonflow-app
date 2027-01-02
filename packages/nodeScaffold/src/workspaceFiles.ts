@@ -13,7 +13,7 @@ export interface WorkspaceFiles {
   /** 画布缩略图的地址：最长边不超过 size 的图片（视频为封面帧），由宿主保存在原文件所在目录；宿主不支持时不提供。 */
   thumbnailUrl?(path: string, size: number): string;
   /** 图片的像素尺寸，不需要把原图读到页面里；读不出来（不是位图、无法解码）时拒绝。宿主不支持时不提供。 */
-  imageSize?(path: string, headerOnly?: boolean, signal?: AbortSignal): Promise<{ width: number; height: number }>;
+  imageSize?(path: string, headerOnly?: boolean, signal?: AbortSignal): Promise<{ width: number; height: number; totalSize?: number }>;
   readText(path: string, maxBytes?: number, signal?: AbortSignal): Promise<string>;
   readTextSnapshot(path: string): Promise<{ text: string; revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }>;
   writeTextSnapshot(path: string, text: string, snapshot: { revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }): Promise<string>;

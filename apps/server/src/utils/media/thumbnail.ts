@@ -1,4 +1,4 @@
-import { createReadStream, lstat, readFile, readFilePrefix } from "@toonflow/file";
+import { createReadStream, lstat, readFile, readFilePrefixWithSize } from "@toonflow/file";
 import { basename } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { isThumbnailName, thumbnailKind, thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
@@ -40,22 +40,19 @@ function changedAt(info: { mtimeMs: number; ctimeMs: number }) {
   return Math.max(info.mtimeMs, info.ctimeMs);
 }
 
-function readPrefix(path: string, headerOnly: boolean, signal?: AbortSignal) {
-  const length = 64 * 1024;
-  if (headerOnly) return readFilePrefix(path, length, signal);
-  return buffer(createReadStream(path, { start: 0, end: length - 1 }));
-}
-
 // 尺寸和格式写在文件头里：先只读开头一段，文件头特别长（内嵌预览图、色彩配置）读不出来时再读整份；不是能解码的位图时返回 undefined。
 // 超过 Bun 默认的像素上限（约 2.68 亿，与 Sharp 相同，防止伪造尺寸的图片撑爆内存）同样读不出。
 async function readHeader(path: string, headerOnly = false, signal?: AbortSignal) {
+  const length = 64 * 1024;
+  const prefix = headerOnly ? await readFilePrefixWithSize(path, length, signal) : undefined;
+  if (headerOnly && !prefix) return;
   for (const head of [true, false]) {
     if (!head && headerOnly) return;
     signal?.throwIfAborted();
-    const bytes = head ? await readPrefix(path, headerOnly, signal) : await readFile(path);
-    if (!bytes) return;
+    const bytes = prefix?.bytes ?? (head ? await buffer(createReadStream(path, { start: 0, end: length - 1 })) : await readFile(path));
     try {
-      return await new Bun.Image(bytes).metadata();
+      const metadata = await new Bun.Image(bytes).metadata();
+      return { width: metadata.width, height: metadata.height, format: metadata.format, totalSize: prefix?.totalSize };
     } catch (error) {
       if (!String((error as NodeJS.ErrnoException).code).startsWith("ERR_IMAGE_")) throw error;
     }
@@ -80,7 +77,7 @@ async function createThumbnail(source: string, size: number) {
 /** 图片的像素尺寸（已按拍摄方向），页面据此排版和显示分辨率，不必读取原图；不是能解码的位图时返回 undefined。 */
 export async function readImageSize(path: string, headerOnly = false, signal?: AbortSignal) {
   const header = await readHeader(path, headerOnly, signal);
-  return header && { width: header.width, height: header.height };
+  return header && { width: header.width, height: header.height, totalSize: header.totalSize };
 }
 
 /**
