@@ -140,3 +140,26 @@
 ### R4 结论
 
 Q-004、Q-006、Q-007、Q-008 的最终构建运行时回归均已通过（4/4）；无新增 P0/P1/P2 问题。仍保留的外部/未覆盖项：真实模型与付费调用、真实 FFmpeg 合成、磁盘写满、重名目录/系统目录选择器、Firefox/Safari/真机/桌面安装包/屏幕阅读器、MySQL/多实例/真实多租户账号、大画布性能；不因本轮通过而推断这些外部项通过。
+
+## Review R5：多浏览器与恢复副本 UI 验证（2027-01-02）
+
+在 Review R4 与 Follow-up 3 基础上，使用本机 Playwright 浏览器（Chromium 160.0.8195.19、Firefox 162.0、WebKit 27.2）对隔离恢复副本的生产构建进行首页与工作区冒烟，补齐“浏览器 UI 打开恢复项目”与 Firefox/WebKit 兼容性边界。
+
+### 本轮验证结果
+
+| 验证项 | 结果 | 证据 |
+| --- | --- | --- |
+| 隔离恢复环境 | PASS | 临时目录 `C:\Users\76581\AppData\Local\Temp\toonflow-uicheck-20270102`（验证后已清理）；真实 `data/` 复制为备份副本并将项目目录重映射到恢复副本路径；临时副本脱敏 8 个凭据字段并将 `toonflowProvider` 置空（避免使用真实账号/模型凭据）；固定 Bun `1.4.3`、端口 `3211`/HTTPS `3444` 启动；真实 `3000` 保持 HTTP 200。 |
+| Chromium 1280×800 首页→打开恢复项目→工作区 | PASS | 首页显示 3 个恢复项目 `myProject`、`新建文件夹realGenerateVerify`、`workspaces`，整页横向溢出 0；点击 `myProject` 进入 `#/workspace`，`.workspacePage` 可见，向导面板与 AI 对话正常渲染，横向溢出 0；无 `pageerror`、无本地请求失败、无 4xx/5xx（favicon 404 除外）。截图 `.screenshots/multibrowser-20270102/chromium-home.png`、`chromium-workspace.png`。 |
+| Firefox 162.0 同上流程 | PASS | 首页 3 个项目可见、横向溢出 0；进入工作区 `#/workspace`、`.workspacePage` 可见、横向溢出 0；无 `pageerror`、无本地请求失败、无 4xx/5xx。截图 `firefox-home.png`、`firefox-workspace.png`。 |
+| WebKit 27.2 同上流程 | FAIL（工作区面板） | 首页 3 个项目可见、横向溢出 0；进入 `#/workspace` 后 `.workspacePage` 可见、横向溢出 0、187 个 JS chunk 均 200、无 `pageerror`/HTTP 错误，但等待 10 秒后仍显示“正在加载面板…”与“正在加载 AI 对话…”，向导面板未渲染；同环境同服务 Chromium 对照正常。截图 `webkit-home.png`、`webkit-workspace.png`、`webkit-workspace-10s.png`。 |
+
+### 发现
+
+- **F-8 / P2 兼容性**：WebKit（Safari 引擎）下工作区异步面板与 AI 对话持续处于加载态，Chromium/Firefox 正常。当前未定位根因（JS 资源均加载成功、无异常抛出）；仅在 Playwright WebKit 27.2 Windows 无头环境复现，未在真实 Safari/macOS/iOS 验证。解除/修复条件：在 WebKit 下调试异步组件与 AI 对话初始化路径，修复后以三浏览器回归。
+- Firefox 冒烟边界已由 R3 的“可执行文件缺失”转为本轮通过（首页与恢复项目工作区）；Safari 真机与 WebKit 修复仍为外部项。
+- 其余外部边界不变：Docker 镜像构建/容器（BIOS 虚拟化未启用）、生产服务器部署与备份、上游推送 403、真实模型/TTS、磁盘写满、MySQL/多实例/多租户账号、大画布性能。
+
+### R5 结论
+
+Chromium 与 Firefox 下恢复副本首页与工作区 UI 验证通过，关闭了“浏览器 UI 打开恢复项目”和 Firefox 可执行文件缺失两项边界；新发现 WebKit 工作区面板持续加载的 P2 兼容性问题（F-8），作为下一阶段候选修复项登记，不宣称 WebKit/Safari 通过。
