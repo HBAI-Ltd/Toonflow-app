@@ -1,7 +1,7 @@
 <template>
   <div ref="root" class="videoPlayer" :class="{ editingFrame: !!$slots.frameOverlay }" :style="$slots.frameOverlay ? { '--frameAspect': frameAspect } : undefined" :aria-busy="preparingPreview" @pointerenter="hovered = true" @pointerleave="hovered = false" @fullscreenchange="readFullscreen">
     <video
-      v-if="wanted && playbackSrc"
+      v-if="wanted && !checkingVersion && playbackSrc"
       ref="video"
       class="videoPreview"
       :class="{ posterHidden: posterSrc }"
@@ -116,7 +116,7 @@ const inView = readOnly ? undefined : useNodeInViewport();
 const hovered = ref(false);
 const volumeVisible = ref(false);
 const wanted = ref(false);
-const { src: originalSrc, version: originalVersion } = useVideoSource(() => src, () => file, wanted, files?.getWorkspaceFiles);
+const { src: originalSrc, version: originalVersion, checking: checkingVersion } = useVideoSource(() => src, () => file, wanted, files?.getWorkspaceFiles);
 const { src: playbackSrc, sourceVersion: previewSourceVersion, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(originalSrc, "video");
 const previewSrc = computed(() => playbackSrc.value === originalSrc.value ? src : playbackSrc.value);
 // 这个视频还没有播放或定位过。

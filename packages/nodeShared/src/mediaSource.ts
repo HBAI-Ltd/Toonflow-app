@@ -53,17 +53,24 @@ export function isSameTrustedVersion(before: HeadSnapshot, after: HeadSnapshot) 
 export function useVideoSource(source: () => string, file: () => NodeMediaValue | undefined, wanted: Ref<boolean>, workspace?: () => WorkspaceFiles) {
   const src = ref("");
   const version = shallowRef<File | string>();
+  const checking = ref(false);
   watch([source, () => file()?.url, wanted], async ([url, path, active], previous, onCleanup) => {
     // 只收起视频元素时保留已取得的预览来源和时长，标题栏打开详情仍会用到。
-    if (!active && url === previous?.[0] && path === previous?.[1]) return;
+    const sameFile = url === previous?.[0] && path === previous?.[1];
+    if (sameFile && (!active || src.value.startsWith("blob:") && src.value === url)) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     onCleanup(() => {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     });
-    version.value = undefined;
-    src.value = "";
+    // 再次指向同一视频时先复核版本，核对期间不挂载播放器，也不提前释放已有兼容预览。
+    const recheck = active && sameFile && typeof version.value === "string";
+    checking.value = recheck;
+    if (!recheck) {
+      version.value = undefined;
+      src.value = "";
+    }
     if (!url || !active) return;
     if (url.startsWith("blob:") || !path || !workspace) {
       src.value = url;
@@ -92,10 +99,15 @@ export function useVideoSource(source: () => string, file: () => NodeMediaValue 
       }
     } catch {
       // 取不到版本时仍允许直接播放，详情独立探测。
+    } finally {
+      if (!signal.aborted) checking.value = false;
     }
-    if (!signal.aborted) src.value = url;
+    if (!signal.aborted) {
+      version.value = undefined;
+      src.value = url;
+    }
   }, { immediate: true });
-  return { src, version };
+  return { src, version, checking };
 }
 
 export function typedMediaFile(file: File, type?: string) {

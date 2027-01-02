@@ -1,6 +1,7 @@
 import type { Response } from "express";
 import { createHash } from "node:crypto";
 import { extname, resolve } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { createReadStream, isStoragePath, openStorageResponse, stat, storageEtag, storageSize, withFileAccess } from "@toonflow/file";
 
@@ -66,6 +67,19 @@ async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: 
     if (next > end) return;
     offset = next;
   }
+}
+
+// 有些存储不报告文件长度。文档卡片只请求开头几百字节，读够立即关闭流。
+async function sendUnknownPrefix(res: Response, path: string, body: ReadableStream<Uint8Array> | null | undefined) {
+  const prefix = /^bytes=0-(\d+)$/i.exec(res.req.get("Range") ?? "");
+  if (!prefix) return false;
+  const end = Number(prefix[1]);
+  // 长度未知时要先收齐这段内容才能填写实际结束位置，限制单次缓冲在 1 MiB 内。
+  if (end >= 1024 * 1024) return false;
+  const bytes = await buffer(body ? sliceBody(body, 0, end) : createReadStream(path, { start: 0, end }));
+  if (bytes.length > end) res.status(206).set("Content-Range", `bytes 0-${end}/*`);
+  res.set("Content-Length", String(bytes.length)).end(bytes);
+  return true;
 }
 
 function matchesRange(header: string | null, range: { start: number; end: number } | undefined, size: number | undefined) {
@@ -145,6 +159,7 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
     if (length !== undefined) res.set("Content-Length", String(length));
     if (head || size === 0) { await response?.body?.cancel(); res.end(); return; }
     const body = response?.body;
+    if (size === undefined && await sendUnknownPrefix(res, path, body)) return;
     if (range && body && !partial) await pipeline(sliceBody(body, range.start, range.end), res);
     else await pipeline(body ?? createReadStream(path, range), res);
   } finally {
