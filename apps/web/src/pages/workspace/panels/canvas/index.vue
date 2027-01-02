@@ -1864,6 +1864,7 @@ async function copySelectedNodes(only?: "assets" | "nodes") {
 
 async function pasteNode(event: ClipboardEvent) {
   if (!canUseCanvasClipboard(event)) return;
+  if (flow.userSelectionActive.value) { event.preventDefault(); return; }
   const text = event.clipboardData?.getData("text/plain") ?? "";
   if (nodeClipboardCommand.test(text)) {
     event.preventDefault();
@@ -2458,7 +2459,7 @@ function updateCanvasKeys(event: KeyboardEvent) {
   if (!canvasId.value || !project.value?.directory) return;
   if (action === "copy" && (!flow.getSelectedNodes.value.length || window.getSelection()?.toString())) return;
   // 桌面快捷键直接复用原生剪贴板桥接；浏览器 Ctrl/Cmd+V 保留原生事件，避免额外读取权限。
-  if (!actualPlatform.isDesktop && action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
+  if (!flow.userSelectionActive.value && !actualPlatform.isDesktop && action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
   event.preventDefault();
   // 拖框期间高亮只是预览，复制、删除等操作不能使用上一次的选区。
   if (event.repeat || flow.userSelectionActive.value) return;
