@@ -263,7 +263,7 @@ import nodeSearch from "./components/nodeSearch.vue";
 import collabOverlay from "./components/collabOverlay.vue";
 import alignmentGuides from "./components/alignmentGuides.vue";
 import { useSelectionPreview } from "./useSelectionPreview";
-import { finishGroupDrag, fitGroupBounds, getDeletableSelection, getNodeAncestors, getSelectionTree, pruneIncompleteGroups, groupTitleScale, selectionGroupOffset, selectionPadding } from "./selectionNodes";
+import { finishGroupDrag, fitGroupBounds, getDeletableSelection, getNodeAncestors, getSelectableTree, getSelectionTree, pruneIncompleteGroups, selectableMembers, groupTitleScale, selectionGroupOffset, selectionPadding } from "./selectionNodes";
 import { freeColumnPosition, imageNodeSize } from "./imageMerge";
 import { savedMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
@@ -1816,8 +1816,8 @@ function canCopyAssets(selection: GraphNode[]) {
 
 // 复制选中的节点。快捷键默认复制素材，选中的节点没有素材或当前环境放不进剪贴板时才复制节点；多选菜单的两项分别只复制素材、只复制节点。
 async function copySelectedNodes(only?: "assets" | "nodes") {
-  if (copyingNodes || !project.value?.directory) return;
-  const nodes = getSelectionTree(flow.getSelectedNodes.value, flow.getNodes.value);
+  if (copyingNodes || flow.userSelectionActive.value || !project.value?.directory) return;
+  const nodes = getSelectableTree(flow, flow.getSelectedNodes.value);
   if (!nodes.length) return;
   const directory = project.value.directory;
   const signal = canvasController.signal;
@@ -2043,31 +2043,22 @@ function updateCanvasSelection(event: MouseEvent | KeyboardEvent) {
 }
 
 // 按下时固定选区和操作，拖动时只合并 Vue Flow 已算好的命中 ID，不再逐帧改写两次节点。
-let boxSelection: { ids: Set<string>; toggle: boolean; hadFrame: boolean } | undefined;
+let boxSelection: { ids: Set<string>; expanded: Set<string>; toggle: boolean; hadFrame: boolean } | undefined;
 let preservePaneClick = false;
 // 节点与选区覆盖层按下时记录初态：
 // 1. 按下未选节点后（无论修饰键先按还是后按），超过屏幕拖动阈值时临时关闭 multiSelectionActive，让 Vue Flow 的 startDrag 只拖动该节点。
 // 2. 轻移后可能收不到原生 click。先等浏览器派发点击，未触发拖动且未收到点击时再补选。
-type NodePointerPress =
-  | {
-      kind: "node";
-      pointerId: number;
-      nodeId: string;
-      wasSelected: boolean;
-      startX: number;
-      startY: number;
-      moved: boolean;
-      dragged: boolean;
-    }
-  | {
-      kind: "selection";
-      pointerId: number;
-      overlay: Element;
-      startX: number;
-      startY: number;
-      moved: boolean;
-      dragged: boolean;
-    };
+type NodePointerPress = {
+  pointerId: number;
+  nodeId?: string;
+  wasSelected: boolean;
+  overlay?: Element;
+  temporarySelection?: GraphNode;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  dragged: boolean;
+};
 type PendingNodeClick =
   | { kind: "node"; nodeId: string; select: boolean; event: PointerEvent; timer: number }
   | { kind: "selection"; overlay: Element; event: PointerEvent; timer: number };
@@ -2108,14 +2099,6 @@ function bindNodePressListeners() {
 }
 // 只有分组成员变化才需重建，普通画布拖框时无需每帧扫描全部节点来判断分组。
 const groupedNodes = computed(() => flow.nodes.value.filter(node => node.parentNode));
-function selectableMembers(selection: GraphNode[]) {
-  const nodes = flow.nodes.value;
-  const members = selection.some(node => node.type === "canvasGroup") ? getSelectionTree(selection, nodes) : selection;
-  const ids = new Set(members.filter(node => !node.hidden && node.selectable !== false && mediaResults.isPersistent(node)).map(node => node.id));
-  pruneIncompleteGroups(ids, groupedNodes.value, flow.nodeLookup.value);
-  return { members, ids };
-}
-
 // 单击组标题时只高亮组本身。即使目标成员已单独高亮，其他成员也可能仍由组代表。
 function expandSelectedGroup(node: GraphNode) {
   if (!node.parentNode) return;
@@ -2126,7 +2109,7 @@ function expandSelectedGroup(node: GraphNode) {
 
 // 组标题只能代表完整选区。含不可选成员时改为高亮可操作的成员，避免复制、删除带上其余节点。
 function selectGroupMembers(group: GraphNode, keepCompleteGroup = false) {
-  const { members, ids } = selectableMembers([group]);
+  const { members, ids } = selectableMembers(flow, [group], mediaResults.isPersistent);
   if (keepCompleteGroup && ids.has(group.id)) return;
   for (const member of members) member.selected = ids.has(member.id);
 }
@@ -2200,7 +2183,18 @@ function handleNodePointerMove(event: PointerEvent) {
   }
   if (event.clientX !== nodePress.startX || event.clientY !== nodePress.startY) nodePress.moved = true;
   if (!nodePress.dragged && Math.hypot(event.clientX - nodePress.startX, event.clientY - nodePress.startY) > dragThreshold) {
-    if (nodePress.kind === "node" && !nodePress.wasSelected) flow.multiSelectionActive.value = false;
+    // 覆盖层从已选节点收集拖动对象。先按鼠标再按修饰键时，先把选区切到按下的节点。
+    if (!nodePress.wasSelected && nodePress.nodeId) {
+      if (!nodePress.overlay) flow.multiSelectionActive.value = false;
+      else if (flow.multiSelectionActive.value) {
+        const node = flow.findNode(nodePress.nodeId);
+        if (node && node.selectable !== false && node.draggable !== false) {
+          flow.multiSelectionActive.value = false;
+          flow.addSelectedNodes([node]);
+          nodePress.temporarySelection = node;
+        }
+      }
+    }
     nodePress.dragged = true;
   }
 }
@@ -2209,6 +2203,11 @@ function clearNodePress(event?: Event) {
   if (event instanceof PointerEvent && event.pointerId !== nodePress.pointerId) return;
   const press = nodePress;
   nodePress = undefined;
+  // 覆盖层只在拖动期间借用单选，结束后与直接拖动未选节点一致。
+  if (press.temporarySelection?.selected) {
+    press.temporarySelection.selected = false;
+    flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;
+  }
   window.removeEventListener("pointermove", handleNodePointerMove, true);
   window.removeEventListener("pointerup", clearNodePress, true);
   window.removeEventListener("pointercancel", clearNodePress, true);
@@ -2220,22 +2219,21 @@ function clearNodePress(event?: Event) {
     const delay = event.pointerType === "touch" ? 350 : 0;
     if (flow.multiSelectionActive.value) {
       // 先按选框再按修饰键，覆盖层会变为穿透，原生 click 可能只命中画布。
-      if (press.kind === "node" && !press.moved) return;
-      const node = press.kind === "node" ? flow.findNode(press.nodeId) : nodeUnderPointer(event);
+      if (!press.nodeId || (!press.overlay && !press.moved)) return;
+      const node = flow.findNode(press.nodeId);
       if (!node || node.selectable === false) return;
-      const wasSelected = press.kind === "node" ? press.wasSelected : selectedInGroup(node);
       clearPendingNodeClick();
       pendingNodeClick = {
         kind: "node",
         nodeId: node.id,
-        select: mode === "append" || !wasSelected,
+        select: mode === "append" || !press.wasSelected,
         event,
         timer: window.setTimeout(applyPendingNodeClick, delay),
       };
     } else if (flow.nodesSelectionActive.value) {
       const overlay = document.elementFromPoint(event.clientX, event.clientY)?.closest(".vue-flow__nodesselection-rect");
-      if (!overlay || (press.kind === "selection" && (!press.moved || overlay !== press.overlay))) return;
-      if (press.kind === "node" && nodeUnderPointer(event)?.id !== press.nodeId) return;
+      if (!overlay || (press.overlay && (!press.moved || overlay !== press.overlay))) return;
+      if (!press.overlay && nodeUnderPointer(event)?.id !== press.nodeId) return;
       clearPendingNodeClick();
       pendingNodeClick = { kind: "selection", overlay, event, timer: window.setTimeout(applyPendingNodeClick, delay) };
     }
@@ -2265,32 +2263,17 @@ function startCanvasSelection(event: PointerEvent) {
   clearNodePress();
   preservePaneClick = false;
   if (event.target.closest(nodeControlSelector)) return;
-  const selectionOverlay = event.target.closest(".vue-flow__nodesselection-rect");
-  if (selectionOverlay) {
-    if (props.active && !props.settingsVisible && !handMode.value && !flow.multiSelectionActive.value) {
-      nodePress = {
-        kind: "selection",
-        pointerId: event.pointerId,
-        overlay: selectionOverlay,
-        startX: event.clientX,
-        startY: event.clientY,
-        moved: false,
-        dragged: false,
-      };
-      bindNodePressListeners();
-    }
-    return;
-  }
+  const overlay = event.target.closest(".vue-flow__nodesselection-rect");
   const mode = updateCanvasSelection(event);
   const pressedNode = event.target.closest<HTMLElement>(".vue-flow__node");
-  const node = pressedNode?.dataset.id ? flow.findNode(pressedNode.dataset.id) : undefined;
-  if (props.active && !props.settingsVisible && !handMode.value && pressedNode && node
-    && canDragNodeTarget(event.target, pressedNode, node)) {
+  const node = overlay ? nodeUnderPointer(event) : pressedNode?.dataset.id ? flow.findNode(pressedNode.dataset.id) : undefined;
+  if (props.active && !props.settingsVisible && !handMode.value && (overlay || (pressedNode && node
+    && canDragNodeTarget(event.target, pressedNode, node)))) {
     nodePress = {
-      kind: "node",
       pointerId: event.pointerId,
-      nodeId: node.id,
-      wasSelected: selectedInGroup(node),
+      nodeId: node?.id,
+      wasSelected: !!node && selectedInGroup(node),
+      overlay: overlay ?? undefined,
       startX: event.clientX,
       startY: event.clientY,
       moved: false,
@@ -2298,9 +2281,13 @@ function startCanvasSelection(event: PointerEvent) {
     };
     bindNodePressListeners();
   }
-  boxSelection = mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)
-    ? { ids: selectableMembers(flow.getSelectedNodes.value).ids, toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value }
-    : undefined;
+  boxSelection = undefined;
+  if (mode && event.target.classList.contains("vue-flow__pane") && (selectMode.value || !touchInput.value && selectionKeyPressed.value)) {
+    const selection = flow.getSelectedNodes.value;
+    const { ids: expanded } = selectableMembers(flow, selection, mediaResults.isPersistent);
+    const ids = new Set(selection.map(node => node.id).filter(id => expanded.has(id)));
+    boxSelection = { ids, expanded, toggle: mode === "toggle", hadFrame: flow.nodesSelectionActive.value };
+  }
   preservePaneClick = !!boxSelection;
 }
 
@@ -2312,11 +2299,20 @@ function mergeBoxSelection(hits?: Set<string>) {
   const lookup = flow.nodeLookup.value;
   pruneIncompleteGroups(hits, nodes, lookup);
   if (boxSelection) {
-    for (const id of boxSelection.ids) {
-      if (boxSelection.toggle && hits.delete(id)) continue;
+    // 原先只点了组标题时，空框和无关节点不能把组员变为单独选中。
+    const { ids, expanded, toggle } = boxSelection;
+    for (const id of expanded) {
+      if (toggle && hits.delete(id)) continue;
       hits.add(id);
     }
     pruneIncompleteGroups(hits, nodes, lookup);
+    if (expanded.size !== ids.size) {
+      for (const id of expanded) {
+        if (ids.has(id)) continue;
+        const node = lookup.get(id);
+        if (node && getNodeAncestors(node, lookup).some(parent => ids.has(parent.id) && hits.has(parent.id))) hits.delete(id);
+      }
+    }
   }
   return !!boxSelection;
 }
@@ -2392,7 +2388,7 @@ function handleCanvasClick(event: MouseEvent) {
 
 async function deleteSelectedNodes() {
   const menu = nodeMenuRef.value;
-  if (!menu || menu.deleting || !canDeleteSelection.value || selectionToolbarRef.value?.busy) return;
+  if (flow.userSelectionActive.value || !menu || menu.deleting || !canDeleteSelection.value || selectionToolbarRef.value?.busy) return;
   const nodes = [...flow.getSelectedNodes.value];
   try {
     await canvasHistory.batch(() => menu.deleteSelection(nodes));
@@ -2464,12 +2460,17 @@ function updateCanvasKeys(event: KeyboardEvent) {
   // 桌面快捷键直接复用原生剪贴板桥接；浏览器 Ctrl/Cmd+V 保留原生事件，避免额外读取权限。
   if (!actualPlatform.isDesktop && action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
   event.preventDefault();
-  if (event.repeat) return;
+  // 拖框期间高亮只是预览，复制、删除等操作不能使用上一次的选区。
+  if (event.repeat || flow.userSelectionActive.value) return;
   if (action === "selectAll" || action === "clearSelection") {
     if (flow.connectionStartHandle.value || flow.userSelectionRect.value || flow.nodes.value.some(node => node.dragging)) return;
+    if (pendingNodeClick) {
+      rememberPointer(pendingNodeClick.event);
+      clearPendingNodeClick();
+    }
     flow.removeSelectedElements();
     if (action === "selectAll") {
-      const { ids } = selectableMembers(persistentNodes.value);
+      const { ids } = selectableMembers(flow, persistentNodes.value, mediaResults.isPersistent);
       flow.addSelectedNodes(persistentNodes.value.filter(node => ids.has(node.id)));
     }
     flow.nodesSelectionActive.value = flow.getSelectedNodes.value.length > 1;

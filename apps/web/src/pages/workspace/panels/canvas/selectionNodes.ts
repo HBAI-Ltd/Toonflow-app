@@ -63,12 +63,30 @@ export function pruneIncompleteGroups(ids: Set<string>, nodes: GraphNode[], look
   }
 }
 
+// 搜索、点选和操作选区都先按同一规则展开分组，避免重新带入被排除的成员。
+export function selectableMembers(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[], include?: (node: GraphNode) => boolean) {
+  const grouped = selection.some(node => node.type === "canvasGroup");
+  const members = grouped ? getSelectionTree(selection, flow.nodes.value) : selection;
+  const ids = new Set(members.filter(node => !node.hidden && node.selectable !== false && (!include || include(node))).map(node => node.id));
+  if (grouped) pruneIncompleteGroups(ids, members, flow.nodeLookup.value);
+  return { members, ids };
+}
+
+export function getSelectableTree(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[]) {
+  const { members, ids } = selectableMembers(flow, selection);
+  return members.filter(node => ids.has(node.id));
+}
+
 // 删除菜单、工具栏和快捷键共用同一份可删除名单。受保护成员和它的祖先必须一起保留。
 export function getDeletableSelection(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[]) {
-  const roots = selection.filter(node => node.deletable !== false);
-  if (!roots.some(node => node.type === "canvasGroup")) return roots;
-  const members = getSelectionTree(roots, flow.nodes.value);
-  const ids = new Set(members.filter(node => node.deletable !== false && !node.hidden && node.selectable !== false).map(node => node.id));
+  const members = getSelectableTree(flow, selection);
+  const protectedGroups = new Set(members.filter(node => node.type === "canvasGroup" && node.deletable === false).map(node => node.id));
+  const ids = new Set<string>();
+  for (const node of members) {
+    if (node.deletable === false) continue;
+    if (protectedGroups.size && getNodeAncestors(node, flow.nodeLookup.value).some(parent => protectedGroups.has(parent.id))) continue;
+    ids.add(node.id);
+  }
   pruneIncompleteGroups(ids, members, flow.nodeLookup.value);
   return members.filter(node => ids.has(node.id));
 }

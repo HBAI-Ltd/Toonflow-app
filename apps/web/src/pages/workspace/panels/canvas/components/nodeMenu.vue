@@ -549,7 +549,7 @@ async function runCommand(command: unknown) {
 }
 
 async function deleteSelection(selection = selectedNodes.value) {
-  if (selectionBusy || deleting.value) return;
+  if (selectionBusy || deleting.value || flow.userSelectionActive.value) return;
   const nodes = getDeletableSelection(flow, selection).reverse();
   if (!nodes.length) return;
   deleting.value = true;

@@ -99,7 +99,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { countDownloadFiles, downloadSelection } from "../selectionDownload";
 import { createMergeRequest, type MergeRequest } from "../imageMerge";
 import imageMergeDialog from "./imageMergeDialog.vue";
-import { finishGroupDrag, getSelectionRoots, getSelectionTree, selectionPadding } from "../selectionNodes";
+import { finishGroupDrag, getSelectionRoots, getSelectableTree, getSelectionTree, selectionPadding } from "../selectionNodes";
 import { measureNodes } from "../arrangeCanvas";
 import { arrangeSelection, type ArrangeSelectionMode } from "../arrangeSelection";
 import { copyNodeData, isNodeReady } from "../useDeferredNodes";
@@ -258,7 +258,8 @@ function changeGroupColor(color: string | null) {
 }
 
 async function duplicateNodes(selection: GraphNode[], signal: AbortSignal, withEdges = true, positions?: Map<string, XYPosition>) {
-  const nodes = getSelectionTree(selection, flow.getNodes.value);
+  const nodes = getSelectableTree(flow, selection);
+  if (!nodes.length) throw new Error("节点已变化，请重新创建副本");
   const roots = getSelectionRoots(nodes, flow.getNodes.value);
   const rootsIds = new Set(roots.map(node => node.id));
   const bounds = getRectOfNodes(nodes);
@@ -460,7 +461,7 @@ function startDragCopy(selection: GraphNode[], withEdges: boolean) {
 }
 
 async function operate(command: "duplicate" | "group" | "ungroup" | "mergeGroup" | ArrangeSelectionMode) {
-  if (busy.value || props.disabled) return;
+  if (busy.value || props.disabled || flow.userSelectionActive.value) return;
   const selection = [...flow.getSelectedNodes.value];
   if (!selection.length) return;
   const signal = props.getSignal();
