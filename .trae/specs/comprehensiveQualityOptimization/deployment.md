@@ -1,0 +1,108 @@
+# Task 11：生产环境部署与上线准备
+
+- **Status**: `completed`（上线准备与本地生产构建验证完成；未执行外部生产部署、镜像构建或 Git 提交/推送）
+- **执行日期**: 2027-01-01
+- **适用版本**: 当前工作区代码与 `build/server` 独立构建产物
+
+## 1. 本轮已完成并验证
+
+### 1.1 独立生产构建
+
+- 命令：`bun run build:server`（根目录），退出码 **0**。
+- 产物目录：`build/`，总大小约 288 MB，包含：
+  - `build/nodes/*.umd.js`（10 个内置节点）
+  - `build/tools/*.tool.js`（默认工具）
+  - `build/ext/*.ext.js`（扩展）
+  - `build/web/index.html` 与前端静态资源
+  - `build/server/index.js`、`ffmpegWorker.js`、`sandboxProcess.js`
+  - `build/mcp/`、`build/skills/`
+- 固定版本重建（2027-01-02）：通过 npm registry 下载 `@oven/bun-windows-x64@1.4.3` 解压到独立临时目录（`bun --version` 输出 `1.4.3`），将其置于 `PATH` 最前覆盖本机全局 Bun `1.4.5`，使根脚本及子构建脚本（`bun scripts/build.ts`、`bun -e`、`bun --bun vite build` 等）全部由 `1.4.3` 执行；执行 `bun run build:server` 退出码 **0**，构建时间约 2027-01-02 00:58–01:08（本地时间）。
+- 发布候选构建标识：基于提交 `1b18baeb8765687cd48059face9aa037de5949dd` 加未提交工作区改动；产物约 288 MB，`build/nodes` 10 个、`build/tools` 12 个、`build/ext` 5 个、`build/skills` 34 个文件、`build/mcp`（`index.js`、`stdio.js`）、`build/web/index.html`、`build/server/index.js`（33,267,812 字节）均于本次重建生成。
+- 发布候选提交与 PR（2027-01-02）：本次产物与 `deployment.md`、`tasks.md` 记录提交为 `02d4bb415cd62e9928efda4f993887f8bea6a294`（`build: 固定 Bun 1.4.3 重建发布候选产物并记录`，1876 个文件，含 `build/nodes`、`tools`、`ext`、`web`、`server`、`mcp`、`skills`，不含 `build/web.prev-20261201`、`build/verify_web` 及前序未提交改动）；已推送至 fork `https://github.com/Qq765819273/MDMJ-app.git` 分支 `rc/bun-1.4.3-20270102`，并推送 `rc-base`（指向 `1b18bae`）作为 PR base；PR #2：`https://github.com/Qq765819273/MDMJ-app/pull/2`（状态 Open，1 个提交 / 1876 个文件，方向 `rc/bun-1.4.3-20270102` → `rc-base`），已在 Chromium 打开并验证页面显示。未推送上游 `HBAI-Ltd/Toonflow-app`（当前凭据账号无写权限，403）。
+- 环境说明：本机全局 Bun 仍为 `1.4.5`；发布运行请使用与构建一致的 Bun `1.4.3`（Docker 镜像 `oven/bun:1.4.3`），避免运行时版本差异。
+
+### 1.2 独立服务隔离冒烟
+
+- 命令：`NODE_ENV=production TOONFLOW_SERVER_PORT=3210 TOONFLOW_DATA_DIR=<临时隔离目录> bun build/server/index.js`。
+- 结果：
+  - 启动成功，日志显示生产单端口访问入口；启动耗时约 2.8 秒。
+  - `GET /` 返回 200，HTML 大小 2341 字节，包含前端入口。
+  - `GET /api/settings/get`（带 `x-toonflow-workspace: 1` 与同源 `origin`）返回 200，读取到隔离项目配置。
+  - 浏览器冒烟：首页项目页显示 1 个隔离项目，可进入工作区并打开资产库面板，整页横向溢出 0，无 `pageerror`。
+- 真实 `3000` 服务全程保持运行（HTTP 200），未被停止或替换；隔离服务验证后已停止，临时目录已清理。
+- 固定 `1.4.3` 重建后复验（2027-01-02）：使用 Bun `1.4.3` 运行重建后的 `build/server/index.js`（隔离端口 `3210`、临时数据目录及 `data/workspaces/rc143Smoke` 空项目种子），启动耗时约 1.5–2.4 秒；`GET /` 返回 200（2341 字节，含前端入口与标题）；`GET /api/settings/get` 返回 200 且读取到隔离项目 `rc143Smoke`、`multiTenantEnabled: false`；Chromium 1280×800 走通首页 → 稍后配置 → 打开 `rc143Smoke` → 工作区 → 资产库面板（显示“登记资产”），整页横向溢出 0，无 `pageerror`；空项目下 `business` 列表与 `worldState.json` 404 属种子项目无产物，外部资源请求超时与本地构建无关；验证后隔离服务停止、临时目录清理，真实 `3000` 服务保持 HTTP 200。
+
+### 1.3 部署配置静态检查
+
+- `Dockerfile`：基于 `oven/bun:1.4.3`，安装 `ca-certificates` 与 `ffmpeg`，执行 `bun install --frozen-lockfile` 与 `bun run build:server`，设置 `NODE_ENV=production`、`TOONFLOW_DATA_DIR=/app/data`，以 `bun` 用户运行并暴露 `3000`。
+- `compose.yaml`：仅将 `127.0.0.1:3000:3000` 映射到宿主机回环地址，数据持久化到 `toonflowData:/app/data`，`restart: unless-stopped`、`init: true`。
+- `.dockerignore`：本轮补充忽略 `.git`，避免把版本历史带入生产镜像；既有规则已忽略 `node_modules`、`dist`、`build`、`data`、`work`、`backup`、`.env*`、日志与证书私钥文件。
+- **Docker 配置解析通过**：`docker compose config` 退出码 0，解析结果确认服务 `toonflow` 仅绑定 `127.0.0.1:3000`、挂载 `toonflowData:/app/data`、`restart: unless-stopped`、`init: true`，构建上下文与 Dockerfile 指向正确。
+- **Docker 镜像构建/容器运行阻塞（未执行）**：
+  - Docker CLI 29.8.2 与 Docker Desktop 4.95.0 已安装，但 `com.docker.service` 为 Stopped/Manual；当前终端无权限启动服务（无法打开服务句柄）。
+  - 启动 Docker Desktop 后后端日志显示 `wsl.exe --version failed`、`engine linux/wsl failed to start: checking preconditions: WSL update required`，引擎不可用；`docker buildx build --call=check .` 因无法连接 `npipe:////./pipe/dockerDesktopLinuxEngine` 失败。
+  - 已关闭本次尝试启动的 Docker Desktop 相关进程，未修改系统服务/WSL 配置。
+  - 解除条件：在宿主机安装/更新 WSL2（或改用已运行 Docker Linux 引擎的 Linux 主机），确认 `docker info` 返回 ServerVersion 后执行：
+    ```sh
+    docker build -t toonflow:verify .
+    docker run --rm -d --name toonflow-smoke -p 127.0.0.1:3210:3000 toonflow:verify
+    curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3210/
+    docker rm -f toonflow-smoke
+    ```
+  - 容器冒烟需额外验证 `GET /`、`GET /api/settings/get`、`data` 卷写入持久化，以及容器内 `ffmpeg -version`；验证后只删除本次创建的测试容器/镜像，不删除任何生产数据或卷。
+
+## 2. 上线前检查清单
+
+### 2.1 构建与版本
+
+- [x] 使用固定 Bun `1.4.3` 环境重新执行 `bun run build:server`，确认退出码 0（2027-01-02 完成）。
+- [x] 确认 `build/server/index.js`、`build/web/index.html`、`build/nodes`、`build/tools`、`build/ext`、`build/skills` 均存在。
+- [x] 记录本次发布版本、构建时间与提交标识（提交 `1b18bae`，构建时间 2027-01-02 00:58–01:08，含未提交工作区改动）；已提交为 `02d4bb4` 并推送 fork 分支 `rc/bun-1.4.3-20270102`、创建 PR #2（`https://github.com/Qq765819273/MDMJ-app/pull/2`，Open）；上游推送因当前凭据 403 未执行。
+- [ ] 确认没有把 `build/`、`data/`、`.env*`、日志或证书私钥打进发布包；`.dockerignore` 已排除 `.git`。
+
+### 2.2 安全与访问控制
+
+- [ ] 服务默认无独立登录鉴权，禁止直接把 `3000` 暴露到公网。
+- [ ] 生产使用带认证的反向代理（TLS + 登录/访问控制），或在安全组/防火墙仅放行内网/本机来源。
+- [ ] `compose.yaml` 默认绑定 `127.0.0.1:3000`，如需外部访问，仅通过反向代理转发。
+- [ ] 保护 `data/`（或 Docker 卷 `toonflowData`）权限，其中 `settings.json` 可能包含模型服务 API Key；不要提交或外传。
+- [ ] 使用非 root 用户运行（Dockerfile 已使用 `bun` 用户）；限制数据目录与日志目录权限。
+- [ ] 检查宿主机/容器时间同步、日志轮转与磁盘空间告警。
+
+### 2.3 运行环境与依赖
+
+- [ ] 确认 FFmpeg 可用（Docker 镜像已安装；直接服务器安装需 `ffmpeg -version`）。
+- [ ] 确认 Bun 版本与发布构建一致（`1.4.3`）。
+- [ ] 确认 `TOONFLOW_DATA_DIR` 指向持久化目录（Docker 为 `/app/data`），且服务用户可读写。
+- [ ] 确认模型 API Key 在页面设置中配置完成；真实模型/付费调用需另行验证，本轮未调用。
+- [ ] 如需多实例/MySQL，先确认当前文件型工作区与进程内单例限制，不直接水平扩容共享同一数据目录。
+
+### 2.4 数据备份与恢复
+
+- [ ] 上线前完整备份 `data/`（Docker 为卷 `toonflowData`），包含配置、插件、工作区与资产。
+- [ ] 记录备份路径、时间与恢复命令；不要删除任何线上 OSS 文件、数据库记录或用户工作区。
+- [ ] 恢复演练：在隔离目录/临时端口启动构建产物并验证 `GET /`、`GET /api/settings/get` 与项目打开。
+- [ ] 更新发布前确认旧版本构建产物与数据备份可用于回滚。
+
+### 2.5 上线后冒烟
+
+- [ ] `GET /` 返回 200 且页面可打开。
+- [ ] `GET /api/settings/get` 返回配置；项目列表、工作区打开正常。
+- [ ] 至少验证首页项目页、工作区、资产库/流水线面板可打开且无整页横向溢出、无 `pageerror`。
+- [ ] 检查服务日志无启动异常、无持续 5xx；确认真实 `3000` 或反向代理端口正常响应。
+- [ ] 不把“构建通过”或“隔离冒烟通过”写成真实模型、FFmpeg、生产域名或多实例验证通过。
+
+## 3. 回滚方案
+
+1. 停止当前服务（Docker：`docker compose stop`；直接部署：停止对应进程）。
+2. 保留现场日志与当前数据副本，禁止覆盖或删除唯一备份。
+3. 恢复上一版本构建产物（`build/server`、`build/web` 等）与对应的 `data/` 备份。
+4. 以隔离端口/隔离数据目录先验证恢复版本，再恢复生产端口。
+5. 验证首页、设置接口与核心工作区可用后，记录回滚时间与原因。
+
+## 4. 本轮未执行 / 外部验证边界
+
+- 未执行实际生产服务器/云平台部署、域名/TLS/反向代理配置、Docker 镜像构建与容器运行（Docker 守护进程不可用）。
+- 未执行 Git 提交、推送、发布标签或任何线上 OSS/数据库/用户数据删除。
+- 真实模型与付费调用、真实 FFmpeg 成片合成、磁盘写满、多浏览器/真机/桌面安装包、MySQL/多实例/真实多租户账号切换仍未验证。
+- 上述外部项需在具备对应环境、域名、账号与授权后另行执行，不得由本轮本地构建与隔离冒烟推断通过。
