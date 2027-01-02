@@ -92,9 +92,12 @@ const browserSnapshot = shallowRef<File>();
 const committedHead = shallowRef<HeadSnapshot>();
 
 // 对无版本存储只排除可观察到的替换。兼容预览还必须与实际内容摘要一致。
-function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot) {
+function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot, snapshotSize?: number) {
   return before.ok && after.ok && !trustedHeaderVersion(before) && !trustedHeaderVersion(after)
-    && before.size !== null && before.size === after.size && before.modified === after.modified;
+    && before.modified === after.modified
+    && (snapshotSize === undefined
+      ? before.size !== null && before.size === after.size
+      : (before.size === null || before.size === snapshotSize) && (after.size === null || after.size === snapshotSize));
 }
 
 async function readFileDigest(path: string, signal: AbortSignal) {
@@ -264,7 +267,8 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
       && props.mediaType === "video" && /\.(mp4|m4v|mov)$/i.test(path)) {
       const probeUrl = files.mediaReadUrl?.(path, { probe: true });
       if (probeUrl) movie = await readMovieBox(probeUrl, before.size, signal).catch(() => undefined);
-    } else if (!version && before.size !== null && before.size <= maxContentVerifyBytes) {
+    } else if (!version && (before.size === null || before.size <= maxContentVerifyBytes)) {
+      // 代理可能省略 HEAD 长度。宿主会在读取前及读取中限制快照最多 10 MiB。
       snapshot = await readSnapshot(path, signal);
     }
     if (signal.aborted) return;
@@ -304,8 +308,12 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
     }
     // 无强版本时，尺寸和时长来自同一份内容或同一个完整索引。大小也由本次响应确认。
     // 前后检查仅用于发现读取期间的变化，不能据此复用上次的结果或匹配兼容预览。
-    if ((snapshot || movie) && unchangedProperties(before, after) && (!snapshot || snapshot.blob.size === after.size)) {
-      commitResult(after.size, measured.dimensions, measured.duration, snapshot?.version ?? "", after);
+    if (snapshot && unchangedProperties(before, after, snapshot.blob.size)) {
+      commitResult(snapshot.blob.size, measured.dimensions, measured.duration, snapshot.version, after);
+      return;
+    }
+    if (movie && unchangedProperties(before, after)) {
+      commitResult(after.size, measured.dimensions, measured.duration, "", after);
       return;
     }
     if (after.ok) cachedHead = after;
@@ -347,6 +355,8 @@ watch([() => props.previewSourceVersion, committedHead, browserSnapshot, probedD
     return;
   }
   if (!head || head.size === null || head.size > maxDigestBytes) return;
+  // 弱版本的索引与随后按路径取得的摘要可能分属两份等长文件，不能拼接各自的字段。
+  if (!trustedHeaderVersion(head) && (probedDimensions.value || probedDuration.value)) return;
   const digest = await readFileDigest(props.file.url, controller.signal);
   if (controller.signal.aborted || !digest) return;
   const after = await readHead(src, controller.signal);

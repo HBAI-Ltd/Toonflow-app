@@ -14,6 +14,7 @@ export function mediaVersionFromHeaders(headers: Headers) {
 async function fetchMediaPreview(source: string, kind: MediaPreviewKind, signal: AbortSignal) {
   const original = await nodeFetch(source, source.startsWith("blob:") ? { signal } : { cache: "no-store", signal });
   if (!original.ok) {
+    if (original.status === 412) throw new Error("文件版本已变化，请刷新节点后重试");
     // 原文件直接来自文件接口：文件不存在、登录失效等原因以服务端的说明为准。
     const details = await original.json().catch(() => null) as { message?: string } | null;
     throw new Error(details?.message || "无法读取原文件以生成兼容预览");

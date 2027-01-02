@@ -1,6 +1,7 @@
 import * as native from "node:fs";
 import * as promises from "node:fs/promises";
 import stubborn from "stubborn-fs";
+import { addAbortSignal } from "node:stream";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { acquireFileAccess, withFileAccess, withSyncFileAccess } from "./access.ts";
@@ -202,11 +203,14 @@ export function createReadStream(path: native.PathLike, options?: BufferEncoding
 }
 
 /** 只读文件开头。HTTP 存储忽略范围时立即取消，避免退回整份下载。 */
-export async function readFilePrefix(path: string, length: number) {
+export async function readFilePrefix(path: string, length: number, signal?: AbortSignal) {
   if (!Number.isSafeInteger(length) || length <= 0) throw new RangeError("Invalid prefix length");
-  const response = await openStorageResponse(path, { start: 0, end: length }, AbortSignal.timeout(15000));
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(15000);
+  const readSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await openStorageResponse(path, { start: 0, end: length }, readSignal);
   if (!response) {
-    const stream = createReadStream(path, { start: 0, end: length - 1 });
+    const stream = addAbortSignal(readSignal, createReadStream(path, { start: 0, end: length - 1 }));
     const bytes = await readBounded(stream, length);
     if (bytes && bytes.length < length && bytes.length !== (await stat(path)).size) return;
     return bytes;

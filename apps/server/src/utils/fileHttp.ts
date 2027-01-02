@@ -52,6 +52,11 @@ function strongEtag(value?: string) {
   return trimmed.includes("\"") ? undefined : `"${trimmed}"`;
 }
 
+function weakEtag(value?: string) {
+  const tag = value?.trim();
+  return tag && /^W\/"[^"\r\n]*"$/.test(tag) ? tag : undefined;
+}
+
 // 上游忽略 Range 时仍按调用方的范围返回数据，读到末尾就关闭上游流。
 async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: number) {
   let offset = 0;
@@ -71,12 +76,16 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
   const info = await stat(path);
   if (!info.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
   res.type(extname(path) || "application/octet-stream");
-  const etag = strongEtag(storageEtag(info));
+  const storedTag = storageEtag(info);
+  const etag = strongEtag(storedTag);
+  // 只在普通整文件读取时沿用上游的弱缓存标记。分段读取和媒体校验仍要求强版本。
+  const allowWeak = !mediaProbe && !mediaVersion && !req.get("Range");
+  const cacheTag = etag ?? (allowWeak ? weakEtag(storedTag) : undefined);
   if (mediaVersion && mediaVersion !== etag) { res.status(412).end(); return; }
   res.set("Accept-Ranges", "bytes");
   // 缓存命中时没有正文，直接用存储的当前标签复核。未命中则只向客户端发送实际 GET 的标签。
-  if (etag && req.get("If-None-Match")) {
-    res.set("ETag", etag);
+  if (cacheTag && req.get("If-None-Match")) {
+    res.set("ETag", cacheTag);
     if (req.fresh) { res.status(304).end(); return; }
     res.removeHeader("ETag");
   }
@@ -103,8 +112,10 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
       res.status(412).end();
       return;
     }
-    if (actual) {
-      res.set("ETag", actual);
+    const responseTag = head ? cacheTag : actual ?? (allowWeak ? weakEtag(response?.headers.get("etag") ?? undefined) : undefined);
+    if (responseTag) {
+      res.set("ETag", responseTag);
+      if (!actual) res.set("Cache-Control", "no-cache");
       if (req.fresh) { await response?.body?.cancel(); res.status(304).end(); return; }
     } else res.set("Cache-Control", "no-store");
     const modified = head ? new Date(info.mtimeMs).toUTCString() : response?.headers.get("last-modified");

@@ -29,9 +29,19 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
   }
   // 只要图片的像素尺寸：画布节点据此排版和显示分辨率，不必把原图读到页面里。
   if (req.query.imageSize === "true") {
-    const size = await u.mediaThumbnail.readImageSize(path, req.query.mediaProbe === "true");
-    if (!size) throw Object.assign(new Error("无法读取这张图片的尺寸"), { status: 415 });
-    res.set("Cache-Control", "no-store").json(success(size));
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once("close", cancel);
+    try {
+      if (req.aborted || res.destroyed) return;
+      const size = await u.mediaThumbnail.readImageSize(path, req.query.mediaProbe === "true", controller.signal);
+      if (!size) throw Object.assign(new Error("无法读取这张图片的尺寸"), { status: 415 });
+      res.set("Cache-Control", "no-store").json(success(size));
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      res.off("close", cancel);
+    }
     return;
   }
   // 画布缩小显示时读取缩略图：与原文件放在同一目录，没有或已过期时先生成；原文件够小时仍返回原文件。
