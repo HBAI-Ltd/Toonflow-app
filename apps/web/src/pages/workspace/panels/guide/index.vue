@@ -3,23 +3,26 @@
     <header class="gdHeader">
       <div>
         <h2 class="gdTitle">使用向导</h2>
-        <p class="gdSubtitle">8 步走完一条漫剧生产闭环，进度保存在本机</p>
+        <p class="gdSubtitle">8 步走完一条漫剧生产闭环，完成状态按项目真实产物自动同步，手动勾选作为补充</p>
       </div>
       <el-button size="small" text :icon="RefreshLeft" @click="reset">重新引导</el-button>
     </header>
 
     <div class="gdProgress">
       <el-progress :percentage="percentage" :stroke-width="10" :status="percentage === 100 ? 'success' : undefined" />
-      <span class="gdProgressText">已完成 {{ doneSteps.length }}/{{ steps.length }}</span>
+      <span class="gdProgressText">已完成 {{ doneCount }}/{{ steps.length }}</span>
     </div>
 
     <div class="gdList">
-      <div v-for="(step, index) in steps" :key="step.key" class="gdItem" :class="{ done: doneSteps.includes(index) }">
-        <el-checkbox :model-value="doneSteps.includes(index)" @change="toggle(index)" />
+      <div v-for="(step, index) in steps" :key="step.key" class="gdItem" :class="{ done: doneSteps[index] }">
+        <el-checkbox :model-value="doneSteps[index]" :disabled="autoDone[index]" @change="toggle(index)" />
         <div class="gdBody">
           <div class="gdItemHeader">
             <strong>{{ index + 1 }}. {{ step.title }}</strong>
-            <el-button size="small" text type="primary" @click="goPanel(step.panel)">去完成</el-button>
+            <span class="gdItemActions">
+              <el-tag v-if="autoDone[index]" size="small" type="success" effect="plain">已自动完成</el-tag>
+              <el-button size="small" text type="primary" @click="goPanel(step.panel)">去完成</el-button>
+            </span>
           </div>
           <p class="gdDesc">{{ step.description }}</p>
         </div>
@@ -39,11 +42,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
+import { computed, inject, onMounted, ref, watch } from "vue";
 import { IconRefresh as RefreshLeft } from "@tabler/icons-vue";
+import { useWorkspaceStore } from "@/stores/workspace";
+import { useWorldStateStore } from "@/stores/worldState";
+import { usePipelineStore } from "@/stores/pipeline";
+import { readAllBusinessRecords, type BusinessModuleKey, type BusinessRecord } from "@/lib/businessRecords";
 
 const storageKey = "md_guide_done_v1";
 const switchPanel = inject<(panel: string) => Promise<boolean>>("switchWorkspacePanel");
+const workspace = useWorkspaceStore();
+const worldState = useWorldStateStore();
+const pipeline = usePipelineStore();
 
 const steps = [
   { key: "project", title: "创建或打开项目", description: "在项目列表选择工作目录，所有产物都会保存在该目录内。", panel: "canvas" },
@@ -65,7 +75,8 @@ const featureMap = [
   { label: "提示词工坊", description: "分类模板、AI 优化与历史沉淀" },
 ];
 
-const doneSteps = ref<number[]>(readDone());
+const manualSteps = ref<number[]>(readDone());
+const records = ref<Partial<Record<BusinessModuleKey, BusinessRecord[]>>>({});
 
 function readDone(): number[] {
   try {
@@ -78,19 +89,65 @@ function readDone(): number[] {
 }
 
 function persist() {
-  localStorage.setItem(storageKey, JSON.stringify(doneSteps.value));
+  localStorage.setItem(storageKey, JSON.stringify(manualSteps.value));
 }
 
-const percentage = computed(() => Math.round((doneSteps.value.length / steps.length) * 100));
+/** 只读取与向导步骤相关的模块，避免每次进入向导全量扫描业务记录。 */
+const guideModules: BusinessModuleKey[] = ["inspect", "workbench", "storyboard", "character", "assetLibrary", "release"];
+
+async function reload() {
+  const directory = workspace.project?.directory;
+  if (!directory) {
+    records.value = {};
+    return;
+  }
+  try {
+    records.value = await readAllBusinessRecords(directory, guideModules);
+  } catch {
+    records.value = {};
+  }
+}
+
+onMounted(() => {
+  void pipeline.loadFromWorkspace().catch(() => {});
+  void reload();
+});
+
+watch(() => workspace.project?.directory, () => {
+  void pipeline.loadFromWorkspace().catch(() => {});
+  void reload();
+});
+
+/** 由项目真实产物推导的完成态：项目目录、世界状态、流水线步骤与业务记录。 */
+const autoDone = computed<boolean[]>(() => {
+  const state = worldState.state;
+  const steps = pipeline.steps;
+  const hasRecords = (...keys: BusinessModuleKey[]) => keys.some(key => (records.value[key]?.length ?? 0) > 0);
+  const allPipelineDone = Object.values(steps).every(step => step.status === "done");
+  return [
+    !!workspace.project?.directory,
+    !!state && (state.narrative.storyBible.worldRules.length > 0 || Object.keys(state.space.characters).length > 0),
+    allPipelineDone,
+    steps.storyboard.status === "done" || hasRecords("storyboard"),
+    steps.art.status === "done" || hasRecords("character", "assetLibrary"),
+    hasRecords("inspect"),
+    hasRecords("workbench"),
+    steps.distribution.status === "done" || hasRecords("release"),
+  ];
+});
+
+const doneSteps = computed(() => autoDone.value.map((auto, index) => auto || manualSteps.value.includes(index)));
+const doneCount = computed(() => doneSteps.value.filter(Boolean).length);
+const percentage = computed(() => Math.round((doneCount.value / steps.length) * 100));
 
 function toggle(index: number) {
   const value = typeof index === "number" ? index : Number(index);
-  doneSteps.value = doneSteps.value.includes(value) ? doneSteps.value.filter(item => item !== value) : [...doneSteps.value, value];
+  manualSteps.value = manualSteps.value.includes(value) ? manualSteps.value.filter(item => item !== value) : [...manualSteps.value, value];
   persist();
 }
 
 function reset() {
-  doneSteps.value = [];
+  manualSteps.value = [];
   persist();
 }
 
@@ -144,6 +201,7 @@ function goPanel(panel: string) {
 
     .gdBody { flex: 1; }
     .gdItemHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .gdItemActions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
     .gdDesc { margin: 4px 0 0; font-size: 12px; color: var(--el-text-color-secondary); }
   }
 }

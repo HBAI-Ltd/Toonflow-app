@@ -41,3 +41,9 @@ export const healthScoreWeights = {
 export const emotionIntensityCount = 18;
 
 export const publishIdempotencyFields = ["projectRef", "fingerprint", "platform"] as const;
+export const aestheticThreshold = 70;
+export const audioLoudnessLufs = -14;
+export const healthReportLimit = 20;
+export const businessPageLimit = 500;
+export const inboxTargets = ["storyboard", "director", "audio", "release", "schedule", "traffic", "crisis"] as const;
+export const trackRatios = { healthy: 2, tight: 3.5 } as const;

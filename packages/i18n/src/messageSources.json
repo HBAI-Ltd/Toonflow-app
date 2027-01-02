@@ -14021,5 +14021,107 @@
   ],
   "请填写接口地址": [
     "packages/providerWeb/providerEditor.vue"
+  ],
+  "本轮产物已就绪": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "本轮项目产物": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "查看画布": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "查看文件": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "打开项目": [
+    "apps/web/src/pages/home/pages/explore/exploreDetail.vue"
+  ],
+  "导出 ZIP": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "导出项目失败（HTTP {0}）": [
+    "apps/web/src/lib/workspaceFiles.ts"
+  ],
+  "读取媒体模型失败": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "分镜": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "更多面板": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "更多面板，当前{0}": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "工作台": [
+    "apps/web/src/pages/workspace/index.vue",
+    "apps/web/src/pages/workspace/panels/guide/index.vue",
+    "apps/web/src/pages/workspace/panels/workbench/index.vue"
+  ],
+  "经营管理": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "聚合 DeepSeek / GLM / Seedream / Seedance 等模型的充值通道，充值后获取 API 额度": [
+    "apps/web/src/components/settings/panels/account/rechargeDialog.vue"
+  ],
+  "快速启动失败": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "连接已中断": [
+    "apps/server/src/agent/runtime/sessions.ts",
+    "apps/server/src/routes/agent.ts"
+  ],
+  "浏览器不支持流式保存项目": [
+    "apps/web/src/lib/workspaceFiles.ts"
+  ],
+  "配置媒体模型": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "前往充值": [
+    "apps/web/src/components/settings/panels/account/rechargeDialog.vue"
+  ],
+  "去充值": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "上次运行已中断，可重新生成": [
+    "apps/server/src/agent/runtime/sessions.ts"
+  ],
+  "审查合规": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "生态协同": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "体检": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "唯元智创（WEIMETA AI）": [
+    "apps/web/src/components/settings/panels/account/rechargeDialog.vue"
+  ],
+  "向导": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "小说改剧": [
+    "apps/web/src/pages/workspace/index.vue",
+    "apps/web/src/pages/workspace/panels/ecoHub/evolve/index.vue",
+    "apps/web/src/pages/workspace/panels/guide/index.vue",
+    "apps/web/src/pages/workspace/panels/novel/index.vue"
+  ],
+  "已添加到项目列表，可打开继续创作": [
+    "apps/web/src/pages/home/pages/explore/exploreDetail.vue"
+  ],
+  "余额不足。充值后返回项目，再点击重新生成。": [
+    "apps/web/src/components/agent/conversation.vue"
+  ],
+  "运营增长": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "正在读取模型…": [
+    "apps/web/src/pages/workspace/index.vue"
+  ],
+  "重试模型目录": [
+    "apps/web/src/pages/workspace/index.vue"
   ]
 }

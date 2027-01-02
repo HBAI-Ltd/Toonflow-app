@@ -6,6 +6,7 @@ import { invalidateNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
 import { saveSettings, settings } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";
+import useWorkspaceFiles from "@/lib/workspaceFiles";
 
 type ControlCall = { type: "call"; callId: string; name: string; args: Record<string, unknown>; directory?: string };
 type WorkspaceControl = {
@@ -146,6 +147,7 @@ export function useMcpControl() {
             // ACT: 切换项目会取消旧画布调用；当前打开项目命令属于应用层。
             calls.delete(request.callId);
             await workspaceStore.openProject(directory, directory, callSignal);
+            await useWorkspaceFiles(directory).ensureAssets(callSignal);
             const openedDirectory = workspaceStore.project?.directory;
             calls.set(request.callId, controller);
             callSignal.throwIfAborted();

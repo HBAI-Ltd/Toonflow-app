@@ -5,16 +5,19 @@ import { customProviders, privacySettings, settings } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { actualPlatform } from "./platform";
 
-type UsageEvent = "onboarding.complete" | "onboarding.skip" | "workspace.canvas" | "workspace.document" | "workspace.harness" | "workspace.pipeline" | "workspace.worldState" | "workspace.roleCenter" | "workspace.assetLibrary";
+type UsageEvent = "onboarding.complete" | "onboarding.skip" | "model.select" | "workspace.canvas" | "workspace.document" | "workspace.harness" | "workspace.pipeline" | "workspace.worldState" | "workspace.roleCenter" | "workspace.assetLibrary" | "project.create" | "project.firstArtifact" | "project.export" | "explore.publish" | "explore.clone" | "recharge.open" | "recharge.return";
 type AgentOutcome = "success" | "failed" | "cancelled";
 type CanvasSnapshot = { nodes: readonly { type?: string }[]; edgeCount: number };
 const nodeTypes = ["textNode", "imageNode", "videoNode", "audioNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode", "director3dNode", "canvasGroup"];
 let readCanvas: (() => CanvasSnapshot | undefined) | undefined;
-let collector: { track: (event: UsageEvent) => void; startAgent: () => (outcome: AgentOutcome) => void } | undefined;
+let collector: { track: (event: UsageEvent) => void; firstArtifact: () => void; startAgent: () => (outcome: AgentOutcome) => void } | undefined;
 
 const anonymousData = {
   track(event: UsageEvent) {
     collector?.track(event);
+  },
+  firstArtifact() {
+    collector?.firstArtifact();
   },
   startAgent() {
     return collector?.startAgent() ?? (() => {});
@@ -36,6 +39,7 @@ export function registerAnonymousData() {
   let collecting = false;
   let generation = 0;
   let sequence = 0;
+  let firstArtifact = false;
   let measuredAt = performance.now();
   let lastActivity = -Infinity;
   let visible = document.visibilityState === "visible";
@@ -72,6 +76,11 @@ export function registerAnonymousData() {
     track(event: UsageEvent) {
       if (!collecting) return;
       events[event] = (events[event] ?? 0) + 1;
+    },
+    firstArtifact() {
+      if (!collecting || firstArtifact) return;
+      firstArtifact = true;
+      events["project.firstArtifact"] = (events["project.firstArtifact"] ?? 0) + 1;
     },
     startAgent() {
       const enabled = collecting;

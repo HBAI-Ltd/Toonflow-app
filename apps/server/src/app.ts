@@ -1,3 +1,6 @@
+// ACT: tsyringe（@peculiar/x509 的依赖）要求先装好 Reflect polyfill；
+// 打包压缩后模块执行顺序会变，必须在应用入口第一个引入，不能只依赖 devCert 里的引入。
+import "reflect-metadata";
 import logger from "morgan";
 import express from "express";
 import cors from "cors";
@@ -6,6 +9,7 @@ import { lstat, readdir, unlink } from "@toonflow/file";
 import type { Request, Response, NextFunction } from "express";
 import buildRoute from "@/core";
 import { errorFromCause } from "@/lib/responseFormat";
+import type { RuntimeErrorId } from "@toonflow/contracts";
 import desktopRequest from "@/lib/desktop";
 import { getRuntimePlatform } from "@/lib/platform";
 import initializePlugins from "@/utils/plugins/initialize";
@@ -36,6 +40,13 @@ export async function createApp({
   // conf 由下方的路由动态加载，必须先确定整个进程共用的数据目录。
   if (dataDirectory) process.env.TOONFLOW_DATA_DIR = resolve(dataDirectory);
   const { default: conf } = await import("@/utils/conf");
+  const webRootInfo = await lstat(webRoot).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  const webRootExists = !!webRootInfo?.isDirectory();
+  const { initializeRuntimeDiagnostics, recordRuntimeFailure } = await import("@/utils/runtimeDiagnostics");
+  initializeRuntimeDiagnostics({ webRoot, webRootExists, dataDirectory: dirname(conf.path) });
   const providerDirectory = resolve(dirname(conf.path), "providers");
   const providerDirectoryInfo = await lstat(providerDirectory).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -115,13 +126,29 @@ export async function createApp({
   }));
   const { createA2aRouter } = await import("@/agent/a2a");
   app.use("/a2a", createA2aRouter());
+  if (!webRootExists) {
+    app.use((request: Request, response: Response, next: NextFunction) => {
+      if (request.method !== "GET" || !(request.get("accept") ?? "").includes("text/html")) return next();
+      const path = request.path;
+      if (path.startsWith("/api") || path.startsWith("/mcp") || path.startsWith("/a2a")) return next();
+      response.status(503).json({
+        code: 503,
+        data: null,
+        message: "页面构建产物不存在，请先运行 bun run build，再运行 bun run start:server。",
+        errorId: "runtime.pageBuildMissing" as const,
+      });
+    });
+  }
   app.use(express.static(webRoot));
 
   // 错误处理
-  app.use((err: Error & { status?: number }, request: Request, response: Response, next: NextFunction) => {
+  app.use((err: Error & { status?: number; errorId?: RuntimeErrorId; target?: string }, request: Request, response: Response, next: NextFunction) => {
     if (response.headersSent) return next(err);
-    console.error(err);
     const body = errorFromCause(err);
+    // 4xx 多为空项目缺文件、参数或路径冲突，堆栈对排查没有帮助；5xx 保留完整异常。
+    if (body.code >= 400 && body.code < 500) console.warn(`${request.method} ${request.path} ${body.code}: ${body.message}`);
+    else console.error(err);
+    recordRuntimeFailure({ errorId: err.errorId, target: err.target, at: Date.now() });
     response.status(body.code).json(body);
   });
 

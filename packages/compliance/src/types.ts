@@ -107,6 +107,64 @@ export interface ComplianceReport {
   durationMs: number;
   /** 警告但放行的项 */
   warnings: string[];
+  /** 自检七项（可选，旧调用不受影响） */
+  selfCheck?: SelfCheckResult;
+  /** AIGC 五项标记校验 */
+  aigcFive?: AigcFiveResult;
+  /** C2PA 三断言校验 */
+  c2paAssertions?: C2paAssertionsResult;
+  /** 备案材料校验 */
+  filing?: FilingResult;
+}
+
+// ========== 发布闸门新增校验 ==========
+export type SelfCheckState = "todo" | "done" | "na";
+
+export interface SelfCheckItem {
+  key: string;
+  label?: string;
+  state: SelfCheckState;
+}
+
+export interface SelfCheckResult {
+  pass: boolean;
+  todo: string[];
+  na: string[];
+}
+
+export type AigcFiveKey = "headerFirstFiveSeconds" | "lastingAtLeastThreeSeconds" | "centered" | "unobstructed" | "preservedInClips";
+
+export type AigcFiveInput = Record<AigcFiveKey, boolean>;
+
+export interface AigcFiveResult {
+  pass: boolean;
+  unmet: AigcFiveKey[];
+}
+
+export type C2paAssertionKey = "modelId" | "trainingDataCutoff" | "frameSemanticTags";
+
+export interface C2paAssertionInput {
+  modelId: string;
+  trainingDataCutoff: string;
+  frameSemanticTags: string[];
+}
+
+export interface C2paAssertionsResult {
+  pass: boolean;
+  missing: C2paAssertionKey[];
+}
+
+export interface FilingInput {
+  licenseDoc: string;
+  filingNo: string;
+  plannedOnlineAt: number | string;
+  rule?: { pattern?: string };
+}
+
+export interface FilingResult {
+  pass: boolean;
+  blocks: string[];
+  formatPending: boolean;
 }
 
 // ========== 授权链范围匹配（M4）==========

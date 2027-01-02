@@ -8,7 +8,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount, onDeactivated, ref, shallowReactive, shallowRef, watch } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, provide, ref, shallowReactive, shallowRef, watch } from "vue";
 import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
 import { ElMessage } from "element-plus";
 import type { ExtResource } from "@toonflow/ext-scaffold/runtime";
@@ -43,6 +43,8 @@ const props = defineProps<{
 }>();
 const workspace = useWorkspaceStore();
 const directory = workspace.project?.directory;
+const treeCreateEntry = shallowRef<((folder: boolean) => void)>();
+provide("documentCreateEntry", treeCreateEntry);
 const editorApi = shallowRef<DockviewApi>();
 const activeSelection = shallowRef<TreeSelection>();
 const sessions = new Map<string, DocumentSession>();
@@ -168,6 +170,7 @@ function onLayoutReady({ api }: DockviewReadyEvent) {
   if (!directory) return;
   const tree = api.addPanel({ id: "files", component: "fileTree", initialWidth: treeWidth, minimumWidth: 180,
     params: { directory, selection: activeSelection, executeFileAction, readNodes: props.readNodes, focusNode: props.focusNode,
+      registerCreateEntry: (handler: (folder: boolean) => void) => { treeCreateEntry.value = handler; },
       open: (selection: TreeSelection, preview = false) => { void openSelection(selection, lifetime.signal, false, undefined, preview).catch(reportError); },
       quickOpen: () => quickOpenRef.value?.open(), search: () => searchRef.value?.open() },
   });

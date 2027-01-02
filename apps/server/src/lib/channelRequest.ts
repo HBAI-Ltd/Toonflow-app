@@ -13,7 +13,7 @@ export default async function channelRequest(
   u.mcpControl.assertAppRequest(req);
   const token = authenticated ? u.ai.getAccountToken() : "";
   if (authenticated && (!token || req.get("authorization") !== `Bearer ${token}`)) {
-    throw Object.assign(new Error("账号已变更或未登录，请重新登录"), { status: 401 });
+    throw Object.assign(new Error("账号已变更或未登录，请重新登录"), { status: 401, errorId: token ? "runtime.authRejected" : "runtime.authRequired" });
   }
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -25,7 +25,7 @@ export default async function channelRequest(
     controller.signal.throwIfAborted();
     const result = await action(u.channel.getChannel(), { token, signal: controller.signal });
     if (authenticated && u.ai.getAccountToken() !== token) {
-      throw Object.assign(new Error("账号已变更，请刷新后重试"), { status: 401 });
+      throw Object.assign(new Error("账号已变更，请刷新后重试"), { status: 401, errorId: "runtime.authRejected" });
     }
     if (!controller.signal.aborted && !res.destroyed) res.json(success(result));
   } catch (error) {

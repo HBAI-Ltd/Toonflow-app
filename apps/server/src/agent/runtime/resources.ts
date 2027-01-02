@@ -6,8 +6,24 @@ import { buildSystemPrompt } from "@/agent/runtime/prompt";
 import { loadAgentSkills } from "@/agent/skills";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { isMemoryEnabled, readDocument } from "@/utils/personalization";
+import { parseBusinessEnvelope } from "@toonflow/contracts";
 import conf from "@/utils/conf";
 import { getRuntimePlatform } from "@/lib/platform";
+
+// ACT: 只提示选题记录的存在与用途，不在提示词里复制偏好结论；Agent 需要时自行读取并核对。
+async function readIdeaPreferenceHint(cwd: string) {
+  try {
+    const { path: ideaPath } = await resolveWorkspacePath(cwd, "business/idea.json");
+    const content = await readFile(ideaPath, "utf8");
+    const parsed = parseBusinessEnvelope(JSON.parse(content));
+    if (!parsed.ok) return "";
+    const hasDecision = parsed.records.some(record => record.status === "approved" || record.status === "dropped");
+    if (!hasDecision) return "";
+    return "## 项目选题偏好\n当前项目存在已立项/已放弃的选题记录（business/idea.json）。在提出创意、选题或个性化建议前，先读取该文件：已立项题材作为倾向参考，已放弃题材作为避免项；用户本轮明确要求优先。";
+  } catch {
+    return "";
+  }
+}
 
 export async function createAgentResources(cwd: string, tools: ToolDefinition[], settings = SettingsManager.inMemory(), instructions = "") {
   const savedPrompt = conf.get("settings", {}).agentSystemPrompt;
@@ -18,7 +34,11 @@ export async function createAgentResources(cwd: string, tools: ToolDefinition[],
     if (error.code === "ENOENT") return "";
     throw new Error(t`读取工作区 AGENTS.md 失败：${error.message}`, { cause: error });
   });
-  const [globalAgents, memory] = await Promise.all([readDocument("agents"), isMemoryEnabled() ? readDocument("memory") : { content: "" }]);
+  const [globalAgents, memory, ideaPreference] = await Promise.all([
+    readDocument("agents"),
+    isMemoryEnabled() ? readDocument("memory") : { content: "" },
+    readIdeaPreferenceHint(cwd),
+  ]);
   const skills = loadAgentSkills(cwd);
   const sdkSkills = tools.some(tool => tool.name === "skillOperator")
     ? { ...skills, skills: skills.skills.map(skill => ({ ...skill, disableModelInvocation: true })) }
@@ -41,6 +61,7 @@ export async function createAgentResources(cwd: string, tools: ToolDefinition[],
     appendSystemPrompt: [
       globalAgents.content.trim() ? `## 全局协作规范（AGENTS.md）\n${globalAgents.content}` : "",
       memory.content.trim() ? `## 全局长期记忆\n以下是跨对话保存的偏好与事实，使用前核对适用项目，以用户本轮要求为准。\n<global_memory>\n${memory.content}\n</global_memory>` : "",
+      ideaPreference,
     ].filter(Boolean),
   });
   await resourceLoader.reload();

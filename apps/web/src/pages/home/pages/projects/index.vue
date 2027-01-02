@@ -1,6 +1,11 @@
 <template>
   <section class="projectList" aria-labelledby="projectListTitle">
     <h2 id="projectListTitle" class="projectListTitle">项目</h2>
+    <div v-if="exportingDirectory" class="exportProgress" role="status">
+      <span>{{ translate("正在导出项目") }}{{ exportPercent > 0 ? ` ${exportPercent}%` : "" }}</span>
+      <el-progress v-if="exportPercent > 0" :percentage="exportPercent" :stroke-width="4" :show-text="false" />
+      <el-button size="small" @click="cancelExport">{{ translate("取消") }}</el-button>
+    </div>
     <div class="projectItems">
       <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
       <projectCard v-for="project in sortedProjects" :key="project.directory" :project="project" :disabled="disabled" :actionsLoading="exportingDirectory === project.directory" @select="emit('open', project)">
@@ -21,39 +26,67 @@ import { computed, onUnmounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconEdit, IconFileZip, IconTrash } from "@tabler/icons-vue";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
-import saveFile from "@/lib/saveFile";
+import { useTaskCenterStore } from "@/stores/taskCenter";
+import { saveProjectZip } from "@/lib/workspaceFiles";
 import projectCard from "./projectCard.vue";
 import projectLaunchCard from "./projectLaunchCard.vue";
 
 const props = defineProps<{ disabled: boolean; loading: boolean }>();
 const emit = defineEmits<{ create: []; open: [project: Project] }>();
 const workspaceStore = useWorkspaceStore();
+const taskCenter = useTaskCenterStore();
 const pageLifetime = new AbortController();
+let exportLifetime = new AbortController();
 const exportingDirectory = ref("");
+const exportPercent = ref(0);
 const sortedProjects = computed(() => [...workspaceStore.projectList].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt));
 
-onUnmounted(() => pageLifetime.abort());
+onUnmounted(() => { pageLifetime.abort(); exportLifetime.abort(); });
 
 async function exportProject(project: Project) {
   if (props.disabled || exportingDirectory.value) return;
   const directory = project.directory;
   exportingDirectory.value = directory;
+  exportPercent.value = 0;
+  exportLifetime = new AbortController();
+  const taskId = `export:zip:${Date.now()}`;
+  taskCenter.start({ id: taskId, kind: "export", title: `打包导出：${project.name}` });
   try {
-    let name = project.name.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]/g, "_").slice(0, 120).replace(/[. ]+$/, "");
-    if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "名导漫剧创客AI";
-    const files = useWorkspaceFiles(directory);
-    await saveFile(() => files.exportZip(pageLifetime.signal), `${name}.zip`);
+    let lastPercent = 0;
+    const saved = await saveProjectZip(project, exportLifetime.signal, (loaded, total) => {
+      exportPercent.value = total > 0 ? Math.min(99, Math.round(loaded / total * 100)) : 0;
+      if (exportPercent.value !== lastPercent) {
+        lastPercent = exportPercent.value;
+        taskCenter.update(taskId, { detail: `已导出 ${lastPercent}%` });
+      }
+    });
+    if (saved === false) {
+      taskCenter.remove(taskId);
+      return;
+    }
+    taskCenter.finish(taskId, "done", { detail: "项目 ZIP 已保存" });
   } catch (error) {
-    if (pageLifetime.signal.aborted) return;
+    if (exportLifetime.signal.aborted) {
+      taskCenter.finish(taskId, "failed", { error: "已取消导出" });
+      return;
+    }
     let message = error instanceof Error ? error.message : translate("导出项目失败，请重试");
     if (axios.isAxiosError(error)) {
       const data = error.response?.data instanceof Blob
         ? await error.response.data.text().then(JSON.parse).catch(() => null) : error.response?.data;
       if (typeof data?.message === "string") message = data.message;
     }
+    taskCenter.finish(taskId, "failed", { error: message });
     ElMessage.error(message);
-  } finally { exportingDirectory.value = ""; }
+  } finally {
+    exportingDirectory.value = "";
+    exportPercent.value = 0;
+  }
+}
+
+function cancelExport() {
+  exportLifetime.abort();
+  ElMessage.info(translate("已取消导出，未产生半成品"));
 }
 
 async function renameProject(project: Project) {
@@ -75,6 +108,20 @@ async function renameProject(project: Project) {
     font-size: 22px;
     font-weight: 600;
     line-height: 1.5;
+  }
+
+  .exportProgress {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--el-border-color-light);
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+
+    .el-progress { flex: 1; }
   }
 
   .projectItems {

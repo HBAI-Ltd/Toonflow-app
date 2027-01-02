@@ -155,15 +155,15 @@ export async function multiTenantAccess(req: Request, res: Response, next: NextF
   const desktopRoute = path === "/api/desktop" || path.startsWith("/api/desktop/");
   if (userRoutes.has(path) && (publicWeb || path === "/api/multitenant/user/session")) return next();
   if (!publicWeb && (managementRoute || path === "/api/desktop/ready")) return next();
-  if (!publicWeb && !desktopRoute) throw Object.assign(new Error("请通过端口 10888 访问创作功能"), { status: 403 });
+  if (!publicWeb && !desktopRoute) throw Object.assign(new Error("请通过端口 10888 访问创作功能"), { status: 403, errorId: "runtime.authRejected" });
   const platformRoute = platformPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`))
     || platformControlRoutes.has(path) || path === "/api/ai/media/balance" || path === "/api/ai/media/balanceevents";
   if (publicWeb && (managementRoute || desktopRoute || platformRoute || path === "/api/mobilelink" || path.startsWith("/api/mobilelink/"))) {
-    throw Object.assign(new Error("创作入口不能访问主机管理接口"), { status: 403 });
+    throw Object.assign(new Error("创作入口不能访问主机管理接口"), { status: 403, errorId: "runtime.authRejected" });
   }
   const user: AuthIdentity | null = !publicWeb && authenticateHost(req)
     ? { id: "admin", userName: "", role: "admin" } : await authenticateWeb(req);
-  if (!user) throw Object.assign(new Error("请先登录名导漫剧创客AI"), { status: 401 });
+  if (!user) throw Object.assign(new Error("请先登录名导漫剧创客AI"), { status: 401, errorId: "runtime.authRequired" });
   res.locals.multiTenantUser = user;
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) getAppOrigin(req);
   if (user.role === "admin") return runWithIdentity(user, next);
@@ -173,5 +173,5 @@ export async function multiTenantAccess(req: Request, res: Response, next: NextF
     || req.method === "GET" && path === "/api/pluginserver/events";
   if (fileRoute || settingsRoute || pluginServiceRoute || req.method === "GET" && userReadRoutes.has(path)
     || req.method === "POST" && modelWriteRoutes.has(path) || communityReads.has(path) && ["GET", "POST"].includes(req.method)) return runWithIdentity(user, next);
-  throw Object.assign(new Error("当前账号尚未开放此功能"), { status: 403 });
+  throw Object.assign(new Error("当前账号尚未开放此功能"), { status: 403, errorId: "runtime.authRejected" });
 }

@@ -128,6 +128,7 @@ const props = defineProps<{
     readNodes: (directory: string, options?: DocumentNodeOptions) => Promise<DocumentNode[]>;
     focusNode: (directory: string, canvasPath: string, nodeId: string) => Promise<void>;
     executeFileAction: (action: FileAction, item: FileTreeItem, target?: string) => Promise<void>;
+    registerCreateEntry?: (handler: (folder: boolean) => void) => void;
   }>;
 }>();
 const emit = defineEmits<{ selectNode: [selection: TreeSelection]; open: [selection: TreeSelection, preview?: boolean]; quickOpen: []; search: [] }>();
@@ -663,6 +664,8 @@ async function createEntry(folder: boolean, item = currentItem()) {
     creating.value = false;
   }
 }
+
+props.params?.params.registerCreateEntry?.(folder => { void createEntry(folder); });
 
 watch(directory, () => { clipboard.value = undefined; focusedItem.value = undefined; locatingKey = undefined; menu.value?.handleClose(); loadTreeState(); refreshTree(); }, { flush: "sync", immediate: true });
 watch(() => props.params?.params.revision, refreshTree);

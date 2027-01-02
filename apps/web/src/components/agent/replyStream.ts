@@ -5,8 +5,13 @@ import type { AgentMessage, AgentMessagePart } from "./types";
 
 export async function* readAgentEvents<T extends { type: string; message?: unknown } = AgentEvent>(response: Response, signal: AbortSignal) {
   if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw Object.assign(new Error(error?.message || `请求失败（${response.status}）`), { terminal: true });
+    const payload = await response.json().catch(() => null);
+    const detail = typeof payload?.message === "string" ? payload.message : "";
+    throw Object.assign(new Error(detail || `请求失败（${response.status}）`), {
+      terminal: true,
+      status: response.status,
+      code: payload?.code,
+    });
   }
   if (!response.body) throw new Error("未收到响应流");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -37,6 +42,69 @@ export async function* readAgentEvents<T extends { type: string; message?: unkno
     cancelReader();
     reader.releaseLock();
   }
+}
+
+export type AgentErrorKind = "validation" | "config" | "balance" | "permission" | "network" | "safety" | "unknown";
+
+export interface AgentErrorFeedback {
+  kind: AgentErrorKind;
+  message: string;
+  nextStep: string;
+}
+
+const balancePattern = /余额不足|额度不足|积分不足|insufficient (?:balance|funds|credits)|payment required/i;
+const permissionPattern = /未登录|请先登录|无权限|没有权限|权限不足|unauthorized|forbidden|登录状态/i;
+const configPattern = /模型.*(?:不存在|不可用|不支持|未配置|初始化失败)|配置.*模型|模型供应商|provider|api key|请先选择模型|没有可用的 ?AI ?模型|模型目录/i;
+const safetyPattern = /内容安全|安全审核|审核未通过|敏感内容|违规|content (?:policy|filter)|safety/i;
+const networkPattern = /failed to fetch|fetch failed|load failed|networkerror|network request failed|network connection was lost|econnrefused|econnreset|enotfound|timed out|timeout|连接已中断|连接中断|服务端未确认|网络/i;
+const validationPattern = /参数|校验|不能为空|无效|invalid|required/i;
+
+export function isBalanceAgentMessage(message: string) {
+  return balancePattern.test(message);
+}
+
+function errorDetail(error: unknown) {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "";
+}
+
+// ACT: 统一归类 Agent 失败反馈；只依据现有错误码/状态码与文案，不改变模型网关、权限和计费边界。
+export function describeAgentError(error: unknown): AgentErrorFeedback {
+  const response = (error as { response?: { status?: number; data?: { message?: unknown } } } | null)?.response;
+  const responseMessage = typeof response?.data?.message === "string" ? response.data.message : "";
+  const detail = (responseMessage || errorDetail(error)).trim();
+  const status = (error as { status?: number } | null)?.status ?? response?.status;
+  if (balancePattern.test(detail) || status === 402) {
+    return { kind: "balance", message: detail || "账户余额或额度不足", nextStep: "请充值或切换可用模型后重新生成" };
+  }
+  if (status === 401 || status === 403 || permissionPattern.test(detail)) {
+    return { kind: "permission", message: detail || "登录状态失效或没有访问权限", nextStep: "请检查登录状态与工作区访问权限后重试" };
+  }
+  if (safetyPattern.test(detail)) {
+    return { kind: "safety", message: detail || "内容未通过安全审核", nextStep: "请调整输入内容后重新发送" };
+  }
+  if (configPattern.test(detail)) {
+    return { kind: "config", message: detail, nextStep: "请在设置中检查模型供应商与模型配置后重试" };
+  }
+  if (networkPattern.test(detail)) {
+    const message = /[\u4e00-\u9fa5]/.test(detail) ? detail : "网络连接失败，未收到服务端响应";
+    return { kind: "network", message, nextStep: "请检查网络或服务状态后重试；若任务可能已提交，请先核对会话状态，避免重复发送" };
+  }
+  if (status === 400 || status === 409 || status === 422 || validationPattern.test(detail)) {
+    return { kind: "validation", message: detail || "请求参数无效", nextStep: "请检查输入内容与工作区状态后重试" };
+  }
+  const fallback = status && status >= 500 ? `服务暂时不可用（${status}）` : "请求失败";
+  return {
+    kind: "unknown",
+    message: detail || fallback,
+    nextStep: "请稍后重试；若任务可能已提交，请先核对会话与任务状态，避免重复发送",
+  };
+}
+
+export function formatAgentError(feedback: AgentErrorFeedback) {
+  const separator = /[。！？.!?]$/.test(feedback.message) ? "" : "。";
+  return `${feedback.message}${separator}${feedback.nextStep}`;
 }
 
 export function createReplyStream(reply: AgentMessage) {

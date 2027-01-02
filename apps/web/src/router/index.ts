@@ -25,7 +25,15 @@ const router = createRouter({
     },
     {
       path: "/workspace",
-      beforeEnter: () => publicWeb.value && !useWorkspaceStore().project ? { path: "/home", replace: true } : true,
+      beforeEnter: async () => {
+        const project = useWorkspaceStore().project;
+        if (publicWeb.value && !project) return { path: "/home", replace: true };
+        if (project) {
+          const { default: useWorkspaceFiles } = await import("@/lib/workspaceFiles");
+          await useWorkspaceFiles(project.directory).ensureAssets().catch(error => console.warn("补齐项目素材目录失败：", error));
+        }
+        return true;
+      },
       component: () => import("@/pages/workspace/index.vue"),
     },
     adminRoute,

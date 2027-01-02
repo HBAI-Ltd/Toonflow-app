@@ -15,6 +15,7 @@ export default defineConfig(({ command }) => ({
   css: { postcss: postcssConfig },
   define: {
     "import.meta.env.appVersion": JSON.stringify(desktopConfig.app.version),
+    "import.meta.env.toonflowProxyTarget": JSON.stringify(command === "serve" ? serverOrigin : ""),
   },
   server: {
     proxy: {

@@ -72,9 +72,17 @@ export interface CanvasInfo {
   tools: NodeToolInfo[];
 }
 
+export interface NodeOutputCandidate {
+  nodeId: string;
+  label: string;
+  outputs: { id: string; label: string; text?: string; url?: string }[];
+}
+
 export interface CanvasContext extends CanvasInfo {
   getNodeLabel?(nodeId: string): string | undefined;
   call(request: CanvasToolCall, signal?: AbortSignal): Promise<unknown>;
+  /** 读取节点真实产物；无产物返回空，不构造占位路径 */
+  readNodeCandidates?(nodeIds?: string[]): Promise<NodeOutputCandidate[]>;
 }
 
 export interface MediaModel {

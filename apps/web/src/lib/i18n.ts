@@ -1,7 +1,7 @@
 import axios, { type AxiosInstance } from "axios";
 import { computed, watch } from "vue";
 import { detectLocale, isRtlLocale } from "@toonflow/i18n";
-import { locale, setLocale, translate } from "@toonflow/i18n/vue";
+import { locale, loadLocale, setLocale, translate } from "@toonflow/i18n/vue";
 import { uiSettings } from "@/stores/settings";
 import type { LocaleConfig } from "vue-stream-markdown";
 import "dayjs/locale/zh-cn";
@@ -37,19 +37,27 @@ export function registerApiLanguage(client: AxiosInstance) {
 }
 
 export function registerLanguage() {
-  const applyLanguage = () => setLocale(uiSettings.value.language === "system" ? detectLocale(navigator.languages) : uiSettings.value.language);
-  const stopSettings = watch(() => uiSettings.value.language, applyLanguage, { immediate: true, flush: "sync" });
+  let languageVersion = 0;
+  // ACT: 语言包按需加载，加载完成后才切换；快速连续切换时只应用最后一次。
+  const applyLanguage = async () => {
+    const version = ++languageVersion;
+    const target = uiSettings.value.language === "system" ? detectLocale(navigator.languages) : uiSettings.value.language;
+    await loadLocale(target).catch(() => undefined);
+    if (version === languageVersion) setLocale(target);
+  };
+  const stopSettings = watch(() => uiSettings.value.language, () => { void applyLanguage(); }, { immediate: true, flush: "sync" });
   const stopDocument = watch(locale, value => {
     document.documentElement.lang = value;
     document.documentElement.dir = isRtlLocale(value) ? "rtl" : "ltr";
   }, { immediate: true });
   const stopRequests = registerApiLanguage(axios);
-  window.addEventListener("languagechange", applyLanguage);
+  const handleLanguageChange = () => { void applyLanguage(); };
+  window.addEventListener("languagechange", handleLanguageChange);
   return () => {
     stopSettings();
     stopDocument();
     stopRequests();
-    window.removeEventListener("languagechange", applyLanguage);
+    window.removeEventListener("languagechange", handleLanguageChange);
   };
 }
 

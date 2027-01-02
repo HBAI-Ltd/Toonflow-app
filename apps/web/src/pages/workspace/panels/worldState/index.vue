@@ -9,9 +9,19 @@
       <div class="wsHeaderRight">
         <el-tag v-if="ws" size="small" :type="consistencySummary.level">{{ consistencySummary.label }}</el-tag>
         <el-button v-if="ws" size="small" text :icon="IconRefresh" @click="worldState.runConsistency()">一致性检查</el-button>
-        <el-button v-if="ws" size="small" text :icon="IconDeviceFloppy" @click="worldState.saveNow()">保存</el-button>
+        <el-button v-if="ws" size="small" text :icon="IconDeviceFloppy" :loading="worldState.saving" @click="saveWorldState">保存</el-button>
       </div>
     </header>
+
+    <el-alert
+      v-if="worldState.loadError"
+      class="wsLoadError"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="worldState.loadError">
+      <el-button size="small" :loading="worldState.loading" @click="reloadWorldState">重新加载</el-button>
+    </el-alert>
 
     <div class="wsBody">
       <!-- 空间层 -->
@@ -178,11 +188,35 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { ElMessage } from "element-plus";
 import { IconBox, IconPalette, IconBook, IconRefresh, IconDeviceFloppy } from "@tabler/icons-vue";
 import { useWorldStateStore } from "@/stores/worldState";
 import { findStaleForeshadowing, type Foreshadowing } from "@toonflow/world-state";
 
 const worldState = useWorldStateStore();
+
+function worldStateErrorMessage(error: unknown) {
+  return error instanceof SyntaxError
+    ? "worldState.json 不是有效 JSON，请先修复或备份该文件后重新加载"
+    : error instanceof Error ? error.message : String(error);
+}
+
+async function reloadWorldState() {
+  try {
+    await worldState.load();
+  } catch (error) {
+    // 错误已持久显示在页面内，避免重复 toast。
+    console.warn("World State 重新加载失败", error);
+  }
+}
+
+async function saveWorldState() {
+  try {
+    await worldState.saveNow();
+  } catch (error) {
+    ElMessage.error(`World State 保存失败：${worldStateErrorMessage(error)}`);
+  }
+}
 
 const ws = computed(() => worldState.state);
 const spaceLayer = computed(() => ws.value?.space);
@@ -279,6 +313,18 @@ function scoreClass(score: number): string {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.wsLoadError {
+  margin: 12px 16px 0;
+  flex-shrink: 0;
+
+  :deep(.el-alert__content) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
 }
 
 .wsBody {

@@ -1,6 +1,5 @@
 <template>
   <div class="home" :class="{ sidebarCollapsed }" :inert="creating || opening || workspaceStore.projectLoadingVisible">
-    <bg class="pageBackground" :scrollTop="backgroundScrollTop" />
     <homeAdvertisementCarousel class="topPromotion" :advertisements="advertisements.banners" placement="banner" :mode="advertisements.bannerMode" :interval="advertisements.bannerInterval" @activate="activateAdvertisement" />
     <aside id="homeSidebar" class="homeSidebar" aria-label="首页侧栏">
       <div class="sidebarHeader">
@@ -33,12 +32,12 @@
         <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openAccount="settingsDialog?.openPanel('account')" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true" />
       </div>
     </aside>
-    <el-scrollbar v-show="activeSection !== 'assets'" ref="pageScroll" class="pageScroll" @scroll="backgroundScrollTop = $event.scrollTop">
+    <el-scrollbar v-show="activeSection !== 'assets'" ref="pageScroll" class="pageScroll">
       <div class="pageBody">
         <el-main class="pageContent">
           <homePage v-show="activeSection === 'home'" :disabled="creating || opening" :loading="creating" @create="createProject" @open="openProject" @showSection="showSection" />
           <projectsPage v-show="activeSection === 'projects'" :disabled="creating || opening" :loading="creating || !!relocationPicker?.selecting" @create="createProject()" @open="openProject" />
-          <explorePage v-show="activeSection === 'explore'" :scrollElement="pageScroll?.wrapRef" />
+          <explorePage v-show="activeSection === 'explore'" :scrollElement="pageScroll?.wrapRef" @open="openProject" />
           <trumanMapPage v-show="activeSection === 'trumanMap'" />
         </el-main>
       </div>
@@ -60,13 +59,14 @@ import { ElMessage, ElMessageBox, type ScrollbarInstance } from "element-plus";
 import { IconHome, IconCompass, IconFolder } from "@tabler/icons-vue";
 import type { HomeAdvertisement, HomeAdvertisements } from "@toonflow/server/channel";
 import logoUrl from "@toonflow/assets/logo.svg";
-import { useWorkspaceStore, type Project } from "@/stores/workspace";
+import { useWorkspaceStore, type PendingAgentModel, type Project } from "@/stores/workspace";
+import type { AgentAttachment } from "@/components/agent/types";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import anonymousData from "@/lib/anonymousData";
 import http from "@/lib/http";
 import { waitForControlValue } from "@/lib/mcpControl";
 import settings from "@/components/settings/index.vue";
-import bg from "./bg.vue";
 import workspacePicker from "./workspacePicker.vue";
 import homeAdvertisementCarousel from "./homeAdvertisementCarousel.vue";
 import homeAccount from "./homeAccount.vue";
@@ -83,7 +83,6 @@ const advertisements = ref<HomeAdvertisements>({ banner: null, banners: [], bann
 const mobileConnectVisible = ref(false);
 const sidebarCollapsed = ref(false);
 const pageScroll = ref<ScrollbarInstance>();
-const backgroundScrollTop = ref(0);
 const activeSection = ref("home");
 const homeSections = [
   { id: "home", label: "首页", icon: IconHome },
@@ -262,18 +261,38 @@ async function openProject(project: Project) {
 }
 
 // 首页面板传入创作请求；项目面板不传，改为选择文件夹新建或打开。
-async function createProject(request?: NonNullable<typeof workspaceStore.pendingAgentMessage>) {
+type HomeCreateRequest = {
+  directory: string;
+  prompt: string;
+  attachments?: AgentAttachment[];
+  autoSubmit?: boolean;
+  model?: PendingAgentModel;
+};
+
+async function createProject(request?: HomeCreateRequest) {
   if (creating.value || opening.value) return;
   const path = request ? request.directory : await relocationPicker.value?.chooseDirectory();
   if (!path || creating.value || opening.value || pageLifetime.signal.aborted) return;
   creating.value = true;
   try {
     const { directory, empty } = await useWorkspaceFiles(path).list();
-    if (request && !empty) return ElMessage.warning("该文件夹不为空，请重新选择空文件夹；已有项目请使用“新建项目”入口或点击项目列表打开。");
-    if (empty) await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    const files = useWorkspaceFiles(directory);
+    // 首页创作框允许直接在已有项目里继续创作：非空目录按现有项目打开，
+    // 不再以“文件夹不为空”拒绝主操作，只有空目录才初始化画布。
+    if (empty) {
+      await files.writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+      anonymousData.track("project.create");
+    }
+    await files.ensureAssets();
     await workspaceStore.openProject(directory);
     if (request && (request.prompt.trim() || request.attachments?.length)) {
-      workspaceStore.pendingAgentMessage = { ...request, directory: workspaceStore.project!.directory };
+      workspaceStore.pendingAgentMessage = {
+        directory: workspaceStore.project!.directory,
+        prompt: request.prompt,
+        attachments: request.attachments,
+        autoSubmit: request.autoSubmit,
+        ...(request.model ? { model: request.model } : {}),
+      };
     }
     await enterWorkspace();
   } catch (err) {
@@ -304,16 +323,6 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
   @media (prefers-reduced-motion: reduce) { transition: none; }
 
   .topPromotion { grid-column: 1 / -1; grid-row: 1; z-index: 1; }
-
-  .pageBackground {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: var(--sidebarWidth);
-    width: calc(100% - var(--sidebarWidth));
-    transition: inset-inline-start var(--sidebarMotion) ease, width var(--sidebarMotion) ease;
-
-    @media (prefers-reduced-motion: reduce) { transition: none; }
-  }
 
   &.sidebarCollapsed {
     --sidebarWidth: 72px;

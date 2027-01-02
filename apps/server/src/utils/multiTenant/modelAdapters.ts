@@ -10,7 +10,7 @@ import { mediaModelsSchema, parseAccountProviderSources, validateMediaProviderSo
 const mediaTypeSchema = z.enum(["image", "video", "audio"]);
 const cloudLanguageSchema = providerSchema.extend({ token: z.string().trim().min(1).max(16384).optional() })
   .transform(value => ({ ...value, apiKey: value.token ?? value.apiKey }))
-  .pipe(providerSchema.refine(value => !!value.apiKey.trim()));
+  .refine(value => !!value.apiKey.trim(), { message: "请提供 API Key" });
 export const cloudSchema = z.object({
   accountToken: z.string().trim().min(1).max(16384),
   language: cloudLanguageSchema,

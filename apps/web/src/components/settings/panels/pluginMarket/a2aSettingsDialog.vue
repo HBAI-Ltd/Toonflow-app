@@ -15,7 +15,7 @@
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">关闭</el-button>
-      <el-button type="primary" :loading="saving" :disabled="loading || !loaded || (enabled && (!directory.trim() || !selectedModel))" @click="save">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="loading || !loaded || (enabled && (!directory.trim() || !modelState.choice))" @click="save">保存</el-button>
     </template>
   </el-dialog>
 </template>
@@ -26,10 +26,10 @@ import axios from "axios";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
-import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
 import modelPopover from "@/components/modelPopover.vue";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 import { modelChoices } from "@/stores/settings";
+import { resolveTextModelState, textModelErrorMessage } from "@/lib/textModelSelection";
 
 type A2aSettings = { enabled: boolean; directory: string; token?: string; url: string; providerId?: string; modelId?: string; thinkingLevel?: ThinkingLevel };
 const emit = defineEmits<{ saved: []; closed: [] }>();
@@ -37,9 +37,9 @@ const visible = ref(true);
 const enabled = ref(false);
 const directory = ref("");
 const selectedModel = ref("");
-const selectedModelChoice = useNodeModelSelection(modelChoices, selectedModel);
 const thinkingLevel = ref<ThinkingLevel>();
 const reasoningEffort = computed({ get: () => thinkingLevel.value ?? "", set: (value: string) => { thinkingLevel.value = value ? value as ThinkingLevel : undefined; } });
+const modelState = computed(() => resolveTextModelState({ models: modelChoices.value, selection: selectedModel.value, reasoningEffort: reasoningEffort.value, autoAvailable: false, manual: false }));
 const token = ref("");
 const url = ref("");
 const loading = ref(true);
@@ -81,8 +81,8 @@ async function save() {
   saving.value = true;
   error.value = "";
   try {
-    const model = selectedModelChoice.value;
-    if (enabled.value && !model) throw new Error("请选择可用的文本模型");
+    const model = modelState.value.choice;
+    if (enabled.value && !model) throw new Error(textModelErrorMessage(modelState.value.error));
     const { data } = await axios.put("/api/agents/a2a/save", {
       enabled: enabled.value, directory: directory.value.trim(), providerId: model?.providerId ?? "", modelId: model?.modelId ?? "",
       ...(thinkingLevel.value ? { thinkingLevel: thinkingLevel.value } : {}),

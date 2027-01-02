@@ -12,16 +12,31 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { ElMessage } from "element-plus";
 import reviewPanel from "../review/index.vue";
 import compliancePanel from "../compliance/index.vue";
 import notaryPanel from "../notary/index.vue";
 import benchmarkPanel from "../benchmark/index.vue";
 import policyPanel from "../policy/index.vue";
 
+const props = defineProps<{ initialTab?: string }>();
+// ACT: tabNames 必须与模板 el-tab-pane name 一一同步。
+const tabNames = ["review", "compliance", "notary", "benchmark", "policy"] as const;
+const initialTab = typeof props.initialTab === "string" && (tabNames as readonly string[]).includes(props.initialTab)
+  ? props.initialTab : "review";
 // ACT: 各 Tab 首次激活时才挂载，避免一次性加载 5 个面板；之后保留实例不重置状态。
-const activeTab = ref("review");
-const loadedTabs = ref(new Set(["review"]));
+const activeTab = ref(initialTab);
+const loadedTabs = ref(new Set([initialTab]));
+if (props.initialTab && initialTab !== props.initialTab) ElMessage.info("未找到对应子页，已打开审查合规");
 watch(activeTab, tab => { loadedTabs.value.add(tab); loadedTabs.value = new Set(loadedTabs.value); });
+watch(() => props.initialTab, tab => {
+  if (!tab) return;
+  const target = (tabNames as readonly string[]).includes(tab) ? tab : "review";
+  if (target !== tab) ElMessage.info("未找到对应子页，已打开审查合规");
+  activeTab.value = target;
+  loadedTabs.value.add(target);
+  loadedTabs.value = new Set(loadedTabs.value);
+});
 </script>
 
 <style scoped lang="scss">

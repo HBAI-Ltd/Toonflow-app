@@ -55,6 +55,8 @@ export default function useWorkspaceDocument<T>(
 
   async function read(): Promise<LoadedWorkspaceDocument<T>> {
     try {
+      // 可选文件先按目录项判断存在性，避免对新建项目缺失的文档发起必然 404 的读取。
+      if (!(await files.exists(config.file))) return { data: config.create(), existed: false, valid: false };
       const raw = await files.readJson<unknown>(config.file);
       if (isEnvelope<T>(raw, config.marker, config.version)) return { data: raw.data, existed: true, valid: true };
       return { data: config.create(), existed: true, valid: false };

@@ -115,6 +115,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
+import { formatTime } from "@toonflow/contracts";
 import { IconRefresh as Refresh, IconSearch as Search } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { usePipelineStore } from "@/stores/pipeline";
@@ -125,6 +126,7 @@ import {
   type BusinessModuleKey,
   type BusinessRecord,
 } from "@/lib/businessRecords";
+import type { WorkspacePanelKey } from "../../panelNavigation";
 
 interface FlatTodo {
   key: string;
@@ -137,7 +139,8 @@ interface FlatTodo {
 
 const workspace = useWorkspaceStore();
 const pipeline = usePipelineStore();
-const switchPanel = inject<(panel: string) => Promise<boolean>>("switchWorkspacePanel");
+const switchPanel = inject<(panel: string, tab?: string) => Promise<boolean>>("switchWorkspacePanel");
+const openWorkspaceAssistant = inject<() => void>("openWorkspaceAssistant");
 
 const loading = ref(false);
 const records = ref<Partial<Record<BusinessModuleKey, BusinessRecord[]>>>({});
@@ -206,11 +209,6 @@ const roadmap = computed(() => {
   });
 });
 
-function formatTime(value: number) {
-  if (!value) return "时间未知";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "时间未知" : date.toLocaleString();
-}
 
 async function reload() {
   const directory = workspace.project?.directory;
@@ -267,66 +265,87 @@ async function batchComplete() {
   selectAll.value = false;
 }
 
-async function goPanel(panel: string) {
+async function goPanel(panel: string, tab?: string) {
   if (!switchPanel) return;
-  await switchPanel(panel);
+  await switchPanel(panel, tab);
 }
 
-const modulePanels: Partial<Record<BusinessModuleKey, string>> = {
-  workbench: "workbench",
-  inspect: "inspect",
-  guide: "guide",
-  oneClick: "pipeline",
-  novel: "novel",
-  prompt: "prompt",
-  storyboard: "storyboard",
-  worldState: "worldState",
-  character: "roleCenter",
-  assetLibrary: "assetLibrary",
-  canvas: "canvas",
-  audio: "pipeline",
-  release: "businessHub",
-  review: "complianceHub",
-  compliance: "complianceHub",
-  notary: "complianceHub",
-  benchmark: "complianceHub",
-  policy: "complianceHub",
-  editing: "complianceHub",
-  aesthetic: "complianceHub",
-  traffic: "growthHub",
-  audience: "growthHub",
-  fans: "growthHub",
-  crisis: "growthHub",
-  rival: "growthHub",
-  accountMatrix: "growthHub",
-  idea: "growthHub",
-  schedule: "growthHub",
-  genreOps: "growthHub",
-  production: "businessHub",
-  biz: "businessHub",
-  mode: "businessHub",
-  ledger: "businessHub",
-  merch: "businessHub",
-  series: "businessHub",
-  pilot: "businessHub",
-  platform: "businessHub",
-  overseas: "ecoHub",
-  characterOps: "ecoHub",
-  evolve: "ecoHub",
-  harness: "ecoHub",
-  governance: "ecoHub",
-  match: "ecoHub",
-  academy: "ecoHub",
-  digitalHuman: "ecoHub",
+type ModuleTarget =
+  | { kind: "panel"; panel: WorkspacePanelKey; tab?: string }
+  | { kind: "action"; action: "openAssistant" }
+  | { kind: "none" };
+
+// ACT: Record 全量约束 49 个模块键；Tab 与 Hub 内 el-tab-pane name 保持一致。
+const moduleTargets: Record<BusinessModuleKey, ModuleTarget> = {
+  workbench: { kind: "panel", panel: "workbench" },
+  inspect: { kind: "panel", panel: "inspect" },
+  guide: { kind: "panel", panel: "guide" },
+  oneClick: { kind: "panel", panel: "pipeline" },
+  novel: { kind: "panel", panel: "novel" },
+  prompt: { kind: "panel", panel: "prompt" },
+  knowledge: { kind: "panel", panel: "ecoHub", tab: "knowledge" },
+  agentCommand: { kind: "action", action: "openAssistant" },
+  insight: { kind: "panel", panel: "businessHub", tab: "insight" },
+  storyboard: { kind: "panel", panel: "storyboard" },
+  worldState: { kind: "panel", panel: "worldState" },
+  character: { kind: "panel", panel: "roleCenter" },
+  assetLibrary: { kind: "panel", panel: "assetLibrary" },
+  canvas: { kind: "panel", panel: "canvas" },
+  director: { kind: "panel", panel: "complianceHub", tab: "review" },
+  audio: { kind: "panel", panel: "pipeline" },
+  editing: { kind: "panel", panel: "complianceHub", tab: "review" },
+  aesthetic: { kind: "panel", panel: "complianceHub", tab: "review" },
+  review: { kind: "panel", panel: "complianceHub", tab: "review" },
+  compliance: { kind: "panel", panel: "complianceHub", tab: "compliance" },
+  notary: { kind: "panel", panel: "complianceHub", tab: "notary" },
+  benchmark: { kind: "panel", panel: "complianceHub", tab: "benchmark" },
+  policy: { kind: "panel", panel: "complianceHub", tab: "policy" },
+  traffic: { kind: "panel", panel: "growthHub", tab: "traffic" },
+  consumption: { kind: "panel", panel: "growthHub", tab: "consumption" },
+  audience: { kind: "panel", panel: "growthHub", tab: "audience" },
+  fans: { kind: "panel", panel: "growthHub", tab: "fans" },
+  crisis: { kind: "panel", panel: "growthHub", tab: "crisis" },
+  rival: { kind: "panel", panel: "growthHub", tab: "rival" },
+  accountMatrix: { kind: "panel", panel: "growthHub", tab: "accountMatrix" },
+  idea: { kind: "panel", panel: "growthHub", tab: "idea" },
+  schedule: { kind: "panel", panel: "growthHub", tab: "schedule" },
+  genreOps: { kind: "panel", panel: "growthHub", tab: "genreOps" },
+  production: { kind: "panel", panel: "businessHub", tab: "production" },
+  biz: { kind: "panel", panel: "businessHub", tab: "biz" },
+  mode: { kind: "panel", panel: "businessHub", tab: "mode" },
+  ledger: { kind: "panel", panel: "businessHub", tab: "ledger" },
+  merch: { kind: "panel", panel: "businessHub", tab: "merch" },
+  series: { kind: "panel", panel: "businessHub", tab: "series" },
+  pilot: { kind: "panel", panel: "businessHub", tab: "pilot" },
+  platform: { kind: "panel", panel: "businessHub", tab: "platform" },
+  release: { kind: "panel", panel: "businessHub", tab: "release" },
+  overseas: { kind: "panel", panel: "ecoHub", tab: "overseas" },
+  characterOps: { kind: "panel", panel: "ecoHub", tab: "characterOps" },
+  evolve: { kind: "panel", panel: "ecoHub", tab: "evolve" },
+  harness: { kind: "panel", panel: "ecoHub", tab: "harnessOps" },
+  governance: { kind: "panel", panel: "ecoHub", tab: "governance" },
+  match: { kind: "panel", panel: "ecoHub", tab: "match" },
+  academy: { kind: "panel", panel: "ecoHub", tab: "academy" },
+  digitalHuman: { kind: "panel", panel: "ecoHub", tab: "digitalHuman" },
 };
 
 function goModule(module: BusinessModuleKey) {
-  const panel = modulePanels[module];
-  if (!panel) {
-    ElMessage.info(`${businessModules[module]} 模块尚未接入面板，当前仅展示记录数量`);
-    return;
+  const target = moduleTargets[module];
+  switch (target.kind) {
+    case "panel":
+      if (switchPanel) void switchPanel(target.panel, target.tab);
+      return;
+    case "action":
+      if (target.action === "openAssistant" && openWorkspaceAssistant) {
+        openWorkspaceAssistant();
+        ElMessage.info("Agent 助手已在右侧打开");
+        return;
+      }
+      ElMessage.info(`${businessModules[module]} 模块尚未接入面板，当前仅展示记录数量`);
+      return;
+    default:
+      ElMessage.info(`${businessModules[module]} 模块尚未接入面板，当前仅展示记录数量`);
   }
-  if (switchPanel) void switchPanel(panel);
 }
 
 onMounted(reload);

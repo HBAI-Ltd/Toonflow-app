@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { AssetLock, AssetRecord, LineageEntry, ShotVideoRecord } from "./assetModel";
+import { CharacterProfileSchema, EpisodePlanSchema, VisualStyleContractSchema, createDefaultVisualStyle } from "./storyTruth";
+import { shotCardSchema } from "./shotCard";
 
 // ACT: 三层世界状态的核心类型定义。数据结构是稳定接口，后续 Harness 和节点改造都围绕它展开。
 // 持久化时根对象带 toonflowWorldState: true 标记，和 Canvas 的 toonflowCanvas 平行。
@@ -17,6 +20,8 @@ export const SpaceCharacter = z.object({
   rotation: Vector3.default({ x: 0, y: 0, z: 0 }),
   /** 首次出现场景 */
   firstSceneId: z.string(),
+  /** 出场场景集合；为空时回退 [firstSceneId] */
+  sceneIds: z.array(z.string()).default([]),
   /** 最后一次站位记录，用于反打镜头的位置推断 */
   lastSnapshotAt: z.number(),
 });
@@ -39,6 +44,8 @@ export const SpaceLayer = z.object({
   characters: z.record(z.string(), SpaceCharacter),
   /** 时间线：每个场景的镜头顺序和时间点 */
   timeline: z.array(z.object({ sceneId: z.string(), shotIndex: z.number(), atMs: z.number() })),
+  /** 镜头表：shotId → ShotCard */
+  shotCards: z.record(z.string(), shotCardSchema).default({}),
 });
 export type SpaceLayer = z.infer<typeof SpaceLayer>;
 
@@ -65,13 +72,22 @@ export const VisualCharacter = z.object({
   /** 冻结标记：true 时 Harness 自动继承，不询问用户 */
   frozen: z.boolean().default(false),
   frozenAt: z.number().optional(),
+  /** 资产锁定状态；与 frozen 分离，旧项目可仅有 frozen */
+  assetLock: AssetLock.optional(),
   /** 最近一次视觉一致性校验分数（0-100） */
   consistencyScore: z.number().optional(),
+  /** 人物小传；缺省时由默认值工厂补齐 */
+  profile: CharacterProfileSchema.optional(),
 });
 export type VisualCharacter = z.infer<typeof VisualCharacter>;
 
 export const VisualLayer = z.object({
   characters: z.record(z.string(), VisualCharacter),
+  /** 资产前置真源：基图、三视图、表情、场景图、镜头视频 */
+  assets: z.record(z.string(), AssetRecord).default({}),
+  shotVideos: z.record(z.string(), ShotVideoRecord).default({}),
+  /** 锁定变更谱系，只追加 */
+  lineage: z.array(LineageEntry).default([]),
   /** 每次生成后的资产调用账本，用于成本核算和复用率计算 */
   assetLedger: z.array(z.object({
     characterId: z.string(),
@@ -80,6 +96,16 @@ export const VisualLayer = z.object({
     at: z.number(),
     outlet: z.enum(["domestic", "overseas"]).default("domestic"),
   })),
+  /** 视觉风格契约（调色板/摄影参数/运镜/转场） */
+  style: VisualStyleContractSchema.default(() => createDefaultVisualStyle()),
+  /** 漂移信号、剪辑计划、成片与品质报告，只追加 */
+  driftSignals: z.array(z.record(z.string(), z.unknown())).default([]),
+  editPlans: z.array(z.record(z.string(), z.unknown())).default([]),
+  finalCuts: z.array(z.record(z.string(), z.unknown())).default([]),
+  qualityReports: z.array(z.record(z.string(), z.unknown())).default([]),
+  audioPlan: z.array(z.record(z.string(), z.unknown())).default([]),
+  packagingPlan: z.array(z.record(z.string(), z.unknown())).default([]),
+  releasePlan: z.array(z.record(z.string(), z.unknown())).default([]),
 });
 export type VisualLayer = z.infer<typeof VisualLayer>;
 
@@ -105,12 +131,26 @@ export const StoryBible = z.object({
   visualMotifs: z.array(z.string()),
   /** 禁止变化清单（如"不能让反派变好"） */
   forbiddenChanges: z.array(z.string()),
+  genre: z.string().default(""),
+  conflict: z.object({
+    want: z.string().default(""),
+    resistance: z.string().default(""),
+    intensity: z.string().default(""),
+  }).default({ want: "", resistance: "", intensity: "" }),
+  targetPlatform: z.string().default("红果短剧"),
+  seriesType: z.string().default("精品长剧"),
+  episodeTarget: z.number().default(0),
+  episodeDurationSeconds: z.number().default(0),
+  version: z.number().default(0),
+  sourceStep: z.string().default(""),
+  updatedAt: z.number().default(0),
 });
 export type StoryBible = z.infer<typeof StoryBible>;
 
 export const NarrativeLayer = z.object({
   foreshadowing: z.array(Foreshadowing),
   storyBible: StoryBible,
+  episodes: z.array(EpisodePlanSchema).default([]),
   /** 跨文件引用完整性检查结果缓存 */
   lastConsistencyCheck: z.object({ ranAt: z.number(), redFlags: z.string(), yellowFlags: z.string() }).optional(),
 });
@@ -119,9 +159,13 @@ export type NarrativeLayer = z.infer<typeof NarrativeLayer>;
 // ========== 完整 World State ==========
 export const WorldStateSchema = z.object({
   toonflowWorldState: z.literal(true),
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   projectName: z.string(),
   updatedAt: z.number(),
+  /** 一次性数据迁移标记；只增不改，避免重复迁移用户数据。 */
+  migrations: z.object({
+    shotVideoIndexBaseV2: z.literal(true).optional(),
+  }).optional(),
   space: SpaceLayer,
   visual: VisualLayer,
   narrative: NarrativeLayer,
@@ -132,14 +176,26 @@ export function createEmptyWorldState(projectName: string): WorldState {
   const now = Date.now();
   return {
     toonflowWorldState: true,
-    version: 1,
+    version: 2,
     projectName,
     updatedAt: now,
-    space: { scenes: {}, characters: {}, timeline: [] },
-    visual: { characters: {}, assetLedger: [] },
+    space: { scenes: {}, characters: {}, timeline: [], shotCards: {} },
+    visual: {
+      characters: {}, assetLedger: [], assets: {}, shotVideos: {}, lineage: [],
+      style: createDefaultVisualStyle(),
+      driftSignals: [], editPlans: [], finalCuts: [], qualityReports: [],
+      audioPlan: [], packagingPlan: [], releasePlan: [],
+    },
     narrative: {
       foreshadowing: [],
-      storyBible: { worldRules: [], characterArcs: {}, visualMotifs: [], forbiddenChanges: [] },
+      storyBible: {
+        worldRules: [], characterArcs: {}, visualMotifs: [], forbiddenChanges: [],
+        genre: "", conflict: { want: "", resistance: "", intensity: "" },
+        targetPlatform: "红果短剧", seriesType: "精品长剧",
+        episodeTarget: 0, episodeDurationSeconds: 0,
+        version: 0, sourceStep: "", updatedAt: 0,
+      },
+      episodes: [],
     },
   };
 }

@@ -73,12 +73,15 @@ export function syncTrumanMapScene(
   for (const obj of personObjects) {
     const charId = obj.id;
     const existed = !!state.space.characters[charId];
+    const previousSceneIds = state.space.characters[charId]?.sceneIds ?? [];
+    const sceneIds = previousSceneIds.includes(sceneId) ? previousSceneIds : [...previousSceneIds, sceneId];
     state.space.characters[charId] = {
       id: charId,
       name: obj.name,
       position: { ...obj.position },
       rotation: obj.rotation ? { ...obj.rotation } : { x: 0, y: 0, z: 0 },
       firstSceneId: sceneId,
+      sceneIds,
       lastSnapshotAt: Date.now(),
     };
     charactersUpserted++;

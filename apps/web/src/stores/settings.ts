@@ -9,7 +9,14 @@ import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
 import type { ReasoningEfforts, ThinkingLevel } from "@toonflow/server/modelReasoning";
 import type { ProviderSources } from "@toonflow/server/channel";
 import http from "@/lib/http";
+import { toApiError } from "@/lib/apiError";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
+import {
+  resolveTextModelCatalogReason,
+  type TextModelCatalogState,
+  type TextModelIdentityContext,
+} from "@/lib/textModelSelection";
+import { resolveMasterQualityFlags } from "@/lib/qualityFlags";
 import "element-plus/es/components/message/style/css";
 
 export const settings = ref<Record<string, unknown>>({});
@@ -22,6 +29,8 @@ let multiTenantVersion = 0;
 let settingsRevision: number | undefined;
 
 export const multiTenantEnabled = computed(() => settings.value.multiTenantEnabled === true);
+/** 一句话成片质量开关的唯一读取结果；各面板只读此 computed。 */
+export const masterQualityFlags = computed(() => resolveMasterQualityFlags(settings.value));
 
 export function applyMultiTenantEnabled(enabled: boolean) {
   multiTenantVersion++;
@@ -46,6 +55,26 @@ export const settingsStorage = {
     settings.value.stores = { ...(settings.value.stores as Record<string, unknown> | undefined), [key]: JSON.parse(value) };
   },
 };
+
+const lastTextModelKey = "toonflow:lastTextModel";
+/** 记录用户最近一次实际使用的文本模型键，供流水线等自动任务沿用同一选择。 */
+export function rememberLastTextModel(selection: string) {
+  if (!selection) return;
+  try {
+    if (readLastTextModel() === selection) return;
+    settingsStorage.setItem(lastTextModelKey, JSON.stringify(selection));
+  } catch { /* 存储不可用时忽略，不影响对话发送 */ }
+}
+
+export function readLastTextModel(): string {
+  try {
+    const raw = settingsStorage.getItem(lastTextModelKey);
+    const value = raw === null ? null : JSON.parse(raw);
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
 
 export const defaultUiSettings = { theme: "dark", language: "system", primaryColor: "#409eff", fontScale: 100, mobileScale: 75, radius: 8, startupAnimation: true };
 export const uiSettings = computed(() => {
@@ -146,14 +175,16 @@ export async function refreshToonflowProvider() {
       "/api/providers/account/install", { sources, token },
       { signal: request.signal, headers: { "x-toonflow-workspace": "1", Authorization: `Bearer ${token}` }, timeout: 45000 },
     );
-    if (data.code !== 200 || data.data?.provider?.id !== "Toonflow") throw new Error(data.message || "安装账号供应商失败");
+    if (data.code !== 200 || data.data?.provider?.id !== "Toonflow") {
+      throw Object.assign(new Error(data.message || "安装账号供应商失败"), {
+        response: { status: data.code, data: { message: data.message } },
+      });
+    }
     await saveSettings(() => request.signal.aborted || multiTenantEnabled.value || toonflowAccountToken.value !== token
       ? undefined : { toonflowProvider: data.data.provider }, request.signal);
   } catch (error) {
-    if (!request.signal.aborted && !multiTenantEnabled.value && toonflowAccountToken.value === token) {
-      toonflowProviderError.value = axios.isAxiosError<{ message?: string }>(error)
-        ? error.response?.data?.message || "安装账号供应商失败，请刷新重试"
-        : error instanceof Error ? error.message : "安装账号供应商失败，请刷新重试";
+    if (!request.signal.aborted && !multiTenantEnabled.value && toonflowAccountToken.value === token && !axios.isCancel(error)) {
+      toonflowProviderError.value = toApiError(error, { source: "providerInstall" }).message || "安装账号供应商失败，请刷新重试";
     }
   } finally {
     if (providerRequest === request) { providerRequest = undefined; toonflowProviderLoading.value = false; }
@@ -162,29 +193,124 @@ export async function refreshToonflowProvider() {
 
 type ResolvedAiModel = { providerId: string; providerLabel: string; modelId: string; routeId?: string; label: string; contextWindow: number; reasoningLevels: ThinkingLevel[] };
 const availableModels = ref<ResolvedAiModel[]>([]);
+const modelCatalogLifetime = 30000;
+let modelCatalogState = ref<TextModelCatalogState>({ status: "idle", hasSnapshot: false });
+let modelIdentityVersion = 0;
+let modelRefresh: Promise<void> | undefined;
+export const textModelCatalog = computed<TextModelCatalogState>(() => ({ ...modelCatalogState.value }));
 export const modelChoices = computed(() => availableModels.value.map(model => ({ ...model, value: getNodeModelKey(model) })));
+// 自动选优尚未接入服务端时设置键不存在，入口按关闭处理，保持手动必选。
+export const autoModelSelectionAvailable = computed(() => {
+  const value = settings.value.autoModelSelection;
+  if (value === true) return true;
+  return !!value && typeof value === "object" && !Array.isArray(value) && (value as { enabled?: unknown }).enabled === true;
+});
 
 function applyModelReasoning(models: ResolvedAiModel[]) {
   availableModels.value = models;
 }
 
-export async function refreshModelChoices(fresh = false, signal?: AbortSignal) {
-  const version = multiTenantVersion;
-  const models = await readNodeModels<ResolvedAiModel>("language", signal, fresh);
-  if (version === multiTenantVersion) applyModelReasoning(models);
+function readModelIdentityContext(): TextModelIdentityContext {
+  const accountProvider = settings.value.toonflowProvider as CustomProvider | null | undefined;
+  return {
+    publicWeb: publicWeb.value,
+    multiTenantEnabled: multiTenantEnabled.value,
+    loggedIn: !!currentUser.value || !!toonflowAccountToken.value,
+    role: currentUser.value?.role,
+    accountProviderLoading: toonflowProviderLoading.value,
+    accountProviderInstalled: !!accountProvider && ["Toonflow", "toonflow"].includes(accountProvider.id),
+    personalProviderCount: customProviders.value.filter(provider => !["Toonflow", "toonflow"].includes(provider.id)).length,
+  };
+}
+
+function filterModelChoices(models: ResolvedAiModel[]) {
+  const seen = new Set<string>();
+  return models.filter(model => {
+    if (!model || typeof model.providerId !== "string" || !model.providerId
+      || typeof model.providerLabel !== "string" || !model.providerLabel
+      || typeof model.modelId !== "string" || !model.modelId
+      || typeof model.label !== "string" || !model.label) return false;
+    const key = `${model.providerId}\u0000${model.modelId}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function setModelCatalogState(patch: Partial<TextModelCatalogState>) {
+  modelCatalogState.value = { ...modelCatalogState.value, ...patch };
+}
+
+
+async function refreshModelChoicesOnce(fresh: boolean, signal?: AbortSignal) {
+  const snapshot = modelCatalogState.value;
+  if (!fresh && snapshot.status === "ready" && snapshot.updatedAt && Date.now() - snapshot.updatedAt < modelCatalogLifetime) return;
+  const version = modelIdentityVersion;
+  setModelCatalogState({ status: "loading", reason: undefined });
+  try {
+    const raw = await readNodeModels<ResolvedAiModel>("language", signal, fresh);
+    if (version !== modelIdentityVersion) return;
+    const models = filterModelChoices(raw);
+    if (raw.length && !models.length) {
+      setModelCatalogState({ status: "failed", reason: "invalidResponse" });
+      return;
+    }
+    applyModelReasoning(models);
+    if (!models.length) {
+      const context = readModelIdentityContext();
+      if (context.accountProviderLoading && !context.multiTenantEnabled) {
+        setModelCatalogState({ status: "loading", reason: undefined });
+        return;
+      }
+      setModelCatalogState({
+        status: "empty",
+        reason: resolveTextModelCatalogReason(context),
+        updatedAt: Date.now(),
+        hasSnapshot: false,
+      });
+      return;
+    }
+    setModelCatalogState({ status: "ready", reason: undefined, updatedAt: Date.now(), hasSnapshot: true });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    setModelCatalogState({
+      status: timedOut ? "timeout" : "failed",
+      reason: timedOut ? "timedOut" : "networkFailed",
+    });
+    throw error;
+  }
+}
+
+export function refreshModelChoices(fresh = false, signal?: AbortSignal): Promise<void> {
+  if (modelRefresh) return modelRefresh;
+  const wrapped = refreshModelChoicesOnce(fresh, signal).finally(() => {
+    if (modelRefresh === wrapped) modelRefresh = undefined;
+  });
+  modelRefresh = wrapped;
+  return wrapped;
+}
+
+export async function ensureModelChoices(): Promise<void> {
+  const snapshot = modelCatalogState.value;
+  if (snapshot.status === "ready" && snapshot.updatedAt && Date.now() - snapshot.updatedAt < modelCatalogLifetime) return;
+  if (modelRefresh) return modelRefresh.catch(() => {});
+  if (snapshot.status === "loading") return;
+  await refreshModelChoices().catch(() => {});
 }
 
 subscribeNodeModels(type => {
   if (type !== "language" || !settingsReady) return;
-  void refreshModelChoices().catch(error => { ElMessage.error(error instanceof Error ? error.message : "读取模型推理等级失败"); });
+  void refreshModelChoices(true).catch(() => {});
 });
 
 export async function loadSettings() {
   if (settingsReady) return;
-  const { data, headers } = await axios.get("/api/settings/get", { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } });
+  const { data, headers } = await axios.get("/api/settings/get", { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } })
+    .catch((error: unknown) => { throw toApiError(error, { source: "startup" }); });
   if (settingsReady) return;
   if (data.code !== 200 || !data.data || typeof data.data !== "object" || Array.isArray(data.data)) {
-    throw new Error("读取设置失败");
+    throw toApiError({ response: { status: data.code, data: { message: "读取设置失败" } } });
   }
   settings.value = data.data;
   settingsRevision = headers["x-toonflow-settings-revision"] === undefined ? undefined : Number(headers["x-toonflow-settings-revision"]);
@@ -208,9 +334,12 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
     const requestedNodeMenu = JSON.stringify(((patch?.general ?? settings.value.general) as { nodeMenu?: unknown } | undefined)?.nodeMenu);
     const { data, headers } = await axios.put<{ code: number; data: { customProviders?: CustomProvider[]; mediaProviderConfigs?: Record<string, unknown>; toonflowProvider?: CustomProvider | null; nodeMenu?: StoredNodeMenuItem[] | null; aiModels?: ResolvedAiModel[]; multiTenantEnabled?: boolean } | null }>(
       "/api/settings/save", { settings: requestedSettings, ...(settingsRevision === undefined ? {} : { expectedRevision: settingsRevision }) }, { signal, headers: { "x-toonflow-workspace": "1" } },
-    );
+    ).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      throw toApiError(error, { source: "request" });
+    });
     signal?.throwIfAborted();
-    if (data.code !== 200) throw new Error("保存设置失败");
+    if (data.code !== 200) throw toApiError({ response: { status: data.code, data: { message: "保存设置失败" } } });
     if (headers["x-toonflow-settings-revision"] !== undefined) settingsRevision = Number(headers["x-toonflow-settings-revision"]);
     if (typeof data.data?.multiTenantEnabled === "boolean" && requestedMultiTenantVersion === multiTenantVersion) {
       applyMultiTenantEnabled(data.data.multiTenantEnabled);
@@ -255,11 +384,25 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
 watch(settings, () => {
   if (!settingsReady || applyingSettings) return;
   void saveSettings().catch(error => {
-    ElMessage.error(axios.isAxiosError(error) && error.response?.status === 409
-      ? "设置已更新，请重新读取后保存" : "设置保存失败，请稍后重试");
+    ElMessage.error((error as { status?: number })?.status === 409
+      ? "设置已更新，请重新读取后保存"
+      : error instanceof Error && error.message ? error.message : "设置保存失败，请稍后重试");
   });
 }, { deep: true, flush: "sync" });
 
 watch([() => settings.value.toonflowAccount, multiTenantEnabled], () => {
   if (settingsReady) void refreshToonflowProvider();
 }, { flush: "sync" });
+watch([multiTenantEnabled, currentUser, toonflowAccountToken], () => {
+  modelIdentityVersion++;
+  modelCatalogState.value = { status: "idle", hasSnapshot: false };
+  if (settingsReady) invalidateNodeModels("language");
+}, { flush: "sync" });
+/** 写入一句话成片质量开关；与现有自动保存队列一致，不改变保存接口结构。 */
+export function updateMasterQualitySettings(patch: Record<string, unknown>) {
+  const current = settings.value.oneClickMasterQuality;
+  const base = current && typeof current === "object" && !Array.isArray(current)
+    ? current as Record<string, unknown>
+    : {};
+  settings.value = { ...settings.value, oneClickMasterQuality: { ...base, ...patch } };
+}

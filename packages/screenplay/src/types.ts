@@ -89,6 +89,29 @@ export interface StoryboardDoc {
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; snippet: string };
 
+export type TruthInjectionMode = "full" | "fast" | "legacy";
+
+/** 注入记录：只记录子集与版本事实，不保存真源正文。 */
+export interface TruthInjectionRecord {
+  stepKey: string;
+  subsetKey: string;
+  fields: string[];
+  versions: {
+    storyContract: number;
+    episodes: number;
+    visualStyle: number;
+    shotCards: number;
+    assetLocks: Record<string, number>;
+  };
+  sourceSteps: string[];
+  subsetHash: string;
+  hashAlgo: "sha256" | "fnv1a32";
+  trimmedFields: string[];
+  mode: TruthInjectionMode;
+  at: number;
+  by: string;
+}
+
 export interface PipelineArtifact {
   stepKey: string;
   status: "done" | "failed" | "interrupted";
@@ -96,6 +119,10 @@ export interface PipelineArtifact {
   source: SourceTag;
   quick: boolean;
   at: number;
+  confirmedAt?: number;
+  stale?: boolean;
+  /** 只追加；不覆盖产物正文 */
+  truthInjection?: TruthInjectionRecord[];
 }
 
 export interface Screenplay {

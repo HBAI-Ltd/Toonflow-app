@@ -1,5 +1,6 @@
 import type { CanvasToolCall, QuestionRequest, ToolCall } from "@toonflow/tools-scaffold/runtime";
 import type { ThinkingLevel } from "../../lib/modelReasoning";
+import type { IntentContract } from "./intent";
 
 export type AgentToolCall = ToolCall & { question?: QuestionRequest & { callId: string } };
 
@@ -69,4 +70,5 @@ export type AgentEvent =
   | { type: "accepted"; runId: string; message: AgentQueuedMessage & { mode: "steer" | "followUp" } }
   | ({ type: "queue" } & AgentQueue)
   | { type: "stats"; stats: AgentStats; contextUsage?: AgentContext }
+  | { type: "intent"; intent: IntentContract }
   | { type: "done" };

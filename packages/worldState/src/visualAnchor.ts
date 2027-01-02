@@ -163,9 +163,25 @@ export interface AssetReference {
 }
 
 /** 查找冻结基线与调用账本中的资产引用，供删除入口阻断并列出引用方。 */
+/** 只统计 shotVideos.inputAssets 的真实引用；同一资产被 3 镜引用返回 3。 */
+export function countAssetReferences(state: WorldState, assetId: string): number {
+  const shots = new Set<string>();
+  for (const video of Object.values(state.visual.shotVideos)) {
+    if (video.inputAssets.includes(assetId)) shots.add(video.shotId);
+  }
+  return shots.size;
+}
+
 export function findAssetReferences(state: WorldState, assetIds: string[]): AssetReference[] {
   const normalize = (path: string) => path.replaceAll("\\", "/").replace(/^\.\//, "");
-  const targets = new Set(assetIds.map(normalize));
+  const targets = new Set([
+    ...assetIds.map(normalize),
+    // 传入资产 id 时也按其登记路径匹配，覆盖 visual.assets
+    ...assetIds
+      .map(id => state.visual.assets[id]?.path)
+      .filter((path): path is string => typeof path === "string" && path.length > 0)
+      .map(normalize),
+  ]);
   const matches = (path: string) => targets.has(normalize(path));
   const references: AssetReference[] = [];
 

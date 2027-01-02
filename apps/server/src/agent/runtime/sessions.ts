@@ -546,9 +546,11 @@ export async function getAgentSession(cwd: string, path: string) {
                 .map((part) => part.text)
                 .join(""));
     const cancelled = message.role === "assistant" && message.stopReason === "aborted"
-      && ["The operation was aborted.", "已停止生成"].includes(message.errorMessage ?? "");
+      && ["The operation was aborted.", "This operation was aborted.", "已停止生成", "连接已中断"].includes(message.errorMessage ?? "");
     const error = cancelled
-      ? parts.some(part => part.type === "tool" || part.content.trim()) ? translateMessage("已停止生成") : undefined
+      ? message.errorMessage === "连接已中断"
+        ? translateMessage("上次运行已中断，可重新生成")
+        : parts.some(part => part.type === "tool" || part.content.trim()) ? translateMessage("已停止生成") : undefined
       : message.role === "assistant" && message.errorMessage ? translateMessage(message.errorMessage) : undefined;
     return [
       {
@@ -585,6 +587,14 @@ export async function getAgentSession(cwd: string, path: string) {
   if (activeReply) activeReply.streaming = true;
   const messages = groupedMessages.filter((message) => (message.role === "assistant" ? message.content.trim() : message.content)
     || message.parts.some(part => part.type === "tool" || part.content.trim()) || message.error || message.attachments?.length || message.mentions?.length);
+  const runEntry = branch.findLast(entry => entry.type === "custom" && entry.customType === "toonflowRun");
+  const runState = z.object({ runId: z.string(), status: z.enum(["running", "completed", "cancelled", "error"]) })
+    .safeParse(runEntry?.type === "custom" ? runEntry.data : undefined);
+  if (!active && runState.success && runState.data.status === "running") {
+    const lastUserIndex = messages.findLastIndex(message => message.role === "user");
+    const target = messages.slice(lastUserIndex + 1).findLast(message => !message.report && !message.agentMessage) ?? messages[lastUserIndex];
+    if (target && !target.error) target.error = translateMessage("上次运行已中断，可重新生成");
+  }
   const firstUserMessage = messages.find((item) => item.role === "user");
   const context = history.buildSessionContext();
   const lastReply = history.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant");

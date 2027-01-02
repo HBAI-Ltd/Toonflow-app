@@ -81,6 +81,14 @@
             <el-select v-model="form.health"><el-option label="正常" value="正常" /><el-option label="紧张" value="紧张" /><el-option label="延期" value="延期" /></el-select>
           </el-form-item>
         </div>
+        <div class="formRow">
+          <el-form-item label="关联剧集（可选）" class="formCol">
+            <el-input v-model="form.episodeId" placeholder="如 ep01" />
+          </el-form-item>
+          <el-form-item label="发布指纹（可选）" class="formCol">
+            <el-input v-model="form.releaseFingerprint" placeholder="发布阶段生成，用于双向关联" />
+          </el-form-item>
+        </div>
         <el-form-item label="冲突说明（健康度非正常时必填）">
           <el-input v-model="form.conflictNote" type="textarea" :rows="2" resize="vertical" placeholder="资源冲突、人员档期或延期原因" />
         </el-form-item>
@@ -109,7 +117,10 @@ const directory = computed(() => workspace.project?.directory);
 const records = ref<BusinessRecord[]>([]);
 const editorVisible = ref(false);
 const saving = ref(false);
-const form = reactive({ title: "", launchDate: "", platform: "红果", progress: "筹备", health: "正常", conflictNote: "" });
+const form = reactive({
+  title: "", launchDate: "", platform: "红果", progress: "筹备", health: "正常", conflictNote: "",
+  episodeId: "", releaseFingerprint: "",
+});
 
 const upcomingCount = computed(() => records.value.filter(record => record.status !== "released").length);
 const releasedCount = computed(() => records.value.filter(record => record.status === "released").length);
@@ -159,7 +170,18 @@ async function save() {
     await addBusinessRecord(directory.value, "schedule", {
       title: form.title.trim(),
       status: form.progress === "已上线" ? "released" : "scheduled",
-      fields: { platform: form.platform, launchDate: form.launchDate, progress: form.progress, health: form.health, conflictNote: form.conflictNote.trim() },
+      fields: {
+        platform: form.platform,
+        launchDate: form.launchDate,
+        progress: form.progress,
+        health: form.health,
+        conflictNote: form.conflictNote.trim(),
+        contentRef: {
+          projectRef: workspace.project?.name ?? "未命名项目",
+          ...(form.episodeId.trim() ? { episodeId: form.episodeId.trim() } : {}),
+        },
+        ...(form.releaseFingerprint.trim() ? { releaseFingerprint: form.releaseFingerprint.trim() } : {}),
+      },
     });
     Object.assign(form, { title: "", launchDate: "", platform: "红果", progress: "筹备", health: "正常", conflictNote: "" });
     editorVisible.value = false;

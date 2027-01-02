@@ -105,8 +105,8 @@
         </div>
       </div>
     </section>
-    <nodeMenuSettings />
-    <canvasShortcuts />
+    <nodeMenuSettings class="settingSection toolSection" />
+    <canvasShortcuts class="settingSection toolSection" />
     <extensionAssociationsDialog v-if="!publicWeb" v-model="associationsVisible" />
   </div>
 </template>
@@ -147,10 +147,52 @@ onBeforeUnmount(() => window.removeEventListener("focus", refreshNotificationPer
 .general {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 0 4px 8px;
+  gap: 12px;
+  padding: 2px 4px 12px;
 
   .settingSection {
+    position: relative;
+    min-width: 0;
+    padding: 18px 20px;
+    overflow: hidden;
+    border: 1px solid var(--consoleLine);
+    border-radius: 12px;
+    background: linear-gradient(115deg, var(--consolePanel), color-mix(in srgb, var(--el-bg-color-overlay) 92%, transparent));
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--el-color-white) 5%, transparent);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+
+    &::before {
+      position: absolute;
+      top: 18px;
+      bottom: 18px;
+      left: 0;
+      width: 2px;
+      border-radius: 2px;
+      background: linear-gradient(to bottom, var(--el-color-primary), var(--consoleSpectrum));
+      box-shadow: 0 0 10px var(--consoleGlow);
+      content: "";
+      opacity: 0.7;
+    }
+
+    &::after {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 28px;
+      height: 28px;
+      border-top: 1px solid var(--el-color-primary);
+      border-right: 1px solid var(--el-color-primary);
+      border-radius: 0 12px 0 0;
+      content: "";
+      opacity: 0.35;
+      pointer-events: none;
+    }
+
+    &:hover {
+      border-color: color-mix(in srgb, var(--el-color-primary) 38%, var(--consoleLine));
+      box-shadow: 0 8px 24px color-mix(in srgb, var(--consoleGlow) 45%, transparent);
+    }
+
     .settingHeader {
       display: flex;
       align-items: center;
@@ -172,17 +214,28 @@ onBeforeUnmount(() => window.removeEventListener("focus", refreshNotificationPer
         min-width: 0;
 
         h3 {
+          display: flex;
+          align-items: center;
+          gap: 8px;
           margin: 0;
           color: var(--el-text-color-primary);
           font-size: 14px;
           font-weight: 600;
+
+          &::before {
+            width: 5px;
+            height: 5px;
+            border: 1px solid var(--el-color-primary);
+            content: "";
+            transform: rotate(45deg);
+          }
         }
 
         .description {
-          margin: 6px 0 0;
+          margin: 7px 0 0;
           color: var(--el-text-color-secondary);
           font-size: 12px;
-          line-height: 1.6;
+          line-height: 1.65;
 
           .permissionAction {
             padding: 0;
@@ -192,6 +245,28 @@ onBeforeUnmount(() => window.removeEventListener("focus", refreshNotificationPer
         }
       }
     }
+  }
+
+  .toolSection { padding: 20px; }
+
+  @media (max-width: 700px) {
+    gap: 10px;
+    padding-inline: 0;
+
+    .settingSection,
+    .toolSection { padding: 16px; }
+
+    .settingSection .settingHeader {
+      flex-wrap: wrap;
+      gap: 14px;
+
+      .settingInfo { flex: 1 1 210px; }
+      .edgeColorControls { max-width: 100%; }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .settingSection { transition: none; }
   }
 }
 </style>

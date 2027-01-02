@@ -64,6 +64,7 @@
         "@toonflow/providers": "workspace:*",
         "@toonflow/publish": "workspace:*",
         "@toonflow/role-operations": "workspace:*",
+        "@toonflow/screenplay": "workspace:*",
         "@toonflow/teams-scaffold": "workspace:*",
         "@toonflow/tool-asset-operator": "workspace:*",
         "@toonflow/tool-browser": "workspace:*",
@@ -77,6 +78,7 @@
         "fast-glob": "^3.3.3",
         "fflate": "^0.8.3",
         "morgan": "^1.12.1",
+        "reflect-metadata": "^0.2.2",
         "undici": "8.9.0",
         "wavefile": "^11.0.0",
         "zod": "^4.6.2",
@@ -204,6 +206,9 @@
     "packages/contracts": {
       "name": "@toonflow/contracts",
       "version": "0.1.0",
+      "dependencies": {
+        "jsonrepair": "3.15.0",
+      },
     },
     "packages/ext/canvasNode": {
       "name": "@toonflow/ext-canvas-node",
@@ -346,6 +351,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@toonflow/compliance": "workspace:*",
+        "@toonflow/file": "workspace:*",
         "@toonflow/publish": "workspace:*",
         "@toonflow/world-state": "workspace:*",
         "zod": "^4.6.7",
@@ -2751,6 +2757,8 @@
     "json-schema-typed": ["json-schema-typed@8.0.2", "http://registry.npm.taobao.org/json-schema-typed/-/json-schema-typed-8.0.2.tgz", {}, "sha512-fQhoXdcvc3V28x7C7BMs4P5+kNlgUURe2jmUT1T//oBRMDrqy1QPelJimwZGo7Hg9VPV3EQV5Bnq4hbFy2vetA=="],
 
     "jsonfile": ["jsonfile@6.2.1", "", { "dependencies": { "universalify": "^2.0.0" }, "optionalDependencies": { "graceful-fs": "^4.1.6" } }, "sha512-zwOTdL3rFQ/lRdBnntKVOX6k5cKJwEc1HdilT71BWEu7J41gXIB2MRp+vxduPSwZJPWBxEzv4yH1wYLJGUHX4Q=="],
+
+    "jsonrepair": ["jsonrepair@3.15.0", "", { "bin": { "jsonrepair": "bin/cli.js" } }, "sha512-wy8OTjwsJwQRnQJkKnMJJ9vcytRdBPAgIF/Hy6+s1dAj42BHMKiyL8JzEieIl3JY7idt8eyHwBWTO8mh/+mtwA=="],
 
     "jsqr": ["jsqr@1.4.0", "https://registry.npmmirror.com/jsqr/-/jsqr-1.4.0.tgz", {}, "sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A=="],
 

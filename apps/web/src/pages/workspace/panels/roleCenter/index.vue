@@ -26,6 +26,20 @@
     </div>
 
     <div class="rcBody">
+      <details class="exampleSection" open>
+        <summary><strong>角色示例</strong><span>{{ exampleRoles.length }} 个虚构角色 · 每人含立绘、三视图和 6 张独立表情 · 仅界面展示，不写入项目</span></summary>
+        <div class="exampleToolbar">
+          <span class="exampleFilterLabel">题材</span>
+          <div class="exampleFilters">
+            <button v-for="genre in roleGenres" :key="genre" type="button" class="exampleFilterButton" :class="{ active: roleGenre === genre }" :aria-pressed="roleGenre === genre" @click="roleGenre = genre">{{ genre }}</button>
+          </div>
+        </div>
+        <div v-if="filteredRoleExamples.length" class="roleExampleGrid">
+          <exampleRoleCard v-for="role in filteredRoleExamples" :key="role.key" :role="role" />
+        </div>
+        <div v-else class="exampleEmpty">该题材暂无示例，请切换其他题材。</div>
+      </details>
+
       <div v-if="filteredList.length === 0" class="emptyWrap">
         <el-empty description="暂无角色">
           <template #default>
@@ -82,20 +96,23 @@
               :loading="submittingId === char.id"
               :disabled="Boolean(roleForCharacter(char.id))"
               @click="submitCharacter(char.id)">{{ roleForCharacter(char.id) ? "已提交" : "提交共建" }}</el-button>
+            <assetCoverage :characterId="char.id" class="cardCoverage" />
+            <el-select
+              :model-value="sceneIdsOf(char.id)"
+              multiple
+              collapse-tags
+              size="small"
+              class="sceneSelect"
+              placeholder="出场场景"
+              @change="onScenesChange(char.id, $event)">
+              <el-option v-for="scene in sceneOptions" :key="scene.id" :label="scene.name" :value="scene.id" />
+            </el-select>
             <el-button
-              v-if="char.frozen"
               size="small"
               text
-              type="warning"
-              :icon="IconLockOpen"
-              @click="worldState.unfreezeCharacter(char.id)">解冻</el-button>
-            <el-button
-              v-else
-              size="small"
-              text
-              type="success"
-              :icon="IconLock"
-              @click="worldState.freezeCharacter(char.id)">冻结</el-button>
+              :type="isLocked(char) ? 'warning' : 'success'"
+              :icon="isLocked(char) ? IconLockOpen : IconLock"
+              @click="openLock(char)">{{ isLocked(char) ? "解锁" : "锁定" }}</el-button>
           </div>
         </div>
       </div>
@@ -133,7 +150,27 @@
           </el-table-column>
         </el-table>
       </section>
+
+      <section class="rcSection rcAssetRecords">
+        <div class="rcSectionHeader">
+          <h3>角色资产记录</h3>
+          <div class="rcAssetActions">
+            <el-input v-model="assetTitle" size="small" placeholder="角色资产标题" @keyup.enter="registerAsset" />
+            <el-button size="small" type="primary" :loading="assetSaving" @click="registerAsset">登记角色资产</el-button>
+          </div>
+        </div>
+        <el-alert v-if="assetError" type="warning" :closable="false" show-icon :title="assetError" />
+        <el-table v-else-if="assetRecords.length" :data="assetRecords" size="small" border>
+          <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="更新时间" width="170">
+            <template #default="{ row }">{{ formatTime(row.updatedAt) }}</template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-else description="暂无角色资产记录" />
+      </section>
     </div>
+    <lockDialog v-model="lockVisible" :characterId="lockCharacterId" :characterName="lockCharacterName" />
   </div>
 </template>
 
@@ -141,20 +178,88 @@
 import { computed, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { formatTime } from "@toonflow/contracts";
 import { IconLock, IconLockOpen, IconPhoto, IconLink } from "@tabler/icons-vue";
 import { createRoleOperationsSnapshot, type CollisionSimulation, type RoleContribution, type RoleOperationRecord, type RoleOperationsSnapshot } from "@toonflow/role-operations";
 import { useWorldStateStore } from "@/stores/worldState";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { addBusinessRecord, readBusinessRecords, type BusinessRecord } from "@/lib/businessRecords";
 import type { VisualAssetEntry } from "@toonflow/world-state";
+import exampleRoleCard from "@/components/exampleRoleCard.vue";
+import { exampleRoles, exampleRoleGenres } from "@/lib/exampleRoles";
+import assetCoverage from "./assetCoverage.vue";
+import lockDialog from "./lockDialog.vue";
 
 const worldState = useWorldStateStore();
 const workspace = useWorkspaceStore();
+const assetRecords = ref<BusinessRecord[]>([]);
+const assetTitle = ref("");
+const assetError = ref("");
+const assetSaving = ref(false);
+
+async function loadAssets() {
+  const directory = workspace.project?.directory;
+  if (!directory) return;
+  assetError.value = "";
+  try {
+    const records = await readBusinessRecords(directory, "character");
+    if (workspace.project?.directory !== directory) return;
+    assetRecords.value = records;
+  } catch (error) {
+    if (workspace.project?.directory !== directory) return;
+    assetError.value = `读取角色资产记录失败：${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+async function registerAsset() {
+  const directory = workspace.project?.directory;
+  if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
+  assetSaving.value = true;
+  try {
+    await addBusinessRecord(directory, "character", { title: assetTitle.value, fields: { source: "roleCenter" } });
+    assetTitle.value = "";
+    await loadAssets();
+    ElMessage.success("角色资产记录已登记");
+  } catch (error) {
+    ElMessage.error(`登记角色资产失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    assetSaving.value = false;
+  }
+}
+
 const operations = ref<RoleOperationsSnapshot>(createRoleOperationsSnapshot());
 const contributions = ref<RoleContribution[]>([]);
 const operationsLoading = ref(false);
 const submittingId = ref("");
 const reviewingId = ref("");
 const simulateCollision = ref<CollisionSimulation>("unavailable");
+const lockVisible = ref(false);
+const lockCharacterId = ref("");
+const lockCharacterName = ref("");
+
+function isLocked(character: { assetLock?: { state: string } }) {
+  return character.assetLock?.state === "locked";
+}
+
+function openLock(character: { id: string; name: string }) {
+  lockCharacterId.value = character.id;
+  lockCharacterName.value = character.name;
+  lockVisible.value = true;
+}
+
+const sceneOptions = computed(() => Object.values(worldState.state?.space.scenes ?? {}));
+
+function sceneIdsOf(id: string) {
+  return worldState.state?.space.characters[id]?.sceneIds ?? [];
+}
+
+function onScenesChange(id: string, value: unknown) {
+  try {
+    worldState.setCharacterScenes(id, Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "更新出场场景失败");
+  }
+}
 
 type FilterMode = "all" | "frozen" | "unfrozen";
 const filter = ref<FilterMode>("all");
@@ -169,6 +274,12 @@ const filteredList = computed(() => {
   if (filter.value === "unfrozen") return allList.value.filter(c => !c.frozen);
   return allList.value;
 });
+
+const roleGenres = exampleRoleGenres;
+const roleGenre = ref("全部题材");
+const filteredRoleExamples = computed(() => roleGenre.value === "全部题材"
+  ? exampleRoles
+  : exampleRoles.filter(role => role.genre === roleGenre.value));
 
 const anchorRoles = computed(() => operations.value.roles.filter(role => role.layer === "anchor"));
 const hengShengRoles = computed(() => operations.value.roles.filter(role => role.layer === "hengSheng"));
@@ -289,7 +400,10 @@ async function review(roleId: string, decision: "approve" | "reject") {
 watch(() => workspace.project?.directory, async directory => {
   operations.value = createRoleOperationsSnapshot();
   contributions.value = [];
-  if (directory) await loadOperations();
+  assetRecords.value = [];
+  assetError.value = "";
+  assetTitle.value = "";
+  if (directory) await Promise.all([loadOperations(), loadAssets()]);
 }, { immediate: true });
 </script>
 
@@ -345,8 +459,82 @@ watch(() => workspace.project?.directory, async directory => {
 
 .rcBody {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 16px;
+  overscroll-behavior: contain;
+  padding: 16px 16px 48px;
+}
+
+.exampleSection {
+  margin-bottom: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--el-bg-color);
+
+  summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 11px 14px;
+    cursor: pointer;
+
+    strong { font-size: 14px; }
+    span { font-size: 12px; color: var(--el-text-color-secondary); }
+  }
+}
+
+.exampleToolbar {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 14px 12px;
+}
+
+.exampleFilterLabel {
+  flex-shrink: 0;
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.exampleFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.exampleFilterButton {
+  padding: 5px 12px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-blank);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover { color: var(--el-color-primary); border-color: var(--el-color-primary-light-5); }
+  &.active { color: #fff; border-color: var(--el-color-primary); background: var(--el-color-primary); }
+  &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+}
+
+.exampleEmpty {
+  margin: 0 12px 12px;
+  padding: 22px 12px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.roleExampleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  padding: 0 12px 12px;
 }
 
 .emptyWrap {

@@ -15,16 +15,35 @@
       <div class="scoreCard" :class="scoreLevel">
         <span class="scoreValue">{{ score }}</span>
         <span class="scoreLabel">综合健康分</span>
+        <span v-if="scoreWarning" class="scoreWarning">{{ scoreWarning }}</span>
       </div>
       <div class="scoreBreakdown">
         <div class="breakdownItem"><span class="dot red" />红灯 {{ summary.red }}</div>
         <div class="breakdownItem"><span class="dot yellow" />黄灯 {{ summary.yellow }}</div>
-        <div class="breakdownItem"><span class="dot gray" />空模块 {{ summary.empty }}</div>
+        <div class="breakdownItem"><span class="dot gray" />未接入 {{ summary.notConnected }}</div>
         <div class="breakdownItem"><span class="dot green" />健康 {{ summary.green }}</div>
       </div>
     </div>
 
-    <el-alert type="info" :closable="false" show-icon class="insNote" title="体检只读取本工作区已登记的数据，不推测不存在的业务内容；红灯代表模块尚无数据。" />
+    <el-alert type="info" :closable="false" show-icon class="insNote" title="体检读取本工作区已登记数据；空模块标「未接入」，不计入红灯与综合分分母。" />
+
+    <section class="insSection contentQuality">
+      <div class="sectionHeader">
+        <h3>{{ translate("内容质量与生成前阻断") }}</h3>
+        <span class="cqCounts">{{ translate("阻断 {0} · 警告 {1}", { 0: contentSummary.red, 1: contentSummary.yellow }) }}</span>
+      </div>
+      <el-alert v-if="contentError" type="warning" :closable="false" show-icon :title="contentError" />
+      <p v-else-if="!contentIssues.length" class="cqEmpty">{{ translate("当前世界状态与资产门控未发现阻断或警告项") }}</p>
+      <ul v-else class="cqList">
+        <li v-for="issue in contentIssues" :key="issue.id" class="cqItem" :class="issue.level">
+          <el-tag size="small" :type="issue.level === 'red' ? 'danger' : 'warning'">{{ issue.level === "red" ? translate("阻断") : translate("警告") }}</el-tag>
+          <span class="cqSource">{{ issue.source }}</span>
+          <span class="cqMessage">{{ issue.message }}</span>
+          <el-button v-if="issue.entry" size="small" text @click="openContentIssue(issue.entry)">{{ translate("去处理") }}</el-button>
+          <el-button v-else size="small" text @click="openPipelineChecks">{{ translate("去流水线查看") }}</el-button>
+        </li>
+      </ul>
+    </section>
 
     <el-table :data="rows" size="small" border class="insTable">
       <el-table-column prop="label" label="模块" width="130" />
@@ -58,15 +77,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
+import { clampMetric, formatTime } from "@toonflow/contracts";
 import { IconRefresh as Refresh, IconWand as Wand, IconCopy as Copy } from "@tabler/icons-vue";
+import type { GateResult } from "@toonflow/world-state";
+import { translate } from "@toonflow/i18n/vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { usePipelineStore } from "@/stores/pipeline";
+import { useWorldStateStore } from "@/stores/worldState";
+import { evaluateAssetGate } from "@/lib/assetGate";
 import { businessModules, addBusinessRecord, readAllBusinessRecords, readBusinessRecords, type BusinessModuleKey, type BusinessRecord } from "@/lib/businessRecords";
 import { requestAgentText, copyText } from "@/lib/agentText";
+import usePanelTask from "@/lib/panelTask";
 
-type Level = "green" | "yellow" | "red" | "empty";
+type Level = "green" | "yellow" | "red" | "not-connected";
 
 interface AuditRow {
   key: BusinessModuleKey;
@@ -74,6 +99,8 @@ interface AuditRow {
   count: number;
   level: Level;
   detail: string;
+  completeness: number | null;
+  stale: boolean;
 }
 
 const auditTargets: BusinessModuleKey[] = [
@@ -87,38 +114,64 @@ const auditTargets: BusinessModuleKey[] = [
 
 const riskyStatuses = ["blocked", "risk", "high", "red", "pending", "rejected", "watch"];
 
+type GateEntry = GateResult["missingItems"][number]["entry"];
+interface ContentIssue {
+  id: string;
+  level: "red" | "yellow";
+  source: string;
+  message: string;
+  entry?: GateEntry;
+}
+
 const workspace = useWorkspaceStore();
 const pipeline = usePipelineStore();
-const loading = ref(false);
-const reporting = ref(false);
+const worldState = useWorldStateStore();
+const switchWorkspacePanel = inject<((panel: string, tab?: string) => Promise<boolean>) | undefined>("switchWorkspacePanel", undefined);
+const openSettingsPanel = inject<((id: string) => void) | undefined>("openSettingsPanel", undefined);
+const contentGate = ref<GateResult | null>(null);
+const contentError = ref("");
+const scanTask = usePanelTask("inspect.scan");
+const reportTask = usePanelTask("inspect.report");
+const loading = computed(() => scanTask.status.value === "loading");
+const reporting = computed(() => reportTask.status.value === "loading");
 const records = ref<Partial<Record<BusinessModuleKey, BusinessRecord[]>>>({});
 const reportText = ref("");
 const history = ref<BusinessRecord[]>([]);
 
 const rows = computed<AuditRow[]>(() => auditTargets.map(key => {
   const list = records.value[key] ?? [];
+  if (!list.length) {
+    return {
+      key, label: businessModules[key], count: 0, level: "not-connected",
+      detail: "尚未接入该模块数据，不计入风险统计", completeness: null, stale: false,
+    };
+  }
   const risky = list.filter(record => riskyStatuses.some(status => record.status.toLowerCase().includes(status)));
-  const level: Level = list.length === 0 ? "empty" : risky.length ? "yellow" : "green";
-  const detail = list.length === 0
-    ? "尚未登记业务数据"
-    : risky.length
-      ? `${risky.length} 条记录处于待处理/风险状态`
-      : `${list.length} 条记录均无风险状态`;
-  return { key, label: businessModules[key], count: list.length, level, detail };
+  const filled = list.reduce((sum, record) =>
+    sum + (record.title ? 1 : 0) + (record.status ? 1 : 0) + (Object.keys(record.fields ?? {}).length ? 1 : 0), 0);
+  const completeness = Math.round(filled / (list.length * 3) * 100);
+  const latest = Math.max(...list.map(record => record.updatedAt || record.createdAt));
+  const stale = Date.now() - latest > 30 * 86400000;
+  const level: Level = risky.length ? "red" : (stale || completeness < 80) ? "yellow" : "green";
+  const detail = `完整度 ${completeness}% · ${stale ? "超过 30 天未更新" : "最近已更新"} · 风险 ${risky.length} 条`;
+  return { key, label: businessModules[key], count: list.length, level, detail, completeness, stale };
 }));
 
 const summary = computed(() => ({
   red: rows.value.filter(row => row.level === "red").length,
   yellow: rows.value.filter(row => row.level === "yellow").length,
-  empty: rows.value.filter(row => row.level === "empty").length,
   green: rows.value.filter(row => row.level === "green").length,
+  notConnected: rows.value.filter(row => row.level === "not-connected").length,
 }));
 
-const score = computed(() => {
-  const raw = 100 - summary.value.yellow * 5 - summary.value.empty * 1.5 - summary.value.red * 15;
-  return Math.max(0, Math.min(100, Math.round(raw)));
-});
-
+// ACT: 未接入模块不进入综合分分母，避免新项目被空模块拉低。
+const connectedCount = computed(() => summary.value.green + summary.value.yellow + summary.value.red);
+const rawScore = computed(() => connectedCount.value
+  ? Math.round(100 - summary.value.yellow * 5 - summary.value.red * 15)
+  : 100);
+const scoreResult = computed(() => clampMetric(rawScore.value, { min: 0, max: 100 }));
+const score = computed(() => scoreResult.value.ok ? scoreResult.value.value : 0);
+const scoreWarning = computed(() => scoreResult.value.ok ? "" : `健康分越界：${scoreResult.value.reason}，请检查体检数据`);
 const scoreLevel = computed(() => score.value >= 85 ? "green" : score.value >= 60 ? "yellow" : "red");
 
 function tagType(level: Level) {
@@ -129,26 +182,91 @@ function tagType(level: Level) {
 }
 
 function levelText(level: Level) {
-  return level === "green" ? "健康" : level === "yellow" ? "待处理" : level === "red" ? "红灯" : "空";
+  return level === "green" ? "健康" : level === "yellow" ? "待处理" : level === "red" ? "红灯" : "未接入";
 }
 
-function formatTime(value: number) {
-  return value ? new Date(value).toLocaleString() : "时间未知";
+// ACT: 内容质量直接读取既有 World State 规则与资产门控结果，不在体检面板复制判定规则。
+const contentIssues = computed<ContentIssue[]>(() => {
+  const list: ContentIssue[] = [];
+  for (const item of contentGate.value?.missingItems ?? []) {
+    list.push({
+      id: `gate-${item.code}-${item.label}`,
+      level: "red",
+      source: translate("生成前阻断"),
+      message: `${item.label}：${item.action}`,
+      entry: item.entry,
+    });
+  }
+  for (const issue of worldState.issues) {
+    if (issue.level === "green") continue;
+    list.push({
+      id: `consistency-${issue.code}-${issue.message}`,
+      level: issue.level === "red" ? "red" : "yellow",
+      source: translate("一致性"),
+      message: issue.message,
+    });
+  }
+  for (const issue of worldState.continuityIssues) {
+    if (issue.level === "info") continue;
+    list.push({
+      id: `continuity-${issue.code}-${issue.shotId}-${issue.field}`,
+      level: issue.level === "blocking" ? "red" : "yellow",
+      source: translate("连贯性"),
+      message: `${issue.shotId}：${issue.suggestedAction}`,
+    });
+  }
+  for (const issue of worldState.episodeQualityIssues) {
+    list.push({
+      id: `episode-${issue.code}-${issue.episodeIndex}-${issue.field}`,
+      level: issue.level === "red" ? "red" : "yellow",
+      source: translate("剧集品质"),
+      message: translate("{0}：第 {1} 集 {2}", { 0: issue.code, 1: issue.episodeIndex + 1, 2: issue.field }),
+    });
+  }
+  return list;
+});
+
+const contentSummary = computed(() => ({
+  red: contentIssues.value.filter(issue => issue.level === "red").length,
+  yellow: contentIssues.value.filter(issue => issue.level === "yellow").length,
+}));
+
+function openContentIssue(entry: GateEntry) {
+  if (entry === "settings") { openSettingsPanel?.("mediaModel"); return; }
+  const panel = entry === "assetLibrary" ? "assetLibrary" : entry === "storyboard" ? "storyboard" : entry === "canvas" ? "canvas" : "roleCenter";
+  void switchWorkspacePanel?.(panel);
+}
+
+function openPipelineChecks() {
+  void switchWorkspacePanel?.("pipeline");
 }
 
 async function reload() {
   const directory = workspace.project?.directory;
   if (!directory) return;
-  loading.value = true;
-  try {
+  await scanTask.run(async () => {
     records.value = await readAllBusinessRecords(directory);
     history.value = (await readBusinessRecords(directory, "inspect")).slice(-5).reverse();
     await pipeline.loadFromWorkspace();
-  } catch (error) {
-    ElMessage.error(`体检扫描失败：${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    loading.value = false;
-  }
+    if (workspace.project?.directory !== directory) return;
+    contentError.value = "";
+    try {
+      if (!worldState.hasState) await worldState.load();
+      else worldState.runConsistency();
+    } catch (error) {
+      if (workspace.project?.directory !== directory) return;
+      contentError.value = error instanceof Error ? error.message : String(error);
+    }
+    try {
+      const gate = await evaluateAssetGate({ directory, mode: "video" });
+      if (workspace.project?.directory !== directory) return;
+      contentGate.value = gate;
+    } catch (error) {
+      if (workspace.project?.directory !== directory) return;
+      contentGate.value = null;
+      if (!contentError.value) contentError.value = error instanceof Error ? error.message : String(error);
+    }
+  }, { fallbackCode: "SCAN_PARTIAL" });
 }
 
 function buildReportPrompt() {
@@ -156,7 +274,7 @@ function buildReportPrompt() {
   const pipelineText = Object.values(pipeline.steps).map(step => `${step.key}:${step.status}`).join("，");
   return [
     "你是漫剧制片工作台的质检负责人，请基于以下真实扫描结果写一份体检报告。",
-    `综合健康分：${score.value}。红灯 ${summary.value.red}，黄灯 ${summary.value.yellow}，空模块 ${summary.value.empty}。`,
+    `综合健康分：${score.value}。红灯 ${summary.value.red}，黄灯 ${summary.value.yellow}，未接入 ${summary.value.notConnected}。`,
     `流水线状态：${pipelineText}。`,
     "模块明细：",
     ...lines,
@@ -170,10 +288,12 @@ function buildReportPrompt() {
 async function runAiReport() {
   const directory = workspace.project?.directory;
   if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
-  reporting.value = true;
   reportText.value = "";
-  try {
-    reportText.value = await requestAgentText(buildReportPrompt(), { onDelta: delta => { reportText.value += delta; } });
+  await reportTask.run(async token => {
+    reportText.value = await requestAgentText(buildReportPrompt(), {
+      signal: token.signal,
+      onDelta: delta => { reportText.value += delta; },
+    });
     await addBusinessRecord(directory, "inspect", {
       title: `体检报告 ${new Date().toLocaleDateString()}`,
       status: "done",
@@ -182,11 +302,7 @@ async function runAiReport() {
     await reload();
     reportText.value = String((await readBusinessRecords(directory, "inspect")).slice(-1)[0]?.fields.report ?? reportText.value);
     ElMessage.success("体检报告已生成并归档");
-  } catch (error) {
-    ElMessage.error(`AI 体检失败：${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    reporting.value = false;
-  }
+  }, { fallbackCode: "AGENT_TEXT_FAILED" });
 }
 
 async function copyReport() {
@@ -270,6 +386,15 @@ onMounted(reload);
 
 .insNote { margin: 0; }
 .insTable { width: 100%; }
+
+.contentQuality {
+  .cqCounts { font-size: 12px; color: var(--el-text-color-secondary); }
+  .cqEmpty { margin: 0; font-size: 12px; color: var(--el-text-color-secondary); }
+  .cqList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+  .cqItem { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.6; }
+  .cqSource { flex: none; color: var(--el-text-color-secondary); }
+  .cqMessage { flex: 1; min-width: 0; word-break: break-word; }
+}
 
 .insSection {
   border: 1px solid var(--el-border-color-light);

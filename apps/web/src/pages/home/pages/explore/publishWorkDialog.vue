@@ -78,6 +78,7 @@ import { zip } from "fflate";
 import type { ExploreSubmission, ExploreUploadSignature, ExploreUploadSignatureParams } from "@toonflow/server/channel";
 import http from "@/lib/http";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import anonymousData from "@/lib/anonymousData";
 import { toonflowAccountToken } from "@/stores/settings";
 import videoPlayer from "@/components/videoPlayer.vue";
 import publishProjectPicker from "./publishProjectPicker.vue";
@@ -230,6 +231,7 @@ async function publishWork() {
       signal: request.signal, headers: { Authorization: `Bearer ${token}` }, timeout: 65000,
     });
     request.signal.throwIfAborted();
+    anonymousData.track("explore.publish");
     ElMessage.success("作品已提交，等待审核");
     visible.value = false;
   } catch (error) {

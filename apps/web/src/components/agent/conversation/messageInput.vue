@@ -38,7 +38,7 @@
     <teleport v-for="target in draftMentionTargets" :key="target.key" :to="target.element"><mentionThumbnail v-bind="mentionThumbnailProps(target.mention)" :directory="directory"><icon-photo :size="14" /></mentionThumbnail></teleport>
     <mentionContent ref="draftMentionPreview" :mentions="draftMentions" :directory="directory" removable @remove="removeDraftMention" />
     <div class="senderActions">
-      <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="active" :disabled="disabled || running || submitting || voiceActive" />
+      <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="active" :autoAvailable="autoModelSelectionAvailable" :disabled="disabled || running || submitting || stopping || deletingId !== undefined || restoringAttachment || voiceActive" :mediaEnabled="mediaEnabled" :mediaReadonly="mediaReadonly" :mediaDefaults="mediaDefaults" @selectMedia="selectMedia" />
       <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="locked || running" @change="selectAttachments" />
       <el-button text circle :disabled="locked || running" aria-label="添加附件" :title="running ? '生成期间仅支持发送文字' : '添加附件'" @click="attachmentInput?.click()"><icon-paperclip :size="16" /></el-button>
       <mentionMenu ref="mentionMenuRef" :directory="directory" :active="active" :disabled="locked || running || !directory" :query="mentionQuery" :editor="senderElement" :currentCanvasId="createCanvasContext?.()?.id" @open="captureMentionPosition" @select="insertMentions" @dismiss="mentionQuery = undefined" />
@@ -60,6 +60,9 @@ import { getReadableFileMimeType, readableFileAccept } from "@toonflow/server/do
 import type { AgentContext, AgentMention, AgentStats } from "@toonflow/server/agent/types";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
 import modelPopover from "@/components/modelPopover.vue";
+import { autoModelSelectionAvailable } from "@/stores/settings";
+import { invalidateNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
+import type { MediaModelMemory, MediaModelMemoryType } from "@/pages/workspace/mediaModelMemory";
 import skillMenu from "../skillMenu.vue";
 import mentionMenu from "../mentionMenu.vue";
 import mentionContent from "../mentionContent.vue";
@@ -104,6 +107,22 @@ let senderResize: { pointerId: number; y: number; height: number } | undefined;
 const contextMenuVisible = ref(false);
 const running = computed(() => props.busy || props.remoteRunning);
 const locked = computed(() => props.disabled || props.submitting || props.stopping || props.deletingId !== undefined || restoringAttachment.value || voiceActive.value);
+const mediaModelMemory = inject<MediaModelMemory | undefined>("mediaModelMemory", undefined);
+const mediaEnabled = computed(() => !!mediaModelMemory);
+const mediaReadonly = computed(() => locked.value || running.value);
+function mediaDefaults() {
+  const memory = mediaModelMemory;
+  return { image: memory?.get("image") ?? "", video: memory?.get("video") ?? "", audio: memory?.get("audio") ?? "" };
+}
+function selectMedia(type: MediaModelMemoryType, key: string) {
+  if (!mediaModelMemory) return;
+  try {
+    mediaModelMemory.set(type, key);
+    invalidateNodeModels("media");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "保存媒体模型失败");
+  }
+}
 const sendLabel = computed(() => running.value ? "排队发送" : editingId.value ? "重发消息" : "发送消息");
 const sendTitle = computed(() => running.value ? "排队发送，本轮完成后处理（Enter）；Ctrl/Cmd + Enter 引导当前任务" : `${sendLabel.value}（Enter）`);
 const placeholder = computed(() => running.value ? translate("输入文字，Enter 排队，Ctrl/Cmd + Enter 引导…") : voiceSupported ? translate("输入消息，长按语音输入，@ 提及节点输出或全局素材…") : translate("输入消息，@ 提及节点输出或全局素材…"));

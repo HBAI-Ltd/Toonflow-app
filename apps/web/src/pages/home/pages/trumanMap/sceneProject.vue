@@ -23,7 +23,7 @@ import assetLibrary from "@/pages/workspace/panels/canvas/components/assetLibrar
 type ProjectFile = { toonflowCanvas: true; nodes: Node[]; edges: unknown[]; viewport: { x: number; y: number; zoom: number } };
 
 // request：首页“生成预演”新建的场景，打开后设好画幅，把描述作为第一条消息发给内置 Agent。
-const props = defineProps<{ directory: string; request?: { prompt: string; model: string; reasoningEffort: string; format: string } }>();
+const props = defineProps<{ directory: string; request?: { prompt: string; format: string } }>();
 const emit = defineEmits<{ close: [] }>();
 // 项目文件沿用画布格式，场景数据由插件写在同一目录的 assets/节点ID/ 下；同一文件夹也能作为普通项目打开。
 const projectPath = "白模预演.json";
@@ -162,7 +162,7 @@ async function sendRequest(request: NonNullable<typeof props.request>) {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   await call("editorCameras", { action: "format", format: request.format });
-  await call("editorAgentChat", { message: request.prompt, ...(request.model ? { model: request.model } : {}), ...(request.reasoningEffort ? { thinking: request.reasoningEffort } : {}) });
+  await call("editorAgentChat", { message: request.prompt });
 }
 </script>
 

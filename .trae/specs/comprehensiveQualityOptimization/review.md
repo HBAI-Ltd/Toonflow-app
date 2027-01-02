@@ -1,0 +1,142 @@
+# 独立只读复核记录（Review）
+
+- **复核对象**: `.trae/specs/comprehensiveQualityOptimization/spec.md`、`.trae/specs/comprehensiveQualityOptimization/tasks.md` 及 Task 2–9 相关代码路径与验证证据。
+- **复核方式**: 由未参与实施的独立只读上下文完成 R1 复核；实施方修复后由同一独立上下文完成 R2 复核。复核过程只读，未修改仓库文件。
+- **复核轮次**: Review R1（发现问题）、Review R2（修复后关闭确认）。
+
+## Review R1
+
+### AC 逐项复核
+
+| AC | R1 结论 | 关键依据 |
+| --- | --- | --- |
+| AC-1 问题清单证据 | PASS | tasks.md 问题台账覆盖 Q-001～Q-023 的复现/根因/修改文件/验证；未修复与外部项单列阻塞原因。存在个别证据表述问题（F-4、F-6），不影响台账完整性。 |
+| AC-2 项目切换与离开 | PARTIAL | `worldState.ts`、`pipeline.ts`、`workspace/index.vue` 的目录绑定、加载序号、离开前保存与错误状态存在；但初始化冲突分支丢弃重读结果并可能用空状态覆盖既有文件（F-1）；部分边界未在最终构建复测（F-5）。 |
+| AC-3 流水线真实闭环 | PARTIAL | `gate.ts`、`pipeline.ts`、`artifactStore.ts`、流水线面板与四个 Hub 的 tab watcher 支持实现声明；Q-003～Q-008 缺少最终构建逐场景回归记录，Task 3 验证表述自相矛盾（F-6）。 |
+| AC-4 Agent 与任务状态 | PASS | `replyStream.ts` 错误分类保留状态码；`conversation.vue` 网络中断复位运行态、停止未确认语义、任务中心收尾与去重；Task 4 31/31+11/11 与 Task 9 最终构建复验一致。 |
+| AC-5 质量与导出诊断 | PASS | 服务端导出返回结构化诊断与真实 HTTP 状态；`apiError.ts`/`http.ts` 透传 details；体检面板复用世界状态与门控，未新增平行规则。 |
+| AC-6 本地建议闭环 | PARTIAL | 纯规则、账号+目录偏好隔离、忽略/清除/降级存在；但建议门控结果在会话内不随保存刷新（F-2）；多账号真实切换为已披露外部项。 |
+| AC-7 响应式与可访问性 | PASS | 17 个异步面板统一回退、媒体查询顺序修复、窄屏按钮换行、表单/命令面板可访问名称与焦点恢复、五视口与 reduced-motion 证据存在。 |
+| AC-8 性能同条件测量 | PASS（自测证据） | 同条件 3 轮采样、600 条台账数据与未测项披露完整；无确认瓶颈时不制造优化 diff，未据不同构建数据宣称提升。 |
+| AC-9 验证覆盖如实完整 | PASS（有边界缺口 F-5） | 命令退出码、15/15 回归与未覆盖清单完整；Task 2 移交的导出取消/重名目录/未保存离开守卫未完全闭环。 |
+| AC-10 小范围与数据安全 | PASS | HEAD 未变（`1b18bae`），暂存区 69 项与基线一致，`git diff --check` 0；无新增依赖/测试框架；两个未跟踪 `.test.ts` 为任务开始前既有文件；无敏感常量、无线上删除。 |
+
+### Findings
+
+| 编号 | 级别 | 问题与证据 | R1 建议处理 |
+| --- | --- | --- | --- |
+| F-1 | P1 | `worldStateFile.ts` 的 `initWorldState` 在 exclusive 写入冲突的 `.catch` 中返回重读结果，但函数始终返回新建的空 `state`；`worldState.ts` 随后迁移并 `saveNow()`，可能用空状态覆盖既有 `worldState.json`。与 tasks.md“初始化冲突重读且不覆盖”矛盾。 | 改为 `try/catch`，冲突时直接返回重读到的既有状态；复验冲突不覆盖。 |
+| F-2 | P2 | `nextStepSuggestion.vue` 仅监听 `worldState.state?.updatedAt`，但 `worldState.ts` 保存时未更新内存根 `updatedAt`，会话内补齐资产后门控结果不刷新。 | 保存成功后条件回写根 `updatedAt`，触发门控重新评估；注意切换项目竞态。 |
+| F-3 | P3 | `commandPalette.vue` 的 `run()` 无条件 `skipFocusRestore = true`，切换面板等不打开新弹窗的命令也不恢复焦点。 | 仅对会打开新弹窗的命令跳过焦点恢复。 |
+| F-4 | P3 | tasks.md 第 57 行称 `apps/web/src/components` 目录不存在，实际该目录存在。 | 更正表述为“组件不存在、目录实际存在”。 |
+| F-5 | P2 | Task 2 移交 Task 9 的导出取消/失败/成功、未保存离开守卫、重名目录/用户取消选择未按交接承诺全部覆盖。 | 补充可行复验，其余正式列为未覆盖/外部边界。 |
+| F-6 | P2 | tasks.md 第 91 行称本批已执行浏览器回归，第 92 行又称 typecheck 超时未执行、build 未启动，前后矛盾；Q-003～Q-008 缺少最终构建回归记录。 | 更正为 Q-003～Q-008 未单独执行最终构建浏览器回归，明确保留为未覆盖项。 |
+| F-7 | P3 | `videoStageCard.vue` 对 `storyboard` 触发本面板审查，`assetStageCard.vue`/`inspect/index.vue` 跳转独立分镜面板，同类入口语义不一致。 | 后续统一或文档说明；不阻断。 |
+
+**R1 结论**: 存在 1 个 P1（F-1），需返回实施修复；无 P0。
+
+## 实施方修复（R1 → R2）
+
+- `apps/web/src/lib/worldStateFile.ts`：`initWorldState` 改为 `try/catch`，exclusive 冲突时返回重读到的既有状态；`writeWorldState` 返回本次落盘时间。
+- `apps/web/src/stores/worldState.ts`：`saveNow` 固定目录与状态快照，写入成功后仅在目录与快照未变时回写根 `state.updatedAt` 与 `lastSavedAt`，驱动建议门控刷新。
+- `apps/web/src/components/commandPalette.vue`：命令项增加可选 `skipFocusRestore`，仅对标记命令跳过焦点恢复。
+- `apps/web/src/pages/workspace/index.vue`：仅“打开设置”命令标记 `skipFocusRestore: true`，面板切换/刷新模型恢复触发前焦点。
+- `.trae/specs/comprehensiveQualityOptimization/tasks.md`：更正 F-4/F-6 相关表述，补充既有未跟踪测试文件非本专项新增的说明。
+
+### 修复后复验
+
+- `apps/web` `bun run typecheck`（完整 vue-tsc）退出码 0；`bun run typecheck:light` 退出码 0；`bun run build` 退出码 0；`git diff --check` 退出码 0。
+- 隔离端口 `3210`、临时数据目录 `C:\Users\76581\AppData\Local\Temp\toonflow-task10-20270101`、最终生产构建 Chromium 复验 **6/6 PASS**：
+  - `F1.conflict.keep.existing`：模拟首次读取 404、exclusive 写入 409 冲突、第二次读取返回既有 `worldState.json`；界面显示既有项目名“已存在项目”，仅首次空状态写入被拒绝，未发生空状态覆盖。
+  - `F2.gate.refresh.after.save`：世界状态面板点击保存后 `/api/pipeline/assetGate` 请求次数 `2 → 3`，建议门控在会话内重新评估。
+  - `F3.palette.panel.focus.restore`：从“更多面板”打开命令面板执行面板切换后，焦点返回 `.morePanelButton`。
+  - `F3.palette.settings.focus.keep`：执行“打开设置”后焦点保留在设置弹窗内，未被触发按钮抢占。
+  - `F5.unsaved.leave.guard`：拦截 worldState 写入返回 500 后点击退出，出现“项目未保存 / 无法保存项目：模拟保存失败 / 留在项目 / 仍然退出”确认框，点击“留在项目”后仍停留在工作区。
+  - `NO_PAGE_ERRORS`：复验过程无 `pageerror`。
+
+## Review R2
+
+### Findings 关闭状态
+
+| 编号 | R2 状态 | 复核说明 |
+| --- | --- | --- |
+| F-1 | Closed | `initWorldState` 冲突时返回既有状态；后续迁移/保存操作既有状态而非空状态；与 `F1.conflict.keep.existing` 证据一致。 |
+| F-2 | Closed | `writeWorldState` 返回落盘时间，`saveNow` 仅在目录与快照未变时回写 `updatedAt`；`nextStepSuggestion` watcher 能刷新门控且无切换项目竞态；与 `F2.gate.refresh.after.save` 一致。 |
+| F-3 | Closed | 仅标记命令跳过焦点恢复；面板切换恢复焦点、设置弹窗保留焦点，证据一致。 |
+| F-4 | Closed | tasks.md 第 57 行表述已更正。 |
+| F-5 | Closed（带登记条件） | 未保存离开守卫已复验通过；导出取消与重名目录仍明确列为未覆盖/外部边界，并在本文件登记。 |
+| F-6 | Closed | tasks.md 第 91–92 行已改为如实说明 Q-003～Q-008 未单独执行最终构建浏览器回归，无矛盾表述。 |
+| F-7 | Deferred（P3，不阻断） | 分镜审查入口差异仍存在，属体验一致性 P3；后续统一时处理。 |
+
+- **新增问题**: 无新的 P0 / P1 / P2。R2 改动均为最小范围修正，调用方兼容，未发现竞态或功能回归。
+
+### AC 逐项复核（R2）
+
+| AC | R1 | R2 | 说明 |
+| --- | --- | --- | --- |
+| AC-1 | PASS | PASS | 台账完整，证据表述已更正。 |
+| AC-2 | PARTIAL | PASS | F-1 关闭，初始化冲突不再覆盖；离开保存失败守卫已复验；残余未覆盖项已列明。 |
+| AC-3 | PARTIAL | PASS（残余已披露） | F-6 关闭；Q-003～Q-008 逐场景浏览器回归作为未覆盖项保留，模型场景为外部边界。 |
+| AC-4 | PASS | PASS | 无改动，维持。 |
+| AC-5 | PASS | PASS | 无改动，维持。 |
+| AC-6 | PARTIAL | PASS | F-2 关闭，门控随保存刷新已实测；多账号切换为已披露外部项。 |
+| AC-7 | PASS | PASS | F-3 关闭，焦点恢复与实测一致。 |
+| AC-8 | PASS | PASS | 无改动，维持。 |
+| AC-9 | PASS | PASS | 补充保存失败离开守卫复验；其余未覆盖项如实列明。 |
+| AC-10 | PASS | PASS | 仅最小修复，无新依赖/测试文件/提交；`git diff --check` 0。 |
+
+### 残余未覆盖与延后项
+
+- **F-7 / P3**：统一分镜审查入口（延后，不阻断）。
+- **Q-003～Q-008**：流水线待确认步骤重跑、批量目录快照、落盘失败、Hub tab、串行确认、停止反馈的最终构建逐场景浏览器回归未单独执行；代码已静态核对，后续补齐回归时解除。
+- **导出取消/导出成功**：需要 Agent 完成交付态或导出夹具；当前以 Task 5 失败诊断与降级证据为准，取消/成功未在最终构建重跑。
+- **重名目录创建/用户取消目录选择**：依赖系统目录选择器与独立目录夹具，本轮未复测。
+- **真实模型与付费生成、真实 FFmpeg 合成、磁盘写满、Firefox/Safari/移动端真机/桌面安装包/屏幕阅读器、MySQL/多实例/真实多租户账号切换、大画布性能**：均为外部验证项，需在具备对应环境后另行验证，不能由本轮记录推断通过。
+
+### R2 总体结论
+
+全部 P1/P2 finding 已关闭，无新增 P0/P1/P2，AC-1～AC-10 达到各自通过门槛；F-7 为可延后的 P3 体验一致性项。**同意 Task 10 结束本专项**，但上述残余未覆盖项不得表述为已通过。
+
+## Review R3：第二阶段遗留验证与收尾
+
+在 Task 10 结束后，按用户选择推进“补齐遗留验证与收尾”。本轮未修改业务代码，只补充隔离运行时验证并更新记录。
+
+### 本轮新增验证
+
+| 验证项 | 结果 | 证据 |
+| --- | --- | --- |
+| Q-003 门控 `allowPendingConfirm` 纯函数运行时复核 | PASS | `bun -e` 直接调用 `apps/web/src/pages/workspace/panels/pipeline/gate.ts`：待确认步骤在 `allowPendingConfirm: true` 时可重跑；默认返回 `awaitingConfirm`；跳过未确认前置步骤返回 `missingPrerequisite` 且包含 `concept`。 |
+| Q-005 确认核对与落盘失败 | PASS 5/5 | 隔离端口 `3210`、种子 `screenplay.json`（待确认剧本产物）：确认前产物被外部修改时拒绝并提示“确认失败，请重试”、步骤保持待确认；模拟 PUT 500 落盘失败时拒绝且不本地标记完成；恢复后确认成功提示“已确认”并移除待确认按钮；无 `pageerror`。 |
+| 导出取消 | PASS | 延迟导出响应后点击取消：提示“已取消导出，未产生半成品”，进度区域消失，任务中心记录失败“打包导出：收尾验证项目”。 |
+| 导出失败 | PASS | 拦截导出接口返回 500：提示“模拟导出失败”，进度区域消失，任务中心记录失败与错误原因。 |
+| 导出成功 | PASS | 拦截导出接口返回 ZIP：触发 `.zip` 下载，进度区域消失，任务中心记录“项目 ZIP 已保存 / 已完成”。 |
+| 移动触屏视口冒烟 | PASS | Chromium `390×844`、`is_mobile/has_touch`、DPR 2：首页项目页横向溢出 0，项目更多操作按钮可见；工作区资产库横向溢出 0，“登记资产”按钮可见；无 `pageerror`。 |
+| Firefox 冒烟 | EXTERNAL | Playwright Firefox 可执行文件未安装（`firefox-1555` 不存在），无法运行；解除条件：安装 Playwright Firefox 后重跑首页/工作区/面板切换冒烟。 |
+
+### 遗留项状态更新
+
+- **F-5**：导出取消/失败/成功、保存失败离开守卫、缺失目录取消均已验证通过；重名目录创建/系统目录选择器取消仍为外部项（需可自动化的系统目录选择夹具）。
+- **Q-004/Q-006/Q-007/Q-008**：代码实现已由独立复核静态确认；本轮未构造模型流/批量确认夹具进行浏览器逐场景回归，仍作为未覆盖项保留，不宣称运行时通过。
+- **F-7**：复核代码注释与流程后确认两处上下文不同：流水线视频卡在流水线内展开分镜步骤审查，体检/资产门控入口跳转到独立分镜面板编辑；保留该行为并作为设计说明，不再视为缺陷。
+- **未覆盖外部项**：真实模型/付费调用、真实 FFmpeg 合成、磁盘写满、重名目录/系统目录选择器、Firefox/Safari/真机/桌面安装包/屏幕阅读器、MySQL/多实例/真实多租户账号切换、大画布性能；均保留解除条件，不表述为已通过。
+
+### R3 结论
+
+遗留验证中可隔离执行的部分已补齐并通过；剩余项均为需要外部环境/夹具的验证边界，已明确登记。专项无新增 P0/P1/P2 代码问题，保持 Task 10 收尾结论。
+
+## Review R4：剩余运行时回归收口（Follow-up 2）
+
+在 Review R3 基础上，按用户选择构造模拟模型流与项目切换夹具，补齐 Q-004、Q-006、Q-007、Q-008 的最终构建运行时回归。本轮未修改业务代码。
+
+### 运行时验证结果
+
+| 验证项 | 结果 | 证据 |
+| --- | --- | --- |
+| Q-004 批量运行中切换项目 | PASS | 隔离端口 `3210`、最终生产构建 Chromium；模拟 `/api/ai/models` 与 `/api/agent` 延迟流，批量创意启动后退出项目并打开第二项目；最终仅 1 次 Agent 请求（第二个种子未继续），项目 A/B 均未产生 `screenplay.json`，项目 B 的 `worldState.json` 项目名为“运行时收口项目B”，无项目 A 写入。 |
+| Q-006 Hub tab watcher | PASS | 通过已挂载任务中心导航依次请求 `complianceHub` 的 `review → notary → policy`；`.chPanelRoot` 激活 tab 依次显示“专业审查 → 存证确权 → 政策规则”，同一已挂载 Hub 能响应后续 tab。 |
+| Q-007 串行确认批量不误报失败 | PASS | 模拟 `/api/agent` 返回合法立项 JSON，批量创意输入两条种子；进度显示“批量进度 2/2”，无“重试失败项”按钮，Agent 调用 2 次，创意立项步骤处于待确认（显示“确认并下一步”），成功生成未被误报失败。 |
+| Q-008 停止仅处理 generating 并呈现反馈 | PASS | 模拟慢速 Agent 流，一键成片启动后点击“停止生成”；提示“正在停止生成，已接收内容将保留”，停止按钮消失，步骤呈现中断反馈，Agent 请求仅 1 次，无其他步骤被误处理。 |
+
+### R4 结论
+
+Q-004、Q-006、Q-007、Q-008 的最终构建运行时回归均已通过（4/4）；无新增 P0/P1/P2 问题。仍保留的外部/未覆盖项：真实模型与付费调用、真实 FFmpeg 合成、磁盘写满、重名目录/系统目录选择器、Firefox/Safari/真机/桌面安装包/屏幕阅读器、MySQL/多实例/真实多租户账号、大画布性能；不因本轮通过而推断这些外部项通过。
