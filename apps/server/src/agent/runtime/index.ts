@@ -10,7 +10,7 @@ import type { CanvasContext, QuestionContext } from "@toonflow/tools-scaffold/ru
 import type { AgentEvent, AgentMention, AgentPeerMessage, AgentToolCall } from "@/agent/runtime/types";
 import { agentMentionsSchema, mentionPrompt, snapshotMentions, validateMentionTokens } from "@/agent/runtime/mentions";
 import { readAiReferences, referenceContent } from "@/utils/ai";
-import { createAgentTools } from "@/agent/tools";
+import { createAgentTools, type IntentGateAdapter } from "@/agent/tools";
 import { createAgentResources } from "@/agent/runtime/resources";
 import { createAgentModel, getAgentModelConfiguration } from "@/agent/runtime/model";
 import { configureAgentRequests } from "@/agent/runtime/requests";
@@ -50,6 +50,7 @@ type AgentOptions = {
   signal?: AbortSignal;
   onCancel?: () => void;
   onCanvasCancel?: (reason: Error) => void;
+  intentGate?: IntentGateAdapter;
 };
 
 export async function run(
@@ -71,6 +72,7 @@ export async function run(
     signal,
     onCancel,
     onCanvasCancel,
+    intentGate,
   }: AgentOptions,
   send: (event: AgentEvent) => void,
   peerMessage?: AgentPeerMessage,
@@ -171,7 +173,7 @@ export async function run(
     };
     unregister = registerAgentSession(history.getSessionFile()!, active);
     if (!runId) unregisterRun = registerAgentRun({ runId: active.runId, directory: Promise.resolve(cwd), abort: active.abort, finished: finished.promise });
-    const tools = await createAgentTools(cwd, canvas, question);
+    const tools = await createAgentTools(cwd, canvas, question, true, intentGate);
     if (isMemoryEnabled()) {
       const memoryTool = createMemoryTool();
       if (tools.some(tool => tool.name === memoryTool.name)) throw new Error("工具名称 memory 已被内置全局记忆工具占用");
@@ -453,6 +455,7 @@ export async function run(
     };
     signal?.addEventListener("abort", abort, { once: true });
     let failure: unknown;
+    history.appendCustomEntry("toonflowRun", { runId: active.runId, status: "running" });
     try {
       signal?.throwIfAborted();
       send({ type: "session", file: basename(history.getSessionFile()!), runId: active.runId });
@@ -506,6 +509,7 @@ export async function run(
           history.appendModelChange(providerId, modelId);
           session.agent.state.messages = history.buildSessionContext().messages;
         }
+        history.appendCustomEntry("toonflowRun", { runId: active.runId, status: signal?.aborted ? "cancelled" : failure ? "error" : "completed" });
         // ACT: 只记录有首个内容增量的生成耗时，旧历史和未计时输出不参与速度统计。
         if (timing.decodeMs > 0) history.appendCustomEntry("toonflowTiming", timing);
         send({ type: "stats", stats: getAgentStats(history), contextUsage: getAgentContext(history, session.model?.contextWindow) });

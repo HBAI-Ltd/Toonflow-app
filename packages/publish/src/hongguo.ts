@@ -16,7 +16,8 @@ export const hongguoAdapter: PublishAdapter = {
       input,
       platformPostId,
       publishUrl: `https://hongguo.baidu.com/p/${platformPostId}`,
-      status: "published",
+      status: "simulated",
+      simulated: true,
       elapsedMs: Date.now() - start,
       compliance: {
         aigcInjected: !!input.aigcLabel,

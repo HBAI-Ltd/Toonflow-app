@@ -19,10 +19,11 @@
             <div class="composerFooter">
               <div class="composerTools">
                 <el-button class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
+                <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="!disabled" :autoAvailable="autoModelSelectionAvailable" :disabled="disabled" />
                 <workspacePicker ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="disabled" />
               </div>
               <div class="sendActions">
-                <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="disabled" />
+
                 <el-button class="sendButton" type="primary" :circle="!!workspaceDirectory" :icon="workspaceDirectory ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled" :aria-label="workspaceDirectory ? '发送' : '选择工作目录'" @click="workspaceDirectory ? submit() : promptWorkspacePicker?.chooseDirectory()">
                   <template v-if="!workspaceDirectory" #default>选择工作目录</template>
                 </el-button>
@@ -63,12 +64,16 @@ import { ElMessage, type InputInstance } from "element-plus";
 import { getReadableFileMimeType, readableFileAccept } from "@toonflow/server/documentFormats";
 import type { ExplorePage, ExploreProject } from "@toonflow/server/channel";
 import { IconArrowUp, IconFolder, IconPaperclip } from "@tabler/icons-vue";
-import modelPopover from "@/components/modelPopover.vue";
+
 import attachmentList from "@/components/agent/attachmentList.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
+import modelPopover from "@/components/modelPopover.vue";
+import { findNodeModel, getNodeModelKey } from "@toonflow/nodes-scaffold/nodeAi";
+import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
 import logoUrl from "@toonflow/assets/logo.svg";
-import { useWorkspaceStore, type Project } from "@/stores/workspace";
+import { autoModelSelectionAvailable, ensureModelChoices, modelChoices } from "@/stores/settings";
+import { useWorkspaceStore, type PendingAgentModel, type Project } from "@/stores/workspace";
 import http from "@/lib/http";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 import projectCard from "../projects/projectCard.vue";
@@ -79,7 +84,7 @@ import exploreDetail from "../explore/exploreDetail.vue";
 const props = defineProps<{ disabled: boolean; loading: boolean }>();
 const emit = defineEmits<{
   // 新建项目卡片不传请求，由外壳选择文件夹新建或打开。
-  create: [request?: { directory: string; prompt: string; attachments: AgentAttachment[]; model: string; reasoningEffort: string }];
+  create: [request?: { directory: string; prompt: string; attachments: AgentAttachment[]; model?: PendingAgentModel }];
   open: [project: Project];
   showSection: [section: string];
 }>();
@@ -92,6 +97,7 @@ const promptWorkspacePicker = ref<InstanceType<typeof workspacePicker>>();
 const workspaceDirectory = ref(workspaceStore.project?.directory ?? "");
 const selectedModel = ref("");
 const reasoningEffort = ref("");
+
 const prompt = ref("");
 const promptInput = ref<InputInstance>();
 const promptAttachments = ref<AgentAttachment[]>([]);
@@ -115,6 +121,7 @@ const promptPlaceholder = ref(translate(placeholderPhrases[0]!));
 
 onMounted(() => {
   void loadExploreProjects();
+  void ensureModelChoices();
   window.addEventListener("dragend", clearAttachmentDrag, true);
   window.addEventListener("drop", clearAttachmentDrag, true);
   window.addEventListener("blur", clearAttachmentDrag);
@@ -174,8 +181,25 @@ async function loadExploreProjects() {
   }
 }
 
+function resolvePendingModel(): PendingAgentModel | undefined {
+  const choice = findNodeModel(modelChoices.value, selectedModel.value);
+  if (!choice) return undefined;
+  const pending: PendingAgentModel = { providerId: choice.providerId, modelId: choice.modelId };
+  if (choice.routeId) pending.routeId = choice.routeId;
+  if (reasoningEffort.value && choice.reasoningLevels?.includes(reasoningEffort.value as ThinkingLevel)) {
+    pending.reasoningEffort = reasoningEffort.value as ThinkingLevel;
+  }
+  return pending;
+}
+
 function submit() {
-  emit("create", { directory: workspaceDirectory.value, prompt: prompt.value, attachments: [...promptAttachments.value], model: selectedModel.value, reasoningEffort: reasoningEffort.value });
+  const model = resolvePendingModel();
+  emit("create", {
+    directory: workspaceDirectory.value,
+    prompt: prompt.value,
+    attachments: [...promptAttachments.value],
+    ...(model ? { model } : {}),
+  });
 }
 
 function pasteAttachments(event: ClipboardEvent) {
@@ -407,6 +431,14 @@ async function restoreAttachment(index: number) {
               border-radius: calc(var(--ui-radius) * 2);
               color: var(--el-text-color-secondary);
             }
+
+            :deep(.modelPopover) {
+              flex: 0 1 auto;
+              min-width: 0;
+              max-width: 220px;
+
+              .modelButton { height: 36px; }
+            }
           }
 
           .sendActions {
@@ -418,15 +450,6 @@ async function restoreAttachment(index: number) {
             margin-inline-start: auto;
             gap: 8px;
 
-            .modelSelect {
-              min-width: 0;
-              max-width: 280px;
-
-              :deep(.modelButton) {
-                height: 36px;
-                border-radius: calc(var(--ui-radius) * 2);
-              }
-            }
 
             .sendButton {
               flex-shrink: 0;
@@ -443,9 +466,7 @@ async function restoreAttachment(index: number) {
 
             .sendActions {
               width: 100%;
-              justify-content: space-between;
-
-              .modelSelect { flex: 1; }
+              justify-content: flex-end;
             }
           }
         }

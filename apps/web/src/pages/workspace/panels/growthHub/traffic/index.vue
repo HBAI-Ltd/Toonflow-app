@@ -58,16 +58,44 @@
       </div>
       <p v-if="!highlights.length" class="emptyNote">登记高互动段落，沉淀可复用的视觉特征。</p>
     </section>
+
+    <section class="tfSection">
+      <div class="sectionHeader">
+        <h3>最近分析记录</h3>
+        <el-button size="small" :icon="Refresh" @click="reload">刷新</el-button>
+      </div>
+      <el-table v-if="records.length" :data="records" size="small" border>
+        <el-table-column prop="title" label="分析" min-width="180" show-overflow-tooltip />
+        <el-table-column label="净收益" width="110">
+          <template #default="{ row }">{{ Number(row.fields.netReturn ?? 0).toFixed(0) }} 元</template>
+        </el-table-column>
+        <el-table-column label="回本比" width="100">
+          <template #default="{ row }">{{ (Number(row.fields.ratio ?? 0) * 100).toFixed(0) }}%</template>
+        </el-table-column>
+        <el-table-column label="时间" width="170">
+          <template #default="{ row }">{{ new Date(row.createdAt).toLocaleString() }}</template>
+        </el-table-column>
+      </el-table>
+      <div v-else class="recordEmpty">
+        <p class="emptyNote">尚无投流分析记录：完成一次测算并保存后，可在这里回看历史结论。</p>
+        <el-button size="small" type="primary" @click="calculate">开始测算</el-button>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { IconWand as Wand, IconPlus as Plus, IconFolderOpen as FolderOpened } from "@tabler/icons-vue";
+import {
+  IconWand as Wand,
+  IconPlus as Plus,
+  IconFolderOpen as FolderOpened,
+  IconRefresh as Refresh,
+} from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { requestAgentText } from "@/lib/agentText";
-import { addBusinessRecord } from "@/lib/businessRecords";
+import { addBusinessRecord, readBusinessRecords, type BusinessRecord } from "@/lib/businessRecords";
 import inboxBanner from "../components/inboxBanner.vue";
 
 interface Highlight { time: string; highlight: string; visual: string; extracting: boolean }
@@ -81,6 +109,7 @@ const result = ref<{ netReturn: number; paybackViews: number; ratio: number; lev
 const advice = ref("");
 const advising = ref(false);
 const highlights = ref<Highlight[]>([]);
+const records = ref<BusinessRecord[]>([]);
 
 const levelTag = computed(() => result.value?.level === "green" ? "success" : result.value?.level === "yellow" ? "warning" : "danger");
 const levelText = computed(() => result.value?.level === "green" ? "可回收" : result.value?.level === "yellow" ? "偏紧" : "高风险");
@@ -146,12 +175,23 @@ async function saveRecord() {
       fields: { budget: budget.value, perWan: perWan.value, expectedWan: expectedWan.value, ...result.value, advice: advice.value, highlights: highlights.value },
     });
     ElMessage.success("投流分析已保存");
+    await reload();
   } catch (error) {
     ElMessage.error(`保存失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-function reload() { /* 收件箱已读后的占位，列表记录由工作台统一展示 */ }
+async function reload() {
+  const dir = directory.value;
+  if (!dir) return;
+  try {
+    records.value = (await readBusinessRecords(dir, "traffic")).reverse();
+  } catch (error) {
+    ElMessage.error(`加载投流记录失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+onMounted(reload);
 </script>
 
 <style scoped lang="scss">

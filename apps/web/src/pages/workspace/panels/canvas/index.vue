@@ -463,7 +463,28 @@ const { createCanvasContext, getNodeRevision } = useCanvasTools({
   resolveCanvasContext: id => props.resolveCanvasContext?.(id),
 });
 function getCanvasContext() {
-  return canvasId.value || canvasMenuRef.value?.initialized ? createCanvasContext(canvasId.value, canvasController.signal, workspaceController.signal) : undefined;
+  if (!(canvasId.value || canvasMenuRef.value?.initialized)) return undefined;
+  const base = createCanvasContext(canvasId.value, canvasController.signal, workspaceController.signal);
+  if (!base) return undefined;
+  return {
+    ...base,
+    async readNodeCandidates(nodeIds?: string[]) {
+      const directory = project.value?.directory;
+      const canvasPath = canvasId.value;
+      if (!directory || !canvasPath) return [];
+      const ids = nodeIds?.length ? nodeIds : flow.getNodes.value.map(node => node.id);
+      const candidates: { nodeId: string; label: string; outputs: { id: string; label: string; text?: string; url?: string }[] }[] = [];
+      for (const nodeId of ids) {
+        try {
+          const node = await readDocumentNode(directory, canvasPath, nodeId);
+          candidates.push({ nodeId, ...node });
+        } catch {
+          // 跳过不可读节点，不构造占位产物
+        }
+      }
+      return candidates;
+    },
+  };
 }
 const canvasReady = computed(() => !!canvasId.value && !nodeListLoading.value && nodeLoads.size === 0);
 provide("canvas", getCanvasContext);
@@ -490,7 +511,7 @@ provide("nodePersistence", () => {
     },
   };
 });
-defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, readDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, prepareCanvasDelete, flushSave: flushCanvasSave, cancelSave: cancelCanvasSave,
+defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, addNodeOfType, getDefaultModel, setDefaultModel, readDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, prepareCanvasDelete, flushSave: flushCanvasSave, cancelSave: cancelCanvasSave,
   openNodeSearch: () => nodeSearchRef.value?.open(),
   getCanvases: (signal?: AbortSignal) => {
     if (!canvasMenuRef.value) throw new Error("画布菜单尚未就绪");
@@ -630,10 +651,18 @@ async function readDocumentNode(directory: string, canvasPath: string, nodeId: s
     label: typeof source.data?.label === "string" ? source.data.label : nodeId,
     outputs: handles.map((handle) => {
       const output = source.data?.outputs?.[handle.id];
+      const raw = output?.value;
+      const text = output?.dataType === "STRING" && typeof raw === "string" ? raw : storedText ?? "";
+      const url = typeof raw === "string"
+        ? (/^(https?:|data:|blob:)/.test(raw) ? raw : undefined)
+        : raw && typeof raw === "object" && typeof (raw as { url?: unknown }).url === "string"
+          ? (raw as { url: string }).url
+          : undefined;
       return {
         id: handle.id,
         label: handle.label || handle.id,
-        text: output?.dataType === "STRING" && typeof output.value === "string" ? output.value : storedText ?? "",
+        text,
+        ...(url ? { url } : {}),
       };
     }),
   };
@@ -735,6 +764,15 @@ function addNodeAtPointer() {
   if (!rect) return;
   const position = pointerPosition ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   void nodeMenuRef.value?.openMenu(new MouseEvent("contextmenu", { clientX: position.x, clientY: position.y }), true);
+}
+
+async function addNodeOfType(type: string) {
+  if (!props.active || props.settingsVisible || !project.value?.directory || !canvasReady.value) throw new Error("画布尚未就绪");
+  if (!availableNodes.value.some(node => node.type === type)) throw new Error("请先安装并启用对应的节点插件");
+  const rect = canvasElement.value?.getBoundingClientRect();
+  if (!rect) throw new Error("画布尚未就绪");
+  const center = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  await nodeMenuRef.value?.addNode(type, { x: center.x - 200, y: center.y - 160 });
 }
 
 async function changeHistory(direction: "undo" | "redo") {
@@ -1310,7 +1348,7 @@ function readModelMemory(): Record<string, unknown> {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch { return {}; }
 }
-provide("nodeModelMemory", {
+const nodeModelMemory = {
   get: (type: string) => {
     const value = readModelMemory()[type];
     return typeof value === "string" ? value : "";
@@ -1319,7 +1357,10 @@ provide("nodeModelMemory", {
     const memory = readModelMemory();
     if (memory[type] !== key) settingsStorage.setItem("toonflow.nodeModels", JSON.stringify({ ...memory, [type]: key }));
   },
-});
+};
+provide("nodeModelMemory", nodeModelMemory);
+function getDefaultModel(type: string) { return nodeModelMemory.get(type); }
+function setDefaultModel(type: string, key: string) { nodeModelMemory.set(type, key); }
 provide("workspaceFiles", () => {
   const directory = project.value?.directory;
   if (!directory) throw new Error("请先选择工作目录");

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import axios from "axios";
+import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
 import type { AgentAttachment } from "@/components/agent/types";
 
 export type Project = {
@@ -9,13 +10,20 @@ export type Project = {
   lastOpenedAt: number;
 };
 
+export type PendingAgentModel = {
+  providerId: string;
+  modelId: string;
+  routeId?: string;
+  reasoningEffort?: ThinkingLevel;
+};
+
 export const useWorkspaceStore = defineStore("workspace", () => {
   const project = ref<Project | null>(null);
   const projectList = ref<Project[]>([]);
   const projectLoading = ref(false);
   const projectLoadingDrawn = ref(false);
   const projectLoadingVisible = ref(false);
-  const pendingAgentMessage = ref<{ directory: string; prompt: string; attachments?: AgentAttachment[]; model: string; reasoningEffort: string } | null>(null);
+  const pendingAgentMessage = ref<{ directory: string; prompt: string; attachments?: AgentAttachment[]; autoSubmit?: boolean; model?: PendingAgentModel } | null>(null);
   // 白模预演打开过的场景文件夹，与普通项目列表分开；最近打开的排在最前。
   const sceneList = ref<Project[]>([]);
 

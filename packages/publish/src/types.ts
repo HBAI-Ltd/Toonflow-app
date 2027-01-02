@@ -88,7 +88,7 @@ export type PublishInput = z.infer<typeof publishSchema>;
 
 // ========== 发布任务状态 ==========
 
-export type PublishStatus = "pending" | "uploading" | "uploaded" | "publishing" | "published" | "failed";
+export type PublishStatus = "pending" | "uploading" | "uploaded" | "publishing" | "published" | "simulated" | "failed";
 
 export interface PublishResult {
   /** 关联的输入（归一化后） */
@@ -99,6 +99,10 @@ export interface PublishResult {
   publishUrl?: string;
   /** 最终状态 */
   status: PublishStatus;
+  /** 是否为模拟发布（未真实上传） */
+  simulated?: boolean;
+  /** 是否发生降级（如海外平台不可用转物料包/排队） */
+  degraded?: boolean;
   /** 耗时 ms */
   elapsedMs: number;
   /** 合规注入详情 */

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RuntimeErrorId } from "@toonflow/contracts";
 import { t, translateMessage } from "@/lib/i18n";
 import type {
   AuthenticatedOptions, Captcha, Channel, CreateSubAccountParams, ExploreDetail, ExplorePage, ExploreParams, ExploreProcess, ExploreProject,
@@ -126,8 +127,26 @@ const subAccountsPage = z.object({
   total: z.number().int().nonnegative(),
 });
 
-function fail(message: string, status = 400): never {
-  throw Object.assign(new Error(message), { status });
+const upstreamTarget = "https://api.toonflow.net:443";
+
+function fail(message: string, status = 400, options?: { errorId?: RuntimeErrorId; target?: string }): never {
+  throw Object.assign(new Error(message), {
+    status,
+    ...(options?.errorId ? { errorId: options.errorId } : {}),
+    ...(options?.target ? { target: options.target } : {}),
+  });
+}
+
+// ACT: 只按无响应时的错误文本分型，TLS/代理认证优先于通用不可达。
+function upstreamFailure(error: unknown) {
+  const text = [
+    error instanceof Error ? error.message : "",
+    error instanceof Error && error.cause instanceof Error ? error.cause.message : "",
+    typeof error === "string" ? error : "",
+  ].join(" ");
+  if (/cert|tls|ssl|self-signed|unable_to_verify_leaf_signature|证书/i.test(text)) return "runtime.upstreamTls" as const;
+  if (/proxy authentication required|proxy auth|407/i.test(text)) return "runtime.upstreamProxyAuth" as const;
+  return "runtime.upstreamUnreachable" as const;
 }
 
 function requireText(value: unknown, message: string) {
@@ -143,7 +162,9 @@ function parseModelJson<T>(value: string, schema: z.ZodType<T>): T {
 }
 
 function authenticated(options: AuthenticatedOptions) {
-  if (typeof options?.token !== "string" || !options.token.trim()) fail("请先在账号与余额中登录名导漫剧创客AI 账号", 401);
+  if (typeof options?.token !== "string" || !options.token.trim()) {
+    fail("请先在账号与余额中登录名导漫剧创客AI 账号", 401, { errorId: "runtime.authRequired" });
+  }
   return { token: options.token.trim(), signal: options.signal };
 }
 
@@ -215,11 +236,21 @@ export class Toonflow implements Channel {
         ...(params.data !== undefined ? { body: JSON.stringify(params.data) } : {}),
       });
       body = await response.json() as typeof body;
-    } catch {
+    } catch (error) {
       if (params.signal?.aborted) fail("请求已取消", 499);
-      if (timeout.aborted) fail("名导漫剧创客AI 请求超时，请重试", 504);
-      if (response && !response.ok) fail(t`名导漫剧创客AI 请求失败（HTTP ${response.status}）`, response.status >= 400 && response.status <= 599 ? response.status : 502);
-      fail(response ? "名导漫剧创客AI 响应格式不正确" : "名导漫剧创客AI 请求失败，请检查网络连接", 502);
+      if (timeout.aborted) {
+        fail("名导漫剧创客AI 请求超时，可重试；本地功能仍可用", 504, { errorId: "runtime.upstreamTimeout", target: upstreamTarget });
+      }
+      if (response) {
+        fail("名导漫剧创客AI 响应格式不正确，可重试；本地功能仍可用", 502, { errorId: "runtime.upstreamResponseInvalid", target: upstreamTarget });
+      }
+      const errorId = upstreamFailure(error);
+      const message = errorId === "runtime.upstreamTls"
+        ? "名导漫剧创客AI 上游证书或 TLS 校验失败，请检查系统时间与代理；本地功能仍可用"
+        : errorId === "runtime.upstreamProxyAuth"
+          ? "名导漫剧创客AI 上游代理认证失败，请检查网络设置中的代理账号；本地功能仍可用"
+          : "名导漫剧创客AI 上游云服务不可达，本地功能仍可用；请检查网络/代理，或改用本地供应商";
+      fail(message, 502, { errorId, target: upstreamTarget });
     }
     if (params.signal?.aborted) fail("请求已取消", 499);
     if (!response.ok || body?.code !== 200) {
@@ -232,7 +263,14 @@ export class Toonflow implements Channel {
         if (typeof secret === "string" && secret) message = message.replaceAll(secret, "••••••");
       }
       message = message.replace(/(Bearer\s+)[^\s"'<>]+/gi, "$1••••••").slice(0, 1000);
-      fail(message, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502);
+      const httpStatus = !response.ok ? response.status : undefined;
+      const errorId = httpStatus === undefined || httpStatus === 401 && !params.token
+        ? undefined
+        : params.token && (httpStatus === 401 || httpStatus === 403)
+          ? "runtime.authRejected" as const
+          : "runtime.upstreamResponseInvalid" as const;
+      fail(message, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502,
+        errorId ? { errorId, target: upstreamTarget } : undefined);
     }
     return body.data as T;
   }

@@ -20,7 +20,8 @@ export const douyinAdapter: PublishAdapter = {
       input,
       platformPostId,
       publishUrl: `https://www.douyin.com/video/${platformPostId}`,
-      status: "published",
+      status: "simulated",
+      simulated: true,
       elapsedMs: Date.now() - start,
       compliance: {
         aigcInjected: !!input.aigcLabel,

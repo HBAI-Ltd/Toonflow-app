@@ -32,7 +32,7 @@ import useWorkspaceFiles from "@/lib/workspaceFiles";
 // ACT: Harness store —— 声明式调度器在前端的运行入口。
 // buildFromWorldState 从 World State 的 scenes/characters 自动构图；
 // run() 执行时先跑本地 Task（一致性检查、合规占位），再输出翻译好的 canvas 操作链。
-// 当前版本 canvas.call 还没接 —— imageGen / videoGen 这类 Task 的 translate 结果作为计划暴露。
+// call 由面板通过 getCanvasContext() 注入；无画布上下文时使用 stub，本地 Task 不受影响。
 
 export const useHarnessStore = defineStore("harness", () => {
   const worldStateStore = useWorldStateStore();
@@ -64,6 +64,7 @@ export const useHarnessStore = defineStore("harness", () => {
 
   async function loadSurface(directory: string) {
     const files = useWorkspaceFiles(directory);
+    if (!(await files.exists("editableSurface.json"))) return;
     const saved = await files.readJson<unknown>("editableSurface.json").catch(error => {
       if (axios.isAxiosError(error) && error.response?.status === 404) return null;
       throw error;
@@ -84,6 +85,79 @@ export const useHarnessStore = defineStore("harness", () => {
     if (!directory) throw new Error("请先选择工作目录");
     await useWorkspaceFiles(directory).writeJson("editableSurface.json", next);
     surfaceHistory.value = next;
+  }
+
+  // ACT: 只持久化任务运行态与待人工节点，不存整图；状态未变化时不重复写盘。
+  const tasksFile = "harnessTasks.json";
+  let lastTasksSignature = "";
+
+  interface PersistedTask {
+    id: string;
+    category: string;
+    status: string;
+    error?: string;
+    /** 任务作用域场景；场景表变化后同名 ID 可能已指向别的场景，恢复时必须比对 */
+    sceneId?: string;
+    pendingNodes?: { nodeType: string; taskId: string; sceneId?: string }[];
+  }
+
+  async function persistTasks(directory: string) {
+    // 旧项目结果不写新项目：目录快照不一致直接丢弃。
+    if (workspaceStore.project?.directory !== directory) return;
+    const tasks = runtime.value?.graph.tasks ?? [];
+    if (!tasks.length) return;
+    const pendingByTask = new Map(results.value
+      .filter(result => result.manualGenerationRequired)
+      .map(result => [result.taskId, result.pendingNodes ?? []]));
+    const persisted: PersistedTask[] = tasks.map(task => {
+      const pending = pendingByTask.get(task.id);
+      return {
+        id: task.id,
+        category: task.category,
+        status: task.status,
+        ...(task.scope?.sceneId ? { sceneId: task.scope.sceneId } : {}),
+        ...(task.error ? { error: task.error } : {}),
+        ...(pending && pending.length ? { pendingNodes: pending } : {}),
+      };
+    });
+    const signature = JSON.stringify(persisted);
+    if (signature === lastTasksSignature) return;
+    if (workspaceStore.project?.directory !== directory) return;
+    lastTasksSignature = signature;
+    await useWorkspaceFiles(directory).writeJson(tasksFile, { updatedAt: Date.now(), tasks: persisted });
+  }
+
+  /** 构图后恢复运行态；解析失败返回空，不覆盖原文件 */
+  async function restoreTasks(directory: string) {
+    // 项目切换后旧结果不参与恢复；开始时取目录快照，恢复前再比对一次。
+    if (workspaceStore.project?.directory !== directory) return;
+    const files = useWorkspaceFiles(directory);
+    if (!(await files.exists(tasksFile))) return;
+    const saved = await files.readJson<{ tasks?: PersistedTask[] }>(tasksFile).catch(() => null);
+    if (!saved || !Array.isArray(saved.tasks)) return;
+    if (workspaceStore.project?.directory !== directory) return;
+    const graph = runtime.value?.graph;
+    if (!graph) return;
+    let restoredPending = 0;
+    for (const task of graph.tasks) {
+      const restored = saved.tasks.find(item => item.id === task.id);
+      if (!restored) continue;
+      // 任务 ID 是位置编号：类别或场景对不上时，旧状态不能套到新任务上。
+      if (restored.category !== task.category) continue;
+      if (restored.sceneId !== undefined && restored.sceneId !== task.scope?.sceneId) continue;
+      task.status = restored.status as typeof task.status;
+      if (restored.error) (task as { error?: string }).error = restored.error;
+      if (restored.pendingNodes?.length) {
+        results.value.push({
+          taskId: task.id,
+          success: false,
+          manualGenerationRequired: true,
+          pendingNodes: restored.pendingNodes,
+        });
+        restoredPending += 1;
+      }
+    }
+    if (restoredPending > 0) log(`已恢复 ${restoredPending} 个待人工节点`);
   }
 
   /** 从 World State 自动构建 TaskGraph —— 每个 scene = 一组 previs → image → consistency */
@@ -119,7 +193,10 @@ export const useHarnessStore = defineStore("harness", () => {
     budgetConfirmed.value = false;
     results.value = [];
     logs.value = [];
+    // 任务 ID 按 t1..tN 生成，换项目后可能与本项目签名相同；重建图后必须允许重新写盘。
+    lastTasksSignature = "";
     log(`构图完成：${runtime.value.graph.tasks.length} 个 Task，${sceneIds.length} 个场景`);
+    await restoreTasks(directory);
   }
 
   /** 打印所有 Task 翻译后的 canvas 操作计划（不执行） */
@@ -140,7 +217,7 @@ export const useHarnessStore = defineStore("harness", () => {
    * 执行所有 runnable Task。
    * @param canvasContextCall 画布操作入口 —— 从 CanvasContext.call 拿到后传入，Harness 就能真跑。
    */
-  async function run(canvasContextCall?: (request: { name: string; args: Record<string, unknown> }, signal?: AbortSignal) => Promise<unknown>) {
+  async function run(canvasContextCall?: (request: { name: string; args: Record<string, unknown> }, signal?: AbortSignal) => Promise<unknown>, signal?: AbortSignal) {
     if (!runtime.value) throw new Error("请先 buildFromWorldState");
     if (running.value) return;
 
@@ -172,6 +249,7 @@ export const useHarnessStore = defineStore("harness", () => {
       precheckRules: currentSurface.value.precheckRules,
       reviewCriteria: currentSurface.value.reviewCriteria,
       promptTemplates: currentSurface.value.promptTemplates,
+      ...(signal ? { signal } : {}),
       call: async (request: { name: string; args: Record<string, unknown> }, signal?: AbortSignal) => {
         callCount++;
         if (canvasContextCall) {
@@ -186,6 +264,10 @@ export const useHarnessStore = defineStore("harness", () => {
     };
 
     running.value = true;
+    // 每次执行重新记录本轮结果，避免旧任务的待人工项混入本次统计。
+    results.value = [];
+    // 失败或上次中断的任务重新排队，否则重试会直接跳过。
+    runtime.value.resetFailed();
     try {
       const summary = await runAll(ctx, (result) => {
         results.value.push(result);
@@ -201,6 +283,8 @@ export const useHarnessStore = defineStore("harness", () => {
       } finally {
         running.value = false;
       }
+      // 运行结束写一次任务运行态；写入失败不阻断本次结果展示。
+      await persistTasks(directory).catch(() => undefined);
     }
   }
 
@@ -248,6 +332,6 @@ export const useHarnessStore = defineStore("harness", () => {
     // computed
     hasGraph, taskList, runnableIds, stats, budgetEstimate, currentSurface,
     // actions
-    log, buildFromWorldState, dryRun, run, reset, setBudget, confirmBudget, appendRoutingPolicy, rollbackSurface, reloadSurface,
+    log, buildFromWorldState, dryRun, run, reset, setBudget, confirmBudget, appendRoutingPolicy, rollbackSurface, reloadSurface, persistTasks, restoreTasks,
   };
 });

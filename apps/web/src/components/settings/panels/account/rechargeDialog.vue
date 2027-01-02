@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" class="toonflowRechargeDialog" title="充值" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @closed="emit('closed')">
+  <el-dialog v-model="visible" class="toonflowRechargeDialog" title="充值" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @closed="handleClosed">
     <div class="weimetaEntry">
       <div class="weimetaText">
         <strong>唯元智创（WEIMETA AI）</strong>
@@ -12,6 +12,7 @@
       <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" showIcon />
       <component :is="walletPanel" :visible="visible" :token="token" :balance="balance" @balanceChanged="refreshBalance" />
     </template>
+    <template #footer><el-button type="primary" @click="visible = false">返回</el-button></template>
   </el-dialog>
 </template>
 
@@ -21,6 +22,7 @@ import { translate } from "@toonflow/i18n/vue";
 import type { PreviewData } from "@toonflow/server/channel";
 import http from "@/lib/http";
 import { refreshProviderBalance } from "@/lib/providerBilling";
+import anonymousData from "@/lib/anonymousData";
 
 const props = defineProps<{ token: string }>();
 const visible = defineModel<boolean>({ default: false });
@@ -31,6 +33,10 @@ const weimetaUrl = "https://weimeta.cn/console/invite/accept?aff=INV202611191734
 
 function openWeimeta() {
   window.open(weimetaUrl, "_blank", "noopener,noreferrer");
+}
+function handleClosed() {
+  anonymousData.track("recharge.return");
+  emit("closed");
 }
 const balance = ref<number>();
 const errorMessage = ref("");
@@ -73,6 +79,7 @@ watch([visible, () => props.token], ([isVisible, token], previous) => {
     visible.value = false;
     return;
   }
+  if (isVisible) anonymousData.track("recharge.open");
   if (isVisible && token) void refreshPreview();
 }, { immediate: true, flush: "sync" });
 

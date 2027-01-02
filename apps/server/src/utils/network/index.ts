@@ -69,10 +69,25 @@ export async function testNetwork(value: unknown, signal: AbortSignal) {
     }, profile);
     status = response.status;
     await response.body?.cancel();
-  } catch {
+  } catch (error) {
     if (signal.aborted) throw signal.reason;
+    const text = [error instanceof Error ? error.message : "", error instanceof Error && error.cause instanceof Error ? error.cause.message : ""].join(" ");
+    const errorId = /cert|tls|ssl|self-signed|unable_to_verify_leaf_signature|证书/i.test(text)
+      ? "runtime.upstreamTls" as const
+      : /proxy authentication required|proxy auth|407/i.test(text)
+        ? "runtime.upstreamProxyAuth" as const
+        : error instanceof Error && (error.name === "TimeoutError" || /timeout|timed out|超时/i.test(text))
+          ? "runtime.upstreamTimeout" as const
+          : "runtime.upstreamUnreachable" as const;
+    const message = errorId === "runtime.upstreamTimeout"
+      ? "连接测试超时，请检查代理地址、端口及网络连接"
+      : errorId === "runtime.upstreamProxyAuth"
+        ? "连接测试失败，代理认证未通过，请检查网络设置中的代理账号"
+        : errorId === "runtime.upstreamTls"
+          ? "连接测试失败，证书或 TLS 校验异常，请检查系统时间与代理"
+          : "连接测试失败，请检查代理地址、端口、认证信息及网络连接";
     // 不返回底层代理 URL 或认证信息。
-    throw Object.assign(new Error("连接测试失败，请检查代理地址、端口、认证信息及网络连接"), { status: 502 });
+    throw Object.assign(new Error(message), { status: errorId === "runtime.upstreamTimeout" ? 504 : 502, errorId });
   }
   if (status !== 200) throw Object.assign(new Error(t`测试地址返回 HTTP ${status}`), { status: 502 });
   return { latency: Math.round(performance.now() - startedAt) };

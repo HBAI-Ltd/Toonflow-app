@@ -37,6 +37,7 @@
     "@firecrawl/anydoc-wasm": "0.2.4",
 "@toonflow/compliance": "workspace:*",
     "@toonflow/contracts": "workspace:*",
+    "@toonflow/screenplay": "workspace:*",
     "@toonflow/ffmpeg": "workspace:*",
     "@toonflow/file": "workspace:*",
     "@toonflow/i18n": "workspace:*",
@@ -64,6 +65,7 @@
     "fast-glob": "^3.3.3",
     "fflate": "^0.8.3",
     "morgan": "^1.12.1",
+    "reflect-metadata": "^0.2.2",
     "undici": "8.9.0",
     "wavefile": "^11.0.0",
     "zod": "^4.6.2"

@@ -36,6 +36,52 @@
 
     <section class="cpSection">
       <div class="sectionHeader">
+        <h3>AI 标识与备案校验</h3>
+        <el-button size="small" :icon="CircleCheck" :loading="verifying" @click="runComplianceChecks">运行校验</el-button>
+      </div>
+      <div class="verifyGrid">
+        <div class="verifyBlock">
+          <h4>显式标识五项</h4>
+          <el-checkbox v-model="aigcForm.headerFirstFiveSeconds">片头前 5 秒出现</el-checkbox>
+          <el-checkbox v-model="aigcForm.lastingAtLeastThreeSeconds">持续不少于 3 秒</el-checkbox>
+          <el-checkbox v-model="aigcForm.centered">居中展示</el-checkbox>
+          <el-checkbox v-model="aigcForm.unobstructed">不被遮挡</el-checkbox>
+          <el-checkbox v-model="aigcForm.preservedInClips">切片保留</el-checkbox>
+          <el-tag v-if="aigcResult" size="small" :type="aigcResult.pass ? 'success' : 'danger'">
+            {{ aigcResult.pass ? "五项齐全" : `未满足 ${aigcResult.unmet.length} 项` }}
+          </el-tag>
+        </div>
+        <div class="verifyBlock">
+          <h4>C2PA 隐式标识</h4>
+          <el-input v-model="c2paForm.modelId" size="small" placeholder="生成模型 ID" />
+          <el-input v-model="c2paForm.trainingDataCutoff" size="small" placeholder="训练数据截止时间，如 2025-12" />
+          <el-input v-model="c2paForm.tags" size="small" placeholder="画面语义标签，用逗号分隔" />
+          <el-tag v-if="c2paResult" size="small" :type="c2paResult.pass ? 'success' : 'danger'">
+            {{ c2paResult.pass ? "三断言齐全" : `缺少 ${c2paResult.missing.length} 项` }}
+          </el-tag>
+        </div>
+        <div class="verifyBlock">
+          <h4>备案材料</h4>
+          <el-input v-model="filingForm.licenseDoc" size="small" placeholder="授权书编号或摘要" />
+          <el-input v-model="filingForm.filingNo" size="small" placeholder="备案号" />
+          <el-date-picker v-model="filingForm.plannedOnlineAt" size="small" type="date" value-format="YYYY-MM-DD" placeholder="计划上线日期" class="filingDate" />
+          <el-tag v-if="filingResult" size="small" :type="filingResult.pass ? 'success' : 'danger'">
+            {{ filingResult.pass ? "材料可上线" : `阻断 ${filingResult.blocks.length} 项` }}
+          </el-tag>
+          <ul v-if="filingResult && !filingResult.pass" class="verifyFailures">
+            <li v-for="block in filingResult.blocks" :key="block">{{ block }}</li>
+          </ul>
+        </div>
+      </div>
+      <el-alert v-if="selfCheckResult" :type="selfCheckResult.pass ? 'success' : 'warning'" :closable="false" show-icon
+        :title="selfCheckResult.pass ? '服务端自检：七项检查均已确认' : `服务端自检：仍有 ${selfCheckResult.todo.length} 项待确认`" />
+      <ul v-if="verifyFailures.length" class="verifyFailures">
+        <li v-for="item in verifyFailures" :key="item">{{ item }}</li>
+      </ul>
+    </section>
+
+    <section class="cpSection">
+      <div class="sectionHeader">
         <h3>相似作品筛查</h3>
         <el-button size="small" :icon="Search" :loading="screening" @click="runScreening">开始筛查</el-button>
       </div>
@@ -75,12 +121,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { IconSearch as Search, IconFolderOpen as FolderOpened, IconCalculator as Calculator } from "@tabler/icons-vue";
+import { IconSearch as Search, IconFolderOpen as FolderOpened, IconCalculator as Calculator, IconCircleCheck as CircleCheck } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { requestAgentText } from "@/lib/agentText";
 import { addBusinessRecord } from "@/lib/businessRecords";
+import {
+  checkAigcMark,
+  validateC2pa,
+  validateFiling,
+  runSelfCheck,
+  type AigcFiveResult,
+  type C2paResult,
+  type FilingResult,
+  type SelfCheckResult,
+  type SelfCheckItem,
+} from "@/lib/complianceCheck";
 import http from "@/lib/http";
 
 type CheckStatus = "pending" | "done" | "skipped";
@@ -123,6 +180,22 @@ const estimateEpisodes = ref(10);
 const estimateViews = ref(5);
 const estimating = ref(false);
 const estimates = ref<RevenueEstimate[]>([]);
+
+const aigcForm = reactive({
+  headerFirstFiveSeconds: false,
+  lastingAtLeastThreeSeconds: false,
+  centered: false,
+  unobstructed: false,
+  preservedInClips: false,
+});
+const aigcResult = ref<AigcFiveResult | null>(null);
+const c2paForm = reactive({ modelId: "", trainingDataCutoff: "", tags: "" });
+const c2paResult = ref<C2paResult | null>(null);
+const filingForm = reactive({ licenseDoc: "", filingNo: "", plannedOnlineAt: "" });
+const filingResult = ref<FilingResult | null>(null);
+const selfCheckResult = ref<SelfCheckResult | null>(null);
+const verifyFailures = ref<string[]>([]);
+const verifying = ref(false);
 
 const doneChecks = computed(() => checklist.value.filter(item => item.status === "done").length);
 const pendingChecks = computed(() => checklist.value.filter(item => item.status === "pending").length);
@@ -176,23 +249,66 @@ async function runEstimate() {
   }
 }
 
+function currentSelfCheckItems(): SelfCheckItem[] {
+  return checklist.value.map(item => ({
+    key: item.key,
+    label: item.title,
+    state: item.status === "done" ? "done" : item.status === "skipped" ? "na" : "todo",
+  }));
+}
+
+async function runComplianceChecks() {
+  verifying.value = true;
+  verifyFailures.value = [];
+  const tags = c2paForm.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean);
+  const [self, aigc, c2pa, filing] = await Promise.allSettled([
+    runSelfCheck(currentSelfCheckItems()),
+    checkAigcMark({ ...aigcForm }),
+    validateC2pa({ modelId: c2paForm.modelId.trim(), trainingDataCutoff: c2paForm.trainingDataCutoff.trim(), frameSemanticTags: tags }),
+    filingForm.plannedOnlineAt
+      ? validateFiling({ licenseDoc: filingForm.licenseDoc.trim(), filingNo: filingForm.filingNo.trim(), plannedOnlineAt: filingForm.plannedOnlineAt })
+      : Promise.reject(new Error("请填写计划上线日期")),
+  ]);
+  selfCheckResult.value = self.status === "fulfilled" ? self.value : null;
+  aigcResult.value = aigc.status === "fulfilled" ? aigc.value : null;
+  c2paResult.value = c2pa.status === "fulfilled" ? c2pa.value : null;
+  filingResult.value = filing.status === "fulfilled" ? filing.value : null;
+  for (const [label, result] of [["自检七项", self], ["显式标识", aigc], ["C2PA 断言", c2pa], ["备案材料", filing]] as const) {
+    if (result.status === "rejected") verifyFailures.value.push(`${label}校验失败：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+  }
+  if (!verifyFailures.value.length) ElMessage.success("合规校验已完成");
+  verifying.value = false;
+}
+
 async function saveReport() {
   const directory = workspace.project?.directory;
   if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
   const requiredPending = checklist.value.filter(item => item.required && item.status === "pending");
+  let serverCheck: SelfCheckResult | null = null;
+  try {
+    serverCheck = await runSelfCheck(currentSelfCheckItems());
+    selfCheckResult.value = serverCheck;
+  } catch {
+    // ACT: 服务端不可用时保留本地强制项判断，不阻塞报告保存，但报告不写入服务端结论。
+  }
+  const pendingCount = serverCheck ? serverCheck.todo.length : requiredPending.length;
   try {
     await addBusinessRecord(directory, "compliance", {
       title: `合规报告 ${new Date().toLocaleString()}`,
-      status: requiredPending.length ? "pending" : "done",
+      status: pendingCount ? "pending" : "done",
       fields: {
         checklist: checklist.value.map(item => ({ key: item.key, title: item.title, required: item.required, status: item.status })),
+        selfCheck: serverCheck,
+        aigc: aigcResult.value,
+        c2pa: c2paResult.value,
+        filing: filingResult.value,
         ipHits: ipHits.value,
         similarWorks: similarWorks.value,
         estimates: estimates.value,
         estimateInput: { projectName: estimateName.value, episodes: estimateEpisodes.value, expectedViewsPerEpisode: estimateViews.value },
       },
     });
-    if (requiredPending.length) ElMessage.warning(`报告已保存，但仍有 ${requiredPending.length} 项强制检查未确认`);
+    if (pendingCount) ElMessage.warning(`报告已保存，但仍有 ${pendingCount} 项检查未确认`);
     else ElMessage.success("合规报告已保存到 business/compliance.json");
   } catch (error) {
     ElMessage.error(`保存失败：${error instanceof Error ? error.message : String(error)}`);
@@ -262,6 +378,31 @@ async function saveReport() {
     .checkTitle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
     .checkDesc { margin: 4px 0 0; font-size: 12px; color: var(--el-text-color-secondary); }
   }
+}
+
+.verifyGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.verifyBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+
+  h4 { margin: 0 0 2px; font-size: 13px; }
+  .filingDate { width: 100%; }
+}
+
+.verifyFailures {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--el-color-danger);
 }
 
 .ipHits { display: flex; flex-direction: column; gap: 6px; }

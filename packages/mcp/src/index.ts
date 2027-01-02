@@ -6,7 +6,7 @@ import type { CallToolResult, ReadResourceResult, Resource } from "@modelcontext
 import { Router } from "express";
 import type { Request } from "express";
 import type { MessageDescriptor } from "@toonflow/i18n";
-import { detectLocale, msg, translate } from "@toonflow/i18n";
+import { detectLocale, msg, translate } from "@toonflow/i18n/full";
 
 export type { ReadResourceResult, Resource } from "@modelcontextprotocol/server";
 

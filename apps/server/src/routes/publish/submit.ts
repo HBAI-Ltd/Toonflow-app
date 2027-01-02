@@ -12,8 +12,10 @@ const router = Router();
 export default router.post("/", validateFields({
   directory: z.string().min(1).max(4096),
   shotId: z.string().min(1).max(200),
+  projectRef: z.string().max(200).optional(),
+  fingerprint: z.string().max(200).optional(),
 }), async (req, res) => {
-  const { directory, shotId, ...rawInput } = req.body;
+  const { directory, shotId, projectRef, fingerprint, ...rawInput } = req.body;
   let result;
   try {
     result = await publish(rawInput);
@@ -21,10 +23,27 @@ export default router.post("/", validateFields({
     res.status(400).json(error((e as Error).message));
     return;
   }
-  if (result.status !== "published") {
-    res.json(success({ ...result, assetCallCount: 0 }));
+  const ledgerKey = {
+    projectRef: projectRef ?? result.input.compliance.identity.projectRef.name,
+    fingerprint: fingerprint ?? [result.input.videoPath, result.input.title, result.input.platform].join("|"),
+    platform: result.input.platform,
+  };
+
+  // 模拟发布（stub/未真实上传）不计资产调用账本，避免统计失真。
+  if (result.status !== "published" || result.simulated === true) {
+    if (result.simulated === true || result.degraded === true) {
+      await u.publishLedger.upsertPublishInLedger(req, directory, { ...ledgerKey, status: "filed", simulated: true });
+    }
+    res.json(success({ ...result, assetCallCount: 0, fingerprint: ledgerKey.fingerprint }));
     return;
   }
+
+  await u.publishLedger.upsertPublishInLedger(req, directory, {
+    ...ledgerKey,
+    status: "online",
+    ...(result.publishUrl ? { publishUrl: result.publishUrl } : {}),
+    ...(result.platformPostId ? { platformPostId: result.platformPostId } : {}),
+  });
 
   const { path } = await u.workspaceFile.resolveWorkspaceFile(req, directory, "worldState.json");
   const release = u.workspaceFile.lockWorkspaceFiles([path]);

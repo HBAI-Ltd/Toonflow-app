@@ -30,6 +30,16 @@
           <span class="fieldLabel">参与度 %</span>
           <el-input-number v-model="form.engagement" size="small" :min="0" :max="100" />
         </div>
+        <div class="formRow">
+          <el-input v-model="form.episodeId" size="small" placeholder="关联剧集（可选）" />
+          <el-input v-model="form.shotId" size="small" placeholder="关联镜头（可选）" />
+          <el-input v-model="form.accountId" size="small" placeholder="关联账号（可选）" />
+          <el-select v-model="form.source" size="small" class="sourceSelect" aria-label="数据来源">
+            <el-option label="手工" value="manual" />
+            <el-option label="导入" value="import" />
+            <el-option label="平台" value="platform" />
+          </el-select>
+        </div>
         <div class="checklistRow">
           <el-checkbox v-for="item in healthChecks" :key="item" v-model="form.checklist[item]">{{ item }}</el-checkbox>
         </div>
@@ -50,14 +60,18 @@
         <el-table-column label="参与度" width="80" align="right">
           <template #default="{ row }">{{ row.fields.engagement }}%</template>
         </el-table-column>
+        <el-table-column label="内容关联" width="150">
+          <template #default="{ row }">{{ relationText(row) }}</template>
+        </el-table-column>
         <el-table-column label="健康度" width="90">
           <template #default="{ row }"><el-tag size="small" :type="healthOf(row.fields.checklist).tag">{{ healthOf(row.fields.checklist).text }}</el-tag></template>
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }"><el-tag size="small" :type="row.status === 'done' ? 'success' : 'primary'">{{ row.status === 'done' ? '已完成' : '进行中' }}</el-tag></template>
         </el-table-column>
-        <el-table-column label="操作" width="140">
+        <el-table-column label="操作" width="190">
           <template #default="{ row }">
+            <el-button size="small" text @click="inspectRelated(row)">反查</el-button>
             <el-button v-if="row.status !== 'done'" size="small" text type="success" @click="finish(row.id)">完成</el-button>
             <el-button size="small" text type="danger" @click="remove(row.id)">删除</el-button>
           </template>
@@ -69,9 +83,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { IconRefresh as Refresh } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { byContent } from "@/lib/businessRelations";
 import { addBusinessRecord, readBusinessRecords, updateBusinessRecord, removeBusinessRecord, type BusinessRecord } from "@/lib/businessRecords";
 
 const actionTypes = ["评论回复", "直播互动", "粉丝群运营", "抽奖活动", "二创征集"];
@@ -86,6 +101,10 @@ const form = reactive({
   title: "",
   fansGain: 0,
   engagement: 0,
+  episodeId: "",
+  shotId: "",
+  accountId: "",
+  source: "manual" as "manual" | "import" | "platform",
   checklist: Object.fromEntries(healthChecks.map(item => [item, false])) as Record<string, boolean>,
 });
 
@@ -104,6 +123,33 @@ function healthOf(checklist: unknown): { tag: "success" | "warning" | "danger"; 
   return { tag: "danger", text: "红" };
 }
 
+function relationText(row: { fields?: Record<string, unknown> }) {
+  const ref = row.fields?.contentRef as { episodeId?: string; shotId?: string; accountId?: string } | undefined;
+  if (!ref) return "—";
+  const parts = [ref.episodeId, ref.shotId, ref.accountId].filter(Boolean);
+  return parts.length ? parts.join(" / ") : "仅项目";
+}
+
+async function inspectRelated(row: { fields?: Record<string, unknown> }) {
+  const directory = workspace.project?.directory;
+  if (!directory) return;
+  const ref = row.fields?.contentRef as { projectRef?: string; episodeId?: string; shotId?: string; accountId?: string } | undefined;
+  if (!ref?.projectRef) { ElMessage.info("该动作未关联内容"); return; }
+  const modules = ["fans", "audience", "crisis", "release", "schedule", "accountMatrix"] as const;
+  const recordsByModule: Record<string, BusinessRecord[]> = {};
+  for (const module of modules) recordsByModule[module] = await readBusinessRecords(directory, module);
+  const matches = byContent(recordsByModule, {
+    projectRef: ref.projectRef,
+    episodeId: ref.episodeId,
+    shotId: ref.shotId,
+    accountId: ref.accountId,
+  });
+  await ElMessageBox.alert(
+    matches.length ? matches.map(item => `${item.module}：${item.record.title}`).join("\n") : "未找到关联动作",
+    "相关动作",
+  );
+}
+
 async function save() {
   const directory = workspace.project?.directory;
   if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
@@ -118,6 +164,13 @@ async function save() {
         fansGain: form.fansGain,
         engagement: Math.min(100, Math.max(0, form.engagement)),
         checklist: { ...form.checklist },
+        source: form.source,
+        contentRef: {
+          projectRef: workspace.project?.name ?? "未命名项目",
+          ...(form.episodeId.trim() ? { episodeId: form.episodeId.trim() } : {}),
+          ...(form.shotId.trim() ? { shotId: form.shotId.trim() } : {}),
+          ...(form.accountId.trim() ? { accountId: form.accountId.trim() } : {}),
+        },
       },
     });
     form.title = "";

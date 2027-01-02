@@ -1,0 +1,47 @@
+import { registerCatalog } from "./index";
+import zhTw from "./locales/zhTw.json";
+import en from "./locales/en.json";
+import ja from "./locales/ja.json";
+import ru from "./locales/ru.json";
+import vi from "./locales/vi.json";
+import th from "./locales/th.json";
+import ko from "./locales/ko.json";
+import hi from "./locales/hi.json";
+import id from "./locales/id.json";
+import ms from "./locales/ms.json";
+import fil from "./locales/fil.json";
+import bn from "./locales/bn.json";
+import ur from "./locales/ur.json";
+import ta from "./locales/ta.json";
+import te from "./locales/te.json";
+import mr from "./locales/mr.json";
+import pa from "./locales/pa.json";
+import ar from "./locales/ar.json";
+import fa from "./locales/fa.json";
+import tr from "./locales/tr.json";
+import pt from "./locales/pt.json";
+
+// ACT: Node 运行环境仍需要同步翻译任意语言，这里一次性注册全部语言包。
+registerCatalog("zh-TW", zhTw);
+registerCatalog("en", en);
+registerCatalog("ja", ja);
+registerCatalog("ru", ru);
+registerCatalog("vi", vi);
+registerCatalog("th", th);
+registerCatalog("ko", ko);
+registerCatalog("hi", hi);
+registerCatalog("id", id);
+registerCatalog("ms", ms);
+registerCatalog("fil", fil);
+registerCatalog("bn", bn);
+registerCatalog("ur", ur);
+registerCatalog("ta", ta);
+registerCatalog("te", te);
+registerCatalog("mr", mr);
+registerCatalog("pa", pa);
+registerCatalog("ar", ar);
+registerCatalog("fa", fa);
+registerCatalog("tr", tr);
+registerCatalog("pt", pt);
+
+export * from "./index";

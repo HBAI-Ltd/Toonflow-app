@@ -4,7 +4,7 @@
       <div class="noticeContent">
         <icon-barrier-block :size="36" aria-hidden="true" />
         <h3 id="developmentTitle">正在开发</h3>
-        <p>名导漫剧创客AI 将在后续更新中推出多租户能力，敬请期待。</p>
+        <p>{{ translate("名导漫剧创客AI 将推出多租户能力，当前为规划中（不计入本轮闭环）。") }}</p>
       </div>
     </section>
 
@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import { QRCode } from "tdesign-vue-next";
+import { translate } from "@toonflow/i18n/vue";
 </script>
 
 <style lang="scss" scoped>

@@ -1,5 +1,7 @@
 import type { WorldState } from "./types";
 import { findStaleForeshadowing } from "./consistency";
+import type { EpisodePlan } from "./storyTruth";
+import type { ShotCard } from "./shotCard";
 
 // ACT: 四维品控是纯本地、确定性的结构检查，不调用模型，保证单镜评分远低于 5 秒。
 // 审美维度只检查分镜文本中明确写出的景别、运镜和正反打依据，不假装理解画面。
@@ -176,4 +178,84 @@ export function applyQualityOverride(report: QualityReport, reason: string, by: 
   if (!reason.trim()) throw new Error("人工覆盖必须填写原因");
   if (!by.trim()) throw new Error("人工覆盖必须记录操作人");
   return { ...report, coveredBy: { reason: reason.trim(), by: by.trim(), at: Date.now() } };
+}
+export type EpisodeQualityCode =
+  | "EPISODE_HOOK_MISSING"
+  | "EPISODE_MICRO_HOOK_GAP"
+  | "EPISODE_REVERSAL_SHORT"
+  | "EPISODE_CURVE_JUMP"
+  | "EPISODE_DIALOGUE_MISMATCH";
+
+export interface EpisodeQualityIssue {
+  code: EpisodeQualityCode;
+  level: "red" | "yellow";
+  episodeIndex: number;
+  field: string;
+  reason?: string;
+}
+
+export interface EpisodeQualityThresholds {
+  reversalCount: number;
+  microHookSeconds: number;
+  enabled: boolean;
+}
+
+/** AQ-02 默认-待确认：关闭时只输出报告，不判红黄、不阻断。 */
+export const defaultEpisodeQualityThresholds: EpisodeQualityThresholds = {
+  reversalCount: 2,
+  microHookSeconds: 10,
+  enabled: true,
+};
+
+/** 剧集品质五项结构判定：只读 EpisodePlan/ShotCard 字段，不读产物文本。 */
+export function evaluateEpisodeQuality(
+  episodes: EpisodePlan[],
+  shots: ShotCard[],
+  thresholds: EpisodeQualityThresholds = defaultEpisodeQualityThresholds,
+): EpisodeQualityIssue[] {
+  const issues: EpisodeQualityIssue[] = [];
+  if (!thresholds.enabled) return issues;
+  for (const episode of episodes) {
+    const base = { episodeIndex: episode.episodeIndex };
+    if (!episode.openingHook.conflict.trim() || !episode.openingHook.visualFocus.trim()) {
+      issues.push({ ...base, code: "EPISODE_HOOK_MISSING", level: "red", field: "openingHook" });
+    }
+
+    const hooks = [...episode.microHooks].sort((left, right) => left.atSecond - right.atSecond);
+    for (let index = 1; index < hooks.length; index += 1) {
+      const gap = hooks[index].atSecond - hooks[index - 1].atSecond;
+      if (gap > thresholds.microHookSeconds && !hooks[index].note.trim()) {
+        issues.push({ ...base, code: "EPISODE_MICRO_HOOK_GAP", level: "yellow", field: "microHooks" });
+        break;
+      }
+    }
+
+    if (episode.reversals.length < thresholds.reversalCount) {
+      issues.push({ ...base, code: "EPISODE_REVERSAL_SHORT", level: "yellow", field: "reversals" });
+    }
+
+    const curve = [...episode.emotionalCurve].sort((left, right) => left.fromSecond - right.fromSecond);
+    if (curve.length > 0 && curve[0].fromSecond > 3) {
+      issues.push({ ...base, code: "EPISODE_CURVE_JUMP", level: "yellow", field: "emotionalCurve" });
+    } else {
+      for (let index = 1; index < curve.length; index += 1) {
+        const continuous = curve[index].fromSecond === curve[index - 1].toSecond;
+        if (!continuous && !curve[index].reason?.trim()) {
+          issues.push({ ...base, code: "EPISODE_CURVE_JUMP", level: "yellow", field: "emotionalCurve" });
+          break;
+        }
+      }
+    }
+
+    const dialogueConflict = shots
+      .filter(shot => shot.episodeIndex === episode.episodeIndex)
+      .some(shot => !!shot.dialogue?.trim()
+        && !shot.performanceNote?.trim()
+        && (shot.shotSize === "远景" || shot.shotSize === "全景")
+        && !shot.continuityNote?.trim());
+    if (dialogueConflict) {
+      issues.push({ ...base, code: "EPISODE_DIALOGUE_MISMATCH", level: "yellow", field: "dialogue" });
+    }
+  }
+  return issues;
 }

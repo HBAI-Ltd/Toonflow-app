@@ -1,8 +1,67 @@
-import axios from "axios";
+import axios, { type AxiosProgressEvent } from "axios";
 import { actualPlatform } from "./platform";
 import { toValue, type MaybeRefOrGetter } from "vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { registerApiLanguage } from "@/lib/i18n";
+import { locale } from "@toonflow/i18n/vue";
+import saveFile from "@/lib/saveFile";
+import anonymousData from "@/lib/anonymousData";
+
+type ZipFileHandle = { createWritable: () => Promise<WritableStream<Uint8Array>> };
+type ZipFilePicker = (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<ZipFileHandle>;
+
+export async function saveProjectZip(
+  project: { directory: string; name: string },
+  signal?: AbortSignal,
+  onProgress?: (loaded: number, total: number) => void,
+) {
+  let name = project.name.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]/g, "_").slice(0, 120).replace(/[. ]+$/, "");
+  if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "名导漫剧创客AI";
+  const fileName = `${name}.zip`;
+  const files = useWorkspaceFiles(project.directory);
+  const picker = (window as unknown as { showSaveFilePicker?: ZipFilePicker }).showSaveFilePicker;
+  if (!actualPlatform.isDesktop && !actualPlatform.isMobile && picker) {
+    let handle: ZipFileHandle | undefined;
+    try {
+      handle = await picker.call(window, { suggestedName: fileName, types: [{ description: "ZIP", accept: { "application/zip": [".zip"] } }] });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return false;
+    }
+    if (handle) {
+      signal?.throwIfAborted();
+      const response = await fetch(client.getUri({ url: "/export", params: { directory: project.directory, fileName } }), {
+        headers: { "Accept-Language": locale.value, "x-toonflow-workspace": "1" }, signal,
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(data?.message || `导出项目失败（HTTP ${response.status}）`);
+      }
+      if (!response.body) throw new Error("浏览器不支持流式保存项目");
+      const total = Number(response.headers.get("content-length") ?? 0);
+      let loaded = 0;
+      const writer = (await handle.createWritable()).getWriter();
+      try {
+        const reader = response.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          loaded += value.byteLength;
+          onProgress?.(loaded, Number.isFinite(total) ? total : 0);
+          await writer.write(value);
+        }
+        await writer.close();
+      } catch (error) {
+        await writer.abort().catch(() => {});
+        throw error;
+      }
+      anonymousData.track("project.export");
+      return true;
+    }
+  }
+  const saved = await saveFile(() => files.exportZip(signal, onProgress), fileName);
+  if (saved) anonymousData.track("project.export");
+  return saved;
+}
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
@@ -37,6 +96,19 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return data.data;
   }
 
+  // ACT: 可选文件先按目录项判断存在性，避免对缺失文件发起必然 404 的读取；逐级列目录，父目录缺失时也不会产生 404。
+  async function exists(path: string, signal?: AbortSignal) {
+    const parts = path.replaceAll("\\", "/").split("/").filter(part => part && part !== ".");
+    let parent = "";
+    for (let i = 0; i < parts.length; i++) {
+      const { entries } = await list(parent, signal);
+      const target = cachePath(parts.slice(0, i + 1).join("/"));
+      if (!entries.some(entry => cachePath(entry.path) === target)) return false;
+      parent = parts.slice(0, i + 1).join("/");
+    }
+    return true;
+  }
+
   async function read(path: string) {
     const { data } = await client.get<ArrayBuffer>("/read", { params: { directory: getDirectory(), path }, responseType: "arraybuffer" });
     return data;
@@ -52,8 +124,13 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return data.data;
   }
 
-  async function exportZip(signal?: AbortSignal) {
-    const { data } = await client.get<Blob>("/export", { params: { directory: getDirectory() }, responseType: "blob", signal });
+  async function exportZip(signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void) {
+    const { data } = await client.get<Blob>("/export", {
+      params: { directory: getDirectory() },
+      responseType: "blob",
+      signal,
+      onDownloadProgress: event => onProgress?.(event.loaded, event.total ?? 0),
+    });
     return data;
   }
 
@@ -123,9 +200,12 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return data.data.revision;
   }
 
-  async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
+  async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal, onProgress?: (event: AxiosProgressEvent) => void) {
     const directory = getDirectory();
-    await client.put("/write", content, { params: { directory, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" } });
+    await client.put("/write", content, {
+      params: { directory, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" },
+      ...(onProgress ? { onUploadProgress: onProgress } : {}),
+    });
     invalidateUrls(directory, path);
   }
 
@@ -158,10 +238,20 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     invalidateUrls(directory, path);
   }
 
-  async function mkdir(path: string) {
-    await client.post("/mkdir", { directory: getDirectory(), path });
+  async function mkdir(path: string, signal?: AbortSignal) {
+    await client.post("/mkdir", { directory: getDirectory(), path }, { signal });
+  }
+
+  // 项目素材目录是文件树与素材引用的固定父目录；已存在或并发创建时不视为失败。
+  async function ensureAssets(signal?: AbortSignal) {
+    const { entries } = await list("", signal);
+    if (entries.some(entry => entry.type === "directory" && entry.path === "assets")) return;
+    await mkdir("assets", signal).catch(async error => {
+      if (!axios.isAxiosError<{ data?: { code?: string } }>(error) || error.response?.data?.data?.code !== "EEXIST") throw error;
+      await list("assets", signal);
+    });
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, exists, read, importImage, cloneProject, exportZip, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, rename, copy, reveal, remove, mkdir, ensureAssets };
 }

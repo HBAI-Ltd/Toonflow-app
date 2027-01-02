@@ -44,6 +44,10 @@ export interface TaskResult {
   attempts?: { reason: string; error?: string; tier?: ModelTier }[];
   route?: ModelRoute;
   needsUserChoice?: boolean;
+  /** 生成类任务只创建了节点、需用户在画布手动触发生成时为 true */
+  manualGenerationRequired?: boolean;
+  /** 等待手动生成的节点清单；nodeType 与画布节点类型一致 */
+  pendingNodes?: { nodeType: string; taskId: string; sceneId?: string }[];
 }
 
 /**
@@ -274,6 +278,8 @@ export async function runLocalTask(task: DeclarativeTask, ctx: ExecuteContext): 
  */
 export async function executeTask(task: DeclarativeTask, ctx: ExecuteContext): Promise<TaskResult> {
   const { runtime, call, signal } = ctx;
+  // 中断后不再启动新任务：本地逻辑类（审查/合规/发布）不会自己检查 signal，必须在入口拦截。
+  signal?.throwIfAborted();
   runtime.start(task.id);
 
   try {
@@ -299,6 +305,18 @@ export async function executeTask(task: DeclarativeTask, ctx: ExecuteContext): P
     // Canvas 操作类
     const calls = translateTask(task, ctx.worldState);
     if (calls.length === 0) {
+      if (task.category === "localInpaint") {
+        // ACT: 局部重生成需要画布定位能力，当前无法自动触发节点生成，明确要求用户手动执行。
+        const output = { skipped: "local inpainting requires manual generation" };
+        runtime.complete(task.id, output);
+        return {
+          taskId: task.id,
+          success: true,
+          output,
+          manualGenerationRequired: true,
+          pendingNodes: [{ nodeType: "localInpaint", taskId: task.id, sceneId: task.scope?.sceneId }],
+        };
+      }
       runtime.complete(task.id, { skipped: "no canvas calls generated" });
       return { taskId: task.id, success: true, output: { skipped: true } };
     }
@@ -326,7 +344,18 @@ export async function executeTask(task: DeclarativeTask, ctx: ExecuteContext): P
     }
 
     runtime.complete(task.id, results);
-    return { taskId: task.id, success: true, output: results };
+    const generationCategories: TaskCategory[] = ["imageGen", "videoGen", "audioGen"];
+    const manualGenerationRequired = generationCategories.includes(task.category)
+      && calls.every(op => op.name === "addNode");
+    return {
+      taskId: task.id,
+      success: true,
+      output: results,
+      manualGenerationRequired: manualGenerationRequired || undefined,
+      pendingNodes: manualGenerationRequired
+        ? [{ nodeType: String(calls[0]?.args.type ?? task.category), taskId: task.id, sceneId: task.scope?.sceneId }]
+        : undefined,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     task.status = "failed";

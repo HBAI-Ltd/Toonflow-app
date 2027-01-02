@@ -27,7 +27,7 @@
         tabindex="0"
         @pointerdown.stop="startInteraction($event, handle.edge)"
         @keydown="resizeWithKeyboard($event, handle.edge)" />
-      <agent v-model="visible">
+      <component :is="agentComponent" v-if="agentComponent" v-model="visible">
         <template #menuActions>
           <el-button
             text
@@ -39,17 +39,33 @@
             <icon-layout-sidebar-right v-else :size="17" aria-hidden="true" />
           </el-button>
         </template>
-      </agent>
+      </component>
+      <div v-else-if="visible" class="agentLoading" role="status" aria-live="polite">
+        {{ agentLoadError || translate("正在加载 AI 对话…") }}
+      </div>
     </aside>
   </teleport>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch, type Component } from "vue";
 import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-vue";
-import agent from "@/components/agent/index.vue";
+import { translate } from "@toonflow/i18n/vue";
 
 const visible = defineModel<boolean>({ default: false });
+// ACT: 对话组件按首次打开懒加载，避免工作区首屏承担完整聊天与编辑器体积。
+const agentComponent = shallowRef<Component>();
+const agentLoadError = ref("");
+watch(visible, async value => {
+  if (!value || agentComponent.value) return;
+  agentLoadError.value = "";
+  try {
+    const module = await import("@/components/agent/index.vue");
+    agentComponent.value = module.default;
+  } catch {
+    agentLoadError.value = translate("AI 对话加载失败，请重试");
+  }
+}, { immediate: true });
 const emit = defineEmits<{ resize: [width: number]; overlay: [width: number] }>();
 const docked = ref(false);
 const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
@@ -192,10 +208,23 @@ watch(
   (value) => emit("overlay", value),
   { immediate: true }
 );
+// 任务中心等全局悬浮按钮避让对话面板，避免压在输入区上；窄屏空间不足时不外移，由层级保证面板在上。
+watch(
+  () => {
+    if (!visible.value) return 0;
+    return viewport.width - width.value - gap.value * 2 >= 80 ? width.value + (docked.value ? 0 : gap.value) : 0;
+  },
+  inset => {
+    if (inset > 0) document.documentElement.style.setProperty("--agentPanelInset", `${inset}px`);
+    else document.documentElement.style.removeProperty("--agentPanelInset");
+  },
+  { immediate: true }
+);
 window.addEventListener("resize", resizeViewport);
 onBeforeUnmount(() => {
   stopInteraction();
   window.removeEventListener("resize", resizeViewport);
+  document.documentElement.style.removeProperty("--agentPanelInset");
 });
 </script>
 
@@ -211,6 +240,17 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--el-bg-color-overlay) 70%, transparent);
   backdrop-filter: blur(6px);
   box-shadow: var(--el-box-shadow-light);
+
+  .agentLoading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    min-height: 160px;
+    padding: 24px;
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+  }
 
   &.docked {
     border-width: 0 0 0 1px;

@@ -27,7 +27,12 @@ import { currentIdentity } from "@/utils/multiTenant/context";
 import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import * as mediaTasks from "@/utils/media/tasks";
 
-export function createAgentToolContext(cwd: string, config: Record<string, unknown> = {}, canvas?: CanvasContext, question?: QuestionContext, workspaceAvailable = true): ToolContext {
+export interface IntentGateAdapter {
+  evaluate: (kind: "read" | "write", actionId: string) => "allow" | "confirm" | "deny";
+  confirm?: (actionId: string) => Promise<boolean>;
+}
+
+export function createAgentToolContext(cwd: string, config: Record<string, unknown> = {}, canvas?: CanvasContext, question?: QuestionContext, workspaceAvailable = true, intentGate?: IntentGateAdapter): ToolContext {
   const actor = currentIdentity();
   const sourceCanvas = canvas;
   if (sourceCanvas) {
@@ -51,6 +56,7 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
   const requireWorkspace = () => { if (!workspaceAvailable) throw new Error("此对话未提供工作目录，无法使用文件或媒体操作"); };
   async function generate(mediaType: "image" | "video" | "audio", request: MediaGenerationRequest, signal?: AbortSignal) {
     requireWorkspace();
+    await guardWrite(mediaType);
     signal?.throwIfAborted();
     if (!modelGateway.enabled()) return generateMedia(cwd, mediaType, request, signal);
     if (!actor) throw Object.assign(new Error("请先登录名导漫剧创客AI"), { status: 401 });
@@ -64,6 +70,18 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
     const root = readOnly && isWithin(skillsDirectory, absolute) ? skillsDirectory : cwd;
     return (await resolveWorkspacePath(root, relative(root, absolute), true)).path;
   };
+  async function guardWrite(actionId: string) {
+    if (!intentGate) return;
+    const decision = intentGate.evaluate("write", actionId);
+    if (decision === "allow") return;
+    if (decision === "deny") {
+      throw Object.assign(new Error("INTENT_WRITE_BLOCKED：当前请求未获得写权限"), { code: "INTENT_WRITE_BLOCKED" });
+    }
+    const confirmed = intentGate.confirm ? await intentGate.confirm(actionId) : false;
+    if (!confirmed) {
+      throw Object.assign(new Error("INTENT_WRITE_BLOCKED：写动作需人工确认"), { code: "INTENT_WRITE_BLOCKED" });
+    }
+  }
   const withWritePaths = async (paths: string[], operation: (targets: string[]) => Promise<void>) => {
     const targets = await Promise.all(paths.map(path => resolvePath(path)));
     const release = lockWorkspaceFiles(targets);
@@ -95,10 +113,14 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
       const target = await resolvePath(path, readOnly);
       return withFileAccess([target], "read", () => detectSupportedImageMimeTypeFromFile(target));
     },
-    writeFile: (path, content, exclusive = false) => withWritePaths([path], async ([target]) => {
-      await writeWorkspaceFile(target, content, exclusive);
-    }),
+    writeFile: async (path, content, exclusive = false) => {
+      await guardWrite("writeFile");
+      return withWritePaths([path], async ([target]) => {
+        await writeWorkspaceFile(target, content, exclusive);
+      });
+    },
     mkdir: async (path, recursive = false) => {
+      await guardWrite("mkdir");
       const target = await resolvePath(path);
       // ACT: 递归创建已有目录无需修改，锁父目录会与 Agent 自己持有的会话文件锁冲突。
       if (recursive && (await stat(target).catch((error: NodeJS.ErrnoException) => {
@@ -109,18 +131,27 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
       try { await mkdir(target, { recursive }); }
       finally { release(); }
     },
-    rename: (path, target) => withWritePaths([path, target], async ([source, destination]) => {
-      protectWorkspaceRoot(cwd, source);
-      protectWorkspaceRoot(cwd, destination);
-      await renameWorkspaceFile(source, resolve(dirname(destination), basename(resolve(cwd, target))));
-    }),
-    remove: (path, recursive = false) => withWritePaths([path], async ([target]) => {
-      protectWorkspaceRoot(cwd, target);
-      await removeWorkspaceFile(cwd, target, recursive);
-    }),
-    copyFile: (path, target, exclusive = false) => withWritePaths([path, target], async ([source, destination]) => {
-      await copyFile(source, destination, exclusive ? constants.COPYFILE_EXCL : 0);
-    }),
+    rename: async (path, target) => {
+      await guardWrite("rename");
+      return withWritePaths([path, target], async ([source, destination]) => {
+        protectWorkspaceRoot(cwd, source);
+        protectWorkspaceRoot(cwd, destination);
+        await renameWorkspaceFile(source, resolve(dirname(destination), basename(resolve(cwd, target))));
+      });
+    },
+    remove: async (path, recursive = false) => {
+      await guardWrite("remove");
+      return withWritePaths([path], async ([target]) => {
+        protectWorkspaceRoot(cwd, target);
+        await removeWorkspaceFile(cwd, target, recursive);
+      });
+    },
+    copyFile: async (path, target, exclusive = false) => {
+      await guardWrite("copyFile");
+      return withWritePaths([path, target], async ([source, destination]) => {
+        await copyFile(source, destination, exclusive ? constants.COPYFILE_EXCL : 0);
+      });
+    },
   };
   return {
     cwd, config, files, resolvePath, writeFile: files.writeFile, canvas, question, requireDirectModelAccess,
@@ -168,10 +199,10 @@ export function createAgentToolContext(cwd: string, config: Record<string, unkno
   };
 }
 
-export async function createAgentTools(cwd: string, canvas?: CanvasContext, question?: QuestionContext, includeMcp = true): Promise<ToolDefinition[]> {
+export async function createAgentTools(cwd: string, canvas?: CanvasContext, question?: QuestionContext, includeMcp = true, intentGate?: IntentGateAdapter): Promise<ToolDefinition[]> {
   const tools = createPluginMarketTools(question);
   const names = new Set(tools.map(tool => tool.name));
-  const context = createAgentToolContext(cwd, {}, canvas, question);
+  const context = createAgentToolContext(cwd, {}, canvas, question, true, intentGate);
   function appendTools(definitions: ToolDefinition[], prompt: string, label: string) {
     for (const tool of definitions) {
       if (!tool.name || typeof tool.execute !== "function") throw new Error(t`${label} 返回了无效的工具`);

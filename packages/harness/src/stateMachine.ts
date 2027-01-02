@@ -17,6 +17,15 @@ export class HarnessRuntime {
     });
   }
 
+  /** 重新执行前把失败或中断的任务放回待执行，已完成的保持不动。 */
+  resetFailed(): void {
+    for (const task of this.graph.tasks) {
+      if (task.status !== "failed" && task.status !== "running") continue;
+      task.status = "pending";
+      task.error = undefined;
+    }
+  }
+
   /** 标记任务开始 */
   start(taskId: string): void {
     const task = this.find(taskId);

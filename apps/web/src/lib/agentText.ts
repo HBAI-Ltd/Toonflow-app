@@ -1,3 +1,4 @@
+import { extractJson } from "@toonflow/contracts";
 import { modelChoices } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { readAgentEvents } from "@/components/agent/replyStream";
@@ -16,63 +17,49 @@ export async function requestAgentText(prompt: string, options: AgentTextOptions
   const model = options.model ?? modelChoices.value[0];
   if (!model) throw new Error("没有可用的 AI 模型，请先在设置中配置模型");
   const signal = options.signal ?? new AbortController().signal;
-  const response = await fetch("/api/agent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
-    signal,
-    body: JSON.stringify({
-      prompt,
-      directory,
-      runId: crypto.randomUUID(),
-      providerId: model.providerId,
-      modelId: model.modelId,
-    }),
-  });
+  try {
+    const response = await fetch("/api/agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+      signal,
+      body: JSON.stringify({
+        prompt,
+        directory,
+        runId: crypto.randomUUID(),
+        providerId: model.providerId,
+        modelId: model.modelId,
+      }),
+    });
 
-  let fullText = "";
-  for await (const event of readAgentEvents<AgentEvent>(response, signal)) {
-    if (event.type !== "text") continue;
-    const delta = event.delta ?? "";
-    fullText += delta;
-    options.onDelta?.(delta);
+    let fullText = "";
+    for await (const event of readAgentEvents<AgentEvent>(response, signal)) {
+      if (event.type !== "text") continue;
+      const delta = event.delta ?? "";
+      fullText += delta;
+      options.onDelta?.(delta);
+    }
+    if (!fullText.trim()) throw Object.assign(new Error("AI 未返回任何文本内容"), { code: "AGENT_TEXT_FAILED" });
+    return fullText;
+  } catch (error) {
+    if (error instanceof Error && (error.name === "AbortError" || signal.aborted)) throw error;
+    if (error instanceof Error && (error as Error & { code?: string }).code === "AGENT_TEXT_FAILED") throw error;
+    throw Object.assign(error instanceof Error ? error : new Error("Agent 文本生成失败"), { code: "AGENT_TEXT_FAILED" });
   }
-  if (!fullText.trim()) throw new Error("AI 未返回任何文本内容");
-  return fullText;
 }
 
 /** 从 AI 输出中提取最外层 JSON，容忍 markdown 包裹与前后说明。 */
 export function extractJsonBlock(text: string): unknown {
-  const trimmed = text.trim();
-  try { return JSON.parse(trimmed); } catch { /* 继续提取代码块 */ }
-  const codeBlock = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (codeBlock) {
-    try { return JSON.parse(codeBlock[1]!.trim()); } catch { /* 继续提取对象 */ }
-  }
-  const objectBlock = trimmed.match(/\{[\s\S]*\}/);
-  if (objectBlock) {
-    try { return JSON.parse(objectBlock[0]!); } catch { /* 继续提取数组 */ }
-  }
-  const arrayBlock = trimmed.match(/\[[\s\S]*\]/);
-  if (arrayBlock) {
-    try { return JSON.parse(arrayBlock[0]!); } catch { /* 无法提取 */ }
-  }
-  throw new Error("无法从 AI 输出中提取有效的 JSON");
+  const parsed = extractJson(text);
+  if (parsed.ok) return parsed.value;
+  const error = new Error(parsed.snippet
+    ? `无法从 AI 输出中提取有效的 JSON；原文片段：${parsed.snippet}`
+    : "无法从 AI 输出中提取有效的 JSON") as Error & { code?: string; snippet?: string };
+  error.code = "AI_PARSE_FAILED";
+  error.snippet = parsed.snippet;
+  throw error;
 }
 
-/** 从 markdown 表格中提取数据行，自动跳过表头与分隔行。 */
-export function parseMarkdownTable(text: string): string[][] {
-  const rows: string[][] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("|")) continue;
-    const cells = trimmed.replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
-    if (!cells.some(Boolean)) continue;
-    if (cells.every(cell => /^:?-{2,}:?$/.test(cell))) continue;
-    if (rows.length === 0 && /^(镜号|序号|shot|no\.?)$/i.test(cells[0] ?? "")) continue;
-    rows.push(cells);
-  }
-  return rows;
-}
+export { parseMarkdownTable } from "@/lib/markdownTable";
 
 export function downloadTextFile(filename: string, content: string) {
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });

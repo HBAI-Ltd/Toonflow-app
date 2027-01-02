@@ -108,7 +108,8 @@ export function isWithin(root: string, path: string) {
 
 export async function resolveWorkspaceFile(req: Request, directory: string, path: string) {
   const root = await resolveWorkspace(req, directory);
-  return resolveWorkspacePath(root, path);
+  // 目标文件或其父目录尚未创建时，仍需得到规范化路径；后续读取会按 ENOENT 处理，写入方自行 mkdir。
+  return resolveWorkspacePath(root, path, true);
 }
 
 export async function resolveWorkspacePath(root: string, path: string, allowMissingParents = false) {

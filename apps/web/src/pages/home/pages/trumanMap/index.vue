@@ -25,7 +25,7 @@
       <div class="composerBar">
         <div class="composerTools">
           <workspacePicker ref="folderPicker" v-model="sceneDirectory" :disabled="busy" />
-          <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelPill" />
+
           <el-select v-model="aspectRatio" class="toolPill" aria-label="画面比例">
             <template #prefix><icon-aspect-ratio :size="15" aria-hidden="true" /></template>
             <el-option v-for="ratio in aspectRatios" :key="ratio" :label="ratio" :value="ratio" />
@@ -81,7 +81,7 @@ import axios from "axios";
 import { computed, defineAsyncComponent, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconEdit, IconTrash } from "@tabler/icons-vue";
-import modelPopover from "@/components/modelPopover.vue";
+
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import workspacePicker from "../../workspacePicker.vue";
@@ -114,12 +114,11 @@ async function renameScene(scene: Project) {
 }
 
 const prompt = ref("");
-const selectedModel = ref("");
-const reasoningEffort = ref("");
+
 const folderPicker = ref<InstanceType<typeof workspacePicker>>();
 // 首页输入框选的场景文件夹；“生成预演”在这里新建场景并把描述发给内置 Agent。
 const sceneDirectory = ref("");
-const sceneRequest = ref<{ prompt: string; model: string; reasoningEffort: string; format: string }>();
+const sceneRequest = ref<{ prompt: string; format: string }>();
 const generating = ref(false);
 const busy = computed(() => generating.value || !!projectDirectory.value || !!picker.value?.selecting || !!folderPicker.value?.selecting);
 
@@ -133,7 +132,7 @@ async function generate() {
     const seconds = durationOptions.find(option => option.value === duration.value && option.value !== "auto");
     sceneRequest.value = {
       prompt: seconds ? `${prompt.value.trim()}\n\n预演时长：约${seconds.value}秒。` : prompt.value.trim(),
-      model: selectedModel.value, reasoningEffort: reasoningEffort.value, format: aspectRatio.value,
+      format: aspectRatio.value,
     };
     projectDirectory.value = sceneDirectory.value;
   } catch (error) {
@@ -378,17 +377,6 @@ const activeShot = 3;
           &:hover { background: var(--el-fill-color); }
         }
 
-        .modelPill {
-          min-width: 0;
-          max-width: 230px;
-
-          :deep(.modelButton) {
-            height: 32px;
-            padding: 0 12px;
-            border-radius: 999px;
-            background: var(--el-fill-color-light);
-          }
-        }
 
         .toolPill {
           width: 124px;

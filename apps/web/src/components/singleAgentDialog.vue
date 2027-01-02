@@ -33,13 +33,13 @@
           <div class="messageComposer">
             <el-input v-model="draft" type="textarea" :rows="3" resize="none" :placeholder="placeholder" :disabled="busy" aria-label="对话消息输入" @keydown="handleInputKeydown" />
             <div class="composerActions">
-              <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="visible" :disabled="busy" />
+              <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="visible" :autoAvailable="autoModelSelectionAvailable" :disabled="busy" />
               <span v-if="status !== 'idle'" class="executionStatus" :class="{ pausedStatus: status === 'paused' }" role="status" aria-live="polite">{{ statusLabels[status] }}</span>
               <div class="executionActions">
                 <el-button v-if="status === 'running'" text :icon="IconPlayerPause" @click="pause">暂停</el-button>
                 <el-button v-if="status === 'pausing' || status === 'paused'" text :icon="IconPlayerPlay" @click="resume">继续</el-button>
                 <el-button v-if="busy" class="sendButton" type="primary" circle aria-label="停止生成" title="停止生成" @click="stop"><icon-player-stop-filled :size="14" /></el-button>
-                <el-button v-else class="sendButton" type="primary" circle :disabled="!draft.trim() || !selectedModel" aria-label="发送消息" title="发送消息" @click="send()"><icon-arrow-up :size="16" /></el-button>
+                <el-button v-else class="sendButton" type="primary" circle :disabled="!draft.trim() || !modelState.canSend" aria-label="发送消息" title="发送消息" @click="send()"><icon-arrow-up :size="16" /></el-button>
               </div>
             </div>
           </div>
@@ -72,12 +72,13 @@ import { IconArrowUp, IconChevronRight, IconPlayerPause, IconPlayerPlay, IconPla
 import type { SingleAgentEvent } from "@toonflow/server/singleAgent/types";
 import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
-import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
+
 import modelPopover from "@/components/modelPopover.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import toolMessage from "./agent/toolMessage.vue";
 import { createReplyStream, readAgentEvents } from "./agent/replyStream";
-import { modelChoices, refreshModelChoices } from "@/stores/settings";
+import { autoModelSelectionAvailable, modelChoices, refreshModelChoices } from "@/stores/settings";
+import { resolveTextModelState, textModelErrorMessage } from "@/lib/textModelSelection";
 import { writeClipboardText } from "@/lib/clipboard";
 import { showNotification } from "@/lib/notification";
 
@@ -92,7 +93,6 @@ const props = withDefaults(defineProps<{
 const visible = defineModel<boolean>({ default: false });
 const msgList = defineModel<AgentMessage[]>("msgList", { default: () => [] });
 const selectedModel = defineModel<string>("model", { default: "" });
-const selectedModelChoice = useNodeModelSelection(modelChoices, selectedModel);
 const thinkingLevel = defineModel<ThinkingLevel | undefined>("thinkingLevel", { default: undefined });
 const emit = defineEmits<{
   complete: [result: SingleAgentDialogResult];
@@ -110,6 +110,7 @@ const busy = ref(false);
 const messageList = ref<HTMLElement>();
 const tools = computed<ToolCall[]>(() => msgList.value.flatMap(message => message.parts?.flatMap(part => part.type === "tool" ? [part.tool] : []) ?? []));
 const reasoningEffort = computed({ get: () => thinkingLevel.value ?? "", set: (value: string) => { thinkingLevel.value = value ? value as ThinkingLevel : undefined; } });
+const modelState = computed(() => resolveTextModelState({ models: modelChoices.value, selection: selectedModel.value, reasoningEffort: reasoningEffort.value, autoAvailable: autoModelSelectionAvailable.value, manual: false }));
 const statusLabels = { idle: "", running: "执行中", pausing: "等待当前操作结束…", paused: "已暂停，可人工操作" };
 const requestHeaders = { "x-toonflow-workspace": "1" };
 let lifecycle = new AbortController();
@@ -202,8 +203,8 @@ async function executeClientTool(event: Extract<SingleAgentEvent, { type: "clien
 async function send(content = draft.value) {
   const prompt = content.trim();
   if (busy.value || !visible.value || !prompt) return;
-  const model = selectedModelChoice.value;
-  if (!model) { reportError(new Error("请选择已配置的文本模型")); return; }
+  const model = modelState.value.choice;
+  if (!model) { reportError(new Error(textModelErrorMessage(modelState.value.error))); return; }
   busy.value = true;
   formError.value = "";
   const owner = lifecycle;
@@ -219,8 +220,9 @@ async function send(content = draft.value) {
   try {
     const id = await ensureSession(owner, signal);
     await refreshModelChoices(true, signal);
-    const currentModel = selectedModelChoice.value;
-    if (!currentModel) throw new Error("请选择已配置的文本模型");
+    const currentState = resolveTextModelState({ models: modelChoices.value, selection: selectedModel.value, reasoningEffort: reasoningEffort.value, autoAvailable: autoModelSelectionAvailable.value, manual: false });
+    const currentModel = currentState.choice;
+    if (!currentModel) throw new Error(textModelErrorMessage(currentState.error));
     signal.throwIfAborted();
     changeStatus("running");
     following = true;
@@ -229,7 +231,7 @@ async function send(content = draft.value) {
     accepted = true;
     const response = await fetch("/api/singleAgent/run", {
       method: "POST", headers: { ...requestHeaders, "Content-Type": "application/json" }, signal,
-      body: JSON.stringify({ sessionId: id, runId: reply.id, prompt, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: thinkingLevel.value }),
+      body: JSON.stringify({ sessionId: id, runId: reply.id, prompt, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: currentState.reasoningLevel }),
     });
     for await (const event of readAgentEvents<SingleAgentEvent>(response, signal)) {
       if (lifecycle !== owner) break;

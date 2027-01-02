@@ -37,6 +37,15 @@ export const providerSchema = z.object({
   apiKey: z.string(),
   headers: providerHeadersSchema.optional(),
   protocol: z.enum(["openai-completions", "openai-responses", "anthropic-messages"]),
+  // ACT: endpoint 全部可选，缺省时完全沿用既有 URL 拼接与鉴权；verified 恒为 false，取得协议证据前不得置 true。
+  endpoint: z.object({
+    modelsPath: z.string().max(2048).optional(),
+    chatPath: z.string().max(2048).optional(),
+    authStyle: z.enum(["bearer", "header"]).default("bearer"),
+    authHeaderName: z.string().max(256).optional(),
+    streaming: z.boolean().nullable().default(null),
+    verified: z.boolean().default(false),
+  }).optional(),
   maxRequestImageBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   maxRequestBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   models: z.array(z.object({

@@ -1,5 +1,6 @@
 import axios from "axios";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import useBusinessDocument, { type BusinessRecord } from "@/lib/businessDocument";
 
 // ACT: 漫剧业务记录统一落在工作区 business/<module>.json，避免引入数据库。
 // 每个模块一个文件，整文件原子覆盖；量级为数百条时可直接读写，超过 1 万条应改为分页文件。
@@ -28,6 +29,7 @@ export const businessModules = {
   benchmark: "爆款拆解",
   policy: "政策规则",
   traffic: "投流分析",
+  consumption: "内容消费",
   audience: "观众洞察",
   fans: "粉丝互动",
   crisis: "舆情预警",
@@ -56,22 +58,7 @@ export const businessModules = {
 } as const;
 
 export type BusinessModuleKey = keyof typeof businessModules;
-
-export interface BusinessRecord {
-  id: string;
-  title: string;
-  status: string;
-  createdAt: number;
-  updatedAt: number;
-  fields: Record<string, unknown>;
-}
-
-interface BusinessFile {
-  schemaVersion: number;
-  module: string;
-  records: BusinessRecord[];
-  updatedAt: number;
-}
+export type { BusinessRecord } from "@/lib/businessDocument";
 
 const businessDirectory = "business";
 
@@ -83,29 +70,12 @@ function isNotFound(error: unknown) {
   return axios.isAxiosError(error) && error.response?.status === 404;
 }
 
-async function ensureBusinessDirectory(directory: string) {
-  const files = useWorkspaceFiles(directory);
-  const { entries } = await files.list();
-  if (entries.some(entry => entry.type === "directory" && entry.name.toLowerCase() === businessDirectory)) return files;
-  await files.mkdir(businessDirectory);
-  return files;
-}
-
 export async function readBusinessRecords(directory: string, module: BusinessModuleKey): Promise<BusinessRecord[]> {
-  const files = useWorkspaceFiles(directory);
-  try {
-    const data = await files.readJson<BusinessFile>(businessFileOf(module));
-    return Array.isArray(data.records) ? data.records : [];
-  } catch (error) {
-    if (isNotFound(error)) return [];
-    throw error;
-  }
+  return useBusinessDocument(directory, module).readAll();
 }
 
 export async function writeBusinessRecords(directory: string, module: BusinessModuleKey, records: BusinessRecord[]) {
-  const files = await ensureBusinessDirectory(directory);
-  const data: BusinessFile = { schemaVersion: 1, module, records, updatedAt: Date.now() };
-  await files.writeJson(businessFileOf(module), data);
+  await useBusinessDocument(directory, module).write(records);
 }
 
 export async function addBusinessRecord(
@@ -113,7 +83,6 @@ export async function addBusinessRecord(
   module: BusinessModuleKey,
   input: { title: string; status?: string; fields?: Record<string, unknown> },
 ) {
-  const records = await readBusinessRecords(directory, module);
   const now = Date.now();
   const record: BusinessRecord = {
     id: crypto.randomUUID(),
@@ -123,8 +92,7 @@ export async function addBusinessRecord(
     updatedAt: now,
     fields: input.fields ?? {},
   };
-  records.push(record);
-  await writeBusinessRecords(directory, module, records);
+  await useBusinessDocument(directory, module).append(record);
   return record;
 }
 
@@ -134,23 +102,23 @@ export async function updateBusinessRecord(
   id: string,
   patch: Partial<Pick<BusinessRecord, "title" | "status" | "fields">>,
 ) {
-  const records = await readBusinessRecords(directory, module);
-  const record = records.find(item => item.id === id);
-  if (!record) throw new Error("记录不存在，可能已被删除");
-  Object.assign(record, patch, { fields: patch.fields ?? record.fields, updatedAt: Date.now() });
-  await writeBusinessRecords(directory, module, records);
+  const document = useBusinessDocument(directory, module);
+  const records = await document.readAll();
+  if (!records.some(item => item.id === id)) throw new Error("记录不存在，可能已被删除");
+  const { record } = await document.patch(id, patch);
   return record;
 }
 
 export async function removeBusinessRecord(directory: string, module: BusinessModuleKey, id: string) {
-  const records = await readBusinessRecords(directory, module);
+  const document = useBusinessDocument(directory, module);
+  const records = await document.readAll();
   const next = records.filter(item => item.id !== id);
   if (next.length === records.length) return;
-  await writeBusinessRecords(directory, module, next);
+  await document.write(next);
 }
 
-export async function readAllBusinessRecords(directory: string) {
-  const modules = Object.keys(businessModules) as BusinessModuleKey[];
+// ACT: 只读取实际存在的模块文件，并按页取首屏，避免工作台全量并发读取数百条记录。
+export async function readAllBusinessRecords(directory: string, modules: BusinessModuleKey[] = Object.keys(businessModules) as BusinessModuleKey[]) {
   const result = Object.fromEntries(modules.map(module => [module, [] as BusinessRecord[]])) as Record<BusinessModuleKey, BusinessRecord[]>;
   const files = useWorkspaceFiles(directory);
   let entries: { name: string; type: "file" | "directory" }[];
@@ -162,7 +130,7 @@ export async function readAllBusinessRecords(directory: string) {
   }
   const existing = new Set(entries.filter(entry => entry.type === "file" && /\.json$/i.test(entry.name)).map(entry => entry.name.replace(/\.json$/i, "")));
   await Promise.all(modules.map(async module => {
-    if (existing.has(module)) result[module] = await readBusinessRecords(directory, module);
+    if (existing.has(module)) result[module] = (await useBusinessDocument(directory, module).read({ page: 1 })).records;
   }));
   return result;
 }

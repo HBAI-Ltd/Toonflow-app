@@ -4,4 +4,8 @@ export * from "./watermark";
 export * from "./c2pa";
 export * from "./pipeline";
 export * from "./license";
+export * from "./aigc";
+export * from "./c2paAssertions";
+export * from "./selfCheck";
+export * from "./filing";
 export * from "./gate";

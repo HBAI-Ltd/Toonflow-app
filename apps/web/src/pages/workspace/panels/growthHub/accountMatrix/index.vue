@@ -39,6 +39,14 @@
         <el-table-column label="健康" width="80">
           <template #default="{ row }"><el-tag size="small" :type="row.fields.health === '健康' ? 'success' : 'danger'">{{ row.fields.health }}</el-tag></template>
         </el-table-column>
+        <el-table-column label="来源" width="90">
+          <template #default="{ row }">{{ sourceLabel(row.fields.source) }}</template>
+        </el-table-column>
+        <el-table-column label="时效" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="staleState(row).stale ? 'warning' : 'success'" effect="plain">{{ staleState(row).label }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">{{ statusText(row.status) }}</template>
         </el-table-column>
@@ -91,6 +99,7 @@ import { ElMessage } from "element-plus";
 import { IconPlus as Plus } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { addBusinessRecord, readBusinessRecords, updateBusinessRecord, removeBusinessRecord, type BusinessRecord } from "@/lib/businessRecords";
+import { staleOf } from "@/lib/businessRelations";
 
 const platforms = ["抖音", "快手", "红果", "番茄", "B站", "小红书", "视频号", "微博", "YouTube"];
 const statusLabels: Record<string, string> = { opened: "运营中", paused: "已暂停", closed: "已关闭" };
@@ -99,7 +108,10 @@ const workspace = useWorkspaceStore();
 const records = ref<BusinessRecord[]>([]);
 const editorVisible = ref(false);
 const saving = ref(false);
-const form = reactive({ title: "", platform: "抖音", accountType: "主号", fans: 0, verified: "未认证", syncStatus: "正常", health: "健康" });
+const form = reactive({
+  title: "", platform: "抖音", accountType: "主号", fans: 0, verified: "未认证", syncStatus: "正常", health: "健康",
+  source: "manual" as "manual" | "import" | "platform",
+});
 
 const totalFans = computed(() => records.value.reduce((sum, record) => sum + Number(record.fields.fans ?? 0), 0));
 const riskCount = computed(() => records.value.filter(record => record.fields.health === "风险").length);
@@ -117,6 +129,15 @@ function formatFans(value: number) {
 
 function statusText(status: string) { return statusLabels[status] ?? status; }
 
+function sourceLabel(value: unknown) {
+  return value === "import" ? "导入" : value === "platform" ? "平台" : "手工";
+}
+
+function staleState(row: { fields?: Record<string, unknown> }) {
+  const result = staleOf(row as unknown as BusinessRecord, Date.now(), 7 * 86400000);
+  return { stale: result.stale, label: result.lastSyncedAt === null ? "未同步" : result.stale ? "已过期" : "新鲜" };
+}
+
 async function save() {
   const directory = workspace.project?.directory;
   if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
@@ -126,7 +147,17 @@ async function save() {
     await addBusinessRecord(directory, "accountMatrix", {
       title: form.title.trim(),
       status: "opened",
-      fields: { platform: form.platform, accountType: form.accountType, fans: form.fans, verified: form.verified, syncStatus: form.syncStatus, health: form.health },
+      fields: {
+        platform: form.platform,
+        accountType: form.accountType,
+        fans: form.fans,
+        verified: form.verified,
+        syncStatus: form.syncStatus,
+        health: form.health,
+        source: form.source,
+        lastSyncedAt: Date.now(),
+        staleAfterMs: 7 * 86400000,
+      },
     });
     Object.assign(form, { title: "", platform: "抖音", accountType: "主号", fans: 0, verified: "未认证", syncStatus: "正常", health: "健康" });
     editorVisible.value = false;

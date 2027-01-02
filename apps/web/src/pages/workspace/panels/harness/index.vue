@@ -122,6 +122,14 @@
       </el-table>
     </div>
 
+    <div v-if="manualPendingNodes.length > 0" class="manualNotice" role="status">
+      <div class="manualNoticeText">
+        <strong>{{ translate("以下生成任务只创建了节点，需要在画布中手动触发生成") }}</strong>
+        <span>{{ translate("待生成节点：{0}", { 0: manualPendingNodes.map(item => item.nodeType).join("、") }) }}</span>
+      </div>
+      <el-button size="small" type="primary" @click="locateCanvas">{{ translate("定位到画布") }}</el-button>
+    </div>
+
     <div v-if="harness.logs.length > 0" class="logBox">
       <div class="logHeader">执行日志</div>
       <pre class="logContent" role="log" aria-live="polite">{{ harness.logs.join("\n") }}</pre>
@@ -140,6 +148,7 @@ import { useHarnessStore } from "@/stores/harness";
 import { useWorldStateStore } from "@/stores/worldState";
 import { useWorkspaceStore } from "@/stores/workspace";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
+import { translate } from "@toonflow/i18n/vue";
 
 const harness = useHarnessStore();
 const worldState = useWorldStateStore();
@@ -156,6 +165,14 @@ const decidingId = ref("");
 
 // canvas 面板 provide 的 getter，返回当前活跃画布的 CanvasContext
 const getCanvasContext = inject<() => CanvasContext | undefined>("canvas", () => undefined);
+const activateCanvasPanel = inject<() => unknown>("activateCanvasPanel", () => undefined);
+const manualPendingNodes = computed(() => harness.results
+  .filter(result => result.manualGenerationRequired)
+  .flatMap(result => result.pendingNodes ?? []));
+
+function locateCanvas() {
+  void activateCanvasPanel();
+}
 
 function syncControls() {
   maxTokens.value = harness.budget.maxTokens;
@@ -425,6 +442,25 @@ function formatWallClock(seconds?: number): string {
       .el-select { width: 80px; }
       .el-input-number { width: 110px; }
       .surfaceHint { color: var(--el-text-color-secondary); font-size: 11px; }
+    }
+  }
+
+  .manualNotice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--el-color-warning-light-5);
+    border-radius: 6px;
+    background: var(--el-color-warning-light-9);
+
+    .manualNoticeText {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 12px;
+      color: var(--el-text-color-regular);
     }
   }
 

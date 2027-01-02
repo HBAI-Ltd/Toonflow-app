@@ -17,6 +17,7 @@ function makeOverseasAdapter(platform: PlatformCode): PublishAdapter {
       if (input.platformExtra?.simulateDown) {
         return {
           input, status: "failed", elapsedMs: Date.now() - start, compliance,
+          degraded: true,
           error: "OVERSEAS_PLATFORM_DOWN",
           rawResponse: { degraded: true, queued: true, strategy: "平台不可用，已降级：任务进入排队重试，可改选其他海外平台或稍后重试" },
         };
@@ -26,7 +27,8 @@ function makeOverseasAdapter(platform: PlatformCode): PublishAdapter {
       return {
         input, platformPostId,
         publishUrl: `https://${platformMeta[platform].site}/video/${platformPostId}`,
-        status: "published", elapsedMs: Date.now() - start, compliance,
+        status: "simulated", elapsedMs: Date.now() - start, compliance,
+        simulated: true,
         rawResponse: { stub: true, note: "real API call pending platform credentials" },
       };
     },

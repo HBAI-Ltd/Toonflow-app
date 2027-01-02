@@ -84,6 +84,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
+import { clampMetric } from "@toonflow/contracts";
 import { IconPlus as Plus, IconDownload as Download } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { addBusinessRecord, readBusinessRecords, removeBusinessRecord, type BusinessRecord } from "@/lib/businessRecords";
@@ -115,7 +116,8 @@ const assetSummary = computed(() => assetNames.value.map(name => {
 
 const reuseRate = computed(() => {
   if (!assetSummary.value.length) return 0;
-  return Math.round((assetSummary.value.filter(asset => asset.outlets >= 2).length / assetSummary.value.length) * 100);
+  const result = clampMetric(Math.round((assetSummary.value.filter(asset => asset.outlets >= 2).length / assetSummary.value.length) * 100));
+  return result.ok ? result.value : 0;
 });
 
 async function save() {

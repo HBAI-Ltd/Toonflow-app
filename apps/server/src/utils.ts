@@ -41,6 +41,13 @@ import * as network from "@/utils/network";
 import * as channel from "@/utils/channel";
 import * as multiTenant from "@/utils/multiTenant";
 import * as pluginServer from "@/utils/pluginServer";
+import * as runtimeDiagnostics from "@/utils/runtimeDiagnostics";
+import * as screenplayImportTasks from "@/utils/screenplay/importTasks";
+import * as pipelineVideo from "@/utils/pipeline/videoCompose";
+import * as publishLedger from "@/utils/publishLedger";
+import * as consumption from "@/utils/consumption";
+import * as opsSync from "@/utils/opsSync";
+import * as feedback from "@/utils/feedback";
 
 export default {
   assets,
@@ -88,4 +95,11 @@ export default {
   channel,
   multiTenant,
   pluginServer,
+  runtimeDiagnostics,
+  screenplayImportTasks,
+  pipelineVideo,
+  publishLedger,
+  consumption,
+  opsSync,
+  feedback,
 };

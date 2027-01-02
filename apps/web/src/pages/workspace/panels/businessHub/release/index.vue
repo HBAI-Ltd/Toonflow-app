@@ -45,17 +45,40 @@
         <el-table-column label="平台" width="100">
           <template #default="{ row }">{{ platformLabel(row.fields.platform) }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }"><el-tag size="small" :type="statusTag(row.status)">{{ statusText(row.status) }}</el-tag></template>
+        <el-table-column label="状态" width="160">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusTag(row.status)">{{ statusText(row.status) }}</el-tag>
+            <el-tag v-if="row.fields.simulated" size="small" type="warning" class="stateTag">模拟（未上传）</el-tag>
+            <el-tag v-else-if="row.fields.degraded" size="small" type="info" class="stateTag">已降级为物料包</el-tag>
+          </template>
         </el-table-column>
         <el-table-column label="结果" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.fields.publishUrl || row.fields.error || "—" }}</template>
+        </el-table-column>
+        <el-table-column label="指纹" width="180">
+          <template #default="{ row }">
+            <span class="fingerprint" :title="String(row.fields.fingerprint || '')">{{ String(row.fields.fingerprint || '').slice(0, 12) || "—" }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="消费" width="100">
+          <template #default="{ row }">
+            <el-button size="small" text :disabled="!row.fields.fingerprint" @click="openBackfill(row)">回填消费</el-button>
+          </template>
         </el-table-column>
         <el-table-column label="时间" width="160">
           <template #default="{ row }">{{ new Date(row.createdAt).toLocaleString() }}</template>
         </el-table-column>
       </el-table>
     </section>
+
+    <el-dialog v-model="backfillVisible" title="消费回填" width="560px">
+      <p class="backfillHint">粘贴消费记录 JSON 数组；缺失字段会报错并保留原值。</p>
+      <el-input v-model="backfillText" type="textarea" :rows="8" placeholder='[{"platform":"douyin","projectId":"p","episodeId":"e","source":"manual","windowStart":0,"windowEnd":86400000,"views":100,"completedViews":40,"totalWatchSeconds":90000,"interactions":{"likes":30,"comments":5,"shares":2},"collectedAt":86400001}]' />
+      <template #footer>
+        <el-button @click="backfillVisible = false">取消</el-button>
+        <el-button type="primary" :loading="backfillBusy" @click="submitBackfill">提交回填</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -66,6 +89,7 @@ import { IconRefresh as Refresh } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { addBusinessRecord, readBusinessRecords, updateBusinessRecord, type BusinessRecord } from "@/lib/businessRecords";
 import http from "@/lib/http";
+import { backfillConsumption } from "@/lib/consumption";
 
 const platformOptions = [
   { value: "douyin", label: "抖音" },
@@ -108,18 +132,20 @@ async function submit() {
   submitting.value = true;
   submitError.value = "";
   // 先落一条 checked 记录，发布失败也保留尝试痕迹
+  const fingerprint = [form.videoPath.trim(), form.title.trim(), form.platform].join("|");
   const record = await addBusinessRecord(directory, "release", {
     title: form.title.trim(),
     status: "checked",
-    fields: { platform: form.platform, videoPath: form.videoPath.trim(), labels: { ...form.labels } },
+    fields: { platform: form.platform, videoPath: form.videoPath.trim(), fingerprint, labels: { ...form.labels } },
   });
   try {
-    const result = await http<{ status: string; publishUrl?: string; error?: string; platformPostId?: string }>({
+    const result = await http<{ status: string; publishUrl?: string; error?: string; platformPostId?: string; simulated?: boolean; degraded?: boolean }>({
       method: "POST",
       url: "/api/publish/submit",
       data: {
         directory,
         shotId: record.id,
+        fingerprint,
         platform: form.platform,
         videoPath: form.videoPath.trim(),
         title: form.title.trim(),
@@ -142,12 +168,23 @@ async function submit() {
         },
       },
     });
-    const successPublish = result.status === "published";
+    const isSimulated = result.simulated === true || result.status === "simulated";
+    const isDegraded = result.degraded === true;
+    const successPublish = result.status === "published" && !isSimulated && !isDegraded;
     await updateBusinessRecord(directory, "release", record.id, {
-      status: successPublish ? "live" : "rejected",
-      fields: { ...record.fields, publishUrl: result.publishUrl ?? "", platformPostId: result.platformPostId ?? "", error: result.error ?? "" },
+      status: successPublish ? "live" : isSimulated || isDegraded ? "checked" : "rejected",
+      fields: {
+        ...record.fields,
+        publishUrl: result.publishUrl ?? "",
+        platformPostId: result.platformPostId ?? "",
+        error: result.error ?? "",
+        simulated: isSimulated,
+        degraded: isDegraded,
+      },
     });
     if (successPublish) ElMessage.success("发布成功");
+    else if (isSimulated) ElMessage.info("模拟发布（未上传），未计入真实上线");
+    else if (isDegraded) ElMessage.warning("平台不可用，已降级为物料包/排队重试");
     else ElMessage.warning(`发布未完成：${result.error ?? result.status}`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -157,6 +194,41 @@ async function submit() {
   } finally {
     submitting.value = false;
     await reload();
+  }
+}
+
+const backfillVisible = ref(false);
+const backfillBusy = ref(false);
+const backfillText = ref("");
+const backfillFingerprint = ref("");
+
+function openBackfill(row: { fields?: Record<string, unknown> }) {
+  backfillFingerprint.value = String(row.fields?.fingerprint ?? "");
+  backfillVisible.value = true;
+}
+
+async function submitBackfill() {
+  const directory = workspace.project?.directory;
+  if (!directory) { ElMessage.warning("请先选择工作目录"); return; }
+  if (!backfillFingerprint.value) { ElMessage.warning("该记录没有指纹，无法回填"); return; }
+  backfillBusy.value = true;
+  try {
+    const parsed = JSON.parse(backfillText.value) as unknown;
+    const rows = Array.isArray(parsed) ? parsed : (parsed as { rows?: unknown[] } | null)?.rows;
+    if (!Array.isArray(rows) || !rows.length) throw new Error("请输入至少一行消费记录");
+    const result = await backfillConsumption({
+      directory,
+      projectRef: workspace.project?.name ?? "未命名项目",
+      fingerprint: backfillFingerprint.value,
+      rows: rows as Record<string, unknown>[],
+    });
+    ElMessage.success(`回填完成：新增 ${result.committed}，更新 ${result.updated}`);
+    backfillVisible.value = false;
+    await reload();
+  } catch (error) {
+    ElMessage.error(`回填失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    backfillBusy.value = false;
   }
 }
 
