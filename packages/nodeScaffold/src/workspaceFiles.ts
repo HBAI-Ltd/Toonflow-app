@@ -5,11 +5,15 @@ import { useNodePreviewReady } from "./useNodePreviewReady";
 export interface WorkspaceFiles {
   list(path?: string): Promise<{ directory: string; entries: { name: string; path: string; type: "file" | "directory" }[] }>;
   read(path: string): Promise<ArrayBuffer>;
+  /** 浏览器本地工作区的文件快照，供详情按需读取同一版本的尺寸和时长。 */
+  mediaSnapshot?(path: string, signal: AbortSignal): Promise<File>;
+  /** 服务端宿主构造版本锁定、摘要或分段探测的媒体地址。 */
+  mediaReadUrl?(path: string, options?: { version?: string; digest?: "true" | "content"; probe?: boolean }): string;
   acquireUrl?(path: string, mimeType: string): { url: Promise<string>; release(): void };
   /** 画布缩略图的地址：最长边不超过 size 的图片（视频为封面帧），由宿主保存在原文件所在目录；宿主不支持时不提供。 */
   thumbnailUrl?(path: string, size: number): string;
-  /** 图片的像素尺寸，不需要把原图读到页面里；读不出来（不是位图、无法解码）时拒绝。宿主不支持时不提供。 */
-  imageSize?(path: string): Promise<{ width: number; height: number }>;
+  /** 查询图片尺寸。headerOnly 要求只读文件头，宿主无法满足时拒绝。 */
+  imageSize?(path: string, headerOnly?: boolean, signal?: AbortSignal): Promise<{ width: number; height: number; totalSize?: number; modified?: string; etag?: string }>;
   readText(path: string, maxBytes?: number, signal?: AbortSignal): Promise<string>;
   readTextSnapshot(path: string): Promise<{ text: string; revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }>;
   writeTextSnapshot(path: string, text: string, snapshot: { revision: string; identity: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" }): Promise<string>;

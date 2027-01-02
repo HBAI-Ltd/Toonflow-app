@@ -1,11 +1,12 @@
 <template>
   <div ref="root" class="videoPlayer" :class="{ editingFrame: !!$slots.frameOverlay }" :style="$slots.frameOverlay ? { '--frameAspect': frameAspect } : undefined" :aria-busy="preparingPreview" @pointerenter="hovered = true" @pointerleave="hovered = false" @fullscreenchange="readFullscreen">
     <video
-      v-if="wanted"
+      v-if="wanted && !checkingVersion && playbackSrc"
       ref="video"
       class="videoPreview"
       :class="{ posterHidden: posterSrc }"
       :src="playbackSrc"
+      :data-original-src="playbackSrc === originalSrc ? src : undefined"
       :poster="poster"
       playsinline
       preload="auto"
@@ -69,6 +70,7 @@ import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff, IconPhotoSc
 import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import { useNodeCollab, type NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
+import { useVideoSource } from "@toonflow/node-shared/mediaSource";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 import { acquireMediaLoad, originalDemand, originalVideoCost, useMediaThumbnail, useNodeInViewport, useNodeVisible, useOriginalSlot } from "@toonflow/node-shared/mediaThumbnail";
 import { thumbnailPath, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
@@ -98,7 +100,6 @@ const duration = ref(0);
 let metadataRead = false;
 const capturing = ref(false);
 const captureMenuVisible = ref(false);
-const { src: playbackSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => src, "video");
 // ACT: 只读预览挂载时不连接节点和工作区；从只读切换到编辑模式时重新挂载播放器。
 const node = readOnly ? undefined : useNode().node;
 const collab = node ? useNodeCollab() : undefined;
@@ -115,6 +116,9 @@ const inView = readOnly ? undefined : useNodeInViewport();
 const hovered = ref(false);
 const volumeVisible = ref(false);
 const wanted = ref(false);
+const { src: originalSrc, version: originalVersion, checking: checkingVersion } = useVideoSource(() => src, () => file, wanted, files?.getWorkspaceFiles);
+const { src: playbackSrc, sourceVersion: previewSourceVersion, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(originalSrc, "video");
+const previewSrc = computed(() => playbackSrc.value === originalSrc.value ? src : playbackSrc.value);
 // 这个视频还没有播放或定位过。
 const untouched = ref(true);
 // 用户亲手播放、暂停、定位或全屏过这个视频。
@@ -273,7 +277,11 @@ function readFullscreen() {
 watch(fullscreenPlayer, player => (player?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }));
 
 // getCurrentTime 直接读取视频元素，供外部逐帧跟随进度；currentTime 只在 timeupdate 时更新，间隔较粗。
-defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), previewSrc: playbackSrc, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
+// 裁剪预览共享同一版原片的转码任务，临时 Blob 地址仍由各自的所有者管理。
+function clipSource(url: string) {
+  return src === url && typeof originalVersion.value === "string" ? originalSrc.value : url;
+}
+defineExpose({ clipSource, enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), sourceSrc: () => src, previewSrc, originalVersion, previewSourceVersion, duration, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
 
 function constrainSeek() {
   const source = video.value;
@@ -309,16 +317,22 @@ function formatTime(value: number) {
 }
 
 function readMetadata(event: Event) {
+  if (event.currentTarget !== video.value) return;
   metadataRead = true;
   if (video.value?.videoWidth && video.value.videoHeight) frameAspect.value = video.value.videoWidth / video.value.videoHeight;
   const value = video.value?.duration ?? 0;
-  duration.value = Number.isFinite(value) ? value : 0;
+  duration.value = Number.isFinite(value) && value > 0 ? value : 0;
   emit("loadedmetadata", event);
 }
 
 function readLateDuration(event: Event) {
+  if (event.currentTarget !== video.value) return;
   const length = video.value?.duration;
-  if (metadataRead && !duration.value && length && Number.isFinite(length)) readMetadata(event);
+  if (!metadataRead || !length || !Number.isFinite(length) || length <= 0 || length === duration.value) return;
+  const firstDuration = !duration.value;
+  duration.value = length;
+  // 时长校正只更新展示，避免编辑器重新定位或清空正在分析的预览。
+  if (firstDuration) emit("loadedmetadata", event);
 }
 
 function readPreview(event: Event) {

@@ -2,7 +2,6 @@ import { lstat, readFile } from "@toonflow/file";
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { mediaMimeTypes, thumbnailSizes } from "@toonflow/node-shared/mediaTypes";
-import { sendFile } from "@/utils/fileHttp";
 import { Router } from "express";
 import { z } from "zod";
 import u from "@/utils";
@@ -11,16 +10,38 @@ import { success } from "@/lib/responseFormat";
 
 const router = Router();
 
-export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional(), thumbnail: z.coerce.number().refine(value => thumbnailSizes.includes(value), "缩略图档位无效").optional(), imageSize: z.enum(["true"]).optional() }, "query"), async (req, res, next) => {
+export default router.get("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), snapshot: z.enum(["true"]).optional(), maxBytes: z.coerce.number().int().positive().max(20 * 1024 * 1024).optional(), thumbnail: z.coerce.number().refine(value => thumbnailSizes.includes(value), "缩略图档位无效").optional(), imageSize: z.enum(["true"]).optional(), digest: z.enum(["true", "content"]).optional(), mediaVersion: z.string().max(1024).optional(), mediaProbe: z.literal("true").optional() }, "query"), async (req, res, next) => {
   const resolved = await u.workspaceFile.resolveWorkspaceFile(req, req.query.directory as string, req.query.path as string);
   let { path } = resolved;
   const file = await lstat(path);
   if (!file.isFile()) throw Object.assign(new Error("只能读取文件"), { status: 400 });
+  if (req.query.digest) {
+    const result = await u.fileHttp.readMediaDigest(res, path, file.size, req.query.digest === "content");
+    if (!result) return;
+    const { digest, bytes } = result;
+    res.set("Cache-Control", "no-store");
+    if (bytes) {
+      // 摘要和返回内容来自同一次读取，供缺少版本标记的存储探测媒体信息。
+      res.set({ "X-Toonflow-Source-Digest": digest, "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" })
+        .type("application/octet-stream").send(bytes);
+    } else res.json(success({ digest, size: result.size }));
+    return;
+  }
   // 只要图片的像素尺寸：画布节点据此排版和显示分辨率，不必把原图读到页面里。
   if (req.query.imageSize === "true") {
-    const size = await u.mediaThumbnail.readImageSize(path);
-    if (!size) throw Object.assign(new Error("无法读取这张图片的尺寸"), { status: 415 });
-    res.set("Cache-Control", "no-store").json(success(size));
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once("close", cancel);
+    try {
+      if (req.aborted || res.destroyed) return;
+      const size = await u.mediaThumbnail.readImageSize(path, req.query.mediaProbe === "true", controller.signal);
+      if (!size) throw Object.assign(new Error("无法读取这张图片的尺寸"), { status: 415 });
+      res.set("Cache-Control", "no-store").json(success(size));
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      res.off("close", cancel);
+    }
     return;
   }
   // 画布缩小显示时读取缩略图：与原文件放在同一目录，没有或已过期时先生成；原文件够小时仍返回原文件。
@@ -60,5 +81,9 @@ export default router.get("/", validateFields({ directory: z.string().min(1).max
     res.json(success({ text, encoding, identity, revision: createHash("sha256").update(bytes).digest("hex") }));
     return;
   }
-  await sendFile(res, path, { dotfiles: "allow" }, err => { if (err) next(err); });
+  await u.fileHttp.sendFile(res, path, {
+    dotfiles: "allow",
+    mediaVersion: req.query.mediaVersion as string | undefined,
+    mediaProbe: req.query.mediaProbe === "true",
+  }, err => { if (err) next(err); });
 });

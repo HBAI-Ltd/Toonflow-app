@@ -318,7 +318,7 @@ async function save() {
       flow.addNodes({
         id, type: "remote-imageNode", position: resultPosition(request.position, dimensions, flow.getNodes.value),
         data: {
-          label: "图片合并结果", mediaSize: { ...dimensions, url },
+          label: "图片合并结果", mediaSize: { ...dimensions, url, preview: false },
           outputs: { image: { dataType: "IMAGE", value: { url, mimeType: file.type } } },
         },
       });

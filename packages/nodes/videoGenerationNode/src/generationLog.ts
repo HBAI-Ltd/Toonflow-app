@@ -1,22 +1,31 @@
+import { z } from "@toonflow/nodes-scaffold/runtime";
 import { formatElapsed } from "@toonflow/node-shared/useNodeGeneration";
 
-export type GenerationLogEntry =
-  | { type: "stage"; at: number; stage: string }
-  | { type: "request"; at: number; method: string; url: string; status: number; ms: number; ids?: Record<string, string>; repeat?: number; lastAt?: number };
+// 日期格式化只接受有效的毫秒时间戳。旧任务可能没有结束时间或请求记录。
+const timestamp = z.number().int().positive().max(8_640_000_000_000_000);
+const logEntry = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("stage"), at: timestamp, stage: z.string() }),
+  z.object({
+    type: z.literal("request"), at: timestamp, method: z.string(), url: z.string(),
+    status: z.number(), ms: z.number().nonnegative(), ids: z.record(z.string(), z.string()).optional(),
+    repeat: z.number().int().positive().optional(), lastAt: timestamp.optional(),
+  }),
+]);
 
-/** 服务端写在节点文件夹里的生成日志。 */
-export type GenerationLog = {
-  toonflowTaskLog: true;
-  taskId: string;
-  providerId: string;
-  modelId: string;
-  startedAt: number;
-  endedAt?: number;
-  state: string;
-  message?: string;
-  providerTaskId?: string;
-  entries: GenerationLogEntry[];
-};
+export const generationLogSchema = z.object({
+  toonflowTaskLog: z.literal(true),
+  taskId: z.string(),
+  providerId: z.string(),
+  modelId: z.string(),
+  startedAt: timestamp,
+  endedAt: timestamp.optional(),
+  state: z.string(),
+  message: z.string().optional(),
+  providerTaskId: z.string().optional(),
+  entries: z.array(logEntry),
+});
+export type GenerationLogEntry = z.infer<typeof logEntry>;
+export type GenerationLog = z.infer<typeof generationLogSchema>;
 
 /** 生成结果 `video<任务编号><序号>.<扩展名>` 的日志是同一文件夹里的 `video<任务编号>.log.json`；上传、替换或剪辑得到的视频没有日志。 */
 export function getGenerationLogPath(url: string) {

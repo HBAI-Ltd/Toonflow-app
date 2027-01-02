@@ -22,14 +22,15 @@
       <generationFailure v-if="failureReason" :message="failureReason" @close="generationState.dismissFailure" />
     </template>
     <template #titleActions>
-      <el-button v-if="logPath" :icon="IconInfoCircle" text title="生成信息" aria-label="生成信息" @click.stop="openGenerationInfo" />
+      <el-button v-if="logPath" :icon="IconInfoCircle" text title="视频详细信息" aria-label="视频详细信息" @click.stop="openGenerationInfo" />
+      <mediaDetails v-else-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerVersion="player?.originalVersion" :playerDuration="outputDuration" :playerDurationPreview="outputDurationPreview" :previewSourceVersion="outputPreviewVersion" />
     </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
       <el-button :icon="IconMusic" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
       <el-button :icon="IconLayersSubtract" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('separate')">分离音视频</el-button>
       <el-button :icon="IconScissors" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('trim')">截取片段</el-button>
-      <mediaHistory mediaType="video" :current="outputFile" :disabled="toolbarDisabled" @select="outputs.video = { dataType: 'VIDEO', value: $event }" />
+      <mediaHistory mediaType="video" :current="outputFile" :disabled="toolbarDisabled" @select="selectHistoryOutput" />
       <el-button :icon="IconReplace" :loading="uploading" :disabled="toolbarDisabled" text title="替换视频" aria-label="替换视频" @click.stop="toolMenu?.replaceSource('替换视频')">替换视频</el-button>
       <mediaToolMenu ref="toolMenu" :tools="actions?.tools ?? []" :source="outputFile" sourceKind="video" :importSource="setVideoFile" :disabled="toolbarDisabled || player?.capturing" @select="actions?.openTool($event)" />
     </template>
@@ -173,15 +174,23 @@
     </template>
   </nodeSkeleton>
   <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
-  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading || slotBusy" />
-  <generationInfo v-if="infoPath" v-model="infoVisible" :path="infoPath" />
+  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :clipSrc="player?.clipSource(previewUrl)" :disabled="generating || deleting || uploading || slotBusy" />
+  <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file" :src="infoSrc"
+    :detached="pinnedSlot !== activeSlot"
+    :playerVersion="player?.originalVersion"
+    :playerDuration="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDuration : undefined"
+    :playerDurationPreview="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputDurationPreview : undefined"
+    :previewSourceVersion="pinnedSlot === activeSlot && outputFile?.url === info.file.url ? outputPreviewVersion : ''" />
 </template>
 
 <script setup lang="ts">
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
+import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { locale, msg, t, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
-import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
+import { refreshedMediaUrl, useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { useVideoSource } from "@toonflow/node-shared/mediaSource";
 import { computed, inject, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
 import { ElButton, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconInfoCircle, IconSparkles, IconPlayerPlay, IconPlayerPause, IconTrash, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMagnet, IconMagnetOff } from "@tabler/icons-vue";
@@ -273,7 +282,8 @@ const sourceFile = computed(() => {
   return source?.dataType === "VIDEO" ? source.value : undefined;
 });
 const sourceUrl = files.useFileUrl(sourceFile, error => showNodeError(error, "原视频读取失败"));
-const trackPreview = useMediaPreview(sourceUrl, "video");
+const { src: trackSource } = useVideoSource(() => sourceUrl.value, () => sourceFile.value, computed(() => !!sourceUrl.value), files.getWorkspaceFiles);
+const trackPreview = useMediaPreview(trackSource, "video");
 const trackUrl = trackPreview.src;
 const sourceDuration = ref(0);
 const sourceAspect = ref(0);
@@ -823,20 +833,76 @@ function getGenerationInput(prompt: string, duration = data.value.duration): Omi
   };
 }
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
-// 当前结果是生成任务得到的视频时，标题栏悬停多一个“生成信息”按钮，查看节点文件夹里这次生成的日志。
 const logPath = computed(() => outputFile.value && getGenerationLogPath(outputFile.value.url));
-const infoPath = ref("");
-const infoVisible = ref(false);
+// 复用两个 files.useFileUrl 槽位：平时只占一个；打开详情期间若节点切换历史视频，另一槽位接管新输出，原视频待关窗后自动释放。
+const slotFiles = [shallowRef<NodeMediaValue>(), shallowRef<NodeMediaValue>()] as const;
+const slotRevisions = [ref(0), ref(0)] as const;
+const slotFailed = [false, false];
+const activeSlot = ref<0 | 1>(0);
+const pinnedSlot = ref<0 | 1>();
+function useSlotUrl(slot: 0 | 1) {
+  const src = files.useFileUrl(slotFiles[slot], error => {
+    slotFailed[slot] = true;
+    if (activeSlot.value === slot) showNodeError(error, "视频读取失败");
+    else console.error("读取视频详情失败", error);
+  });
+  return computed(() => refreshedMediaUrl(src.value, slotRevisions[slot].value));
+}
+const slotUrls = [useSlotUrl(0), useSlotUrl(1)] as const;
+const previewUrl = computed(() => slotUrls[activeSlot.value].value);
+const infoSrc = computed(() => pinnedSlot.value === undefined ? "" : slotUrls[pinnedSlot.value].value);
+const sameMedia = (left?: NodeMediaValue, right?: NodeMediaValue) => left?.url === right?.url && left?.mimeType === right?.mimeType;
 
-function openGenerationInfo() {
-  infoPath.value = logPath.value ?? "";
-  infoVisible.value = true;
+function syncOutputSlot(next: NodeMediaValue | undefined, refresh = false) {
+  const current = activeSlot.value;
+  if (!refresh && sameMedia(slotFiles[current].value, next) && !slotFailed[current]) return;
+  const pinned = pinnedSlot.value;
+  if (!refresh && pinned !== undefined && next && sameMedia(slotFiles[pinned].value, next) && !slotFailed[pinned]) {
+    activeSlot.value = pinned;
+    if (current !== pinned) slotFiles[current].value = undefined;
+    return;
+  }
+  const target: 0 | 1 = pinned === current ? (current === 0 ? 1 : 0) : current;
+  activeSlot.value = target;
+  slotFailed[target] = false;
+  slotRevisions[target].value = refresh ? Date.now() : 0;
+  slotFiles[target].value = next ? { ...next } : undefined;
 }
 
-const previewUrl = files.useFileUrl(
-  outputFile,
-  (error) => showNodeError(error, "视频读取失败")
-);
+watch(outputFile, next => syncOutputSlot(next), { immediate: true });
+
+function selectHistoryOutput(value: NodeMediaValue) {
+  const next = { ...value };
+  if (outputFile.value?.url === next.url) invalidate();
+  outputs.value.video = { dataType: "VIDEO", value: next };
+  syncOutputSlot(next, true);
+}
+
+const info = shallowRef<{ path: string; file: NodeMediaValue }>();
+const infoVisible = ref(false);
+watch(infoVisible, visible => {
+  if (visible) return;
+  const pinned = pinnedSlot.value;
+  pinnedSlot.value = undefined;
+  info.value = undefined;
+  if (pinned !== undefined && pinned !== activeSlot.value) {
+    slotFailed[pinned] = false;
+    slotFiles[pinned].value = undefined;
+  }
+});
+
+function openGenerationInfo() {
+  if (!outputFile.value || !logPath.value) return;
+  const current = activeSlot.value;
+  if (slotFailed[current]) {
+    slotFailed[current] = false;
+    slotFiles[current].value = { ...outputFile.value };
+  }
+  pinnedSlot.value = current;
+  // 同一任务的多个结果可能共用日志，打开时同时固定文件和日志路径。
+  info.value = { path: logPath.value, file: { ...outputFile.value } };
+  infoVisible.value = true;
+}
 type PreviewMode = "clip" | "full" | "result";
 const previewMode = ref<PreviewMode>("result");
 const clipPlaying = computed(() => previewMode.value === "clip" && !!player.value?.playing);
@@ -855,8 +921,11 @@ watch(clipPlaying, (playing, _previous, onCleanup) => {
 });
 const displayUrl = computed(() => previewMode.value === "result" ? previewUrl.value || sourceUrl.value : sourceUrl.value);
 const displayFile = computed(() => previewMode.value === "result" && outputFile.value ? outputFile.value : sourceFile.value);
+const outputDuration = computed(() => player.value?.sourceSrc() === previewUrl.value && player.value.duration > 0 ? player.value.duration : undefined);
+const outputDurationPreview = computed(() => outputDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
+const outputPreviewVersion = computed(() => player.value?.sourceSrc() === previewUrl.value ? player.value.previewSourceVersion : "");
 // 节点记住正在显示的视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
-const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(displayFile);
+const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize, invalidate } = useMediaSize(displayFile, () => player.value?.previewSourceVersion || player.value?.originalVersion);
 watch(videoAspect, async () => {
   await nextTick();
   updateNodeInternals();

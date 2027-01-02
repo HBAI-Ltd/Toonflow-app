@@ -1,14 +1,15 @@
 import * as native from "node:fs";
 import * as promises from "node:fs/promises";
 import stubborn from "stubborn-fs";
+import { addAbortSignal } from "node:stream";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { acquireFileAccess, withFileAccess, withSyncFileAccess } from "./access.ts";
-import { assertLocal, isStoragePath, remote, remoteCopyFile, remoteCp, remoteRename } from "./storage.ts";
+import { assertLocal, isStoragePath, openStorageResponse, remote, remoteCopyFile, remoteCp, remoteRename } from "./storage.ts";
 
 export { withFileAccess } from "./access.ts";
 export { isAtomicTemporary } from "./atomicTemporary.ts";
-export { isStoragePath, mountStorage } from "./storage.ts";
+export { isStoragePath, mountStorage, openStorageResponse, storageEtag, storageSize } from "./storage.ts";
 export type { StorageBackend, StorageDriver, StorageObject } from "./storage.ts";
 export { constants } from "node:fs";
 export type { Dirent, Stats, PathLike, Dir, ReadStream, WriteStream } from "node:fs";
@@ -200,6 +201,54 @@ export function createReadStream(path: native.PathLike, options?: BufferEncoding
   if (stored) return stored.createReadStream(options as Parameters<typeof stored.createReadStream>[0]);
   return createPathStream(path, options, "r", native.createReadStream);
 }
+
+/** 只读文件开头。HTTP 存储忽略范围时立即取消，避免退回整份下载。 */
+export async function readFilePrefix(path: string, length: number, signal?: AbortSignal) {
+  return (await readFilePrefixWithSize(path, length, signal))?.bytes;
+}
+
+/** 总长度取自同一次范围响应，不能拿另一次查询的长度代替。 */
+export async function readFilePrefixWithSize(path: string, length: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array<ArrayBuffer>; totalSize?: number; modified?: string; etag?: string } | undefined> {
+  if (!Number.isSafeInteger(length) || length <= 0) throw new RangeError("Invalid prefix length");
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(15000);
+  const readSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await openStorageResponse(path, { start: 0, end: length }, readSignal);
+  if (!response) {
+    const stream = addAbortSignal(readSignal, createReadStream(path, { start: 0, end: length - 1 }));
+    const bytes = await readBounded(stream, length);
+    if (bytes && bytes.length < length && bytes.length !== (await stat(path)).size) return;
+    return bytes && { bytes, totalSize: bytes.length < length ? bytes.length : undefined };
+  }
+  const range = /^bytes 0-(\d+)\/(\d+|\*)$/i.exec(response.headers.get("content-range") ?? "");
+  const totalSize = range && range[2] !== "*" ? Number(range[2]) : undefined;
+  const expected = Math.min(length, totalSize ?? length);
+  const declared = response.headers.get("content-length");
+  if (response.status !== 206 || !response.body || !range || expected < 1 || Number(range[1]) + 1 !== expected
+    || (declared !== null && Number(declared) !== expected)) {
+    await response.body?.cancel();
+    return;
+  }
+  const bytes = await readBounded(response.body, expected);
+  if (bytes?.length === expected) return {
+    bytes, totalSize,
+    modified: response.headers.get("last-modified") ?? undefined,
+    etag: response.headers.get("etag") ?? undefined,
+  };
+}
+
+// 分块传输可以省略长度，按请求范围限制内存，超过上限立即停止读取。
+async function readBounded(stream: AsyncIterable<Uint8Array>, limit: number) {
+  const bytes = new Uint8Array(limit);
+  let offset = 0;
+  for await (const part of stream) {
+    if (part.length > limit - offset) return;
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes.subarray(0, offset);
+}
+
 export function createWriteStream(path: native.PathLike, options?: BufferEncoding | PathStreamOptions<native.WriteStreamOptions>) {
   // ACT: 文件存储暂不支持流式写入，需要时用后端的分片上传实现。
   assertLocal("open", path);

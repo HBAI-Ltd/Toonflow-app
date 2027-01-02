@@ -1,8 +1,8 @@
 <template>
-  <el-dialog v-model="visible" title="生成信息" width="min(640px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
+  <el-dialog v-model="visible" title="视频详细信息" width="min(640px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
     <div class="generationInfo nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
-      <p v-if="!log" class="infoMessage" :role="loadError ? 'alert' : 'status'">{{ loadError || "正在读取…" }}</p>
-      <template v-else>
+      <p v-if="loading || loadError" class="infoMessage" :role="loadError ? 'alert' : 'status'">{{ loadError || "正在读取生成信息…" }}</p>
+      <template v-if="log">
         <div class="infoSummary">
           <div class="totalBlock">
             <span class="totalValue">{{ (total / unit.size).toFixed(1) }}</span>
@@ -33,13 +33,19 @@
           </div>
           <p class="axisCaption">耗时（{{ unit.label }}）</p>
         </div>
+      </template>
+      <section class="infoSection">
+        <h3 v-if="log">文件信息</h3>
+        <mediaFileInfo mediaType="video" :file="file" :src="src" :detached="detached" :playerVersion="playback?.version" :playerDuration="playback?.duration" :playerDurationPreview="playback?.preview" :previewSourceVersion="playback?.source" />
+      </section>
+      <template v-if="log">
         <section class="infoSection">
           <h3>任务</h3>
           <dl class="infoGrid">
             <div><dt>模型</dt><dd>{{ log.modelId }}</dd></div>
             <div><dt>供应商</dt><dd>{{ log.providerId }}</dd></div>
             <div><dt>开始</dt><dd>{{ formatDate(log.startedAt) }}</dd></div>
-            <div><dt>结束</dt><dd>{{ log.endedAt ? formatDate(log.endedAt) : "进行中" }}</dd></div>
+            <div><dt>结束</dt><dd>{{ log.endedAt === undefined ? "进行中" : formatDate(log.endedAt) }}</dd></div>
             <div class="wide"><dt>Toonflow 任务</dt><dd class="code">{{ log.taskId }}</dd></div>
             <div v-if="log.providerTaskId" class="wide"><dt>供应商任务</dt><dd class="code">{{ log.providerTaskId }}</dd></div>
           </dl>
@@ -75,12 +81,20 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { ElAlert, ElDialog, ElTag } from "element-plus";
 import { IconChevronRight } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
-import { formatDuration, type GenerationLog, type GenerationLogEntry } from "../generationLog";
+import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
+import mediaFileInfo from "@toonflow/node-shared/mediaFileInfo";
+import { formatDuration, generationLogSchema, type GenerationLog, type GenerationLogEntry } from "../generationLog";
 
-const props = defineProps<{ path: string }>();
+const props = defineProps<{ path: string; file: NodeMediaValue; src: string; detached?: boolean; playerVersion?: string | File; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
 const visible = defineModel<boolean>({ required: true });
 const files = useNodeFiles();
+// 只在切换历史时保留打开瞬间的播放器信息，避免把旧时长配给新版本。
+const playback = computed<{ version?: string | File; duration?: number; preview?: boolean; source?: string } | undefined>(previous => {
+  if (props.detached) return previous;
+  return { version: props.playerVersion, duration: props.playerDuration, preview: props.playerDurationPreview, source: props.previewSourceVersion };
+});
 const log = shallowRef<GenerationLog>();
+const loading = ref(false);
 const loadError = ref("");
 const requestsOpen = ref(false);
 const hover = shallowRef<{ index: number; x: number; time: number }>();
@@ -97,7 +111,7 @@ const units = [
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-const end = computed(() => log.value?.endedAt ?? Date.now());
+const end = computed(() => log.value?.endedAt === undefined ? Date.now() : log.value.endedAt);
 const total = computed(() => log.value ? Math.max(0, end.value - log.value.startedAt) : 0);
 const unit = computed(() => units.find(item => total.value < item.below) ?? units[units.length - 1]);
 /** 轨道上的格子：任务建好到开始执行的等待画成空格，其余每段阶段一格；start 是相对任务开始的毫秒数。 */
@@ -137,16 +151,23 @@ watch(() => visible.value && props.path, async (path, _previous, onCleanup) => {
   onCleanup(() => { cancelled = true; });
   log.value = undefined;
   loadError.value = "";
+  loading.value = !!path;
+  requestsOpen.value = false;
+  hover.value = undefined;
   if (!path) return;
   try {
-    const value = await files.getWorkspaceFiles().readJson<GenerationLog>(path);
+    const value = await files.getWorkspaceFiles().readJson<unknown>(path);
     if (cancelled) return;
-    if (value?.toonflowTaskLog !== true || !Array.isArray(value.entries)) throw new Error("生成记录格式无效");
-    log.value = value;
+    const result = generationLogSchema.safeParse(value);
+    if (result.success) log.value = result.data;
+    else loadError.value = "生成记录异常";
   } catch (error) {
     if (cancelled) return;
-    const code = (error as { response?: { data?: { data?: { code?: string } } } })?.response?.data?.data?.code;
-    loadError.value = code === "ENOENT" ? "这个结果没有生成记录" : error instanceof Error ? error.message : "生成记录读取失败";
+    const response = (error as { response?: { status?: number; data?: { data?: { code?: string } } } })?.response;
+    if (response?.status === 404 || response?.data?.data?.code === "ENOENT") return;
+    loadError.value = error instanceof SyntaxError ? "生成记录异常" : "生成记录读取失败";
+  } finally {
+    if (!cancelled) loading.value = false;
   }
 }, { immediate: true });
 
@@ -179,10 +200,15 @@ function getPath(url: string) {
 .generationInfo {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--el-text-color-regular);
   font-size: 13px;
   line-height: 1.6;
+
+  > * { flex-shrink: 0; }
 
   .prepare { --stageColor: #93c0b4; }
   .submit { --stageColor: #d9bd8f; }
@@ -262,7 +288,7 @@ function getPath(url: string) {
   }
 
   .stageChart {
-    margin-top: 12px;
+    margin-top: 4px;
 
     .stageTrack {
       position: relative;
@@ -351,7 +377,7 @@ function getPath(url: string) {
 
   .infoSection {
     h3 {
-      margin: 0 0 10px;
+      margin: 0 0 8px;
       color: var(--el-text-color-primary);
       font-size: 13px;
       font-weight: 600;
@@ -361,7 +387,7 @@ function getPath(url: string) {
   .infoGrid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 20px;
+    gap: 8px 20px;
     margin: 0;
     padding: 14px 16px;
     border-radius: 8px;

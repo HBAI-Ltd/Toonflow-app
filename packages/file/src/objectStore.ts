@@ -1,4 +1,4 @@
-import { objectError, type StorageBackend, type StorageObject } from "./storage.ts";
+import { objectError, objectSize, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
 
 /** 发给对象存储的一个请求；key 是对象在桶里的完整键，不给 key 表示对桶本身的请求（如列举）。 */
 export type ObjectRequest = {
@@ -7,6 +7,7 @@ export type ObjectRequest = {
   query?: Record<string, string>;
   headers?: Record<string, string>;
   body?: Uint8Array;
+  signal?: AbortSignal;
 };
 /** 列举的一页；next 是接着列下一页要用的位置，没有更多时不给。 */
 export type ObjectListPage = { objects: StorageObject[]; prefixes: string[]; next?: string };
@@ -56,16 +57,28 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
   const failed = (response: Response) => objectStoreError(options.label, response);
 
   async function head(key: string) {
-    const response = await options.send({ method: "HEAD", key: base + key });
+    const response = await options.send({ method: "HEAD", key: base + key, headers: { "Accept-Encoding": "identity" } });
     if (response.status === 404) return undefined;
     if (!response.ok) return failed(response);
-    return { key, size: Number(response.headers.get("content-length") ?? 0), modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0 };
+    const etag = response.headers.get("etag")?.trim() || undefined;
+    return {
+      key,
+      ...objectSize(response.headers.get("content-length")),
+      modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0,
+      ...(etag ? { etag } : {}),
+    };
   }
 
-  async function open(key: string, range?: { start: number; end?: number }) {
+  async function open(key: string, range?: { start: number; end?: number }, signal?: AbortSignal) {
     const response = await options.send({
-      method: "GET", key: base + key, headers: range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : undefined,
+      method: "GET", key: base + key,
+      headers: { "Accept-Encoding": "identity", ...(range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : {}) },
+      signal,
     });
+    if (signal?.aborted) {
+      await response.body?.cancel().catch(() => {});
+      throw signal.reason ?? new DOMException("请求已中止", "AbortError");
+    }
     if (response.status === 404) { await response.body?.cancel(); throw objectError("ENOENT", key); }
     if (!response.ok) return failed(response);
     return response;
@@ -78,27 +91,13 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
 
   return {
     head,
+    openResponse: open,
     async read(key, range) {
       const response = await open(key, range);
       return await ranged(response, range) ?? new Uint8Array(await response.arrayBuffer());
     },
     stream(key, range) {
-      // 同步返回一个流，请求到第一次读取时才发。
-      let reader: { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(reason?: unknown): Promise<void> } | undefined;
-      const start = async () => {
-        const response = await open(key, range);
-        const slice = await ranged(response, range);
-        return (slice ? new Response(slice) : response).body!.getReader();
-      };
-      return new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          reader ??= await start();
-          const { done, value } = await reader.read();
-          if (done || !value) controller.close();
-          else controller.enqueue(value);
-        },
-        async cancel(reason) { await reader?.cancel(reason); },
-      });
+      return storageStream(signal => open(key, range, signal), response => ranged(response, range));
     },
     async write(key, content, settings) {
       // 先查一次再带上服务自己的“禁止覆盖”写入：桶开了版本控制时禁止覆盖不生效，先查能挡住绝大多数情况。

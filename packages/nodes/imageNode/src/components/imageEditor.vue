@@ -77,9 +77,9 @@ import type { ImageEditMode } from "./imageEditMenu.vue";
 import imageTransformDialog, { type ImageTransform } from "./imageTransformDialog.vue";
 
 // file 是 src 对应的工作区文件，用于读取与缩放相称的缩略图；不传时始终显示原图。eager 表示节点还不知道这张图的尺寸，需要读取原图得到。
-const props = defineProps<{ src: string; file?: NodeMediaValue; eager?: boolean; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
+const props = defineProps<{ src: string; file?: NodeMediaValue; thumbnailRevision?: number; eager?: boolean; alt: string; toolbarTarget?: HTMLElement; disabled?: boolean; imageFormat?: string }>();
 const emit = defineEmits<{ error: [error: Error] }>();
-const { src: previewSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "image");
+const { src: previewSrc, sourceVersion: previewSourceVersion, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "image");
 const previewFailure = computed(() => props.imageFormat && previewError.value ? `无法处理这张 ${props.imageFormat} 图片：${previewError.value}。可先转为 PNG 或 JPEG 再导入。` : previewError.value);
 watch(previewError, message => { if (message) emit("error", new Error(previewFailure.value)); });
 const { node } = useNode();
@@ -158,7 +158,7 @@ function leaveCanvas(event: PointerEvent) {
 // 除了编辑和挂到文档，其余都按页面共用的原文件额度读取（见 useOriginalSlot），选中、扫过再多节点，同时读进来的原图也有上限。
 // 原图读完之前继续用缩略图占位，放大时不会先变成空白。
 const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
-const { image: thumbnailImage, active: thumbnailActive, coarse } = useMediaThumbnail(() => props.file);
+const { image: thumbnailImage, active: thumbnailActive, coarse } = useMediaThumbnail(() => props.file, () => props.thumbnailRevision);
 const visible = useNodeVisible();
 const inView = useNodeInViewport();
 const inDocument = computed(() => !!documentContext?.targets.has(node.id));
@@ -499,7 +499,7 @@ async function saveEdit(edit?: ImageTransform) {
       controller.signal.throwIfAborted();
       addNodes([{ id, type: "remote-imageNode", position: { x, y }, data: {
         label: `${node.data.label || "图片"} - ${edit?.label ?? "标记"}`,
-        mediaSize: { url: path, width, height },
+        mediaSize: { url: path, width, height, preview: false },
         outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } },
       } }]);
       addEdges([{ id: crypto.randomUUID(), source: node.id, sourceHandle: "image", target: id, targetHandle: "in" }]);
@@ -569,7 +569,7 @@ async function createInpaint(input: InpaintDraftInput, signal: AbortSignal) {
   }
 }
 
-defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, preparingPreview, previewError });
+defineExpose({ mode, busy, start, cancel, createInpaint, previewSrc, previewSourceVersion, preparingPreview, previewError });
 </script>
 
 <style scoped lang="scss">

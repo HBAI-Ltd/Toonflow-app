@@ -107,7 +107,7 @@ export async function importCanvasFiles(sources: (File | string)[], position: { 
       if (!availableNodes.some(node => node.type === type)) throw new Error(`${file.name}：请先安装并启用对应的基础节点`);
       let output: NodeOutput | undefined;
       let textSnapshot: string | undefined;
-      let mediaSize: { url: string; width: number; height: number } | undefined;
+      let mediaSize: { url: string; width: number; height: number; preview: false } | undefined;
       if (kind === "text") {
         textSnapshot = await file.text();
       } else {
@@ -116,7 +116,7 @@ export async function importCanvasFiles(sources: (File | string)[], position: { 
         if (kind === "image" && context.readImageSize) {
           signal.throwIfAborted();
           const size = await files.imageSize(copiedPath).catch(() => undefined);
-          if (size && size.width > 0 && size.height > 0) mediaSize = { url: copiedPath, ...size };
+          if (size && size.width > 0 && size.height > 0) mediaSize = { url: copiedPath, ...size, preview: false };
         }
         output = { dataType: kind === "image" ? "IMAGE" : kind === "audio" ? "AUDIO" : "VIDEO", value: { url: copiedPath, mimeType } };
       }

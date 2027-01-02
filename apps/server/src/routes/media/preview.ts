@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { raw, Router } from "express";
 import { z } from "zod";
 import { validateFields } from "@/lib/middleware";
@@ -27,7 +28,8 @@ export default Router().post("/",
       if (req.aborted || res.destroyed) controller.abort();
       const preview = await u.mediaPreview.createPreview(req.body, kindSchema.parse(req.query.kind), controller.signal);
       controller.signal.throwIfAborted();
-      res.set({ "Content-Type": preview.mimeType, "Cache-Control": "no-store" }).send(preview.data);
+      const digest = createHash("sha256").update(req.body).digest("hex");
+      res.set({ "Content-Type": preview.mimeType, "Cache-Control": "no-store", "X-Toonflow-Source-Digest": digest }).send(preview.data);
     } finally {
       res.off("close", close);
       req.off("aborted", close);

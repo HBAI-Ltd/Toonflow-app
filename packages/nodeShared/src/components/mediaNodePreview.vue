@@ -27,7 +27,7 @@ import { generationNoticeKey, referenceChangesKey } from "../generationChanges";
 const detailStyle = { maxWidth: "min(360px, 80vw)", maxHeight: "40vh", overflow: "auto", overflowWrap: "anywhere", whiteSpace: "pre-wrap" } as const;
 // 原图或视频加载后报告它的像素尺寸，由节点用 useMediaSize 的 remember 记住；缩略图不经过这里。
 const props = defineProps<{ src: string; hideReferenceNotice?: boolean; retrieveDisabled?: boolean }>();
-const emit = defineEmits<{ size: [width: number, height: number] }>();
+const emit = defineEmits<{ size: [width: number, height: number, preview: boolean] }>();
 const references = inject(referenceChangesKey, undefined);
 const notice = inject(generationNoticeKey, undefined);
 const referenceNotice = computed(() => props.hideReferenceNotice ? undefined : references?.changes.value?.message);
@@ -43,7 +43,19 @@ function readSize(event: Event) {
   const [width, height] = media instanceof HTMLImageElement
     ? [media.naturalWidth, media.naturalHeight]
     : [media.videoWidth, media.videoHeight];
-  if (width && height) emit("size", width, height);
+  if (!width || !height) return;
+  // 兼容预览（如 FFmpeg 补边转码后的视频）地址与原文件不同，标记为预览尺寸以免覆盖原文件元数据。
+  if (media instanceof HTMLVideoElement && media.dataset.originalSrc === props.src) {
+    emit("size", width, height, false);
+    return;
+  }
+  let preview = false;
+  try {
+    preview = media.currentSrc !== new URL(props.src, document.baseURI).href;
+  } catch {
+    preview = media.currentSrc !== props.src;
+  }
+  emit("size", width, height, preview);
 }
 </script>
 

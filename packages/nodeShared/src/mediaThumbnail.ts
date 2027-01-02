@@ -75,7 +75,7 @@ export function useNodeInViewport() {
  * coarse 表示现在用的这一档不够清晰（放大到超过最大一档，或同屏节点太多而少用了高档位）。调用方只在用户看这个节点时（指针移上去、选中）
  * 改为显示原文件，不为视口里的每个节点都读一份：节点叠在一起时，放大后和视口相交的节点可以有上百个，原文件一起读进来会占满内存、卡住画面。
  */
-export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
+export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefined>, revision?: () => number | undefined) {
   const { node } = useNode();
   const { level, nearby, zooming, moving } = useZoomLevel();
   const visible = useNodeVisible();
@@ -89,7 +89,7 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
     if (!path || !thumbnailKind(path)) return;
     try {
       const files = getWorkspaceFiles();
-      return files.thumbnailUrl ? { path, files } : undefined;
+      return files.thumbnailUrl ? { path, files, revision: revision?.() ?? 0 } : undefined;
     } catch { return; }
   });
   // 单 HTML 宿主把 img.src 换成 Blob 地址。按工作区文件和档位识别已显示的图，排到时才生成地址。
@@ -133,7 +133,7 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
       try {
         loading = new Image();
         loading.fetchPriority = "low";
-        loading.src = target.files.thumbnailUrl!(target.path, size);
+        loading.src = refreshedMediaUrl(target.files.thumbnailUrl!(target.path, size), target.revision);
         await loading.decode();
         if (!current) return;
         displayed.value = { size, image: loading };
@@ -174,26 +174,37 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
  * 图片的尺寸在节点靠近视口后向宿主查询一次。视频、宿主不提供查询或查询不到时 unknown 为 true，
  * 调用方加载原文件，并在读到尺寸后调用 remember。
  */
-export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
+export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>, videoVersion?: () => string | File | undefined) {
   const { node } = useNode();
   const { getWorkspaceFiles } = useNodeFiles();
   const collab = useNodeCollab();
   const ready = useNodePreviewReady();
+  const revision = ref(0);
+  function invalidate() {
+    measured.value = undefined;
+    (node.data as { mediaSize?: unknown }).mediaSize = undefined;
+    revision.value++;
+  }
   const querying = ref(false);
-  const measured = shallowRef<{ url: string; width: number; height: number }>();
+  const measured = shallowRef<{ url: string; width: number; height: number; preview?: boolean; version?: string }>();
   const size = computed(() => {
     const path = toValue(file)?.url;
     return savedMediaSize(node.data, path) ?? (measured.value?.url === path ? measured.value : undefined);
   });
-  function remember(width: number, height: number) {
+  function remember(width: number, height: number, preview = false) {
     const path = toValue(file)?.url;
-    if (!path || !(width > 0) || !(height > 0) || (size.value?.width === width && size.value.height === height)) return;
+    if (!path || !(width > 0) || !(height > 0)) return;
+    // 只有同一版视频才优先保留原片尺寸。临时地址和浏览器 File 不能随画布保存。
+    const source = videoVersion?.();
+    const version = typeof source === "string" && source && !source.startsWith("blob:") ? source : undefined;
+    if (preview && size.value?.preview === false && (!videoVersion || !source || (version && size.value.version === version))) return;
+    if (size.value?.width === width && size.value.height === height && size.value.preview === preview && size.value.version === version) return;
     // 换素材的一方保存尺寸。接收方可能先解码完成，不能因为补齐尺寸回发整份节点。
-    const next = { url: path, width, height };
+    const next = { url: path, width, height, preview, ...(version ? { version } : {}) };
     if (collab?.isRemoteChange?.(node.id)) measured.value = next;
     else (node.data as { mediaSize?: unknown }).mediaSize = next;
   }
-  watch([() => toValue(file)?.url, ready, () => !!size.value], ([path, visible, known], _previous, onCleanup) => {
+  watch([() => toValue(file)?.url, ready, () => !!size.value, revision], ([path, visible, known], _previous, onCleanup) => {
     if (measured.value && measured.value.url !== path) measured.value = undefined;
     querying.value = false;
     if (!path || !visible || known || thumbnailKind(path) !== "image") return;
@@ -209,18 +220,27 @@ export function useMediaSize(file: MaybeRefOrGetter<NodeMediaValue | undefined>)
   const aspect = ref(0);
   watch(size, value => { if (value) aspect.value = value.width / value.height; }, { immediate: true, flush: "sync" });
   return {
-    resolution: computed(() => size.value ? `${size.value.width}x${size.value.height}` : ""),
+    resolution: computed(() => size.value?.preview === false ? `${size.value.width}x${size.value.height}` : ""),
     aspect,
     unknown: computed(() => !size.value && !querying.value),
     remember,
+    invalidate,
   };
+}
+
+// 显式重选同一路径时让浏览器重新读取。单文件版已经分配了新的 Blob 地址。
+export function refreshedMediaUrl(src: string, revision: number) {
+  if (!revision || !src || src.startsWith("blob:")) return src;
+  const url = new URL(src, document.baseURI);
+  url.searchParams.set("refresh", String(revision));
+  return url.href;
 }
 
 /** 节点记住的当前文件的像素尺寸（见 useMediaSize），记的不是这个文件或没有记时为 undefined。 */
 export function savedMediaSize(data: unknown, path: string | undefined) {
-  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown } }).mediaSize;
-  return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && saved.width > 0 && saved.height > 0
-    ? { width: saved.width, height: saved.height } : undefined;
+  const saved = (data as { mediaSize?: { url?: unknown; width?: unknown; height?: unknown; preview?: unknown; version?: unknown } }).mediaSize;
+  return path && saved?.url === path && typeof saved.width === "number" && typeof saved.height === "number" && Number.isSafeInteger(saved.width) && Number.isSafeInteger(saved.height) && saved.width > 0 && saved.height > 0
+    ? { width: saved.width, height: saved.height, version: typeof saved.version === "string" ? saved.version : undefined, preview: typeof saved.preview === "boolean" ? saved.preview : undefined } : undefined;
 }
 
 // ACT: 页面上同时加载的原文件（原图、视频本身）按估算的内存合计不超过这么多：原图按解码后每像素 4 字节算，视频按 originalVideoCost 算，

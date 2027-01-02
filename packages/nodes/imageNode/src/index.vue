@@ -14,6 +14,9 @@
     @fullscreen="previewVisible = true"
     :mediaAspect="previewFile ? imageAspect : 0">
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
+    <template #titleActions>
+      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" :previewSourceVersion="editor?.previewSourceVersion" />
+    </template>
     <template #topActions>
       <el-button v-if="comparison" :icon="IconColumns2" text @click.stop="compareVisible = true">对比原图</el-button>
       <imageEditMenu :disabled="toolsDisabled || toolDialog?.busy || !outputFile || !previewUrl || editor?.preparingPreview || !!editor?.previewError" @select="startEditor" />
@@ -92,6 +95,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { IconColumns2, IconPhoto, IconUpload, IconLibraryPhoto, IconReplace, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconChevronDown } from "@tabler/icons-vue";
 import { ElButton, ElImageViewer, ElMessage } from "element-plus";

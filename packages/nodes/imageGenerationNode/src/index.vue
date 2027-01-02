@@ -22,6 +22,9 @@
       <generationFailure v-if="previewFailure" :message="previewFailure" @close="generationState.dismissFailure" />
     </template>
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
+    <template #titleActions>
+      <mediaDetails v-if="outputFile?.url" mediaType="image" :file="outputFile" :src="previewUrl" :previewSourceVersion="editor?.previewSourceVersion" />
+    </template>
     <template #topActions>
       <imageEditMenu :disabled="toolsDisabled || toolDialog?.busy || !outputFile || !previewUrl || editor?.preparingPreview || !!editor?.previewError" @select="startEditor" />
       <el-button class="panoramaButton" :icon="IconPanoramaHorizontal" :disabled="toolDialog?.busy || generating || deleting || uploading || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || panorama?.busy || !previewUrl" text title="全景图" aria-label="全景图" @click.stop="panorama?.open($event)">全景图<icon-chevron-down class="menuChevron" :size="14" /></el-button>
@@ -29,7 +32,7 @@
       <el-button :icon="IconSun" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="调整光线" aria-label="调整光线" @click.stop="openLighting">调整光线</el-button>
       <el-button :icon="IconCameraRotate" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="更换视角" aria-label="更换视角" @click.stop="openMultiAngle">更换视角</el-button>
       <el-button :icon="IconLayoutGrid" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl" :loading="gridSplit?.splitting" text title="分格切图" aria-label="分格切图" @click.stop="gridSplit?.open($event)">分格切图</el-button>
-      <mediaHistory mediaType="image" :current="outputFile" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy" @select="outputs.image = { dataType: 'IMAGE', value: $event }" />
+      <mediaHistory mediaType="image" :current="outputFile" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy" @select="selectHistoryOutput" />
       <el-button :icon="IconReplace" :loading="uploading" :disabled="toolDialog?.busy || generating || deleting || lighting?.generating || multiAngle?.generating || panorama?.busy" text title="替换图片" aria-label="替换图片" @click.stop="toolMenu?.replaceSource('替换图片')">替换图片</el-button>
       <mediaToolMenu ref="toolMenu" :tools="imageTools" :source="outputFile" sourceKind="image" :importSource="setImageFile" :disabled="toolsDisabled || toolDialog?.busy" @select="openTool($event)" />
     </template>
@@ -44,6 +47,7 @@
         ref="editor"
         :src="previewUrl"
         :file="outputFile"
+        :thumbnailRevision="historyRevision"
         :toolbarTarget="paintToolbar"
         :disabled="generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy"
         alt="生成图片"
@@ -143,14 +147,15 @@
 </template>
 
 <script setup lang="ts">
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import generationMask from "@toonflow/node-shared/generationMask";
 import generationFailure from "@toonflow/node-shared/generationFailure";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
-import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
+import { refreshedMediaUrl, useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElOption, ElOptionGroup, ElImageViewer } from "element-plus";
 import { IconCheck, IconPhotoAi, IconSparkles, IconReplace, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconChevronDown } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeMediaValue, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
@@ -304,14 +309,24 @@ const inpaintGuideUrl = files.useFileUrl(
   () => data.value.inpaint?.guide ? { url: data.value.inpaint.guide, mimeType: "image/png" } : undefined,
   error => showNodeError(error, "重绘标注读取失败")
 );
-const previewUrl = files.useFileUrl(
+const fileUrl = files.useFileUrl(
   outputFile,
   (error) => showNodeError(error, "图片读取失败")
 );
+const historyRevision = ref(0);
+const previewUrl = computed(() => refreshedMediaUrl(fileUrl.value, historyRevision.value));
+watch(() => outputFile.value?.url, () => { historyRevision.value = 0; });
+function selectHistoryOutput(value: NodeMediaValue) {
+  if (outputFile.value?.url === value.url) {
+    invalidate();
+    historyRevision.value = Date.now();
+  }
+  outputs.value.image = { dataType: "IMAGE", value: { ...value } };
+}
 const imagePreviewUrl = computed(() => editor.value?.previewSrc || previewUrl.value);
 // 节点记住正在显示的图片（生成结果，或还没有结果时的重绘标注图）的像素尺寸：打开画布时不读原图就按最终大小排版，标题显示分辨率。
 const displayFile = computed(() => outputFile.value ?? (data.value.inpaint?.guide ? { url: data.value.inpaint.guide, mimeType: "image/png" } : undefined));
-const { resolution, aspect: imageAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(displayFile);
+const { resolution, aspect: imageAspect, unknown: sizeUnknown, remember: rememberSize, invalidate } = useMediaSize(displayFile);
 watch(imageAspect, async () => {
   await nextTick();
   updateNodeInternals();

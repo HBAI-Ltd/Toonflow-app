@@ -13,6 +13,9 @@
     @pointerover="hovered = $event.pointerType !== 'touch' && !($event.target as Element).closest('.floatingSlot')"
     @pointerleave="hovered = false"
     @fullscreen="player?.enterFullscreen()">
+    <template #titleActions>
+      <mediaDetails v-if="outputFile?.url" mediaType="video" :file="outputFile" :src="previewUrl" :playerVersion="player?.originalVersion" :playerDuration="playerDuration" :playerDurationPreview="playerDurationPreview" :previewSourceVersion="previewSourceVersion" />
+    </template>
     <template #topActions>
       <el-button :icon="IconCameraAi" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.createRetake()">片段重拍</el-button>
       <el-button :icon="IconMusic" text :disabled="!outputFile || toolbarDisabled" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
@@ -76,11 +79,12 @@
       </div>
     </mediaNodePreview>
   </nodeSkeleton>
-  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="uploading || exporting || slotBusy" />
+  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :clipSrc="player?.clipSource(previewUrl)" :disabled="uploading || exporting || slotBusy" />
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, provide, ref, watch } from "vue";
+import mediaDetails from "@toonflow/node-shared/mediaDetails";
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { IconVideo, IconUpload, IconLibraryPhoto, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconCameraAi, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
@@ -123,8 +127,11 @@ const previewUrl = files.useFileUrl(
   previewFile,
   (error) => showError(error, "视频读取失败")
 );
+const playerDuration = computed(() => player.value?.sourceSrc() === previewUrl.value && player.value.duration > 0 ? player.value.duration : undefined);
+const playerDurationPreview = computed(() => playerDuration.value !== undefined && player.value?.previewSrc !== previewUrl.value);
+const previewSourceVersion = computed(() => player.value?.sourceSrc() === previewUrl.value ? player.value.previewSourceVersion : "");
 // 节点记住视频的像素尺寸：打开画布时不加载视频就按最终大小排版，标题显示分辨率。
-const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(previewFile);
+const { resolution, aspect: videoAspect, unknown: sizeUnknown, remember: rememberSize } = useMediaSize(previewFile, () => player.value?.previewSourceVersion || player.value?.originalVersion);
 watch(videoAspect, async () => {
   await nextTick();
   updateNodeInternals();

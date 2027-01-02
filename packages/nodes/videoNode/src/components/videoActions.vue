@@ -14,7 +14,7 @@
     :style="{ maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(94vh - 12px)', overflow: 'auto' }">
     <div class="videoActionPanel nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
       <template v-if="action === 'trim'">
-        <videoPlayer class="clipPreview" :src="src" readOnly label="截取片段预览" @loadedmetadata="preview = $event.target as HTMLVideoElement" @ready="readDuration" />
+        <videoPlayer class="clipPreview" :src="clipSrc || src" readOnly label="截取片段预览" @loadedmetadata="preview = $event.target as HTMLVideoElement" @ready="readDuration" />
         <div class="clipTimeline" :class="{ unavailable: processing || !duration }">
           <div class="timelineHeader">
             <span>拖动左右边界，选择保留的片段</span>
@@ -72,7 +72,7 @@
       </div>
     </div>
   </el-dialog>
-  <mediaToolDialog ref="toolDialog" :file="file" :src="src" :disabled="disabled || processing || creatingRetake" :run="runVideoTool" />
+  <mediaToolDialog ref="toolDialog" :file="file" :src="clipSrc || src" :disabled="disabled || processing || creatingRetake" :run="runVideoTool" />
 </template>
 
 <script setup lang="ts">
@@ -93,7 +93,7 @@ import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
 import type { MediaToolSelection } from "@toonflow/node-shared/mediaTools";
 import { videoTools, runVideoTool } from "../videoTools";
 
-const props = defineProps<{ file?: NodeMediaValue; src: string; disabled?: boolean }>();
+const props = defineProps<{ file?: NodeMediaValue; src: string; clipSrc?: string; disabled?: boolean }>();
 const { node } = useNode();
 const { addNodes, findNode, getNodes, nodeTypes } = useVueFlow();
 const createConnectedNode = useCreateConnectedNode();

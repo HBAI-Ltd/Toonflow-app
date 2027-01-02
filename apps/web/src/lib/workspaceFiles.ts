@@ -81,10 +81,27 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   // 图片、音视频元素直接读取文件接口，地址只由目录与相对路径决定，没有需要回收或会失效的对象；保留租约形态供调用方沿用。
   // 媒体文件由浏览器缓存并每次向服务端确认。画布缩小时只读缩略图，原图和视频到放大、选中或编辑时才读取。
+  function mediaReadUrl(path: string, options: { version?: string; digest?: "true" | "content"; probe?: boolean } = {}) {
+    const params = new URLSearchParams({ directory: getDirectory(), path });
+    if (options.version) params.set("mediaVersion", options.version);
+    if (options.digest) params.set("digest", options.digest);
+    if (options.probe) params.set("mediaProbe", "true");
+    return new URL(`/api/workspaces/files/read?${params}`, window.location.origin).href;
+  }
+
   function acquireUrl(path: string) {
-    const url = new URL(`/api/workspaces/files/read?${new URLSearchParams({ directory: getDirectory(), path })}`, window.location.origin).href;
+    const url = mediaReadUrl(path);
     return { url: Promise.resolve(url), release() {} };
   }
+
+  // 静态站点可以直接取得授权目录中的 File，浏览器按需解码同一份快照，不必经由 Worker 传回整段视频。
+  const mediaSnapshot = browserOnly ? async (path: string, signal: AbortSignal) => {
+    const directory = getDirectory();
+    const { getBrowserFile, isAtomicTemporary, withFileAccess } = await import("@toonflow2/webHook/file");
+    if (path.split("/").some(part => !part || isAtomicTemporary(part))) throw new Error("工作区内的相对路径无效");
+    const source = directory + "/" + path;
+    return withFileAccess([source], "read", () => getBrowserFile(source), signal);
+  } : undefined;
 
   // 画布缩小显示用的缩略图：最长边不超过 size（档位见 thumbnailSizes），服务端在原文件所在目录生成并保存，地址同样只由目录、路径和档位决定。
   function thumbnailUrl(path: string, size: number) {
@@ -92,8 +109,9 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // 图片的像素尺寸由服务端从文件头读出，页面不用为了排版和显示分辨率下载原图。
-  async function imageSize(path: string) {
-    const { data } = await client.get<{ data: { width: number; height: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true } });
+  async function imageSize(path: string, headerOnly = false, signal?: AbortSignal) {
+    if (headerOnly && browserOnly) throw new Error("浏览器工作区不支持只读取图片文件头");
+    const { data } = await client.get<{ data: { width: number; height: number; totalSize?: number; modified?: string; etag?: string } }>("/read", { params: { directory: getDirectory(), path, imageSize: true, mediaProbe: headerOnly || undefined }, signal });
     return data.data;
   }
 
@@ -177,5 +195,5 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, read, importImage, cloneProject, exportZip, acquireUrl, mediaReadUrl: browserOnly ? undefined : mediaReadUrl, mediaSnapshot, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
 }

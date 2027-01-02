@@ -13,8 +13,8 @@ export const driverPrompt = `你是 Toonflow 的文件存储接入助手，也�
 驱动是一个默认导出的对象，按下面的类型实现（这是 Toonflow 的接口约定，不需要我阅读或修改）：
 
 \`\`\`typescript
-/** 存储里的一个对象；key 是相对存储根、以 / 分隔的路径，不以 / 开头。 */
-type StorageObject = { key: string; size: number; modifiedAt: number };
+/** 存储里的一个对象；key 是相对存储根、以 / 分隔的路径，不以 / 开头；etag 为可选的存储原生版本标记。 */
+type StorageObject = { key: string; size: number; sizeUnknown?: boolean; modifiedAt: number; etag?: string };
 
 type StorageBackend = {
   /** 对象不存在时返回 undefined；key 指向的是目录时也返回 undefined。 */
@@ -23,6 +23,8 @@ type StorageBackend = {
   read(key: string, range?: { start: number; end?: number }): Promise<Uint8Array>;
   /** 同步返回一个读取流；请求放到流里去发。 */
   stream(key: string, range?: { start: number; end?: number }): ReadableStream<Uint8Array>;
+  /** 可选。返回同一次 GET 的原始响应，供文件接口验证版本和范围，end 不含。 */
+  openResponse?(key: string, range?: { start: number; end?: number }, signal?: AbortSignal): Promise<Response>;
   /** 整份写入；exclusive 为真而对象已存在时抛出 code 为 "EEXIST" 的错误。 */
   write(key: string, content: Uint8Array, options?: { exclusive?: boolean }): Promise<void>;
   /** 列出以 prefix 开头的对象；delimited 为真时只列一层，更深的层折叠进 prefixes。limit 是够用即止的提示：结果（对象和目录合计）达到这个数就可以不再往下列。 */
@@ -78,7 +80,7 @@ type StorageDriver = {
 下面是一个只演示结构的最小示例，接口是虚构的；真实实现必须依据我确认过的资料，不要照抄示例里的地址、参数和返回格式。
 
 \`\`\`typescript
-type StorageObject = { key: string; size: number; modifiedAt: number };
+type StorageObject = { key: string; size: number; sizeUnknown?: boolean; modifiedAt: number; etag?: string };
 type ByteRange = { start: number; end?: number };
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
@@ -120,7 +122,10 @@ export default {
       async head(key: string): Promise<StorageObject | undefined> {
         const response = await request(objectUrl(key), { method: "HEAD" });
         if (response.status === 404) return undefined;
-        return { key, size: Number(response.headers.get("content-length")), modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0 };
+        const length = response.headers.get("content-length");
+        const size = Number(length);
+        const known = length && /^\\d+$/.test(length.trim()) && Number.isSafeInteger(size);
+        return { key, size: known ? size : 0, sizeUnknown: !known, modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0 };
       },
       async read(key: string, range?: ByteRange) {
         const response = await request(objectUrl(key), { headers: rangeHeader(range) });
