@@ -779,11 +779,28 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = "";
 }
 
+function consumeTemplateApply() {
+  try {
+    const raw = localStorage.getItem("template_apply");
+    if (!raw) return;
+    localStorage.removeItem("template_apply");
+    const data = JSON.parse(raw) as { title?: unknown; content?: unknown };
+    const content = typeof data.content === "string" ? data.content.trim() : "";
+    if (!content) return;
+    seedText.value = content;
+    scheduleMeta();
+    ElMessage.success(`已载入模板：${typeof data.title === "string" ? data.title : "模板"}`);
+  } catch {
+    // 模板数据格式异常时忽略，不阻断成片面板初始化。
+  }
+}
+
 onMounted(() => {
   void ensureWorldState();
   void pipeline.loadFromWorkspace().catch(error => {
     console.warn("流水线产物读取失败", error);
   });
+  consumeTemplateApply();
   void loadDraft();
   void loadPreferenceRecords();
   void loadInboxSummaries();

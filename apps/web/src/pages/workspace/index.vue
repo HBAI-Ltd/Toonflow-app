@@ -68,6 +68,27 @@
     <promptPanel
       v-if="activePanel === 'prompt'"
       class="ptPanelRoot" />
+    <templateLibraryPanel
+      v-if="activePanel === 'templateLibrary'"
+      class="tlPanelRoot" />
+    <dataVizPanel
+      v-if="activePanel === 'dataViz'"
+      class="dvPanelRoot" />
+    <agentCommandPanel
+      v-if="activePanel === 'agentCommand'"
+      class="acPanelRoot" />
+    <directorPanel
+      v-if="activePanel === 'director'"
+      class="drPanelRoot" />
+    <audioPanel
+      v-if="activePanel === 'audio'"
+      class="auPanelRoot" />
+    <editingPanel
+      v-if="activePanel === 'editing'"
+      class="edPanelRoot" />
+    <aestheticPanel
+      v-if="activePanel === 'aesthetic'"
+      class="aePanelRoot" />
     <complianceHubPanel
       v-if="activePanel === 'complianceHub'"
       class="chPanelRoot"
@@ -323,6 +344,13 @@ const storyboardPanel = createAsyncPanel(() => import("./panels/storyboard/index
 const storyboardScriptPanel = createAsyncPanel(() => import("./panels/storyboardScript/index.vue"));
 const novelPanel = createAsyncPanel(() => import("./panels/novel/index.vue"));
 const promptPanel = createAsyncPanel(() => import("./panels/prompt/index.vue"));
+const templateLibraryPanel = createAsyncPanel(() => import("./panels/templateLibrary/index.vue"));
+const dataVizPanel = createAsyncPanel(() => import("./panels/dataViz/index.vue"));
+const agentCommandPanel = createAsyncPanel(() => import("./panels/agentCommand/index.vue"));
+const directorPanel = createAsyncPanel(() => import("./panels/director/index.vue"));
+const audioPanel = createAsyncPanel(() => import("./panels/audio/index.vue"));
+const editingPanel = createAsyncPanel(() => import("./panels/editing/index.vue"));
+const aestheticPanel = createAsyncPanel(() => import("./panels/aesthetic/index.vue"));
 const complianceHubPanel = createAsyncPanel(() => import("./panels/complianceHub/index.vue"));
 const growthHubPanel = createAsyncPanel(() => import("./panels/growthHub/index.vue"));
 const businessHubPanel = createAsyncPanel(() => import("./panels/businessHub/index.vue"));
@@ -389,6 +417,13 @@ const secondaryPanelOptions = [
   { label: "分镜剧本", value: "storyboardScript", icon: IconMovie },
   { label: "小说改剧", value: "novel", icon: IconBook2 },
   { label: "提示词", value: "prompt", icon: IconWand },
+  { label: "模板库", value: "templateLibrary", icon: IconBook },
+  { label: "数据可视化", value: "dataViz", icon: IconChartLine },
+  { label: "Agent 指挥", value: "agentCommand", icon: IconCommand },
+  { label: "导演中枢", value: "director", icon: IconMovie },
+  { label: "音频合成", value: "audio", icon: IconMusic },
+  { label: "剪辑审查", value: "editing", icon: IconVideo },
+  { label: "美学评审", value: "aesthetic", icon: IconPhoto },
   { label: "Harness", value: "harness", icon: IconCpu },
   { label: "审查合规", value: "complianceHub", icon: IconShieldCheck },
   { label: "运营增长", value: "growthHub", icon: IconTrendingUp },
