@@ -14,7 +14,10 @@ export const defaultCanvasShortcuts = {
   pan: "Space",
   zoom: "Ctrl",
   selection: "None",
-  multiSelection: "",
+  multiSelection: primaryModifier,
+  appendSelection: "Shift",
+  selectAll: `${primaryModifier}+KeyA`,
+  clearSelection: "Escape",
   moveTool: "KeyV",
   handTool: "KeyH",
   arrange: "Alt+Shift+KeyF",
@@ -50,7 +53,10 @@ export const canvasShortcutFields: {
   { id: "zoom", label: "滚轮缩放", hold: true, gesture: "wheel", allowNone: true },
   { id: "pan", label: "画布平移", hold: true, allowNone: true },
   { id: "selection", label: "框选节点", hold: true, allowNone: true },
-  { id: "multiSelection", label: "追加选择", hold: true, gesture: "click" },
+  { id: "multiSelection", label: "切换选择", hold: true, gesture: "click" },
+  { id: "appendSelection", label: "追加选择", hold: true, gesture: "click" },
+  { id: "selectAll", label: "全选节点" },
+  { id: "clearSelection", label: "取消选择" },
   { id: "moveTool", label: "移动" },
   { id: "handTool", label: "抓手工具" },
   { id: "arrange", label: "整理画布" },
@@ -74,6 +80,13 @@ const keyLabels: Record<string, string> = {
   NumpadAdd: "小键盘 +", NumpadSubtract: "小键盘 -", NumpadMultiply: "小键盘 *", NumpadDivide: "小键盘 /",
   NumpadDecimal: "小键盘 .", NumpadEnter: "小键盘 Enter", NumpadEqual: "小键盘 =",
 };
+
+// 点选键也会改变空白处框选和拖动节点的行为。滚轮仍可复用同一修饰键。
+export function sharesShortcutGesture(a: typeof canvasShortcutFields[number], b: typeof canvasShortcutFields[number]) {
+  if (a.gesture === b.gesture) return true;
+  const other = a.gesture === "click" ? b : b.gesture === "click" ? a : undefined;
+  return other?.gesture === "drag" || other?.id === "pan" || other?.id === "selection";
+}
 
 export function normalizeShortcut(value: string): string | undefined {
   if (!value.trim()) return "";

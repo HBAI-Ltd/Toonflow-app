@@ -1,5 +1,6 @@
 import { inject, nextTick, provide, shallowRef, watch, type Ref } from "vue";
 import { getRectOfNodes, getTransformForBounds, type GraphNode, type useVueFlow, type ViewportTransform } from "@vue-flow/core";
+import { getSelectableTree } from "./selectionNodes";
 
 type Flow = ReturnType<typeof useVueFlow>;
 type Area = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
@@ -11,8 +12,14 @@ export function useFitCanvasView() {
 
 export function selectCanvasNode(flow: Flow, node: GraphNode) {
   flow.removeSelectedElements();
-  if (node.selectable !== false) flow.addSelectedNodes([node]);
-  flow.nodesSelectionActive.value = false;
+  const members = node.selectable === false ? [] : getSelectableTree(flow, [node]);
+  const selected = members.includes(node) ? [node] : members;
+  flow.addSelectedNodes(selected);
+  flow.nodesSelectionActive.value = selected.length > 1;
+  const single = selected[0];
+  if (selected.length === 1 && single && single !== node) {
+    flow.emits.nodeClick({ event: new MouseEvent("click"), node: single });
+  }
 }
 
 export function useCanvasView(flow: Flow, canvas: Ref<HTMLElement | undefined>, active: () => boolean,

@@ -1,7 +1,7 @@
 <template>
   <div class="audioPlayer" :aria-busy="preparing || pcmLoading" @keydown.stop>
     <audio ref="audio" :src="playbackSrc || undefined" preload="auto" :aria-label="label" @loadedmetadata="readMetadata" @loadeddata="readPreview" @durationchange="readDuration" @timeupdate="readTime" @play="startProgress(); emit('play')" @pause="stopProgress" @ended="stopProgress" @volumechange="readVolume" @error="mediaError" />
-    <div v-if="isPcm" class="pcmSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop>
+    <div v-if="isPcm" class="pcmSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @click.stop @dblclick.stop>
       <label>采样率（Hz）<el-input-number :modelValue="pcmOptions.sampleRate" :min="1" :max="384000" :controls="false" size="small" placeholder="填写采样率" @update:modelValue="pcmOptions = { ...pcmOptions, sampleRate: $event ?? undefined }" /></label>
       <label>声道<el-input-number :modelValue="pcmOptions.channels" :min="1" :max="32" :controls="false" size="small" placeholder="填写声道数" @update:modelValue="pcmOptions = { ...pcmOptions, channels: $event ?? undefined }" /></label>
       <fieldset class="pcmFormat">
@@ -40,6 +40,7 @@
             :aria-valuetext="`${formatTime(currentTime)} / ${formatTime(duration)}`"
             @pointerdown.stop
             @mousedown.stop
+            @click.stop
             @dblclick.stop
             @input="seek"
             @keydown.space.prevent="togglePlayback" />
@@ -48,9 +49,9 @@
       </div>
     </div>
     <div class="playerControls">
-      <el-button class="playButton nodrag nopan nowheel" :icon="playing ? IconPlayerPause : IconPlayerPlay" :disabled="!duration || failed" circle :aria-label="playing ? '暂停音频' : '播放音频'" :title="playing ? '暂停' : '播放'" @pointerdown.stop @mousedown.stop @dblclick.stop @click="togglePlayback" />
+      <el-button class="playButton nodrag nopan nowheel" :icon="playing ? IconPlayerPause : IconPlayerPlay" :disabled="!duration || failed" circle :aria-label="playing ? '暂停音频' : '播放音频'" :title="playing ? '暂停' : '播放'" @pointerdown.stop @mousedown.stop @dblclick.stop @click.stop="togglePlayback" />
       <span class="timeLabel"><slot name="time"><span>{{ formatTime(currentTime) }}</span><span class="timeSeparator">/</span>{{ formatTime(duration) }}</slot></span>
-      <div class="volumeControl nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop>
+      <div class="volumeControl nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @click.stop @dblclick.stop>
         <el-button class="volumeButton" :icon="muted || !volume ? IconVolumeOff : IconVolume" text circle :disabled="failed" :aria-label="muted || !volume ? '取消静音' : '静音音频'" :title="muted || !volume ? '取消静音' : '静音'" :aria-pressed="muted || !volume" @click="toggleMute" />
         <input class="volumeInput" type="range" min="0" max="100" :value="muted ? 0 : volume" :disabled="failed" aria-label="音频音量" @input="setVolume" />
       </div>

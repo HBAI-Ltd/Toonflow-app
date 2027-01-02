@@ -99,7 +99,7 @@ import { t, translate } from "@toonflow/i18n/vue";
 import { countDownloadFiles, downloadSelection } from "../selectionDownload";
 import { createMergeRequest, type MergeRequest } from "../imageMerge";
 import imageMergeDialog from "./imageMergeDialog.vue";
-import { finishGroupDrag, getSelectionRoots, getSelectionTree, selectionPadding } from "../selectionNodes";
+import { finishGroupDrag, getNodeAncestors, getSelectionRoots, getSelectableTree, getSelectionTree, selectionInProgress, selectionPadding } from "../selectionNodes";
 import { measureNodes } from "../arrangeCanvas";
 import { arrangeSelection, type ArrangeSelectionMode } from "../arrangeSelection";
 import { copyNodeData, isNodeReady } from "../useDeferredNodes";
@@ -257,8 +257,8 @@ function changeGroupColor(color: string | null) {
   colorMenuVisible.value = false;
 }
 
-async function duplicateNodes(selection: GraphNode[], signal: AbortSignal, withEdges = true, positions?: Map<string, XYPosition>) {
-  const nodes = getSelectionTree(selection, flow.getNodes.value);
+async function duplicateNodes(nodes: GraphNode[], signal: AbortSignal, withEdges = true, positions?: Map<string, XYPosition>) {
+  if (!nodes.length) throw new Error("节点已变化，请重新创建副本");
   const roots = getSelectionRoots(nodes, flow.getNodes.value);
   const rootsIds = new Set(roots.map(node => node.id));
   const bounds = getRectOfNodes(nodes);
@@ -393,10 +393,17 @@ async function selectNodes(ids: string[], signal: AbortSignal) {
 }
 
 function startDragCopy(selection: GraphNode[], withEdges: boolean) {
-  const nodes = getSelectionTree(selection, flow.getNodes.value);
-  if (busy.value || props.disabled || !nodes.length) return;
-  const roots = getSelectionRoots(nodes, flow.getNodes.value);
-  const startPositions = new Map(nodes.map(node => [node.id, { ...node.position }]));
+  if (busy.value || props.disabled) return;
+  const nodes = getSelectableTree(flow, selection);
+  if (!nodes.length) return;
+  const roots = getSelectionRoots(selection, flow.getNodes.value);
+  const startPositions = new Map([...roots, ...nodes].map(node => [node.id, { ...node.position }]));
+  // 不完整的组被过滤后，实际复制的子节点仍要跟随被拖动的祖先。
+  const dragged = new Set(roots.map(node => node.id));
+  const copyRoots = getSelectionRoots(nodes, flow.getNodes.value).map(node => {
+    const parent = dragged.has(node.id) ? undefined : getNodeAncestors(node, flow.nodeLookup.value).find(item => dragged.has(item.id));
+    return { node, parent };
+  });
   const positions = new Map(startPositions);
   const signal = props.getSignal();
   const ended = Promise.withResolvers<void>();
@@ -405,10 +412,15 @@ function startDragCopy(selection: GraphNode[], withEdges: boolean) {
   let started = false;
 
   function moveCopies() {
-    for (const node of roots) {
+    for (const { node, parent } of copyRoots) {
       const copy = flow.findNode(copies?.get(node.id));
       if (copy) {
-        copy.position = { ...positions.get(node.id)! };
+        const position = positions.get(node.id)!;
+        if (parent) {
+          const start = startPositions.get(parent.id)!;
+          const current = positions.get(parent.id)!;
+          copy.position = { x: position.x + current.x - start.x, y: position.y + current.y - start.y };
+        } else copy.position = { ...position };
         copy.dragging = true;
       }
     }
@@ -420,7 +432,7 @@ function startDragCopy(selection: GraphNode[], withEdges: boolean) {
     try {
       await props.batchHistory(async () => {
         signal.throwIfAborted();
-        const result = await duplicateNodes(selection, signal, withEdges, positions);
+        const result = await duplicateNodes(nodes, signal, withEdges, positions);
         copies = result.ids;
         moveCopies();
         await ended.promise;
@@ -460,7 +472,7 @@ function startDragCopy(selection: GraphNode[], withEdges: boolean) {
 }
 
 async function operate(command: "duplicate" | "group" | "ungroup" | "mergeGroup" | ArrangeSelectionMode) {
-  if (busy.value || props.disabled) return;
+  if (busy.value || props.disabled || selectionInProgress(flow)) return;
   const selection = [...flow.getSelectedNodes.value];
   if (!selection.length) return;
   const signal = props.getSignal();
@@ -472,7 +484,7 @@ async function operate(command: "duplicate" | "group" | "ungroup" | "mergeGroup"
         await measureNodes(flow, signal, selection);
       }
       if (command === "duplicate" || command === "group" || command === "ungroup" || command === "mergeGroup") {
-        const ids = command === "duplicate" ? (await duplicateNodes(selection, signal)).rootIds
+        const ids = command === "duplicate" ? (await duplicateNodes(getSelectableTree(flow, selection), signal)).rootIds
           : command === "group" ? groupNodes(selection)
           : command === "mergeGroup" ? mergeGroups(selection) : ungroupNodes(selection);
         await selectNodes(ids, signal);

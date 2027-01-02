@@ -5,7 +5,7 @@ import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { emptyModelHint, getNodeModelKey, invalidateNodeModels, readNodeModels, refreshIdleNodeModels, subscribeNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
-import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcuts } from "@/lib/canvasShortcuts";
+import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, sharesShortcutGesture, type CanvasShortcuts } from "@/lib/canvasShortcuts";
 import { resolveCanvasLayout } from "@/lib/canvasLayouts";
 import { normalizeNodeMenu, type StoredNodeMenuItem } from "@toonflow/contracts/nodeMenu";
 import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
@@ -152,7 +152,7 @@ export function resolveGeneralSettings(general: Record<string, unknown>) {
     canvasShortcuts: Object.fromEntries(canvasShortcutFields.map(field => {
       if (savedBindings.has(field.id)) return [field.id, savedBindings.get(field.id)];
       const binding = defaultCanvasShortcuts[field.id];
-      const conflicts = canvasShortcutFields.some(other => other.gesture === field.gesture
+      const conflicts = canvasShortcutFields.some(other => sharesShortcutGesture(field, other)
         && getShortcutBindings(savedBindings.get(other.id) ?? "").some(value => getShortcutBindings(binding).includes(value)));
       return [field.id, conflicts ? "" : binding];
     })) as CanvasShortcuts,

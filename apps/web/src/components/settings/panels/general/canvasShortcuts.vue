@@ -1,7 +1,7 @@
 <template>
   <section class="canvasShortcuts" aria-labelledby="canvasShortcutsTitle">
     <div class="shortcutHeader">
-      <p class="description">将画布平移设为无需按键前，请先把框选节点改成 Shift 等按键。</p>
+      <p class="description">将画布平移设为无需按键前，请先为框选节点绑定一个空闲按键。</p>
       <div class="shortcutActions">
         <el-dropdown trigger="click" @command="changeBindMode" @visibleChange="bindModeVisible = $event">
           <el-button text size="small" aria-label="快捷键绑定方式">
@@ -50,7 +50,7 @@ import { ref } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
 import { IconRestore, IconChevronDown, IconChevronUp, IconKeyboard, IconPencil, IconHandTwoFingers, IconMouse } from "@tabler/icons-vue";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
-import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcutAction } from "@/lib/canvasShortcuts";
+import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, sharesShortcutGesture, type CanvasShortcutAction } from "@/lib/canvasShortcuts";
 import keyInput from "./keyInput.vue";
 
 const bindMode = ref<"listen" | "input">("listen");
@@ -63,7 +63,8 @@ const shortcutDescriptions: Partial<Record<CanvasShortcutAction, string>> = {
   zoom: "按配置滚动鼠标滚轮",
   pan: "无需按键时，仅平移空白处",
   selection: "左键拖动空白处框选",
-  multiSelection: "左键点击追加或取消选择",
+  multiSelection: "点击节点或框选时反转选中状态",
+  appendSelection: "点击节点或框选时保留原选择并追加",
 };
 
 function changeBindMode(mode: "listen" | "input") {
@@ -77,11 +78,11 @@ function setShortcut(action: CanvasShortcutAction, value: string) {
   if (binding === undefined || !isShortcutAllowed(field, binding)) {
     issues.value[action] = binding === undefined ? translate("请输入有效按键，例如 Ctrl+KeyG / Alt+KeyG。")
       : field.gesture === "drag" ? translate("拖拽操作只绑定修饰键，例如 Alt 或 Ctrl+Alt。")
-      : field.gesture === "click" ? translate("追加选择只绑定修饰键，例如 Ctrl 或 Meta。") : translate("此操作需要普通按键，例如 KeyP 或 Ctrl+KeyZ。");
+      : field.gesture === "click" ? translate("选择操作只绑定修饰键，例如 Ctrl 或 Shift。") : translate("此操作需要普通按键，例如 KeyP 或 Ctrl+KeyZ。");
     return;
   }
   const bindings = getShortcutBindings(binding);
-  const conflict = canvasShortcutFields.find(other => other.id !== action && other.gesture === field.gesture
+  const conflict = canvasShortcutFields.find(other => other.id !== action && sharesShortcutGesture(field, other)
     && getShortcutBindings(generalSettings.value.canvasShortcuts[other.id]).some(value => bindings.includes(value)));
   if (conflict) {
     issues.value[action] = t`与「${conflict.label}」重复，请换一个快捷键。`;

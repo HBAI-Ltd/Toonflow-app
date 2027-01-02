@@ -228,6 +228,72 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
  function createGraphEdges(nextEdges, isValidConnection, findNode, findEdge, onError, defaultEdgeOptions, nodes, edges) {
    const validEdges = [];
    for (const edgeOrConnection of nextEdges) {
+@@ -4985,5 +4981,5 @@ function useDrag(params) {
+       );
+     }
+-    const pointerPos = getPointerPosition(event.sourceEvent);
++    const pointerPos = nodeDragThreshold.value > 0 ? lastPos : getPointerPosition(event.sourceEvent);
+     lastPos = pointerPos;
+     dragItems = getDragItems(nodeLookup.value, nodesDraggable.value, pointerPos, id2);
+@@ -4997,50 +4993,50 @@ function useDrag(params) {
+       onStart({ event: event.sourceEvent, node: currentNode, nodes });
+     }
+   };
++  let mouseMoved = false; // d3 会拦截鼠标移回起点后的原生点击。
+   const eventStart = (event, nodeEl) => {
+     var _a;
+     if (event.sourceEvent.type === "touchmove" && event.sourceEvent.touches.length > 1) {
+       return;
+     }
+     nodePositionsChanged = false;
++    mouseMoved = false;
+     if (nodeDragThreshold.value === 0) {
+       startDrag(event, nodeEl);
+     }
+     lastPos = getPointerPosition(event.sourceEvent);
+     containerBounds = ((_a = vueFlowRef.value) == null ? void 0 : _a.getBoundingClientRect()) || null;
+     mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+   };
+   const eventDrag = (event, nodeEl) => {
+     const pointerPos = getPointerPosition(event.sourceEvent);
+     if (!autoPanStarted && dragStarted && autoPanOnNodeDrag.value) {
+       autoPanStarted = true;
+       autoPan();
+     }
+     if (!dragStarted) {
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
+-      const distance2 = Math.sqrt(x * x + y * y);
++      const point = getEventPosition(event.sourceEvent, containerBounds);
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      if (event.sourceEvent.type === "mousemove" && distance2 > 0) mouseMoved = true;
+       if (distance2 > nodeDragThreshold.value) {
+         startDrag(event, nodeEl);
+       }
+     }
+     if ((lastPos.x !== pointerPos.xSnapped || lastPos.y !== pointerPos.ySnapped) && dragItems.length && dragStarted) {
+       dragEvent = event.sourceEvent;
+       mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+       updateNodes(pointerPos);
+     }
+   };
+   const eventEnd = (event) => {
+     let isClick = false;
+     if (!dragStarted && !dragging.value && !multiSelectionActive.value) {
+       const evt = event.sourceEvent;
+-      const pointerPos = getPointerPosition(evt);
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
+-      const distance2 = Math.sqrt(x * x + y * y);
+-      if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
++      const point = getEventPosition(evt, containerBounds);
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      if ((mouseMoved || distance2 !== 0) && distance2 <= nodeDragThreshold.value) {
+         onClick == null ? void 0 : onClick(evt);
+         isClick = true;
+       }
+     }
+     if (dragItems.length && !isClick) {
 @@ -5099,75 +5095,32 @@
      edgeEl
    };
@@ -779,7 +845,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
        edgeLookup,
        emits,
        id: id2,
-@@ -8226,16 +8072,23 @@
+@@ -8226,16 +8072,24 @@
        connectionLookup,
        defaultEdgeOptions,
        connectionStartHandle,
@@ -798,6 +864,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
 -    let selectionStarted = false;
 +    let selectionPointer;
 +    let selectionOrigin;
++    const mergeBoxSelection = vue.inject("mergeBoxSelection", null);
 +    let selectionFrame = 0;
 +    useEventListener("blur", () => {
 +      if (selectionPointer) finishSelection(selectionPointer);
@@ -806,7 +873,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      const deleteKeyPressed = useKeyPress(deleteKeyCode, { actInsideInputWithModifier: false });
      const multiSelectKeyPressed = useKeyPress(multiSelectionKeyCode);
      vue.watch(deleteKeyPressed, (isKeyPressed) => {
-@@ -8279,15 +8132,20 @@
+@@ -8279,15 +8133,22 @@
      }
      function onPointerDown(event) {
        var _a, _b, _c;
@@ -824,13 +891,16 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
 +      selectionPointer = event;
 +      selectionOrigin = pointToRendererPoint({ x, y }, viewport.value);
        selectionInProgress = false;
-       removeSelectedElements();
-+      nodesSelectionActive.value = false;
+-      removeSelectedElements();
++      if (!mergeBoxSelection?.()) {
++        removeSelectedElements();
++        nodesSelectionActive.value = false;
++      }
        userSelectionRect.value = {
          width: 0,
          height: 0,
-@@ -8299,14 +8157,28 @@
-       emits.selectionStart(event);
+@@ -8299,14 +8160,31 @@
+-      emits.selectionStart(event);
      }
      function onPointerMove(event) {
 -      var _a;
@@ -839,6 +909,10 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
          return;
        }
 +      selectionPointer = event;
++      if (!selectionInProgress) {
++        nodesSelectionActive.value = false;
++        emits.selectionStart(event);
++      }
        selectionInProgress = true;
 -      const { x: mouseX, y: mouseY } = getEventPosition(event, containerBounds.value);
 -      const { startX = 0, startY = 0 } = userSelectionRect.value;
@@ -863,7 +937,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
          startX,
          startY,
          x: mouseX < startX ? mouseX : startX,
-@@ -8314,16 +8186,16 @@
+@@ -8314,16 +8192,17 @@
          width: Math.abs(mouseX - startX),
          height: Math.abs(mouseY - startY)
        };
@@ -881,13 +955,14 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
 -      selectedEdgeIds.value = /* @__PURE__ */ new Set();
 -      const edgesSelectable = ((_a = defaultEdgeOptions.value) == null ? void 0 : _a.selectable) ?? true;
 -      for (const nodeId of selectedNodeIds.value) {
++      mergeBoxSelection?.(selectedNodeIds);
 +      const selectedEdgeIds = new Set();
 +      const edgesSelectable = defaultEdgeOptions.value?.selectable ?? true;
 +      for (const nodeId of selectedNodeIds) {
          const connections = connectionLookup.value.get(nodeId);
          if (!connections) {
            continue;
-@@ -8331,39 +8203,37 @@
+@@ -8331,39 +8210,37 @@
          for (const { edgeId } of connections.values()) {
            const edge = edgeLookup.value.get(edgeId);
            if (edge && (edge.selectable ?? edgesSelectable)) {
@@ -930,7 +1005,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
 +      if (container.value?.hasPointerCapture(event.pointerId)) container.value.releasePointerCapture(event.pointerId);
 +      if (userSelectionActive.value && userSelectionRect.value) {
 +        commitSelection(selectionRect(getMousePosition(pointer, containerBounds.value)));
-+      } else if (event.type === "pointerup" && userSelectionRect.value && event.target === container.value) {
++      } else if (event.type === "pointerup" && userSelectionRect.value && event.target === container.value && !mergeBoxSelection?.()) {
          onClick(event);
        }
        userSelectionActive.value = false;
@@ -944,7 +1019,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      }
      return (_ctx, _cache) => {
        return vue.openBlock(), vue.createElementBlock("div", {
-@@ -8376,7 +8246,9 @@
+@@ -8376,7 +8253,9 @@
          onPointerenter: _cache[3] || (_cache[3] = (event) => hasActiveSelection.value ? void 0 : vue.unref(emits).paneMouseEnter(event)),
          onPointerdown: _cache[4] || (_cache[4] = (event) => hasActiveSelection.value ? onPointerDown(event) : vue.unref(emits).paneMouseMove(event)),
          onPointermove: _cache[5] || (_cache[5] = (event) => hasActiveSelection.value ? onPointerMove(event) : vue.unref(emits).paneMouseMove(event)),
@@ -955,7 +1030,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
          onPointerleave: _cache[7] || (_cache[7] = ($event) => vue.unref(emits).paneMouseLeave($event))
        }, [
          vue.renderSlot(_ctx.$slots, "default"),
-@@ -8533,7 +8405,7 @@
+@@ -8533,7 +8412,7 @@
          const pinchZoom = zoomOnPinch.value && event.ctrlKey;
          const eventButton = event.button;
          const isWheelEvent = event.type === "wheel";
@@ -964,7 +1039,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
            return true;
          }
          if (!shouldPanOnDrag.value && !zoomScroll && !shouldPanOnScroll.value && !zoomOnDoubleClick.value && !zoomOnPinch.value) {
-@@ -8576,23 +8448,14 @@ const _sfc_main$8 = /* @__PURE__ */ vue.defineComponent({
+@@ -8576,23 +8455,14 @@ const _sfc_main$8 = /* @__PURE__ */ vue.defineComponent({
          const buttonAllowed = Array.isArray(panOnDrag.value) && panOnDrag.value.includes(eventButton) || selectionKeyCode.value === true && Array.isArray(panOnDrag.value) && !panOnDrag.value.includes(0) || !eventButton || eventButton <= 1;
          return (!event.ctrlKey || panKeyPressed.value || isWheelEvent) && buttonAllowed;
        });
@@ -996,7 +1071,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
        vue.watch(
          [userSelectionActive, shouldPanOnScroll, panOnScrollMode, zoomKeyPressed, zoomOnPinch, preventScrolling, noWheelClassName],
          () => {
-@@ -8804,8 +8667,9 @@
+@@ -8804,8 +8674,9 @@
  const EdgeWrapper = vue.defineComponent({
    name: "Edge",
    compatConfig: { MODE: 3 },
@@ -1008,7 +1083,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      const {
        id: vueFlowId,
        addSelectedEdges,
-@@ -8823,18 +8687,17 @@
+@@ -8823,18 +8694,17 @@
        disableKeyboardA11y,
        elementsSelectable,
        edgesUpdatable,
@@ -1033,7 +1108,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      const edgeEl = vue.ref(null);
      const isSelectable = vue.toRef(
        () => typeof edge.value.selectable === "undefined" ? elementsSelectable.value : edge.value.selectable
-@@ -8866,15 +8729,6 @@
+@@ -8866,15 +8736,6 @@
        emits.error(new VueFlowError(ErrorCode.EDGE_TYPE_MISSING, edgeType));
        return false;
      });
@@ -1049,7 +1124,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      return () => {
        const sourceNode = findNode(edge.value.source);
        const targetNode = findNode(edge.value.target);
-@@ -9040,11 +8894,21 @@
+@@ -9040,11 +8901,21 @@
          return;
        }
        updating.value = true;
@@ -1076,7 +1151,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      }
      function onEdgeClick(event) {
        var _a;
-@@ -9358,7 +9222,8 @@
+@@ -9358,7 +9229,8 @@
  const _sfc_main$4 = /* @__PURE__ */ vue.defineComponent({
    ...__default__$4,
    setup(__props) {
@@ -1086,7 +1161,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      return (_ctx, _cache) => {
        return vue.openBlock(), vue.createElementBlock(vue.Fragment, null, [
          vue.createVNode(_sfc_main$5),
-@@ -9415,7 +9280,7 @@
+@@ -9415,7 +9287,7 @@
      const instance = vue.getCurrentInstance();
      const updateNodePositions = useUpdateNodePositions();
      const { node, parentNode } = useNode(props.id);
@@ -1095,7 +1170,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
      const isDraggable = vue.toRef(() => typeof node.draggable === "undefined" ? nodesDraggable.value : node.draggable);
      const isSelectable = vue.toRef(() => typeof node.selectable === "undefined" ? elementsSelectable.value : node.selectable);
      const isConnectable = vue.toRef(() => typeof node.connectable === "undefined" ? nodesConnectable.value : node.connectable);
-@@ -9522,16 +9387,7 @@
+@@ -9522,16 +9394,7 @@
          },
          zIndex,
          () => node.selected,
@@ -1113,7 +1188,7 @@ diff --git a/dist/vue-flow-core.js b/dist/vue-flow-core.js
        ],
        ([newX, newY, parentX, parentY, parentZ, nodeZIndex]) => {
          const xyzPos = {
-@@ -9539,11 +9395,11 @@
+@@ -9539,11 +9402,11 @@
            y: newY,
            z: nodeZIndex + (elevateNodesOnSelect.value ? node.selected ? 1e3 : 0 : 0)
          };
@@ -1360,6 +1435,72 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
  function createGraphEdges(nextEdges, isValidConnection, findNode, findEdge, onError, defaultEdgeOptions, nodes, edges) {
    const validEdges = [];
    for (const edgeOrConnection of nextEdges) {
+@@ -4983,5 +4979,5 @@ function useDrag(params) {
+       );
+     }
+-    const pointerPos = getPointerPosition(event.sourceEvent);
++    const pointerPos = nodeDragThreshold.value > 0 ? lastPos : getPointerPosition(event.sourceEvent);
+     lastPos = pointerPos;
+     dragItems = getDragItems(nodeLookup.value, nodesDraggable.value, pointerPos, id2);
+@@ -4995,50 +4991,50 @@ function useDrag(params) {
+       onStart({ event: event.sourceEvent, node: currentNode, nodes });
+     }
+   };
++  let mouseMoved = false; // d3 会拦截鼠标移回起点后的原生点击。
+   const eventStart = (event, nodeEl) => {
+     var _a;
+     if (event.sourceEvent.type === "touchmove" && event.sourceEvent.touches.length > 1) {
+       return;
+     }
+     nodePositionsChanged = false;
++    mouseMoved = false;
+     if (nodeDragThreshold.value === 0) {
+       startDrag(event, nodeEl);
+     }
+     lastPos = getPointerPosition(event.sourceEvent);
+     containerBounds = ((_a = vueFlowRef.value) == null ? void 0 : _a.getBoundingClientRect()) || null;
+     mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+   };
+   const eventDrag = (event, nodeEl) => {
+     const pointerPos = getPointerPosition(event.sourceEvent);
+     if (!autoPanStarted && dragStarted && autoPanOnNodeDrag.value) {
+       autoPanStarted = true;
+       autoPan();
+     }
+     if (!dragStarted) {
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
+-      const distance2 = Math.sqrt(x * x + y * y);
++      const point = getEventPosition(event.sourceEvent, containerBounds);
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      if (event.sourceEvent.type === "mousemove" && distance2 > 0) mouseMoved = true;
+       if (distance2 > nodeDragThreshold.value) {
+         startDrag(event, nodeEl);
+       }
+     }
+     if ((lastPos.x !== pointerPos.xSnapped || lastPos.y !== pointerPos.ySnapped) && dragItems.length && dragStarted) {
+       dragEvent = event.sourceEvent;
+       mousePosition = getEventPosition(event.sourceEvent, containerBounds);
+       updateNodes(pointerPos);
+     }
+   };
+   const eventEnd = (event) => {
+     let isClick = false;
+     if (!dragStarted && !dragging.value && !multiSelectionActive.value) {
+       const evt = event.sourceEvent;
+-      const pointerPos = getPointerPosition(evt);
+-      const x = pointerPos.xSnapped - (lastPos.x ?? 0);
+-      const y = pointerPos.ySnapped - (lastPos.y ?? 0);
+-      const distance2 = Math.sqrt(x * x + y * y);
+-      if (distance2 !== 0 && distance2 <= nodeDragThreshold.value) {
++      const point = getEventPosition(evt, containerBounds);
++      const distance2 = Math.hypot(point.x - mousePosition.x, point.y - mousePosition.y);
++      if ((mouseMoved || distance2 !== 0) && distance2 <= nodeDragThreshold.value) {
+         onClick == null ? void 0 : onClick(evt);
+         isClick = true;
+       }
+     }
+     if (dragItems.length && !isClick) {
 @@ -5097,75 +5093,32 @@
      edgeEl
    };
@@ -1911,7 +2052,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
        edgeLookup,
        emits,
        id: id2,
-@@ -8224,16 +8070,23 @@
+@@ -8224,16 +8070,24 @@
        connectionLookup,
        defaultEdgeOptions,
        connectionStartHandle,
@@ -1930,6 +2071,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
 -    let selectionStarted = false;
 +    let selectionPointer;
 +    let selectionOrigin;
++    const mergeBoxSelection = inject("mergeBoxSelection", null);
 +    let selectionFrame = 0;
 +    useEventListener("blur", () => {
 +      if (selectionPointer) finishSelection(selectionPointer);
@@ -1938,7 +2080,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      const deleteKeyPressed = useKeyPress(deleteKeyCode, { actInsideInputWithModifier: false });
      const multiSelectKeyPressed = useKeyPress(multiSelectionKeyCode);
      watch(deleteKeyPressed, (isKeyPressed) => {
-@@ -8277,15 +8130,20 @@
+@@ -8277,15 +8131,22 @@
      }
      function onPointerDown(event) {
        var _a, _b, _c;
@@ -1956,13 +2098,16 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
 +      selectionPointer = event;
 +      selectionOrigin = pointToRendererPoint({ x, y }, viewport.value);
        selectionInProgress = false;
-       removeSelectedElements();
-+      nodesSelectionActive.value = false;
+-      removeSelectedElements();
++      if (!mergeBoxSelection?.()) {
++        removeSelectedElements();
++        nodesSelectionActive.value = false;
++      }
        userSelectionRect.value = {
          width: 0,
          height: 0,
-@@ -8297,14 +8155,28 @@
-       emits.selectionStart(event);
+@@ -8297,14 +8158,31 @@
+-      emits.selectionStart(event);
      }
      function onPointerMove(event) {
 -      var _a;
@@ -1971,6 +2116,10 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
          return;
        }
 +      selectionPointer = event;
++      if (!selectionInProgress) {
++        nodesSelectionActive.value = false;
++        emits.selectionStart(event);
++      }
        selectionInProgress = true;
 -      const { x: mouseX, y: mouseY } = getEventPosition(event, containerBounds.value);
 -      const { startX = 0, startY = 0 } = userSelectionRect.value;
@@ -1995,7 +2144,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
          startX,
          startY,
          x: mouseX < startX ? mouseX : startX,
-@@ -8312,16 +8184,16 @@
+@@ -8312,16 +8190,17 @@
          width: Math.abs(mouseX - startX),
          height: Math.abs(mouseY - startY)
        };
@@ -2013,13 +2162,14 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
 -      selectedEdgeIds.value = /* @__PURE__ */ new Set();
 -      const edgesSelectable = ((_a = defaultEdgeOptions.value) == null ? void 0 : _a.selectable) ?? true;
 -      for (const nodeId of selectedNodeIds.value) {
++      mergeBoxSelection?.(selectedNodeIds);
 +      const selectedEdgeIds = new Set();
 +      const edgesSelectable = defaultEdgeOptions.value?.selectable ?? true;
 +      for (const nodeId of selectedNodeIds) {
          const connections = connectionLookup.value.get(nodeId);
          if (!connections) {
            continue;
-@@ -8329,39 +8201,37 @@
+@@ -8329,39 +8208,37 @@
          for (const { edgeId } of connections.values()) {
            const edge = edgeLookup.value.get(edgeId);
            if (edge && (edge.selectable ?? edgesSelectable)) {
@@ -2062,7 +2212,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
 +      if (container.value?.hasPointerCapture(event.pointerId)) container.value.releasePointerCapture(event.pointerId);
 +      if (userSelectionActive.value && userSelectionRect.value) {
 +        commitSelection(selectionRect(getMousePosition(pointer, containerBounds.value)));
-+      } else if (event.type === "pointerup" && userSelectionRect.value && event.target === container.value) {
++      } else if (event.type === "pointerup" && userSelectionRect.value && event.target === container.value && !mergeBoxSelection?.()) {
          onClick(event);
        }
        userSelectionActive.value = false;
@@ -2076,7 +2226,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      }
      return (_ctx, _cache) => {
        return openBlock(), createElementBlock("div", {
-@@ -8374,7 +8244,9 @@
+@@ -8374,7 +8251,9 @@
          onPointerenter: _cache[3] || (_cache[3] = (event) => hasActiveSelection.value ? void 0 : unref(emits).paneMouseEnter(event)),
          onPointerdown: _cache[4] || (_cache[4] = (event) => hasActiveSelection.value ? onPointerDown(event) : unref(emits).paneMouseMove(event)),
          onPointermove: _cache[5] || (_cache[5] = (event) => hasActiveSelection.value ? onPointerMove(event) : unref(emits).paneMouseMove(event)),
@@ -2087,7 +2237,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
          onPointerleave: _cache[7] || (_cache[7] = ($event) => unref(emits).paneMouseLeave($event))
        }, [
          renderSlot(_ctx.$slots, "default"),
-@@ -8531,7 +8403,7 @@
+@@ -8531,7 +8410,7 @@
          const pinchZoom = zoomOnPinch.value && event.ctrlKey;
          const eventButton = event.button;
          const isWheelEvent = event.type === "wheel";
@@ -2096,7 +2246,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
            return true;
          }
          if (!shouldPanOnDrag.value && !zoomScroll && !shouldPanOnScroll.value && !zoomOnDoubleClick.value && !zoomOnPinch.value) {
-@@ -8574,23 +8446,14 @@ const _sfc_main$8 = /* @__PURE__ */ defineComponent({
+@@ -8574,23 +8453,14 @@ const _sfc_main$8 = /* @__PURE__ */ defineComponent({
          const buttonAllowed = Array.isArray(panOnDrag.value) && panOnDrag.value.includes(eventButton) || selectionKeyCode.value === true && Array.isArray(panOnDrag.value) && !panOnDrag.value.includes(0) || !eventButton || eventButton <= 1;
          return (!event.ctrlKey || panKeyPressed.value || isWheelEvent) && buttonAllowed;
        });
@@ -2128,7 +2278,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
        watch(
          [userSelectionActive, shouldPanOnScroll, panOnScrollMode, zoomKeyPressed, zoomOnPinch, preventScrolling, noWheelClassName],
          () => {
-@@ -8802,8 +8665,9 @@
+@@ -8802,8 +8672,9 @@
  const EdgeWrapper = defineComponent({
    name: "Edge",
    compatConfig: { MODE: 3 },
@@ -2140,7 +2290,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      const {
        id: vueFlowId,
        addSelectedEdges,
-@@ -8821,18 +8685,17 @@
+@@ -8821,18 +8692,17 @@
        disableKeyboardA11y,
        elementsSelectable,
        edgesUpdatable,
@@ -2165,7 +2315,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      const edgeEl = ref(null);
      const isSelectable = toRef(
        () => typeof edge.value.selectable === "undefined" ? elementsSelectable.value : edge.value.selectable
-@@ -8864,15 +8727,6 @@
+@@ -8864,15 +8734,6 @@
        emits.error(new VueFlowError(ErrorCode.EDGE_TYPE_MISSING, edgeType));
        return false;
      });
@@ -2181,7 +2331,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      return () => {
        const sourceNode = findNode(edge.value.source);
        const targetNode = findNode(edge.value.target);
-@@ -9038,11 +8892,21 @@
+@@ -9038,11 +8899,21 @@
          return;
        }
        updating.value = true;
@@ -2208,7 +2358,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      }
      function onEdgeClick(event) {
        var _a;
-@@ -9356,7 +9220,8 @@
+@@ -9356,7 +9227,8 @@
  const _sfc_main$4 = /* @__PURE__ */ defineComponent({
    ...__default__$4,
    setup(__props) {
@@ -2218,7 +2368,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      return (_ctx, _cache) => {
        return openBlock(), createElementBlock(Fragment, null, [
          createVNode(_sfc_main$5),
-@@ -9413,7 +9278,7 @@
+@@ -9413,7 +9285,7 @@
      const instance = getCurrentInstance();
      const updateNodePositions = useUpdateNodePositions();
      const { node, parentNode } = useNode(props.id);
@@ -2227,7 +2377,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
      const isDraggable = toRef(() => typeof node.draggable === "undefined" ? nodesDraggable.value : node.draggable);
      const isSelectable = toRef(() => typeof node.selectable === "undefined" ? elementsSelectable.value : node.selectable);
      const isConnectable = toRef(() => typeof node.connectable === "undefined" ? nodesConnectable.value : node.connectable);
-@@ -9520,16 +9385,7 @@
+@@ -9520,16 +9392,7 @@
          },
          zIndex,
          () => node.selected,
@@ -2245,7 +2395,7 @@ diff --git a/dist/vue-flow-core.mjs b/dist/vue-flow-core.mjs
        ],
        ([newX, newY, parentX, parentY, parentZ, nodeZIndex]) => {
          const xyzPos = {
-@@ -9537,11 +9393,11 @@
+@@ -9537,11 +9400,11 @@
            y: newY,
            z: nodeZIndex + (elevateNodesOnSelect.value ? node.selected ? 1e3 : 0 : 0)
          };

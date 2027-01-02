@@ -74,7 +74,8 @@ const mouseRows: { label: string; action?: CanvasShortcutAction; pointer: "left"
   { label: "触摸板缩放", pointer: "touchpad", text: "双指捏合", sub: true },
   { label: "触摸板双指滑动", pointer: "touchpad", text: "跟随滚轮配置", sub: true },
   { label: fieldLabel("selection"), action: "selection", pointer: "left", text: "拖动空白处" },
-  { label: fieldLabel("multiSelection"), action: "multiSelection", pointer: "left", text: "点击节点" },
+  { label: fieldLabel("multiSelection"), action: "multiSelection", pointer: "left", text: "点击节点或框选" },
+  { label: fieldLabel("appendSelection"), action: "appendSelection", pointer: "left", text: "点击节点或框选" },
   { label: fieldLabel("copyOnDrag"), action: "copyOnDrag", pointer: "left", text: "拖动节点" },
   { label: fieldLabel("duplicateOnDrag"), action: "duplicateOnDrag", pointer: "left", text: "拖动节点" },
 ];

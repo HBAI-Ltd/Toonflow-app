@@ -38,6 +38,11 @@ export function promoteChild(node: Node, findNode: (id: string) => GraphNode | u
   return { position, parentNode: parent && !visited.has(parent) && kept(parent) ? parent : undefined, extent: undefined, expandParent: false };
 }
 
+// 只在执行操作时检查，避免拖动过程中逐帧遍历画布。
+export function selectionInProgress(flow: ReturnType<typeof useVueFlow>) {
+  return flow.userSelectionActive.value || flow.nodes.value.some(node => node.dragging);
+}
+
 export function getSelectionRoots(selection: GraphNode[], nodes: GraphNode[]) {
   const selected = new Map(selection.map(node => [node.id, node]));
   const byId = new Map(nodes.map(node => [node.id, node]));
@@ -51,6 +56,44 @@ export function getSelectionRoots(selection: GraphNode[], nodes: GraphNode[]) {
     }
     return true;
   });
+}
+
+// 组操作会递归处理所有成员。只要有一个成员缺席，就不能保留该组及其祖先，
+// 否则复制或删除会把隐藏、不可选或已反选的节点重新带进来。
+export function pruneIncompleteGroups(ids: Set<string>, nodes: GraphNode[], lookup: ReadonlyMap<string, GraphNode>) {
+  if (!ids.size) return;
+  for (const node of nodes) {
+    if (!node.parentNode || !ids.has(node.parentNode) || ids.has(node.id)) continue;
+    for (const group of getNodeAncestors(node, lookup)) ids.delete(group.id);
+  }
+}
+
+// 搜索、点选和操作选区都先按同一规则展开分组，避免重新带入被排除的成员。
+export function selectableMembers(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[], include?: (node: GraphNode) => boolean) {
+  const grouped = selection.some(node => node.type === "canvasGroup");
+  const members = grouped ? getSelectionTree(selection, flow.nodes.value) : selection;
+  const ids = new Set(members.filter(node => !node.hidden && node.selectable !== false && (!include || include(node))).map(node => node.id));
+  if (grouped) pruneIncompleteGroups(ids, members, flow.nodeLookup.value);
+  return { members, ids };
+}
+
+export function getSelectableTree(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[]) {
+  const { members, ids } = selectableMembers(flow, selection);
+  return members.filter(node => ids.has(node.id));
+}
+
+// 删除菜单、工具栏和快捷键共用同一份可删除名单。受保护成员和它的祖先必须一起保留。
+export function getDeletableSelection(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[]) {
+  const members = getSelectableTree(flow, selection);
+  const protectedGroups = new Set(members.filter(node => node.type === "canvasGroup" && node.deletable === false).map(node => node.id));
+  const ids = new Set<string>();
+  for (const node of members) {
+    if (node.deletable === false) continue;
+    if (protectedGroups.size && getNodeAncestors(node, flow.nodeLookup.value).some(parent => protectedGroups.has(parent.id))) continue;
+    ids.add(node.id);
+  }
+  pruneIncompleteGroups(ids, members, flow.nodeLookup.value);
+  return members.filter(node => ids.has(node.id));
 }
 
 export function getSelectionTree(selection: GraphNode[], nodes: GraphNode[]) {

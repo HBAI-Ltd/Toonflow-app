@@ -51,7 +51,7 @@ import { selectionPreviewKey } from "../useSelectionPreview";
 const props = withDefaults(defineProps<NodeProps & { readOnly?: boolean }>(), { readOnly: false });
 const flow = useVueFlow();
 const preview = inject(selectionPreviewKey, undefined);
-const highlighted = computed(() => props.selected || preview?.has(props.id));
+const highlighted = computed(() => preview?.get(props.id) ?? props.selected);
 const batchHistory = inject<((action: () => Promise<void>) => Promise<void>) | undefined>("batchCanvasHistory", undefined);
 const editingLabel = ref(false);
 const labelDraft = ref("");
