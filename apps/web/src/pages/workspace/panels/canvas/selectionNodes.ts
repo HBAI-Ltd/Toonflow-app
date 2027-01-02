@@ -63,6 +63,16 @@ export function pruneIncompleteGroups(ids: Set<string>, nodes: GraphNode[], look
   }
 }
 
+// 删除菜单、工具栏和快捷键共用同一份可删除名单。受保护成员和它的祖先必须一起保留。
+export function getDeletableSelection(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[]) {
+  const roots = selection.filter(node => node.deletable !== false);
+  if (!roots.some(node => node.type === "canvasGroup")) return roots;
+  const members = getSelectionTree(roots, flow.nodes.value);
+  const ids = new Set(members.filter(node => node.deletable !== false && !node.hidden && node.selectable !== false).map(node => node.id));
+  pruneIncompleteGroups(ids, members, flow.nodeLookup.value);
+  return members.filter(node => ids.has(node.id));
+}
+
 export function getSelectionTree(selection: GraphNode[], nodes: GraphNode[]) {
   const children = new Map<string, GraphNode[]>();
   for (const node of nodes) {

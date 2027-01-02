@@ -118,7 +118,7 @@ import extensionMenu from "@/pages/workspace/components/extensionMenu.vue";
 import { nodeTarget, type WorkspaceTarget } from "@/pages/workspace/tenantTarget";
 import { filterNodeMenu, resolveNodeMenu } from "@toonflow/contracts/nodeMenu";
 import { getSelectionConnections } from "../selectionConnections";
-import { deleteCanvasNodes, getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { deleteCanvasNodes, getDeletableSelection, getSelectionRoots, getSelectionTree } from "../selectionNodes";
 import { canConnectNode, mountRemoteNode } from "../useDeferredNodes";
 import { arrangeSelection } from "../arrangeSelection";
 import { isPlainEdge, plainEdgeElement } from "../useWebglEdges";
@@ -205,7 +205,7 @@ const canArrangeSelection = computed(() => {
       && Number.isFinite(node.dimensions.height) && node.dimensions.height > 0);
 });
 const canSaveSelection = computed(() => getSelectionTree(selectedNodes.value, flow.getNodes.value).some(node => getAssetOutputs(node.data ?? {}).length));
-const deletableSelection = computed(() => getSelectionTree(selectedNodes.value.filter(node => node.deletable !== false), flow.getNodes.value));
+const deletableSelection = computed(() => getDeletableSelection(flow, selectedNodes.value));
 const canCopySelectionAssets = computed(() => !!canCopyAssets?.(selectedNodes.value));
 const filteredNodes = computed(() => {
   const nodes = remoteNodes.map(node => ({
@@ -550,7 +550,7 @@ async function runCommand(command: unknown) {
 
 async function deleteSelection(selection = selectedNodes.value) {
   if (selectionBusy || deleting.value) return;
-  const nodes = getSelectionTree(selection.filter(node => node.deletable !== false), flow.getNodes.value).reverse();
+  const nodes = getDeletableSelection(flow, selection).reverse();
   if (!nodes.length) return;
   deleting.value = true;
   try {
