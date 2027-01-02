@@ -218,4 +218,4 @@ Chromium 与 Firefox 下恢复副本首页与工作区 UI 验证通过，关闭�
 - 仅在 Playwright 无头浏览器验证，未在真实 Safari/macOS/iOS/Android 验证；加载态由挂起请求触发，未触发真实模型流式输出、工具执行与计费链路。
 - WebKit 下部分工具在渲染器加载后名称统一显示为“操作工具”，与 Chromium 扫描到加载前原始名称的差异属异步渲染器加载时序，不影响工具消息数量与状态验证。
 - 截图保存在 `.screenshots/multibrowser-20270102-agent/`（未提交）。
-- 2027-01-02 记录：F-8 修复提交 `8c177efc`（perf）、`01004246`（build）、`1f9a03f0`（docs）已推送 fork 分支并创建 PR #11（`https://github.com/Qq765819273/MDMJ-app/pull/11`），2027-01-02T07:36:39Z 以 Squash and merge 合并，合并提交 `94cc6cb81ed84013f9ba3c94a097dd15bf3f20dc`（26 提交 / 251 文件 / +726 -26273）。
+- 2027-01-02 记录：F-8 修复提交 `8c177efc`（perf）、`01004246`（build）、`1f9a03f0`（docs）已推送 fork 分支并创建 PR #11（`https://github.com/Qq765819273/MDMJ-app/pull/11`），2027-01-02T07:36:39Z 以 Squash and merge 合并，合并提交 `94cc6cb81ed84013f9ba3c94a097dd15bf3f20dc`（26 提交 / 251 文件 / +726 -26273）；后续文档提交 `cb3040ba`（记录 R7 与 PR #11 合并状态）推送并创建 PR #12（`https://github.com/Qq765819273/MDMJ-app/pull/12`），2027-01-02T08:16:25Z 以 Squash and merge 合并，合并提交 `eed63631f91052841f1849972d43a5b5a2916be2`（28 提交 / 3 文件 / +56 -6）。
