@@ -10,7 +10,6 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { assetUrl } from "@/lib/assetUrl";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 
@@ -33,13 +32,13 @@ watch([inView, () => props.thumbnail?.url, () => props.thumbnail?.mimeType, () =
   failed.value = false;
   if (!visible || !path) return;
   if (globalAsset) {
-    previewUrl.value = assetUrl("/api/assets/read", path);
+    previewUrl.value = `/api/assets/read?path=${encodeURIComponent(path)}`;
     return;
   }
   if (!directory) return;
   let cancelled = false;
   // ACT: 仅加载可见项并复用文件缓存；视频仍读取完整 Blob，大文件可改为服务端缩略图。
-  const preview = useWorkspaceFiles(directory).acquireUrl(path);
+  const preview = useWorkspaceFiles(directory).acquireUrl(path, mimeType);
   onCleanup(() => { cancelled = true; preview.release(); });
   try {
     const url = await preview.url;

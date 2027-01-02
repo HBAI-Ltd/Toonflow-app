@@ -17,12 +17,9 @@
     "@tabler/icons-vue": "^3.46.0"
   },
   "devDependencies": {
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/node-frame-analysis": "workspace:*",
     "@toonflow/node-shared": "workspace:*",
     "@toonflow/node-video": "workspace:*",
     "@toonflow/nodes-scaffold": "workspace:*",
-    "@toonflow/providers": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",
     "vue-tsc": "^3.3.11"

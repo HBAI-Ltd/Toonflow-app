@@ -2,14 +2,9 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Rule } from "@form-create/element-ui";
 import type { BrowserFfmpegRequest, FfmpegFactory, FfmpegRemoteEvent } from "@toonflow/ffmpeg/types";
 import type { Stats } from "@toonflow/file";
-import type { LocalModelClient } from "@toonflow/plugin-server/localModelClient";
-import type { PluginDB } from "@toonflow/plugin-server/pluginDB";
 import { z } from "zod";
-import { localModelDefinitionsSchema, type LocalModelDefinition } from "@toonflow/plugin-server/localModels";
 
 export type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-export { localModelId, packLocalTensor, unpackLocalTensor } from "@toonflow/plugin-server/localModelClient";
-export type { LocalModelDefinition, LocalModelItem, LocalModelRunRequest, LocalModelRunResult, LocalModelTensor, LocalModelTensorType } from "@toonflow/plugin-server/localModelClient";
 export type { FfmpegFactory, FfmpegCommand, FfprobeData } from "@toonflow/ffmpeg/types";
 
 export const asrRequestSchema = z.strictObject({
@@ -20,7 +15,6 @@ export const asrRequestSchema = z.strictObject({
 
 export const toolNameSchema = z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/);
 export const toolMetadataSchema = z.object({
-  localModels: localModelDefinitionsSchema.optional(),
   name: toolNameSchema,
   version: z.string().trim().min(1).max(100).default(""),
   displayName: z.string().trim().min(1).max(100),
@@ -35,7 +29,6 @@ export const toolMetadataSchema = z.object({
 });
 
 export interface ToolMetadata {
-  localModels?: LocalModelDefinition[];
   name: string;
   version?: string;
   displayName: string;
@@ -79,9 +72,17 @@ export interface CanvasInfo {
   tools: NodeToolInfo[];
 }
 
+export interface NodeOutputCandidate {
+  nodeId: string;
+  label: string;
+  outputs: { id: string; label: string; text?: string; url?: string }[];
+}
+
 export interface CanvasContext extends CanvasInfo {
   getNodeLabel?(nodeId: string): string | undefined;
   call(request: CanvasToolCall, signal?: AbortSignal): Promise<unknown>;
+  /** 读取节点真实产物；无产物返回空，不构造占位路径 */
+  readNodeCandidates?(nodeIds?: string[]): Promise<NodeOutputCandidate[]>;
 }
 
 export interface MediaModel {
@@ -92,12 +93,10 @@ export interface MediaModel {
   modelId: string;
   label: string;
   type: "image" | "video" | "audio";
-  tags?: { text: string; style: string }[];
-  icon?: string;
   mode?: unknown;
   imageSizes?: string[];
   imageRatios?: string[];
-  durationResolutionMap?: { duration: number[]; resolution: string[]; ratio?: string[] }[];
+  durationResolutionMap?: { duration: number[]; resolution: string[] }[];
   audio?: boolean | "optional";
   voices?: { title: string; voice: string }[];
 }
@@ -193,7 +192,7 @@ export type SkillLocation = { name: string; scope?: SkillScope; path?: string };
 export type SkillDocument = { name: string; scope: SkillScope; path: string; content: string };
 
 export interface SkillContext {
-  list(scope?: SkillScope): Promise<{ name: string; description: string; scope: SkillScope; filePath: string; disableModelInvocation: boolean }[]>;
+  list(scope?: SkillScope): { name: string; description: string; scope: SkillScope; filePath: string; disableModelInvocation: boolean }[];
   read(request: SkillLocation, signal?: AbortSignal): Promise<SkillDocument>;
   create(request: SkillLocation & { content: string }, signal?: AbortSignal): Promise<Omit<SkillDocument, "content">>;
   update(request: SkillLocation & { content: string }, signal?: AbortSignal): Promise<Omit<SkillDocument, "content">>;
@@ -214,13 +213,6 @@ export interface ToolFiles {
 }
 
 export interface ToolContext {
-  /** 宿主绑定到当前工具包，节点配套工具与所属节点共用。 */
-  readonly db: PluginDB;
-  model: LocalModelClient & {
-    register(definition: LocalModelDefinition): Promise<void>;
-    update(definition: LocalModelDefinition): Promise<void>;
-    remove(id: string): Promise<void>;
-  };
   /** 平台要求模型请求统一路由时，阻止插件直接使用独立供应商凭据。 */
   requireDirectModelAccess?(): void;
   asr: {

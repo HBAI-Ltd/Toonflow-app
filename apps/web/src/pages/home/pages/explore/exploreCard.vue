@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import type { ExploreProject } from "@toonflow/contracts/channel";
+import type { ExploreProject } from "@toonflow/server/channel";
 
 defineProps<{ item: ExploreProject }>();
 </script>

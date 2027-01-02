@@ -3,11 +3,28 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadConfigFromFile } from "vite";
 import vue from "@vitejs/plugin-vue";
-import { pluginI18n } from "@toonflow/i18n/plugin";
 import { z } from "zod";
-import { localModelDefinitionsSchema } from "@toonflow/plugin-server/localModels";
 import { defineExt, type ExtDefinition } from "./src/runtime.ts";
-import { tiptapGlobals } from "@toonflow/plugin-server/browserGlobals";
+
+const tiptapGlobals = {
+  "@tiptap/core": "toonflowTiptapHost.core",
+  "@tiptap/vue-3": "toonflowTiptapHost.vue3",
+  "@tiptap/starter-kit": "toonflowTiptapHost.starterKit",
+  "@tiptap/markdown": "toonflowTiptapHost.markdown",
+  "@tiptap/extension-find-and-replace": "toonflowTiptapHost.findAndReplace",
+  "@tiptap/extension-highlight": "toonflowTiptapHost.highlight",
+  "@tiptap/extension-image": "toonflowTiptapHost.image",
+  "@tiptap/extension-list": "toonflowTiptapHost.list",
+  "@tiptap/extension-subscript": "toonflowTiptapHost.subscript",
+  "@tiptap/extension-superscript": "toonflowTiptapHost.superscript",
+  "@tiptap/extension-table": "toonflowTiptapHost.table",
+  "@tiptap/extension-text-align": "toonflowTiptapHost.textAlign",
+  "@tiptap/pm/model": "toonflowTiptapHost.model",
+  "@tiptap/pm/state": "toonflowTiptapHost.state",
+  "@tiptap/pm/view": "toonflowTiptapHost.view",
+  "marked": "toonflowTiptapHost.marked",
+  "dompurify": "toonflowTiptapHost.dompurify",
+};
 
 export type ExtMetadata = Omit<ExtDefinition, "load">;
 
@@ -22,7 +39,6 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
   return defineConfig({
     root,
     plugins: [
-      pluginI18n(root, { hostFallback: true }),
       vue(),
       {
         name: "extBundle",
@@ -42,7 +58,6 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
           for (const dependency of loaded.dependencies) this.addWatchFile(dependency);
           const { load: _load, ...metadata } = defineExt({ ...loaded.config as unknown as ExtMetadata, load: async () => ({ default: {} }) });
           if (metadata.id !== config.id) throw new Error("修改扩展 ID 后请重新启动构建命令");
-          metadata.localModels = localModelDefinitionsSchema.optional().parse(metadata.localModels);
           const configRules = z.array(z.record(z.string(), z.json())).max(100).parse(metadata.configRules ?? []);
           this.addWatchFile(packagePath);
           this.addWatchFile(readmePath);
@@ -94,7 +109,7 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
         fileName: () => fileName,
       },
       rolldownOptions: {
-        external: ["vue", "@vue/runtime-core", "@vue/runtime-dom", "element-plus", ...Object.keys(tiptapGlobals)],
+        external: ["vue", "@vue/runtime-core", "@vue/runtime-dom", "element-plus", "@toonflow/i18n/vue", ...Object.keys(tiptapGlobals)],
         output: {
           exports: "default",
           codeSplitting: false,
@@ -104,7 +119,7 @@ export function createExtConfig(config: ExtMetadata, configUrl: string) {
             "@vue/runtime-core": "toonflowExtHost.vue",
             "@vue/runtime-dom": "toonflowExtHost.vue",
             "element-plus": "toonflowExtHost.elementPlus",
-            "toonflow:i18n": "toonflowExtHost.i18n",
+            "@toonflow/i18n/vue": "toonflowExtHost.i18n",
           },
         },
       },

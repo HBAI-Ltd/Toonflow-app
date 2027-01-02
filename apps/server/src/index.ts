@@ -1,10 +1,9 @@
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createServer as createHttpsServer } from "node:https";
 import { createApp } from "./app";
-import { readStartup } from "@/utils/multiTenant/startup";
-import { siteRuntime } from "@/utils/multiTenant/siteRuntime";
-import { version } from "../../../package.json";
+import config from "../../../electrobun.config";
 
-const appVersion = process.env.appVersion?.trim() || version;
 const startTime = Date.now();
 const realPort = Number(process.env.TOONFLOW_SERVER_PORT || 3000);
 if (!Number.isInteger(realPort) || realPort < 1 || realPort > 65535) throw new Error("TOONFLOW_SERVER_PORT 必须是 1–65535 之间的整数");
@@ -12,84 +11,48 @@ if (!Number.isInteger(realPort) || realPort < 1 || realPort > 65535) throw new E
 const fromSource = import.meta.path.endsWith(".ts");
 const appDirectory = resolve(import.meta.dirname, fromSource ? "../../.." : "../..");
 const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? resolve(appDirectory, "data");
-const webRoot = resolve(appDirectory, "build/web");
-
-async function startServer() {
-  const managed = !fromSource && process.env.TOONFLOW_CLUSTER !== "1" && !process.send &&
-    (process.argv[2] === "--deploy" || (await readStartup(dataDirectory)).mode === "multiTenant");
-  const runtime = managed ? await siteRuntime(dataDirectory, appVersion, appDirectory) : undefined;
-  const site = process.argv[2] === "--deploy"
-    ? await (await import("@/utils/multiTenant/prepareSite")).prepareSite(dataDirectory, webRoot, process.argv.slice(3))
-    : undefined;
-  const app = await createApp({
-    webRoot,
-    appVersion,
-    dataDirectory: site?.directory ?? dataDirectory,
-    mode: site ? "multiTenant" : undefined,
-    toolsRoot: resolve(appDirectory, "build/tools"),
-    nodesRoot: resolve(appDirectory, "build/nodes"),
-    extRoot: resolve(appDirectory, "build/ext"),
-    panelRoot: resolve(appDirectory, "build/panel"),
-    // ACT: 暂不安装内置团队，随团队打包一同恢复。
-    // agentsRoot: resolve(appDirectory, "build/agents"),
-    skillsRoot: resolve(appDirectory, fromSource ? "packages/skills" : "build/skills"),
-    // 构建产物按应用版本同步，受管工具、内置节点和面板同时核对构建内容。
-    pluginRevision: fromSource ? undefined : appVersion,
-  });
-  const { initializeMcpRuntime } = await import("./utils/mcp/runtime");
-  const { startAutomations, stopAutomations } = await import("./agent/runtime/automations");
-  const { startMobileLinkRuntime } = await import("./utils/mobileLink");
-  const multiTenant = app.locals.multiTenant as { enabled: boolean; port: number; restarting?: boolean; close?: () => Promise<void>; stopUpdate?: () => Promise<void> };
-  const listenPort = multiTenant.enabled ? multiTenant.port : realPort;
-  const host = process.env.TOONFLOW_SERVER_LOOPBACK === "1" ? "127.0.0.1" : site?.host;
-  const server = app.listen({ port: listenPort, host }, async (error?: Error) => {
-    if (error) throw error;
-    if (multiTenant.enabled) await runtime?.markStarted();
-    // 多租户进程只提供网址访问：不启动 MCP 运行时、设备互联和后台自动化任务。
-    if (!multiTenant.enabled) {
-      await initializeMcpRuntime(app, `http://127.0.0.1:${listenPort}`, resolve(appDirectory, fromSource ? "packages/mcp/src/stdio.ts" : "build/mcp/stdio.js"));
-      await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
-      startAutomations();
-    }
-    console.log(`[服务启动成功]: ${site?.url ?? `http://localhost:${listenPort}`}${multiTenant.enabled ? "（多租户模式）" : ""}`);
-    if (multiTenant.enabled) console.log("[多租户] 成员访问站点根地址，管理后台路径请查看数据目录下 startup.json 的 adminPath");
-    console.log(`[启动耗时]: ${(Date.now() - startTime).toFixed(2)}ms`);
-  });
-
-  if (runtime && multiTenant.enabled) {
-    app.locals.siteRuntime = runtime;
-    app.locals.restartSite = async (launch: () => Promise<void>) => {
-      // 已停止接收写入并确认没有在途任务，关闭还在等待事件的只读长连接。
-      await new Promise<void>(resolve => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      });
-      await multiTenant.close?.();
-      await launch();
-    };
-  }
-
-  let stopping = false;
-  async function shutdown() {
-    if (stopping) return;
-    stopping = true;
-    if (multiTenant.close) {
-      multiTenant.restarting = true;
-      await multiTenant.stopUpdate?.();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-      await multiTenant.close();
-    } else server.close();
-    await stopAutomations();
-    const { closeBrowsers } = await import("./utils/browser");
-    await closeBrowsers();
-    process.exit(0);
-  }
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-}
-
-export const startup = startServer();
-if (import.meta.main) startup.catch(error => {
-  console.error(error);
-  process.exit(1);
+const app = await createApp({
+  webRoot: resolve(appDirectory, "build/web"),
+  appVersion: config.app.version,
+  dataDirectory,
+  toolsRoot: resolve(appDirectory, "build/tools"),
+  nodesRoot: resolve(appDirectory, "build/nodes"),
+  extRoot: resolve(appDirectory, "build/ext"),
+  // ACT: 暂不安装内置团队，随团队打包一同恢复。
+  // agentsRoot: resolve(appDirectory, "build/agents"),
+  skillsRoot: resolve(appDirectory, fromSource ? "packages/skills" : "build/skills"),
 });
+const { initializeMcpRuntime } = await import("./utils/mcp/runtime");
+const { startMobileLinkRuntime } = await import("./utils/mobileLink");
+const { startMultiTenantRuntime } = await import("./utils/multiTenant");
+await startMultiTenantRuntime(app);
+app.listen(realPort, async (error?: Error) => {
+  if (error) throw error;
+  await initializeMcpRuntime(app, `http://127.0.0.1:${realPort}`, resolve(appDirectory, fromSource ? "packages/mcp/src/stdio.ts" : "build/mcp/stdio.js"));
+  await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
+  const { getRuntimePlatform } = await import("./lib/platform");
+  const platform = getRuntimePlatform();
+  const hostKind = platform.desktop ? "desktop" : platform.mobile ? "mobile" : "server";
+  console.log(`[运行宿主]: ${hostKind}`);
+  console.log(`[运行模式]: ${platform.development ? "development" : "production"}`);
+  console.log(`[数据目录]: ${resolve(dataDirectory)}`);
+  if (platform.development) {
+    console.log(`[访问入口]: 开发双进程，页面 http://localhost:5173，接口 http://localhost:${realPort}`);
+    console.log(`[代理目标]: http://127.0.0.1:${realPort}`);
+  } else {
+    console.log(`[访问入口]: 生产单端口 http://localhost:${realPort}（不依赖 5173）`);
+  }
+  console.log(`[服务启动成功]: http://localhost:${realPort}`);
+  console.log(`[启动耗时]: ${(Date.now() - startTime).toFixed(2)}ms`);
+});
+
+// 本地 HTTPS：默认读取数据目录下的自签证书，HTTP 监听保留给本机内部调用。
+const httpsCertFile = process.env.TOONFLOW_HTTPS_CERT ?? resolve(dataDirectory, "certs/toonflow.crt");
+const httpsKeyFile = process.env.TOONFLOW_HTTPS_KEY ?? resolve(dataDirectory, "certs/toonflow.key");
+if (existsSync(httpsCertFile) && existsSync(httpsKeyFile)) {
+  const httpsPort = Number(process.env.TOONFLOW_HTTPS_PORT || 3443);
+  if (!Number.isInteger(httpsPort) || httpsPort < 1 || httpsPort > 65535) throw new Error("TOONFLOW_HTTPS_PORT 必须是 1–65535 之间的整数");
+  createHttpsServer({ cert: readFileSync(httpsCertFile), key: readFileSync(httpsKeyFile) }, app).listen(httpsPort, () => {
+    console.log(`[HTTPS 入口]: https://localhost:${httpsPort}`);
+  });
+}

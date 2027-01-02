@@ -10,31 +10,25 @@
           <div class="providerInfo">
             <div class="providerHeading">
               <el-text class="providerName" tag="strong">{{ item.label }}</el-text>
-              <el-tag size="small" type="info" effect="plain">第三方</el-tag>
             </div>
-            <div class="providerMeta">
-              <el-text class="providerId" size="small" type="info" :title="item.id">{{ item.id }}</el-text>
-              <el-tag v-if="getProviderVersion(item)" size="small" type="info" effect="plain">v{{ getProviderVersion(item) }}</el-tag>
-              <el-tag v-if="upgradeVersion(item)" size="small" type="warning" effect="plain">可升级至 v{{ upgradeVersion(item) }}</el-tag>
-              <el-text size="small" type="info">{{ item.models.length }} 个模型</el-text>
-            </div>
+            <el-text class="providerId" size="small" type="info" :title="item.id">{{ item.id }}</el-text>
           </div>
-          <div class="itemActions">
+        </div>
+        <div class="providerFooter">
+          <div class="providerMeta">
+            <el-tag v-if="getProviderVersion(item)" size="small" type="info" effect="plain">v{{ getProviderVersion(item) }}</el-tag>
+            <el-tag v-if="upgradeVersion(item)" size="small" type="warning" effect="plain">可升级至 v{{ upgradeVersion(item) }}</el-tag>
+            <el-text size="small" type="info">{{ item.models.length }} 个模型</el-text>
+          </div>
+          <el-space class="itemActions" wrap>
             <el-popconfirm v-if="upgradeVersion(item)" title="升级会用新版替换此供应商的地址、请求头和模型列表，API Key 保留。确定升级？" width="280" confirmButtonText="升级" cancelButtonText="取消" @confirm="upgradeProvider(item)">
               <template #reference><el-button text type="warning" :icon="IconArrowUp" :loading="upgradingId === item.id" :disabled="busy">升级</el-button></template>
             </el-popconfirm>
-            <el-button text :icon="IconPencil" :disabled="busy" @click="openProvider(item)">编辑</el-button>
-            <el-dropdown trigger="click" placement="bottom-end" :disabled="busy">
-              <el-button class="moreButton" text bg :icon="IconDots" :loading="deletingId === item.id" :disabled="busy"
-                :aria-label="`更多操作 · ${item.label}`" title="更多操作" />
-              <template #dropdown>
-                <el-dropdown-menu :aria-label="item.label">
-                  <el-dropdown-item class="deleteAction" :icon="IconTrash" :disabled="busy" @click="deleteProvider(item)">删除</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-            <providerSwitch class="itemSwitch" scope="text" :providerId="item.id" :label="item.label" />
-          </div>
+            <el-button text :icon="IconEdit" :disabled="busy" @click="openProvider(item)">编辑</el-button>
+            <el-popconfirm title="确定删除此供应商及其模型？" confirmButtonText="删除" cancelButtonText="取消" @confirm="deleteProvider(item.id)">
+              <template #reference><el-button text type="danger" :icon="IconTrash" :loading="deletingId === item.id" :disabled="busy">删除</el-button></template>
+            </el-popconfirm>
+          </el-space>
         </div>
       </el-card>
     </div>
@@ -47,12 +41,11 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, shallowRef, type Component } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage } from "element-plus";
 import { customProviders, saveSettings, type CustomProvider } from "@/stores/settings";
-import { IconPlus, IconDots, IconPencil, IconTrash, IconArrowUp } from "@tabler/icons-vue";
+import { IconPlus, IconEdit, IconTrash, IconArrowUp } from "@tabler/icons-vue";
 import { getBuiltinSource, useBuiltinUpgrades, type BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import toonflowProviderCard from "../../toonflowProviderCard.vue";
-import providerSwitch from "../../providerSwitch.vue";
 
 defineProps<{ visible?: boolean }>();
 const upgradeVersion = useBuiltinUpgrades("language");
@@ -99,15 +92,8 @@ async function upgradeProvider(provider: CustomProvider) {
   } finally { upgradingId.value = ""; }
 }
 
-async function deleteProvider(provider: CustomProvider) {
-  const { id } = provider;
+async function deleteProvider(id: string) {
   if (id.toLowerCase() === "toonflow" || busy.value) return;
-  try {
-    await ElMessageBox.confirm(`确定删除供应商“${provider.label}”及其模型？`, "删除供应商", {
-      confirmButtonText: "删除", cancelButtonText: "取消", type: "warning",
-    });
-  } catch { return; }
-  if (busy.value || !visibleProviders.value.includes(provider)) return;
   deletingId.value = id;
   try {
     await saveSettings(settings => {
@@ -120,4 +106,4 @@ async function deleteProvider(provider: CustomProvider) {
 }
 </script>
 
-<style lang="scss" scoped src="../../providerCards.scss"></style>
+<style lang="scss" scoped src="../../providerList.scss"></style>

@@ -6,7 +6,7 @@
       </div>
       <div class="providerInfo">
         <div class="providerHeading">
-          <el-text class="providerName" tag="strong">Toonflow</el-text>
+          <el-text class="providerName" tag="strong">名导漫剧创客AI</el-text>
           <div class="providerBadges">
             <el-tag size="small" type="success" effect="dark">官方</el-tag>
           </div>
@@ -23,10 +23,8 @@
         </div>
       </div>
       <div class="providerActions">
-        <slot name="actions" />
         <el-button class="rechargeButton" plain :icon="IconCreditCard" @click="rechargeVisible = true">充值</el-button>
         <el-button class="viewButton" plain :icon="IconEye" @click="catalogVisible = true">查看</el-button>
-        <providerSwitch v-if="providerLoaded && provider" class="itemSwitch" :scope="scope" :providerId="provider.id" label="Toonflow" />
       </div>
     </div>
   </el-card>
@@ -34,7 +32,7 @@
     v-model="catalogVisible"
     class="toonflowCatalogDialog"
     :class="{ catalogReady: !!toonflowAccountToken }"
-    title="Toonflow"
+    title="名导漫剧创客AI"
     :width="toonflowAccountToken ? 'min(1040px, calc(100vw - 32px))' : 'min(520px, calc(100vw - 32px))'"
     alignCenter
     appendToBody
@@ -43,12 +41,12 @@
       <div class="catalogHeading">
         <img class="catalogLogo" :src="logoUrl" alt="" />
         <div class="catalogTitle">
-          <h2 :id="titleId">Toonflow</h2>
+          <h2 :id="titleId">名导漫剧创客AI</h2>
           <span>{{ scope === "text" ? "文本模型" : "媒体模型" }}</span>
         </div>
       </div>
     </template>
-    <el-alert v-if="!toonflowAccountToken" title="请先在账号与余额中登录 Toonflow 账号" type="info" :closable="false" showIcon />
+    <el-alert v-if="!toonflowAccountToken" title="请先在账号与余额中登录名导漫剧创客AI 账号" type="info" :closable="false" showIcon />
     <modelCatalog
       v-else-if="catalogVisible"
       class="dialogCatalog"
@@ -65,9 +63,8 @@ import { computed, defineAsyncComponent, ref } from "vue";
 import { IconCircleCheck, IconCreditCard, IconExternalLink, IconEye } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import { toonflowAccountToken } from "@/stores/settings";
-import providerSwitch from "./providerSwitch.vue";
 
-const props = defineProps<{ scope: "text" | "media"; provider?: { id: string; models: unknown[]; loadError?: string } }>();
+const props = defineProps<{ scope: "text" | "media"; provider?: { models: unknown[]; loadError?: string } }>();
 const modelCatalog = defineAsyncComponent(() => import("./panels/account/modelCatalog.vue"));
 const rechargeDialog = defineAsyncComponent(() => import("./panels/account/rechargeDialog.vue"));
 const catalogVisible = ref(false);
@@ -77,8 +74,8 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
 
 <style lang="scss" scoped>
 .officialProvider {
-  --el-card-padding: 18px;
-  margin-bottom: 10px;
+  --el-card-padding: 24px;
+  margin-bottom: 16px;
   border-color: color-mix(in srgb, var(--el-color-primary) 45%, var(--el-border-color-light));
   background: color-mix(in srgb, var(--el-color-primary) 10%, var(--el-bg-color-overlay));
 
@@ -86,28 +83,27 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px 14px;
+    gap: 20px;
+    min-height: 72px;
 
     .providerMark {
       display: grid;
       place-items: center;
-      flex: 0 0 44px;
-      height: 44px;
+      flex: 0 0 60px;
+      height: 60px;
       border-radius: var(--ui-radius-large);
       background: color-mix(in srgb, var(--el-color-primary) 18%, var(--el-bg-color-overlay));
 
       .providerLogo {
-        width: 30px;
-        height: 30px;
+        width: 42px;
+        height: 42px;
         object-fit: contain;
-
-        .dark & { filter: invert(1); }
       }
     }
 
     .providerInfo {
-      flex: 1 1 min(240px, calc(100% - 58px));
-      min-width: 0;
+      flex: 1;
+      min-width: 120px;
 
       .providerHeading {
         display: flex;
@@ -117,7 +113,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
 
         .providerName {
           color: var(--el-text-color-primary);
-          font-size: 16px;
+          font-size: 20px;
           line-height: 1.5;
           font-weight: 600;
         }
@@ -134,7 +130,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
         flex-wrap: wrap;
         align-items: center;
         gap: 4px 12px;
-        margin-top: 4px;
+        margin-top: 8px;
 
         .loadedStatus {
           display: inline-flex;
@@ -163,11 +159,8 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
 
     .providerActions {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      justify-content: flex-end;
       gap: 8px;
-      max-width: 100%;
       margin-inline-start: auto;
 
       .rechargeButton,
@@ -181,7 +174,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
         flex-shrink: 0;
         margin: 0;
         min-width: 88px;
-        height: 32px;
+        height: 36px;
         font-weight: 500;
 
         &:focus-visible {
@@ -189,22 +182,43 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
           outline-offset: 3px;
         }
       }
+    }
+  }
 
-      .itemSwitch {
-        margin-inline-start: 6px;
-        padding-inline-start: 16px;
-        border-inline-start: 1px solid var(--el-border-color);
+  @media (max-width: 600px) {
+    --el-card-padding: 16px;
+
+    .providerContent {
+      gap: 12px;
+      min-height: 0;
+
+      .providerMark {
+        flex-basis: 48px;
+        height: 48px;
+
+        .providerLogo { width: 34px; height: 34px; }
+      }
+
+      .providerInfo {
+        min-width: 100px;
+
+        .providerHeading {
+          gap: 8px;
+
+          .providerName { font-size: 18px; }
+        }
       }
     }
   }
 }
+
 </style>
 
 <style lang="scss">
 .toonflowCatalogDialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 48px);
+  max-height: calc(100dvh - 48px);
   padding: 0;
   overflow: hidden;
 
@@ -226,8 +240,6 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
       width: 40px;
       height: 40px;
       object-fit: contain;
-
-      .dark & { filter: invert(1); }
     }
 
     .catalogTitle {
@@ -290,7 +302,7 @@ const providerLoaded = computed(() => !!toonflowAccountToken.value && !!props.pr
   }
 
   @media (max-width: 600px) {
-    max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
+    max-height: calc(100dvh - 32px);
 
     .el-dialog__header { padding: 16px 48px 16px 16px; }
 

@@ -1,104 +1,100 @@
 <template>
-  <section ref="listRoot" class="projectList" aria-labelledby="projectListTitle">
-    <div class="projectListHeader">
-      <h2 id="projectListTitle" class="projectListTitle">{{ publicWeb ? "最近项目" : "项目" }}</h2>
-      <div v-if="publicWeb" class="headerActions">
-        <span v-if="readStorage && storage?.text" class="storageUsage" :class="{ storageFull: storage.warning }" :title="storage.title">{{ storage.text }}</span>
-        <tenantOutlet point="project.actions" />
-        <el-button :icon="IconFolderOpen" :disabled="disabled" @click="openExisting">打开已有项目</el-button>
-      </div>
+  <section class="projectList" aria-labelledby="projectListTitle">
+    <h2 id="projectListTitle" class="projectListTitle">项目</h2>
+    <div v-if="exportingDirectory" class="exportProgress" role="status">
+      <span>{{ translate("正在导出项目") }}{{ exportPercent > 0 ? ` ${exportPercent}%` : "" }}</span>
+      <el-progress v-if="exportPercent > 0" :percentage="exportPercent" :stroke-width="4" :show-text="false" />
+      <el-button size="small" @click="cancelExport">{{ translate("取消") }}</el-button>
     </div>
-    <projectGrid v-if="visited" :projects="workspaceStore.recentProjects" :disabled="disabled" :loading="loading" @create="emit('create')" @open="emit('open', $event)" />
-    <template v-if="publicWeb && showScenes && workspaceStore.recentScenes.length">
-      <h2 class="sceneTitle">最近的白模场景</h2>
-      <div class="projectItems">
-        <projectCard v-for="scene in workspaceStore.recentScenes" :key="scene.directory" :project="scene" actionLabel="打开白模场景" :disabled="disabled" @select="emit('openScene', scene.directory)" />
-      </div>
-    </template>
-    <projectPicker v-if="publicWeb" ref="projectPickerRef" />
+    <div class="projectItems">
+      <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
+      <projectCard v-for="project in sortedProjects" :key="project.directory" :project="project" :disabled="disabled" :actionsLoading="exportingDirectory === project.directory" @select="emit('open', project)">
+        <template #actions>
+          <el-dropdown-item :icon="IconEdit" :disabled="disabled || exportingDirectory === project.directory" @click="renameProject(project)">重命名</el-dropdown-item>
+          <el-dropdown-item :icon="IconFileZip" :disabled="disabled || !!exportingDirectory" @click="exportProject(project)">打包导出 ZIP</el-dropdown-item>
+          <el-dropdown-item class="removeAction" :icon="IconTrash" divided :disabled="disabled || exportingDirectory === project.directory" title="从列表移除，不删除文件" @click="workspaceStore.removeProject(project.directory)">移除项目</el-dropdown-item>
+        </template>
+      </projectCard>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
-import { IconFolderOpen } from "@tabler/icons-vue";
-import { locale } from "@toonflow/i18n/vue";
-import type { MemberIndicator } from "@toonflow/multi-tenant-scaffold/member/types";
-import { publicWeb } from "@/stores/multiTenant";
-import { useTenantIndicator } from "@/pages/multiTenant/tenantUi";
-import tenantOutlet from "@/pages/multiTenant/tenantOutlet.vue";
+import { translate } from "@toonflow/i18n/vue";
+import axios from "axios";
+import { computed, onUnmounted, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { IconEdit, IconFileZip, IconTrash } from "@tabler/icons-vue";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import projectPicker from "@/pages/home/projectPicker.vue";
+import { useTaskCenterStore } from "@/stores/taskCenter";
+import { saveProjectZip } from "@/lib/workspaceFiles";
 import projectCard from "./projectCard.vue";
-import projectGrid from "./projectGrid.vue";
+import projectLaunchCard from "./projectLaunchCard.vue";
 
-const props = defineProps<{ disabled: boolean; loading: boolean; showScenes: boolean }>();
-const emit = defineEmits<{ create: []; open: [project: Project]; openScene: [directory: string] }>();
+const props = defineProps<{ disabled: boolean; loading: boolean }>();
+const emit = defineEmits<{ create: []; open: [project: Project] }>();
 const workspaceStore = useWorkspaceStore();
-const listRoot = ref<HTMLElement>();
-const projectPickerRef = ref<InstanceType<typeof projectPicker>>();
-const readStorage = useTenantIndicator("workspace.storage");
-let pending: AbortController | undefined;
-const storage = ref<MemberIndicator>();
-// 项目页和首页常驻，切回项目页、项目列表变化或创建结束后才刷新当前模块的信息。
-const visible = ref(false);
-// 首页常驻时先不挂载整份项目列表，首次进入项目页后保留卡片的操作状态。
-const visited = ref(false);
-const visibility = new IntersectionObserver(([entry]) => {
-  visible.value = !!entry?.isIntersecting;
-  if (visible.value) visited.value = true;
-  if (visited.value && !publicWeb.value) visibility.disconnect();
-});
-let loadedAt = 0;
-// 获得焦点引起的重读 10 秒内只做一次，来回切窗口时不反复让服务端统计。
-function refreshOnFocus() { if (visible.value && !document.hidden && Date.now() - loadedAt >= 10000) void loadStorage(); }
-function refreshOnChange() { if (visible.value) void loadStorage(); }
-onMounted(() => {
-  if (!listRoot.value) return;
-  visibility.observe(listRoot.value);
-  if (!publicWeb.value) return;
-  window.addEventListener("focus", refreshOnFocus);
-  window.addEventListener("toonflow:projects-changed", refreshOnChange);
-  document.addEventListener("visibilitychange", refreshOnFocus);
-});
-onUnmounted(() => {
-  pending?.abort();
-  visibility.disconnect();
-  window.removeEventListener("focus", refreshOnFocus);
-  window.removeEventListener("toonflow:projects-changed", refreshOnChange);
-  document.removeEventListener("visibilitychange", refreshOnFocus);
-});
-watch([readStorage, visible, () => workspaceStore.recentProjects.length, () => workspaceStore.recentScenes.length, () => props.loading, locale], ([read, shown, , , busy], [previous]) => {
-  if (read !== previous) {
-    pending?.abort();
-    storage.value = undefined;
-    loadedAt = 0;
-  }
-  if (read && shown && !busy) void loadStorage();
-});
+const taskCenter = useTaskCenterStore();
+const pageLifetime = new AbortController();
+let exportLifetime = new AbortController();
+const exportingDirectory = ref("");
+const exportPercent = ref(0);
+const sortedProjects = computed(() => [...workspaceStore.projectList].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt));
 
-async function loadStorage() {
-  const read = readStorage.value;
-  if (!read) return;
-  pending?.abort();
-  const controller = new AbortController();
-  pending = controller;
-  loadedAt = Date.now();
+onUnmounted(() => { pageLifetime.abort(); exportLifetime.abort(); });
+
+async function exportProject(project: Project) {
+  if (props.disabled || exportingDirectory.value) return;
+  const directory = project.directory;
+  exportingDirectory.value = directory;
+  exportPercent.value = 0;
+  exportLifetime = new AbortController();
+  const taskId = `export:zip:${Date.now()}`;
+  taskCenter.start({ id: taskId, kind: "export", title: `打包导出：${project.name}` });
   try {
-    const result = await read(controller.signal);
-    if (!controller.signal.aborted && read === readStorage.value) storage.value = result;
+    let lastPercent = 0;
+    const saved = await saveProjectZip(project, exportLifetime.signal, (loaded, total) => {
+      exportPercent.value = total > 0 ? Math.min(99, Math.round(loaded / total * 100)) : 0;
+      if (exportPercent.value !== lastPercent) {
+        lastPercent = exportPercent.value;
+        taskCenter.update(taskId, { detail: `已导出 ${lastPercent}%` });
+      }
+    });
+    if (saved === false) {
+      taskCenter.remove(taskId);
+      return;
+    }
+    taskCenter.finish(taskId, "done", { detail: "项目 ZIP 已保存" });
   } catch (error) {
-    if (!controller.signal.aborted) console.warn("读取项目空间用量失败", error);
+    if (exportLifetime.signal.aborted) {
+      taskCenter.finish(taskId, "failed", { error: "已取消导出" });
+      return;
+    }
+    let message = error instanceof Error ? error.message : translate("导出项目失败，请重试");
+    if (axios.isAxiosError(error)) {
+      const data = error.response?.data instanceof Blob
+        ? await error.response.data.text().then(JSON.parse).catch(() => null) : error.response?.data;
+      if (typeof data?.message === "string") message = data.message;
+    }
+    taskCenter.finish(taskId, "failed", { error: message });
+    ElMessage.error(message);
   } finally {
-    if (pending === controller) pending = undefined;
+    exportingDirectory.value = "";
+    exportPercent.value = 0;
   }
 }
 
-// 多租户下“移除项目”只是从列表里拿掉：从这里列出本人名下的全部项目，选中的打开后回到列表。对话框里也能删除项目，关掉后重新读用量。
-async function openExisting() {
-  const project = await projectPickerRef.value?.choose();
-  if (visible.value) void loadStorage();
-  if (project) emit("open", { directory: project.id, name: project.name, lastOpenedAt: Date.now() });
+function cancelExport() {
+  exportLifetime.abort();
+  ElMessage.info(translate("已取消导出，未产生半成品"));
+}
+
+async function renameProject(project: Project) {
+  const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {
+    inputValue: project.name, confirmButtonText: "保存", cancelButtonText: "取消",
+    inputValidator: value => !!value?.trim() || "项目名称不能为空",
+  }).catch(() => null);
+  if (result) workspaceStore.renameProject(project.directory, result.value);
 }
 </script>
 
@@ -107,44 +103,25 @@ async function openExisting() {
   max-width: 1280px;
   margin: 0 auto;
 
-  .projectListHeader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 20px;
-
-    .projectListTitle {
-      margin: 0;
-      font-size: 22px;
-      font-weight: 600;
-      line-height: 1.5;
-    }
-
-    .headerActions {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-      min-width: 0;
-
-      .storageUsage {
-        color: var(--el-text-color-secondary);
-        font-size: 13px;
-        font-variant-numeric: tabular-nums;
-
-        &.storageFull { color: var(--el-color-danger); }
-      }
-
-      .el-button { margin: 0; }
-    }
+  .projectListTitle {
+    margin: 0 0 20px;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.5;
   }
 
-  .sceneTitle {
-    margin: 28px 0 16px;
-    font-size: 18px;
-    font-weight: 600;
+  .exportProgress {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--el-border-color-light);
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+
+    .el-progress { flex: 1; }
   }
 
   .projectItems {

@@ -32,8 +32,9 @@ function serverUrl(value: unknown) {
 export async function createRemoteConnection(directory: string, options: {
   deviceName?: string;
   appVersion?: string;
+  localOnly?: () => boolean;
   validateTarget?: (url: string) => void;
-  onChange?: (remote: boolean) => void | Promise<void>;
+  onChange?: (remote: boolean) => Promise<void>;
   restart?: () => void;
 } = {}) {
   const path = resolve(directory, "mobileConnection.json");
@@ -41,11 +42,14 @@ export async function createRemoteConnection(directory: string, options: {
   let savedText: string | undefined;
   try {
     savedText = await readFile(path, "utf8");
-    const saved = JSON.parse(savedText);
-    if (typeof saved.deviceToken !== "string" || !/^[\w-]{32,256}$/.test(saved.deviceToken) || typeof saved.name !== "string") {
-      throw new Error("设备连接配置无效");
+    // ACT: 平台主机沿本机后端启动；原互联配置保持原值，退出后独立启动时再使用。
+    if (!options.localOnly?.()) {
+      const saved = JSON.parse(savedText);
+      if (typeof saved.deviceToken !== "string" || !/^[\w-]{32,256}$/.test(saved.deviceToken) || typeof saved.name !== "string") {
+        throw new Error("设备连接配置无效");
+      }
+      connection = { url: serverUrl(saved.url), deviceToken: saved.deviceToken, name: saved.name.slice(0, 128), appVersion: readAppVersion(saved.appVersion) };
     }
-    connection = { url: serverUrl(saved.url), deviceToken: saved.deviceToken, name: saved.name.slice(0, 128), appVersion: readAppVersion(saved.appVersion) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -87,13 +91,18 @@ export async function createRemoteConnection(directory: string, options: {
     : { mode: "local", appVersion };
   const router = express.Router();
   router.use(languageRequest);
+  function requireConnectionSwitch() {
+    if (options.localOnly?.()) throw Object.assign(new Error("当前模式不允许切换设备连接"), { status: 409 });
+  }
   async function saveConnection(value?: RemoteConnection) {
+    requireConnectionSwitch();
     const previous = savedText;
     const next = value ? JSON.stringify(value) : undefined;
     if (next) await writeAtomic(path, next, { mode: 0o600 });
     else await rm(path, { force: true });
     try {
       // 写入让出事件循环后也要复检，不能在配对期间开启共享后自动停掉它。
+      requireConnectionSwitch();
       if (value) options.validateTarget?.(value.url);
       await options.onChange?.(Boolean(value));
       savedText = next;
@@ -123,6 +132,7 @@ export async function createRemoteConnection(directory: string, options: {
   router.use(express.json({ limit: "8kb" }));
   router.use((request, response, next) => {
     if (request.get("x-toonflow-workspace") !== "1") return void response.sendStatus(403);
+    if (options.localOnly?.()) return void response.status(409).json({ message: translateMessage("当前模式不允许切换设备连接") });
     if (changing) return void response.status(409).json({ message: translateMessage("正在切换连接，请稍候") });
     next();
   });
@@ -131,10 +141,10 @@ export async function createRemoteConnection(directory: string, options: {
     try {
       if (request.body?.qrCode !== undefined) {
         const text = request.body.qrCode;
-        if (typeof text !== "string" || text.length > 4096) throw new Error("请扫描 Toonflow 的互联二维码");
+        if (typeof text !== "string" || text.length > 4096) throw new Error("请扫描名导漫剧创客AI 的互联二维码");
         const value = JSON.parse(text);
         if (value.type !== "toonflowMobile" || value.version !== 1 || typeof value.code !== "string" || !/^[\w-]{32,256}$/.test(value.code)) {
-          throw new Error("请扫描 Toonflow 的互联二维码");
+          throw new Error("请扫描名导漫剧创客AI 的互联二维码");
         }
         pair = { url: serverUrl(value.url), code: value.code };
       } else {
@@ -152,7 +162,7 @@ export async function createRemoteConnection(directory: string, options: {
     try {
       const result = await fetch(`${pair.url}/api/mobileLink/pair`, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
-        headers: { "Content-Type": "application/json", "Accept-Language": request.get("accept-language") ?? "" }, body: JSON.stringify({ code: pair.code, name: options.deviceName?.trim().slice(0, 100) || "Toonflow" }),
+        headers: { "Content-Type": "application/json", "Accept-Language": request.get("accept-language") ?? "" }, body: JSON.stringify({ code: pair.code, name: options.deviceName?.trim().slice(0, 100) || "名导漫剧创客AI" }),
       });
       const body = await result.json() as { code?: number; message?: string; data?: RemoteConnection };
       if (!result.ok || body.code !== 200) throw Object.assign(new Error(body.message || "连接失败，请刷新二维码重试"), { status: result.ok ? 502 : result.status });
@@ -231,7 +241,7 @@ function remoteProxy(connection: RemoteConnection): express.RequestHandler {
       clearTimeout(headerTimeout);
       if (response.destroyed) return;
       if (response.headersSent) return void response.destroy();
-      showConnectionError(response, "无法连接设备，请确认对方的 Toonflow 正在运行，并检查网络和防火墙设置。", request.path === "/");
+      showConnectionError(response, "无法连接服务器，请检查电脑是否运行、网络和防火墙设置。", request.path === "/");
     });
     const close = () => {
       clearTimeout(headerTimeout);
@@ -260,5 +270,5 @@ function showConnectionError(response: express.Response, message: string, page =
     ? `<script>fetch("/api/desktop/ready",{method:"POST",headers:{"x-toonflow-desktop":"1","Content-Type":"application/json"},body:JSON.stringify({failed:true})}).catch(()=>{});</script>`
     : "";
   // 错误页来自本机，远端离线时仍可主动独立运行。返回200避免原生HTTP错误遮住恢复按钮。
-  response.status(200).type("html").send(`<!doctype html><html lang="${locale}" dir="${isRtlLocale(locale) ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toonflow</title><style>body{font:16px system-ui;background:#fff;color:#303133;text-align:center;padding:8vh 24px}button{padding:12px 20px;margin:12px;border:1px solid #dcdfe6;border-radius:8px;background:#fff;color:#409eff;font:inherit}</style></head><body><h2>${title}</h2><p>${Bun.escapeHTML(message)}</p><button onclick="location.reload()">${retry}</button><button data-error="${failure}" onclick="this.disabled=true;fetch('/api/connection/disconnect',{method:'POST',headers:{'x-toonflow-workspace':'1','Accept-Language':'${locale}'}}).then(async r=>{if(!r.ok)throw Error();if((await r.json()).restart==='mobile')location.href='toonflow://restart'}).catch(()=>{this.disabled=false;alert(this.dataset.error)})">${disconnect}</button>${desktopReadyScript}</body></html>`);
+  response.status(200).type("html").send(`<!doctype html><html lang="${locale}" dir="${isRtlLocale(locale) ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>名导漫剧创客AI</title><style>body{font:16px system-ui;background:#fff;color:#303133;text-align:center;padding:8vh 24px}button{padding:12px 20px;margin:12px;border:1px solid #dcdfe6;border-radius:8px;background:#fff;color:#409eff;font:inherit}</style></head><body><h2>${title}</h2><p>${Bun.escapeHTML(message)}</p><button onclick="location.reload()">${retry}</button><button data-error="${failure}" onclick="this.disabled=true;fetch('/api/connection/disconnect',{method:'POST',headers:{'x-toonflow-workspace':'1','Accept-Language':'${locale}'}}).then(async r=>{if(!r.ok)throw Error();if((await r.json()).restart==='mobile')location.href='toonflow://restart'}).catch(()=>{this.disabled=false;alert(this.dataset.error)})">${disconnect}</button>${desktopReadyScript}</body></html>`);
 }

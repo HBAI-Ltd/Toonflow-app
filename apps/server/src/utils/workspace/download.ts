@@ -1,16 +1,8 @@
-import { getCapability } from "@/utils/multiTenant/registry";
 import { lookup } from "node:dns/promises";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { request as requestSecure } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { t, translateMessage } from "@/lib/i18n";
-
-// 接入点：不经网络、直接从本站读出内容的文件链接（例如本站插件市场的插件、社区作品的项目包）。
-// 链接归它管时返回一个按大小上限读取内容的函数，不归它管时返回 undefined。由提供这类链接的模块接上。
-export type LocalLinkSource = (url: string) => ((maxBytes: number) => Promise<Buffer>) | undefined;
-export function localLink(url: string) {
-  return getCapability<{ localLinkSource: LocalLinkSource }>("community.channel")?.localLinkSource(url);
-}
 
 const privateAddresses = new BlockList();
 for (const [address, prefix] of [
@@ -44,26 +36,6 @@ export function remoteAddress(value: string, httpsOnly = false) {
   return url;
 }
 
-export async function resolvePublicHost(hostname: string, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const family = isIP(hostname);
-  let addresses = family ? [{ address: hostname, family }] : await lookup(hostname, { all: true, verbatim: true });
-  signal.throwIfAborted();
-  if (!family && addresses.length && addresses.every(item => /^198\.(18|19)\./.test(item.address))) {
-    // ACT: 仅兼容 TUN 的 fake-IP 答案；固定 DoH 查回真实公网地址，不允许将特殊网段直接作为下载目标。
-    const dnsUrl = new URL("https://dns.alidns.com/resolve");
-    dnsUrl.searchParams.set("name", hostname);
-    dnsUrl.searchParams.set("type", "A");
-    const response = await fetch(dnsUrl, { signal, redirect: "error" });
-    if (!response.ok) invalid("无法解析下载文件的真实公网地址，请稍后重试", 502);
-    const answer = await response.json() as { Status?: number; Answer?: { type?: number; data?: unknown }[] };
-    addresses = answer.Status === 0 && Array.isArray(answer.Answer) ? answer.Answer.filter(item => item.type === 1 && typeof item.data === "string").map(item => ({ address: item.data as string, family: 4 })) : [];
-    signal.throwIfAborted();
-  }
-  if (!addresses.length || addresses.some(item => !isPublicAddress(item.address))) invalid("不能下载解析到本机、内网或特殊网络地址的文件", 403);
-  return addresses[0];
-}
-
 function requestFile(url: URL, signal: AbortSignal, accept: string) {
   return new Promise<IncomingMessage>((resolve, reject) => {
     let outgoing: ClientRequest | undefined;
@@ -74,8 +46,21 @@ function requestFile(url: URL, signal: AbortSignal, accept: string) {
     void (async () => {
       signal.throwIfAborted();
       const hostname = url.hostname.replace(/^\[|\]$/g, "");
-      const address = await resolvePublicHost(hostname, signal);
+      let addresses = isIP(hostname) ? [{ address: hostname, family: isIP(hostname) }] : await lookup(hostname, { all: true, verbatim: true });
       signal.throwIfAborted();
+      if (addresses.length && addresses.every(item => /^198\.(18|19)\./.test(item.address))) {
+        // ACT: 仅兼容 TUN 的 fake-IP 答案；固定 DoH 查回真实公网地址，不允许将特殊网段直接作为下载目标。
+        const dnsUrl = new URL("https://dns.alidns.com/resolve");
+        dnsUrl.searchParams.set("name", hostname);
+        dnsUrl.searchParams.set("type", "A");
+        const response = await fetch(dnsUrl, { signal, redirect: "error" });
+        if (!response.ok) invalid("无法解析下载文件的真实公网地址，请稍后重试", 502);
+        const answer = await response.json() as { Status?: number; Answer?: { type?: number; data?: unknown }[] };
+        addresses = answer.Status === 0 && Array.isArray(answer.Answer) ? answer.Answer.filter(item => item.type === 1 && typeof item.data === "string").map(item => ({ address: item.data as string, family: 4 })) : [];
+        signal.throwIfAborted();
+      }
+      if (!addresses.length || addresses.some(item => !isPublicAddress(item.address))) invalid("不能下载解析到本机、内网或特殊网络地址的文件", 403);
+      const address = addresses[0];
       const connection = new URL(url);
       connection.hostname = address.family === 6 ? `[${address.address}]` : address.address;
       // ACT: 固定已校验 IP，保留原 Host 和 TLS 证书域名；Bun 的 request signal 不保证及时结束，改为显式销毁并 reject。
@@ -94,9 +79,7 @@ function requestFile(url: URL, signal: AbortSignal, accept: string) {
   });
 }
 
-type DownloadOptions = { signal: AbortSignal; maxBytes: number; label: string; httpsOnly?: boolean; accept?: string };
-
-export async function* streamPublicFile(value: string, options: DownloadOptions) {
+export async function downloadPublicFile(value: string, options: { signal: AbortSignal; maxBytes: number; label: string; httpsOnly?: boolean; accept?: string }) {
   const { signal, maxBytes, label, httpsOnly = false, accept = "*/*" } = options;
   let url = remoteAddress(value, httpsOnly);
   for (let redirects = 0; redirects <= 5; redirects++) {
@@ -115,25 +98,17 @@ export async function* streamPublicFile(value: string, options: DownloadOptions)
     }
     const tooLarge = () => invalid(t`${translateMessage(label)}不能超过 ${maxBytes / 1024 / 1024} MB`, 413);
     if (Number(response.headers["content-length"]) > maxBytes) { response.destroy(); tooLarge(); }
+    const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of response) {
       signal.throwIfAborted();
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += bytes.length;
       if (size > maxBytes) { response.destroy(); tooLarge(); }
-      yield bytes;
+      chunks.push(bytes);
     }
     signal.throwIfAborted();
-    return;
+    return Buffer.concat(chunks, size);
   }
   return invalid("下载重定向无效", 502);
-}
-
-export async function downloadPublicFile(value: string, options: DownloadOptions) {
-  // 本站直接提供的链接（例如本站社区作品的项目包）不经网络下载。
-  const local = localLink(value);
-  if (local) return local(options.maxBytes);
-  const chunks: Buffer[] = [];
-  for await (const chunk of streamPublicFile(value, options)) chunks.push(chunk);
-  return Buffer.concat(chunks);
 }

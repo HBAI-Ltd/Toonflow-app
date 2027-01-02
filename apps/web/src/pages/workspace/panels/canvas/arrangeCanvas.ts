@@ -1,44 +1,17 @@
 import { nextTick } from "vue";
-import type { GraphNode, useVueFlow } from "@vue-flow/core";
-import type { FitCanvasView } from "./useCanvasView";
+import type { useVueFlow } from "@vue-flow/core";
 import { graphlib, layout } from "@dagrejs/dagre";
-import { mountPendingNodes } from "@toonflow/nodes-scaffold/nodeEvent";
 import { getSelectionTree } from "./selectionNodes";
-import { nodeMounts } from "./useDeferredNodes";
 
-export async function measureNodes(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal, selection?: GraphNode[]) {
+export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal) {
   signal?.throwIfAborted();
   await nextTick();
   signal?.throwIfAborted();
-  const subset = selection && selection.length < flow.getNodes.value.length ? selection : undefined;
-  if (subset) await Promise.all(subset.map(node => mountPendingNodes(flow, node.id)).filter(Boolean));
-  else await mountPendingNodes(flow);
-  signal?.throwIfAborted();
-  const pending = (selection ?? flow.getNodes.value).map(node => nodeMounts.get(node)?.pending).filter(Boolean);
-  if (pending.length) {
-    await Promise.all(pending);
-    await nextTick();
-    signal?.throwIfAborted();
-  }
-
-  // 刚替换占位的骨架还没有可沿用的尺寸。整图测量期间临时恢复布局，选中的节点始终参与布局。
-  const hidden = selection ? [] : Array.from(flow.vueFlowRef.value?.querySelectorAll<HTMLElement>(".nodeSkeleton") ?? [])
-    .filter(element => element.style.contentVisibility === "hidden");
-  try {
-    for (const element of hidden) element.style.contentVisibility = "";
-    flow.updateNodeInternals(subset?.map(node => node.id));
-  } finally {
-    for (const element of hidden) element.style.contentVisibility = "hidden";
-  }
+  flow.updateNodeInternals(flow.getNodes.value.map((node) => node.id));
   await nextTick();
   signal?.throwIfAborted();
-  if (selection?.some(node => flow.findNode(node.id) !== node)) throw new Error("节点已变化，请重新操作");
-}
 
-export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, fitView: FitCanvasView, signal?: AbortSignal, getNodes = () => flow.getNodes.value) {
-  await measureNodes(flow, signal);
-  const allNodes = getNodes();
-  const nodes = allNodes.filter((node) => !node.parentNode);
+  const nodes = flow.getNodes.value.filter((node) => !node.parentNode);
   const snapshot = nodes.map((node) => ({ id: node.id, position: { ...node.position } }));
   if (!nodes.length) return { snapshot, viewport: { ...flow.viewport.value }, arrangedNodeIds: [] };
   for (const node of nodes) {
@@ -62,7 +35,7 @@ export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, fitView
   graph.setDefaultEdgeLabel(() => ({}));
   nodes.forEach((node) => graph.setNode(node.id, { width: node.dimensions.width, height: node.dimensions.height }));
   const rootIds = new Map<string, string>();
-  for (const node of getSelectionTree(allNodes, allNodes)) {
+  for (const node of getSelectionTree(flow.getNodes.value, flow.getNodes.value)) {
     const rootId = node.parentNode ? rootIds.get(node.parentNode) : node.id;
     if (rootId) rootIds.set(node.id, rootId);
   }
@@ -111,7 +84,7 @@ export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, fitView
   positions.forEach(({ id, position }) => flow.updateNode(id, { position }));
   await nextTick();
   signal?.throwIfAborted();
-  await fitView({ duration: 0, nodes: allNodes.map(node => node.id) });
+  await flow.fitView({ duration: 0 });
   signal?.throwIfAborted();
   return { snapshot, viewport: { ...flow.viewport.value }, arrangedNodeIds: nodes.map((node) => node.id) };
 }

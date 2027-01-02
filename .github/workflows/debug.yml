@@ -39,9 +39,6 @@ on:
       androidRelease:
         type: boolean
         default: false
-      buildHtml:
-        type: boolean
-        default: false
     secrets:
       MACOS_CERTIFICATE_BASE64:
         description: 包含 Developer ID Application 证书及对应私钥的 P12 Base64
@@ -176,7 +173,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 \
-            zenity ffmpeg dpkg cmake g++ make curl
+            zenity ffmpeg dpkg
       - name: 准备 Electrobun SDK
         if: matrix.target != 'androidArm64'
         run: bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
@@ -198,10 +195,7 @@ jobs:
         if: matrix.platform == 'win32' && matrix.target != 'androidArm64'
         # ACT: 使用原生环境，避免 Git Bash 的 GNU tar 将 Windows 盘符识别为远程主机。
         shell: pwsh
-        run: |
-          & "$env:SystemRoot/System32/tar.exe" --version
-          bun run release:desktop "$env:appVersion" "$env:releaseMode"
-          exit $LASTEXITCODE
+        run: bun run release:desktop "$env:appVersion" "$env:releaseMode"
       - name: 准备 Android Bun、GeckoView 与构建依赖
         if: matrix.target == 'androidArm64'
         shell: pwsh
@@ -379,24 +373,6 @@ jobs:
       - name: 构建 Linux 安装包及更新文件
         if: matrix.platform == 'linux'
         run: bun run release:desktop "$appVersion" "$releaseMode"
-      - name: 构建独立站点及校验文件
-        if: matrix.target != 'androidArm64'
-        env:
-          releaseFolder: ${{ matrix.releaseFolder }}/${{ needs.prepare.outputs.version }}
-        run: |
-          bun run --cwd apps/server build
-          bun apps/server/scripts/packageSite.ts "$releaseFolder"
-      - name: 构建在线预览单文件 HTML
-        if: inputs.buildHtml && matrix.target == 'linuxX64'
-        run: bun run build:html
-      - name: 单独归档在线预览 HTML
-        if: inputs.buildHtml && matrix.target == 'linuxX64'
-        uses: actions/upload-artifact@v7
-        with:
-          name: toonflow-html-${{ needs.prepare.outputs.version }}
-          path: build/html/index.html
-          if-no-files-found: error
-          retention-days: 7
       - name: 命名 Android 安装包
         if: matrix.target == 'androidArm64'
         shell: pwsh

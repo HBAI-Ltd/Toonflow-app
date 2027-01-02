@@ -1,38 +1,29 @@
 import conf from "conf";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "@toonflow/file";
 import { resolve } from "node:path";
-import { createHash } from "node:crypto";
-import { getRuntimePlatform } from "@/lib/platform";
 import type { RemoteTeam } from "@/utils/teams";
 import type { A2aSettings } from "@/agent/a2a/settings";
 import type { desktopUpdateAttempt } from "@/types/desktop";
 import type { MobileLinkConfig } from "@/utils/mobileLink";
 import { normalizeNodeMenu, serializeNodeMenu } from "@/lib/nodeMenu";
 import type { SavedMcpServer } from "@toonflow/mcp/client";
-import type { AssetRemote } from "@/utils/assets";
 
 const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? resolve(import.meta.dirname, "../../../../../data");
 mkdirSync(dataDirectory, { recursive: true });
 const configDirectory = realpathSync(dataDirectory);
 process.env.TOONFLOW_DATA_DIR = configDirectory;
 
-const config = new conf<{ settings: Record<string, unknown>; pluginInstalledAt: Record<string, number>; pluginMarketIdentifiers: Record<string, string[]>; mediaGenerationDisabledOnce: boolean; disabledSkills: string[]; mcpServers: SavedMcpServer[]; mcpBundles: Record<string, string>; toolConfigs: Record<string, Record<string, unknown>>; nodeConfigs: Record<string, Record<string, unknown>>; extConfigs: Record<string, Record<string, unknown>>; remoteConnections: Record<string, RemoteTeam>; a2a: A2aSettings; desktopUpdateAttempt: desktopUpdateAttempt; mobileLink: MobileLinkConfig; assetRemotes: AssetRemote[] }>({
+const config = new conf<{ settings: Record<string, unknown>; pluginInstalledAt: Record<string, number>; pluginMarketIdentifiers: Record<string, string[]>; mediaGenerationDisabledOnce: boolean; disabledSkills: string[]; mcpServers: SavedMcpServer[]; mcpBundles: Record<string, string>; toolConfigs: Record<string, Record<string, unknown>>; nodeConfigs: Record<string, Record<string, unknown>>; extConfigs: Record<string, Record<string, unknown>>; remoteConnections: Record<string, RemoteTeam>; a2a: A2aSettings; desktopUpdateAttempt: desktopUpdateAttempt; mobileLink: MobileLinkConfig }>({
   cwd: configDirectory,
-  configName: process.env.TOONFLOW_MODE === "multiTenant" ? "multiTenantSettings" : "settings",
+  configName: "settings",
   configFileMode: 0o600,
-  // ACT: iOS 内嵌 Bun 无法动态加载 FSEvents，单进程内的配置变更仍由 conf 自身通知。
-  watch: getRuntimePlatform().os !== "ios",
+  watch: true,
 });
-
-// 单机设置的修订号取保存内容的摘要（与多租户修订号同一取值范围）：哪里改了设置都会变，重启后不变，不另存计数。
-export function settingsRevision(settings: Record<string, unknown>) {
-  return createHash("sha256").update(JSON.stringify(settings)).digest().readUInt32BE(0) % 2147483647;
-}
 
 export function removeLegacySettings(settings: Record<string, unknown>) {
   let changed = false;
   // ACT: 只清理已废弃字段，保留其他设置和插件配置。
-  for (const [record, key] of [[settings, "developerConfirmed"], [settings, "network"],[settings.general, "systemPrompt"], [settings.stores, "toonflow.developer"]] as const) {
+  for (const [record, key] of [[settings, "developerConfirmed"], [settings.general, "systemPrompt"], [settings.stores, "toonflow.developer"]] as const) {
     if (record && typeof record === "object" && !Array.isArray(record) && Object.hasOwn(record, key)) {
       Reflect.deleteProperty(record, key);
       changed = true;
@@ -80,9 +71,9 @@ export function cleanNodeMenuSettings(settings: Record<string, unknown>) {
 }
 
 const settings = config.get("settings", {});
-if (process.env.TOONFLOW_MODE !== "multiTenant" && removeLegacySettings(settings)) config.set("settings", settings);
+if (removeLegacySettings(settings)) config.set("settings", settings);
 
-if (process.env.TOONFLOW_MODE !== "multiTenant" && !config.get("mediaGenerationDisabledOnce", false)) {
+if (!config.get("mediaGenerationDisabledOnce", false)) {
   const toolsDirectory = resolve(configDirectory, "tools");
   let legacyToolInstalled = false;
   try {

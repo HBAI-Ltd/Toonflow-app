@@ -1,9 +1,8 @@
 import axios, { type AxiosInstance } from "axios";
-import { computed, watch, type Ref } from "vue";
-import { ElMessage } from "element-plus";
-import { catalogName, detectLocale, installCatalog, isRtlLocale, type Locale } from "@toonflow/i18n";
-import { locale, setLocale, translate } from "@toonflow/i18n/vue";
-import type { UiSettings } from "./appearance";
+import { computed, watch } from "vue";
+import { detectLocale, isRtlLocale } from "@toonflow/i18n";
+import { locale, loadLocale, setLocale, translate } from "@toonflow/i18n/vue";
+import { uiSettings } from "@/stores/settings";
 import type { LocaleConfig } from "vue-stream-markdown";
 import "dayjs/locale/zh-cn";
 import "dayjs/locale/zh-tw";
@@ -37,68 +36,28 @@ export function registerApiLanguage(client: AxiosInstance) {
   return () => client.interceptors.request.eject(interceptor);
 }
 
-declare const toonflowCatalogHashes: Record<string, string>;
-let keys: Promise<unknown> | undefined;
-const catalogs = new Map<Locale, Promise<void>>();
-let selection = 0;
-
-async function readCatalog(name: string): Promise<unknown> {
-  const path = `locales/${name}.json`;
-  const hash = toonflowCatalogHashes[path];
-  if (!hash) throw new Error(`缺少语言包 ${name}`);
-  // 页面打开期间服务端可能更新，校验每份文件以免把新译文套在旧键序上。
-  const response = await fetch(`/${path}?v=${encodeURIComponent(hash)}`, {
-    integrity: "sha256-" + hash, signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok) throw new Error(`读取语言包失败（${response.status}）`);
-  return response.json();
-}
-
-function loadCatalog(value: Locale) {
-  if (value === "zh-CN") return;
-  const existing = catalogs.get(value);
-  if (existing) return existing;
-  keys ??= readCatalog("keys").catch(error => { keys = undefined; throw error; });
-  const loading = Promise.all([keys, readCatalog(catalogName(value))])
-    .then(([ids, values]) => installCatalog(value, ids, values))
-    .catch(error => { catalogs.delete(value); throw error; });
-  catalogs.set(value, loading);
-  return loading;
-}
-
-export async function applyLanguage(language: UiSettings["language"]) {
-  const id = ++selection;
-  const value = language === "system" ? detectLocale(navigator.languages) : language;
-  try {
-    await loadCatalog(value);
-  } catch (error) {
-    if (id === selection) {
-      console.error("加载语言包失败", error);
-      ElMessage.error(translate("语言包加载失败，请重试或刷新页面。"));
-    }
-    return false;
-  }
-  if (id !== selection) return false;
-  setLocale(value);
-  return true;
-}
-
-export async function registerLanguage(uiSettings: Readonly<Ref<UiSettings>>) {
-  const apply = () => applyLanguage(uiSettings.value.language);
-  const stopSettings = watch(() => uiSettings.value.language, apply, { flush: "sync" });
+export function registerLanguage() {
+  let languageVersion = 0;
+  // ACT: 语言包按需加载，加载完成后才切换；快速连续切换时只应用最后一次。
+  const applyLanguage = async () => {
+    const version = ++languageVersion;
+    const target = uiSettings.value.language === "system" ? detectLocale(navigator.languages) : uiSettings.value.language;
+    await loadLocale(target).catch(() => undefined);
+    if (version === languageVersion) setLocale(target);
+  };
+  const stopSettings = watch(() => uiSettings.value.language, () => { void applyLanguage(); }, { immediate: true, flush: "sync" });
   const stopDocument = watch(locale, value => {
     document.documentElement.lang = value;
     document.documentElement.dir = isRtlLocale(value) ? "rtl" : "ltr";
   }, { immediate: true });
   const stopRequests = registerApiLanguage(axios);
-  window.addEventListener("languagechange", apply);
-  await apply();
+  const handleLanguageChange = () => { void applyLanguage(); };
+  window.addEventListener("languagechange", handleLanguageChange);
   return () => {
-    selection++;
     stopSettings();
     stopDocument();
     stopRequests();
-    window.removeEventListener("languagechange", apply);
+    window.removeEventListener("languagechange", handleLanguageChange);
   };
 }
 

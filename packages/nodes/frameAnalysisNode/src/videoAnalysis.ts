@@ -1,11 +1,5 @@
-import type { BrowserFfmpegFactory, FfprobeData, WorkspaceFiles } from "@toonflow/nodes-scaffold/runtime";
-import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
-import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
+import type { BrowserFfmpegCommand, BrowserFfmpegFactory, FfprobeData, WorkspaceFiles } from "@toonflow/nodes-scaffold/runtime";
 import { createSceneDetector } from "./sceneDetector";
-import { defaultSceneOptions, renderSceneAsset, renderSceneSamples, sceneDuration, sceneTimeline, videoInfo, type SceneAssetOptions, type SceneDetection } from "./scenes";
-
-export type AnalysisEngine = BrowserFfmpegFactory | { directory: string };
-const mediaEndpoint = "/api/workspaces/processMedia";
 
 export type AnalysisScene = {
   index: number;
@@ -30,8 +24,8 @@ export type AnalysisResult = {
   height: number;
   manifest: string;
   warning?: string;
-  sourceVideoOffset: number;
-  sourceVideoStreamIndex: number;
+  sourceVideoOffset?: number;
+  sourceVideoStreamIndex?: number;
   overview?: {
     summary: string;
     narrative: string;
@@ -39,11 +33,11 @@ export type AnalysisResult = {
     editing: string;
     focusResponse: string;
   };
-  ai?: { providerId: string; modelId: string; analyzedAt: string; focus: string; overviewError?: string };
+  ai?: { providerId: string; modelId: string; analyzedAt: string; focus?: string; overviewError?: string };
 };
 
 export type AnalysisOptions = {
-  ffmpeg: AnalysisEngine;
+  ffmpeg: BrowserFfmpegFactory;
   workspace: WorkspaceFiles;
   source: string;
   directory: string;
@@ -58,34 +52,40 @@ export type AnalysisOptions = {
 };
 
 export function analysisPath(path: string) {
-  if (typeof path !== "string" || !path || /[\x00-\x1f]/.test(path) || /^(?:[\\/]|[a-z][a-z\d+.-]*:)/i.test(path) || path.split(/[\\/]+/).includes("..")) {
-    throw new Error("视频素材必须使用工作区内的相对路径");
+  if (!path || /[\x00-\x1f]/.test(path) || /^(?:[\\/]|[a-z][a-z\d+.-]*:)/i.test(path) || path.split(/[\\/]+/).includes("..")) {
+    throw new Error("拉片素材必须使用工作区内的相对路径");
   }
   return path.split(/[\\/]+/).filter(part => part && part !== ".").join("/");
 }
 
-async function probeVideo(ffmpeg: AnalysisEngine, source: string, signal: AbortSignal) {
-  const media = typeof ffmpeg === "function" ? await probeMedia(ffmpeg, source, signal)
-    : await runMediaJob<FfprobeData>(mediaEndpoint, { directory: ffmpeg.directory, source, output: "", options: { action: "probe" } }, signal);
-  return videoInfo(media);
+function probe(ffmpeg: BrowserFfmpegFactory, path: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const command = ffmpeg(path);
+  const cancel = () => command.kill();
+  signal.addEventListener("abort", cancel, { once: true });
+  return new Promise<FfprobeData>((resolve, reject) => {
+    command.ffprobe((error, data) => {
+      if (signal.aborted) reject(signal.reason);
+      else if (error) reject(error);
+      else resolve(data);
+    });
+  }).finally(() => signal.removeEventListener("abort", cancel));
 }
 
-export function saveSceneAsset(ffmpeg: AnalysisEngine, source: string, output: string, options: SceneAssetOptions, signal: AbortSignal, streamIndex?: number) {
-  if (typeof ffmpeg === "function") return renderSceneAsset(ffmpeg, source, output, options, signal, streamIndex);
-  return runMediaJob<void>(mediaEndpoint, { directory: ffmpeg.directory, source, output, options }, signal);
+export function runFfmpeg(command: BrowserFfmpegCommand, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const cancel = () => command.kill();
+  signal.addEventListener("abort", cancel, { once: true });
+  return new Promise<void>((resolve, reject) => {
+    command.on("start", () => { if (signal.aborted) command.kill(); });
+    command.on("error", error => reject(signal.aborted ? signal.reason : error));
+    command.on("end", () => signal.aborted ? reject(signal.reason) : resolve());
+    command.run();
+  }).finally(() => signal.removeEventListener("abort", cancel));
 }
 
-type DetectOptions = Pick<AnalysisOptions, "ffmpeg" | "workspace" | "source" | "directory" | "method" | "threshold" | "minSceneSeconds" | "signal" | "onProgress">;
-
-async function detectScenes(options: DetectOptions, videoIndex: number, estimatedDuration: number, fallbackFrameDuration: number, streamDuration: number,
-  cleanBrowserFrames = false) {
+async function detectScenes(options: AnalysisOptions, videoIndex: number, estimatedDuration: number, fallbackFrameDuration: number, streamDuration: number) {
   const { ffmpeg, workspace, source, directory, signal, onProgress } = options;
-  if (typeof ffmpeg !== "function") {
-    const { method, threshold, minSceneSeconds } = options;
-    return runMediaJob<SceneDetection>(mediaEndpoint, {
-      directory: ffmpeg.directory, source, output: "", options: { action: "scenes", method, threshold, minSceneSeconds },
-    }, signal, (done, total) => onProgress(5 + done / total * 50, "检测分镜"));
-  }
   const temporary = `${directory}/decodedFrames`;
   await workspace.mkdir(temporary);
   const detector = createSceneDetector(options);
@@ -124,10 +124,10 @@ async function detectScenes(options: DetectOptions, videoIndex: number, estimate
       const path = `${temporary}/frame${String(index).padStart(8, "0")}.rgb`;
       const content = new Uint8Array(await workspace.read(path));
       signal.throwIfAborted();
-      if (!frameBytes || !content.byteLength || content.byteLength % frameBytes) throw new Error("解码帧文件不完整，已停止分析");
+      if (!frameBytes || !content.byteLength || content.byteLength % frameBytes) throw new Error("解码帧文件不完整，已停止拉片");
       for (let offset = 0; offset < content.byteLength; offset += frameBytes) {
         const time = timestamps[frameCount];
-        if (time === undefined) throw new Error("视频帧与时间戳无法对应，已停止分析");
+        if (time === undefined) throw new Error("视频帧与时间戳无法对应，已停止拉片");
         cuts.push(...detector.processFrame(content.subarray(offset, offset + frameBytes), time));
         frameCount++;
         // ACT: 每 12 帧让出主线程，保证长视频处理中仍能响应取消和画布操作。
@@ -174,7 +174,7 @@ async function detectScenes(options: DetectOptions, videoIndex: number, estimate
 
   let commandFailure: unknown;
   try {
-    await runCommand(command, signal);
+    await runFfmpeg(command, signal);
   } catch (error) {
     commandFailure = error;
   }
@@ -189,48 +189,18 @@ async function detectScenes(options: DetectOptions, videoIndex: number, estimate
     }
   }
   await queue;
-  try {
-    signal.throwIfAborted();
-    if (failure) throw failure;
-    if (commandFailure) throw commandFailure;
-    if (!decodedCount || frameCount !== decodedCount) throw new Error("视频帧数与解码结果不一致，已停止分析");
-    cuts.push(...detector.finish());
-  } catch (cause) {
-    // 单网页版面板独占创建了临时目录。等 FFmpeg 和读帧队列停下，只清理本次解码分块。
-    if (cleanBrowserFrames) {
-      try {
-        const { entries } = await workspace.list(temporary);
-        for (const { name, type } of entries) {
-          if (type === "file" && /^frame\d{8}\.rgb$/.test(name)) await workspace.remove(`${temporary}/${name}`);
-        }
-        await workspace.remove(temporary);
-      } catch (error) { console.warn("清理浏览器解码分块失败", error); }
-    }
-    throw cause;
-  }
-  await workspace.remove(temporary, true);
-  return { cuts, timestamps, duration: sceneDuration(lastTime, lastDuration, streamDuration, lastDelta) };
-}
-
-export async function analyzeVideoSamples(options: Pick<AnalysisOptions, "ffmpeg" | "workspace" | "source" | "signal" | "onProgress">) {
-  const { ffmpeg, signal, onProgress } = options;
-  const source = analysisPath(options.source);
-  const directory = `assets/${crypto.randomUUID()}`;
   signal.throwIfAborted();
-  onProgress(1, "读取视频信息");
-  // 宿主只暂存一次原视频，解码数据不写入工作区，也不需要删除已提交的样本。
-  if (typeof ffmpeg !== "function") {
-    return runMediaJob<Awaited<ReturnType<typeof renderSceneSamples>>>(mediaEndpoint, {
-      directory: ffmpeg.directory, source, output: directory, options: { action: "sceneSamples" },
-    }, signal, (done, total) => onProgress(done / total * 100, done / total < 0.55 ? "检测分镜" : "提取参考画面"));
-  }
-  const info = await probeVideo(ffmpeg, source, signal);
-  await options.workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
-  await options.workspace.mkdir(directory);
-  const detected = await detectScenes({ ...options, ...defaultSceneOptions, source, directory },
-    info.video.index, info.estimatedDuration, info.fallbackFrameDuration, info.videoDuration, true);
-  return renderSceneSamples(ffmpeg, source, directory, info, detected, signal,
-    (done, total) => onProgress(55 + done / total * 44, `提取参考画面 · ${done}/${total}`));
+  if (failure) throw failure;
+  if (commandFailure) throw commandFailure;
+  if (!decodedCount || frameCount !== decodedCount) throw new Error("视频帧数与解码结果不一致，已停止拉片");
+  cuts.push(...detector.finish());
+  await workspace.remove(temporary, true);
+  // ACT: VFR 的最后一帧不能沿用前一帧间隔；优先取帧自身时长或有效流时长。
+  const duration = lastDuration > 0 ? lastTime + lastDuration
+    : Number.isFinite(streamDuration) && streamDuration > lastTime ? streamDuration
+      : lastTime + lastDelta;
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("无法确定视频的结束时间");
+  return { cuts, duration, timestamps };
 }
 
 /** 文件创建在调用方的独立目录中；未提交时由调用方清理整次操作。 */
@@ -239,23 +209,53 @@ export async function analyzeVideo(options: AnalysisOptions): Promise<AnalysisRe
   const source = analysisPath(options.source);
   const directory = analysisPath(options.directory);
   if (source.toLowerCase().startsWith(`${directory.toLowerCase()}/`)) throw new Error("输出目录不能包含输入视频");
-  if (!options.frames && !options.clips && !options.audio) throw new Error("请至少勾选一种要提取的素材");
+  if (!options.frames && !options.clips && !options.audio) throw new Error("请至少选择一个拆解维度");
   createSceneDetector(options);
   signal.throwIfAborted();
   onProgress(1, "读取视频信息");
-  const info = await probeVideo(ffmpeg, source, signal);
-  const { media, video, offset, videoDuration, estimatedDuration, fallbackFrameDuration } = info;
+  const media = await probe(ffmpeg, source, signal);
+  const video = media.streams.find(stream => stream.codec_type === "video" && !stream.disposition?.attached_pic);
+  if (!video || !video.width || !video.height) throw new Error("素材没有可读取的视频画面");
+  const formatStart = Number(media.format.start_time) || 0;
+  const videoStart = Number(video.start_time);
+  const offset = Number.isFinite(videoStart) ? Math.max(0, videoStart - formatStart) : 0;
+  const videoDuration = Number(video.duration);
+  const estimatedDuration = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : Number(media.format.duration) - offset;
+  if (!Number.isFinite(estimatedDuration) || estimatedDuration <= 0) throw new Error("无法读取有效的视频时长");
+  const rate = String(video.avg_frame_rate || video.r_frame_rate || "25/1").split("/").map(Number);
+  const fps = rate[0] / (rate[1] || 1);
+  const fallbackFrameDuration = Number.isFinite(fps) && fps > 0 ? 1 / fps : 1 / 25;
   const audioPresent = media.streams.some(stream => stream.codec_type === "audio");
-  const detected = options.frames || options.clips
-    ? await detectScenes({ ...options, source, directory }, video.index, estimatedDuration, fallbackFrameDuration, videoDuration)
-    : undefined;
-  const frameTimes = detected?.timestamps ?? [];
+  let duration = estimatedDuration;
+  let boundaries = [0, duration];
+  let frameTimes: number[] = [];
+  if (options.frames || options.clips) {
+    const detected = await detectScenes({ ...options, source, directory }, video.index, estimatedDuration, fallbackFrameDuration, videoDuration);
+    duration = detected.duration;
+    frameTimes = detected.timestamps;
+    boundaries = [0, ...[...new Set(detected.cuts)].filter(time => time > 0 && time < duration).sort((a, b) => a - b), duration];
+  }
+  const rotationData = video as typeof video & { side_data_list?: { rotation?: number }[] };
+  const rotation = Number(rotationData.side_data_list?.find(data => data.rotation !== undefined)?.rotation ?? video.tags?.rotate ?? 0);
+  const swapped = Math.abs(rotation % 180) === 90;
   const result: AnalysisResult = {
-    ...sceneTimeline(info, detected),
+    scenes: boundaries.slice(0, -1).map((start, index) => ({ index: index + 1, start, end: boundaries[index + 1] })),
+    duration,
+    width: swapped ? video.height : video.width,
+    height: swapped ? video.width : video.height,
     manifest: `${directory}/sceneManifest.json`,
     sourceVideoOffset: offset,
     sourceVideoStreamIndex: video.index,
   };
+  if (frameTimes.length) {
+    let frameIndex = 0;
+    for (const scene of result.scenes) {
+      const first = frameIndex;
+      while (frameIndex < frameTimes.length && frameTimes[frameIndex] < scene.end) frameIndex++;
+      const count = frameIndex - first;
+      scene.sampleTimes = [...new Set([0.1, 0.5, 0.9].map(position => frameTimes[first + Math.round((count - 1) * position)]))];
+    }
+  }
   if (options.audio && !audioPresent) result.warning = "视频没有音轨，已跳过原音轨提取";
   if (!options.frames && !options.clips && !audioPresent) throw new Error("该视频没有音轨可提取");
   const total = result.scenes.length * (Number(options.frames) + Number(options.clips)) + Number(options.audio && audioPresent);
@@ -278,18 +278,31 @@ export async function analyzeVideo(options: AnalysisOptions): Promise<AnalysisRe
         else right = middle;
       }
       const frameTime = frameTimes[Math.max(0, left - 1)];
-      await saveSceneAsset(ffmpeg, source, scene.image, { action: "sceneFrame", time: offset + frameTime }, signal, video.index);
+      await runFfmpeg(ffmpeg(source).seekInput(Math.max(0, offset + frameTime - 0.000001))
+        .noAudio().outputOptions("-map", `0:${video.index}`, "-q:v", "2").frames(1).output(scene.image), signal);
+      const imageInfo = await probe(ffmpeg, scene.image, signal);
+      if (!imageInfo.streams.some(stream => stream.codec_type === "video" && stream.width && stream.height)) throw new Error(`第 ${scene.index} 个关键帧生成失败`);
     }
     if (options.clips) {
       progress(`切割视频 · ${scene.index}/${result.scenes.length}`);
       scene.video = `${directory}/shot${name}.mp4`;
-      await saveSceneAsset(ffmpeg, source, scene.video, { action: "sceneClip", start: offset + scene.start, end: offset + scene.end }, signal, video.index);
+      // ACT: 重编码用于按检测帧边界切割，避免 stream copy 只能在关键帧附近切开的误差。
+      await runFfmpeg(ffmpeg(source).seekInput(offset + scene.start).duration(scene.end - scene.start)
+        .videoCodec("libx264").audioCodec("aac").audioBitrate(192).format("mp4")
+        .videoFilters("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+        .outputOptions("-map", `0:${video.index}`, "-map", "0:a:0?", "-preset", "fast", "-crf", "18",
+          "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart").output(scene.video), signal);
+      const clipInfo = await probe(ffmpeg, scene.video, signal);
+      if (!clipInfo.streams.some(stream => stream.codec_type === "video") || !(Number(clipInfo.format.duration) > 0)) throw new Error(`第 ${scene.index} 个视频片段生成失败`);
     }
   }
   if (options.audio && audioPresent) {
     progress("提取原音轨");
     result.audio = `${directory}/originalAudio.mp3`;
-    await saveSceneAsset(ffmpeg, source, result.audio, { action: "sceneAudio" }, signal, video.index);
+    await runFfmpeg(ffmpeg(source).noVideo().audioCodec("libmp3lame").audioBitrate(192).format("mp3")
+      .outputOptions("-map", "0:a:0").output(result.audio), signal);
+    const audioInfo = await probe(ffmpeg, result.audio, signal);
+    if (!audioInfo.streams.some(stream => stream.codec_type === "audio") || !(Number(audioInfo.format.duration) > 0)) throw new Error("原音轨生成失败");
   }
   signal.throwIfAborted();
   await workspace.writeJson(result.manifest, {
@@ -298,30 +311,4 @@ export async function analyzeVideo(options: AnalysisOptions): Promise<AnalysisRe
   }, true);
   onProgress(98, "生成画布素材");
   return result;
-}
-
-/**
- * 只检测分镜切点、不提取素材，参数同新建逐帧拉片节点的默认值。仅单机需要新目录存放临时解码分块。
- * 切点按原片时间轴返回，取切点帧与前一帧的中点：按此截取时切点帧归入后一段，不受时间戳显示精度影响。
- */
-export async function detectSceneCuts(options: Pick<AnalysisOptions, "ffmpeg" | "workspace" | "source" | "directory" | "signal">) {
-  const { ffmpeg, workspace, signal } = options;
-  const source = analysisPath(options.source);
-  const directory = analysisPath(options.directory);
-  const { video, offset, videoDuration, estimatedDuration, fallbackFrameDuration } = await probeVideo(ffmpeg, source, signal);
-  const local = typeof ffmpeg === "function";
-  if (local) await workspace.mkdir(directory);
-  let cuts: number[];
-  try {
-    const { cuts: detected, duration, timestamps } = await detectScenes({ ...options, source, directory, ...defaultSceneOptions, onProgress: () => undefined },
-      video.index, estimatedDuration, fallbackFrameDuration, videoDuration);
-    cuts = [...new Set(detected)].filter(time => time > 0 && time < duration).sort((left, right) => left - right)
-      .map(time => offset + ((timestamps[timestamps.indexOf(time) - 1] ?? time) + time) / 2);
-  } catch (error) {
-    // 清理失败时仍抛出检测本身的错误。
-    if (local) await workspace.remove(directory, true).catch(() => undefined);
-    throw error;
-  }
-  if (local) await workspace.remove(directory, true);
-  return cuts;
 }

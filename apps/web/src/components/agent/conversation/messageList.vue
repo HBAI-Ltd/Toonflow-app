@@ -1,13 +1,13 @@
 <template>
   <div class="messageViewport t-chat t-chat--normal">
     <div ref="messageList" class="messageList t-chat__list" role="region" aria-label="对话消息" tabindex="0">
-      <chat-item v-if="!hideWelcome && !messages.length && !disabled" role="assistant" variant="text">
+      <chat-item v-if="!messages.length && !disabled" role="assistant" variant="text">
         <template #content>
           <section class="welcomeMessage" aria-label="开始新对话">
             <div class="welcomeHeader">
               <span class="welcomeIcon" aria-hidden="true"><span class="welcomeLogo" :style="{ maskImage: `url(${logoUrl})` }" /></span>
               <div>
-                <p class="welcomeLabel">你好，我是 {{ brandName }} 助手</p>
+                <p class="welcomeLabel">你好，我是名导漫剧创客AI 助手</p>
                 <h3>从一个想法开始</h3>
               </div>
             </div>
@@ -30,16 +30,13 @@
           :ref="measureMessage"
           :data-index="row.index"
           :data-message-id="item.id"
-          :tabindex="item.id === resultMessageId ? -1 : undefined"
-          :aria-current="item.id === resultMessageId ? 'true' : undefined"
           :data-live-message="item.streaming || item.id === browserMessages.liveMessageId || undefined"
           class="messageRow"
           :style="{ transform: `translateY(${row.start}px)` }"
           :class="{ userMessage: item.role === 'user', editingMessage: editingId === item.id }">
-          <chat-item :role="item.role" :variant="item.role === 'user' ? 'base' : 'text'" :textLoading="!!item.streaming && !compacting && !item.parts?.some(part => part.type === 'tool' || part.content)" animation="moving" @vue:updated="measureMessage($event.el?.parentElement ?? null)">
+          <chat-item :role="item.role" :variant="item.role === 'user' ? 'base' : 'text'" :textLoading="!!item.streaming && !compacting && !item.parts?.some(part => part.type === 'tool' || part.content)" @vue:updated="measureMessage($event.el?.parentElement ?? null)">
             <template #content>
-              <div class="messageContent" :data-theme-part="item.role === 'user' ? 'userMessage' : 'assistantMessage'">
-                <div v-if="item.automation" class="automationLabel"><icon-calendar-clock :size="14" aria-hidden="true" /><span>自动化任务</span><bdi :title="item.automation.name">{{ item.automation.name }}</bdi></div>
+              <div class="messageContent">
                 <span v-if="item.role === 'user' && item.delivery?.mode === 'steer'" class="steeringLabel" title="当前任务的补充引导，已完成的操作不会撤销"><icon-corner-down-right :size="14" aria-hidden="true" />引导</span>
                 <div v-if="item.report" class="reportHeader"><icon-users-group :size="14" />{{ item.report.name }} 上报</div>
                 <div v-if="item.agentMessage" class="reportHeader"><icon-users-group :size="14" />来自 {{ item.agentMessage.fromName }} 的消息</div>
@@ -55,12 +52,7 @@
                     </template>
                     <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="!!item.streaming" :directory="directory" />
                   </chat-reasoning>
-                  <div v-else-if="part.type === 'tool' && !isBrowserTool(part.tool)" class="toolBlock"
-                    :data-question="part.tool.status === 'running' ? part.tool.question?.callId : undefined"
-                    :tabindex="part.tool.status === 'running' && part.tool.question ? -1 : undefined">
-                    <toolMessage v-model:collapsed="part.collapsed" :tool="part.tool" :directory="directory"
-                      :panelTool="part.tool.name === panelTool?.name ? panelTool : undefined" :panelImages="panelImages(item, part.tool)" @copy="emit('copy', $event)" />
-                  </div>
+                  <toolMessage v-else-if="part.type === 'tool' && !isBrowserTool(part.tool)" v-model:collapsed="part.collapsed" :tool="part.tool" :directory="directory" @copy="emit('copy', $event)" />
                   <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!item.streaming" :directory="directory" />
                 </template>
                 <attachmentList v-if="item.attachments?.length" :attachments="item.attachments" :directory="directory" />
@@ -78,8 +70,8 @@
               <el-button v-if="item.content" class="messageAction" text circle aria-label="复制消息" title="复制消息" @click="emit('copy', mentionPlainText(item.content, item.mentions))"><icon-copy :size="14" /></el-button>
               <template v-if="item.role === 'user'">
                 <el-button class="messageAction" text circle :disabled="locked || remoteRunning" aria-label="编辑消息" title="编辑消息" @click="emit('edit', item)"><icon-pencil :size="14" /></el-button>
+                <el-button v-if="item.id === lastUserId" class="messageAction" text circle :disabled="locked || remoteRunning || busy" aria-label="重新生成" title="重新生成这条消息的回复" @click="emit('resend', item)"><icon-refresh :size="14" /></el-button>
               </template>
-              <el-button v-if="item.error && !item.report && !item.agentMessage" class="messageAction" text circle :disabled="locked || remoteRunning || editingId !== undefined" aria-label="重新回答" title="重新回答" @click="emit('retry', item)"><icon-refresh :size="14" /></el-button>
               <el-button v-if="!item.report && !item.agentMessage" class="messageAction" text circle :loading="branchingId === item.id" :disabled="locked || remoteRunning || !(item.entryId || item.replyTo)" aria-label="从此消息创建分支" title="从此消息创建分支" @click="emit('branch', item)"><icon-arrow-fork v-if="branchingId !== item.id" :size="14" style="transform: rotate(90deg)" aria-hidden="true" /></el-button>
               <el-button v-if="!item.report && !item.agentMessage" class="messageAction" text circle :loading="deletingId === item.id" :disabled="locked || remoteRunning" aria-label="删除消息" title="删除消息" @click="emit('delete', item)"><icon-trash v-if="deletingId !== item.id" :size="14" /></el-button>
             </template>
@@ -88,48 +80,32 @@
         </div>
       </div>
     </div>
-    <el-button v-if="messages.length && !atLatestMessage" class="scrollBottom" circle :aria-label="unread ? '有新消息，回到最新消息' : '回到最新消息'"
-      title="回到最新消息" @click="messageVirtualizer.scrollToEnd()">
-      <icon-arrow-down :size="18" />
-      <span v-if="unread" class="unreadDot" aria-hidden="true" />
-    </el-button>
+    <el-button v-if="messages.length && !atLatestMessage" class="scrollBottom" circle aria-label="回到最新消息" title="回到最新消息" @click="messageVirtualizer.scrollToEnd()"><icon-arrow-down :size="18" /></el-button>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onUpdated, ref, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
-import { IconArrowDown, IconArrowFork, IconArrowUpRight, IconAtom, IconCalendarClock, IconChevronDown, IconChevronRight, IconCopy, IconCornerDownRight, IconMovie, IconPencil, IconPhoto, IconRefresh, IconTrash, IconUsersGroup, IconVector, IconX } from "@tabler/icons-vue";
+import { IconArrowDown, IconArrowFork, IconArrowUpRight, IconAtom, IconChevronDown, IconChevronRight, IconCopy, IconCornerDownRight, IconMovie, IconPencil, IconPhoto, IconRefresh, IconTrash, IconUsersGroup, IconVector, IconX } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import browserPanel from "@toonflow/tool-browser/panel";
 import { isBrowserTool } from "@toonflow/tool-browser/client";
-import type { AgentToolCall } from "@toonflow/contracts/agent/types";
-import chatItem from "@tdesign-vue-next/chat/es/chat-item";
+import type { AgentToolCall } from "@toonflow/server/agent/types";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
+import chatItem from "./chatItem.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
-import { brandName } from "@/stores/multiTenant";
 import attachmentList from "../attachmentList.vue";
 import mentionContent from "../mentionContent.vue";
 import { mentionPlainText } from "../mentionText";
 import toolMessage from "../toolMessage.vue";
 import type { AgentMessage } from "../types";
-import type { PanelConversationTool } from "@toonflow/panel-scaffold/runtime";
 import "tdesign-vue-next/es/style/index.css";
 import "@tdesign-vue-next/chat/es/style/index.css";
 
-const props = defineProps<{ messages: AgentMessage[]; directory?: string; active: boolean; hideWelcome?: boolean; panelTool?: PanelConversationTool; panelToolActive?: boolean; disabled: boolean; locked: boolean; busy: boolean; remoteRunning: boolean; compacting: boolean; editingId?: string; deletingId?: string; branchingId?: string; voiceActive: boolean }>();
-const emit = defineEmits<{ fillPrompt: [prompt: string]; copy: [content: string]; edit: [message: AgentMessage]; branch: [message: AgentMessage]; retry: [message: AgentMessage]; delete: [message: AgentMessage]; cancelEdit: [] }>();
-
-function panelImages(message: AgentMessage, tool: AgentToolCall) {
-  if (!props.panelToolActive || tool.name !== props.panelTool?.name || tool.status !== "running" || !tool.question) return;
-  const source = message.replyTo ? props.messages.find(item => item.role === "user" && item.entryId === message.replyTo) : undefined;
-  return source?.attachments?.flatMap(({ file, path, name, mimeType }) => {
-    if (file || !mimeType.startsWith("image/") || /[:\\\0]/.test(path)) return [];
-    if (path.split("/").some(segment => !segment || segment === "." || segment === "..")) return [];
-    return [{ path, name, mimeType }];
-  }) ?? [];
-}
-
+const props = defineProps<{ messages: AgentMessage[]; directory?: string; active: boolean; disabled: boolean; locked: boolean; busy: boolean; remoteRunning: boolean; compacting: boolean; editingId?: string; deletingId?: string; branchingId?: string; voiceActive: boolean }>();
+const emit = defineEmits<{ fillPrompt: [prompt: string]; copy: [content: string]; edit: [message: AgentMessage]; branch: [message: AgentMessage]; delete: [message: AgentMessage]; resend: [message: AgentMessage]; cancelEdit: [] }>();
+const lastUserId = computed(() => props.messages.findLast(message => message.role === "user")?.id);
 const browserMessages = computed(() => {
   const groups = new Map<string, { id: string; tools: AgentToolCall[] }>();
   const taskIds = new Map<string, string>();
@@ -165,20 +141,12 @@ const browserMessages = computed(() => {
 const displayedMessages = computed(() => props.messages.filter(message => browserMessages.value.tools.has(message.id) || message.role === "user" || message.error || message.report || message.agentMessage || message.attachments?.length ||
   !message.parts?.length || message.parts.some(part => part.type !== "tool" || !isBrowserTool(part.tool))));
 const messageList = ref<HTMLDivElement>();
-const resultMessageId = ref<string>();
 const atLatestMessage = ref(true);
-const unread = ref(false);
-function markReply() {
-  if (!props.active || !atLatestMessage.value) unread.value = true;
-}
-watch([() => props.active, atLatestMessage], ([active, latest]) => {
-  if (active && latest) unread.value = false;
-});
 let messageListInitialized = false;
 let messageScrollOffset = 0;
 const messageKeys = computed(() => displayedMessages.value.map(item => item.id));
 // ACT: 只常驻当前轮的实时画面，历史浏览器消息仍按需挂载，避免长对话累积连接和 DOM。
-const retainedMessages = computed(() => displayedMessages.value.flatMap((item, index) => item.streaming || item.id === resultMessageId.value || item.id === props.editingId || item.id === browserMessages.value.liveMessageId ? [index] : []));
+const retainedMessages = computed(() => displayedMessages.value.flatMap((item, index) => item.streaming || item.id === props.editingId || item.id === browserMessages.value.liveMessageId ? [index] : []));
 const messageVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>(computed(() => {
   const keys = messageKeys.value;
   const retained = retainedMessages.value;
@@ -210,34 +178,6 @@ const messageVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>(comput
   };
 }));
 const visibleMessages = computed(() => messageVirtualizer.value.getVirtualItems().map(row => ({ row, item: displayedMessages.value[row.index]! })));
-function revealAutomationResult(runId: string) {
-  const rows = displayedMessages.value;
-  const source = rows.findIndex(item => item.automation?.runId === runId);
-  // 旧记录仅保存会话文件，无法可靠定位到某次运行。
-  if (source < 0) return;
-  const replyTo = rows[source]!.entryId ?? rows[source]!.id;
-  const reply = rows.findLastIndex(item => item.role === "assistant" && item.replyTo === replyTo);
-  return revealMessage(rows[reply < 0 ? source : reply]!.id);
-}
-
-async function revealMessage(messageId: string, callId?: string) {
-  const index = displayedMessages.value.findIndex(item => item.id === messageId);
-  if (index < 0) return;
-  resultMessageId.value = messageId;
-  // 编辑器会在挂载帧自动聚焦；待列表布局完成后再把焦点交给所选回复。
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-  if (!props.active || displayedMessages.value[index]?.id !== messageId || resultMessageId.value !== messageId) return;
-  const row = messageList.value?.querySelector<HTMLElement>('[aria-current="true"].messageRow');
-  const question = callId && row?.querySelector<HTMLElement>(`[data-question="${CSS.escape(callId)}"]`);
-  if (question) {
-    question.scrollIntoView({ block: "start" });
-    question.focus({ preventScroll: true });
-  } else {
-    messageVirtualizer.value.scrollToIndex(index, { align: "start" });
-    row?.focus({ preventScroll: true });
-  }
-}
-defineExpose({ revealAutomationResult, revealMessage, unread, markReply });
 // Vue 适配层未在尺寸更新后调用此钩子；占位高度提交后补偿被浏览器截断的滚动。
 onUpdated(() => messageVirtualizer.value._willUpdate());
 let messageMeasurePending = false;
@@ -298,22 +238,6 @@ const welcomeSuggestions = [
       right: 16px;
       bottom: 12px;
       z-index: 1;
-
-      .unreadDot {
-        position: absolute;
-        top: 0;
-        right: 0;
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: var(--el-color-danger);
-        box-shadow: 0 0 0 2px var(--el-bg-color);
-        pointer-events: none;
-      }
-
-      @media (prefers-reduced-motion: no-preference) {
-        animation: agentScrollBottom 210ms var(--pressEase);
-      }
     }
 
     .welcomeMessage {
@@ -393,11 +317,6 @@ const welcomeSuggestions = [
       box-sizing: border-box;
       padding: 0 12px 12px;
 
-      &[aria-current="true"]:focus {
-        outline: none;
-        .messageContent { border-inline-start: 2px solid var(--el-color-primary); padding-inline-start: 8px; }
-      }
-
       @media (hover: hover) {
         &:not(:hover):not(:has(:focus-visible)) {
           .messageActions {
@@ -438,14 +357,8 @@ const welcomeSuggestions = [
       &.editingMessage .t-chat__inner.user .t-chat__content .t-chat__detail {
         width: 100%;
         max-width: 100%;
-      }
-
-      &.editingMessage .messageContent {
         padding: 0;
         background: transparent;
-        outline: none;
-        box-shadow: none;
-        color: var(--el-text-color-primary);
       }
     }
 
@@ -466,7 +379,9 @@ const welcomeSuggestions = [
       &.user .t-chat__content .t-chat__detail {
         width: auto;
         max-width: 80%;
-        background: transparent;
+        padding: 6px 10px;
+        border-radius: calc(var(--ui-radius) * 1.25);
+        background: color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color));
       }
     }
 
@@ -476,39 +391,9 @@ const welcomeSuggestions = [
       gap: 4px;
       min-width: 0;
       overflow-wrap: anywhere;
-      color: var(--messageText, var(--el-text-color-primary));
+      color: var(--el-text-color-primary);
 
-      .toolBlock {
-        display: contents;
-        &[data-question] {
-          display: flex;
-          flex-direction: column;
-          gap: inherit;
-          scroll-margin-top: 12px;
-        }
-      }
-
-      &[data-theme-part="userMessage"] {
-        --messageText: var(--themeUserMessageText, var(--el-text-color-primary));
-        padding: 6px 10px;
-        background: var(--themeUserMessageBackground, color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color)));
-        border-radius: var(--themeUserMessageRadius, calc(var(--ui-radius) * 1.25));
-        outline: 1px solid var(--themeUserMessageBorder);
-        outline-offset: -1px;
-        box-shadow: var(--themeUserMessageShadow, none);
-      }
-
-      &[data-theme-part="assistantMessage"] {
-        --messageText: var(--themeAssistantMessageText, var(--el-text-color-primary));
-        padding: var(--themeAssistantMessagePadding, 0);
-        background: var(--themeAssistantMessageBackground, transparent);
-        border-radius: var(--themeAssistantMessageRadius, 0);
-        outline: 1px solid var(--themeAssistantMessageBorder);
-        outline-offset: -1px;
-        box-shadow: var(--themeAssistantMessageShadow, none);
-      }
-
-      .steeringLabel, .automationLabel {
+      .steeringLabel {
         display: inline-flex;
         align-items: center;
         gap: 4px;
@@ -516,11 +401,6 @@ const welcomeSuggestions = [
         color: var(--el-text-color-secondary);
         font-size: 12px;
         line-height: 18px;
-      }
-      .automationLabel {
-        max-width: 100%;
-        svg, span { flex-shrink: 0; }
-        bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       }
 
       .messageReasoning {
@@ -585,7 +465,6 @@ const welcomeSuggestions = [
       }
 
       .messageMarkdown {
-        --el-text-color-primary: var(--messageText);
         display: block;
         min-width: 0;
         max-width: 100%;
@@ -594,10 +473,5 @@ const welcomeSuggestions = [
       }
     }
   }
-}
-
-@keyframes agentScrollBottom {
-  from { transform: translateY(8px); }
-  to { transform: translateY(0); }
 }
 </style>

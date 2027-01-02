@@ -1,9 +1,7 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { sceneAtmosphereSchema, sceneLightingSchema, sceneTimeSchema, sceneWeatherLayersSchema } from "./sceneValidation";
-import { weatherLayerDescription } from "./weatherModel";
 import type { SceneDocument } from "./sceneDocument";
-import { exportItemKeys, spriteGridLimit } from "./exportBundle";
-import { maxScriptLength } from "./shotCoverage";
+import { exportItemKeys } from "./exportBundle";
 
 // ACT: 编辑器界面里用户能做的每一件事，都作为一个节点函数（nodeTools）给画布上的外部总 Agent：
 // 打开/保存/关闭、读状态、截图、撤销重做、面板、选中、物体与素材、布景、时间天气、播放、机位镜头、演绎、一键分镜、剧本预演、导出、内置 Agent 对话。
@@ -62,9 +60,9 @@ export const editorEvents = {
     }),
   },
   editorPanel: {
-    description: "打开或收起编辑器面板：scene场景、object物体（需先选中）、terrain地形、brush画笔、view世界（tab选资产/空间/时间/天气/光照）、lights打光、life演绎与镜头（时间轴、取景窗）、assets素材库、chat内置Agent对话；closeAll全部收起。只改界面，不改场景。",
+    description: "打开或收起编辑器面板：scene场景、object物体（需先选中）、terrain地形、brush画笔、view世界（tab选资产/空间/时间/天气/光照）、life演绎与镜头（时间轴、取景窗）、assets素材库、chat内置Agent对话；closeAll全部收起。只改界面，不改场景。",
     parameters: z.strictObject({
-      panel: z.enum(["scene", "object", "terrain", "brush", "view", "lights", "life", "assets", "chat", "closeAll"]),
+      panel: z.enum(["scene", "object", "terrain", "brush", "view", "life", "assets", "chat", "closeAll"]),
       tab: z.enum(["assets", "space", "time", "weather", "lighting"]).optional().describe("panel=view时打开哪一页"),
     }),
   },
@@ -123,7 +121,7 @@ export const editorEvents = {
     parameters: z.strictObject({ template: z.string().trim().min(1).max(80).describe("布景模板名或id") }),
   },
   editorImportModel: {
-    description: "把工作区里的自包含 GLB 模型导入场景，与素材库的“导入”操作相同。",
+    description: "把工作区里的GLB模型导入场景（和素材库的“导入”一样，单个不超过50 MB）。",
     parameters: z.strictObject({
       path: workspacePath,
       name: z.string().trim().min(1).max(160).optional(),
@@ -131,9 +129,9 @@ export const editorEvents = {
     }),
   },
   editorWorld: {
-    description: `改世界设置，一次调用算一步撤销。mood一键氛围（日戏/黄昏/火烧云/夜戏/阴天/雨夜）、time时间（hour几点、date日期、speed流速、paused暂停）、layers天气层0到1（${weatherLayerDescription}）、clearLayers清掉全部天气、weather风力强度、lighting光照（null=恢复自动）、atmosphere大气雾、grid网格/axes坐标轴/shadows阴影显示、worldSize世界边长米。先应用mood，再叠加其余字段。`,
+    description: "改世界设置，一次调用算一步撤销：mood一键氛围（日戏/黄昏/夜戏/阴天/雨夜）、time时间（hour几点、date日期、speed流速、paused暂停）、layers天气层0到1（clouds云/rain雨/snow雪/fog雾/thunder雷…）、clearLayers清掉全部天气、weather风力强度、lighting光照（null=恢复自动）、atmosphere大气雾、grid网格/axes坐标轴/shadows阴影显示、worldSize世界边长米。先应用mood，再叠加其余字段。",
     parameters: z.strictObject({
-      mood: z.enum(["日戏", "黄昏", "火烧云", "夜戏", "阴天", "雨夜"]).optional(),
+      mood: z.enum(["日戏", "黄昏", "夜戏", "阴天", "雨夜"]).optional(),
       time: sceneTimeSchema.partial().optional(),
       layers: sceneWeatherLayersSchema.partial().optional(),
       clearLayers: z.boolean().optional(),
@@ -185,19 +183,18 @@ export const editorEvents = {
   editorAutoCoverage: {
     description: "一键分镜（时间轴上的“分镜”按钮）：按场景里的人和演绎自动排“分镜·”机位并剪好，带遮挡避让；script给台词（每行“角色：台词”）就按对白切镜；pace节奏0.6快切、1正常、1.6舒缓。场景还空着且剧本写了地点时会先搭景。",
     parameters: z.strictObject({
-      script: z.string().trim().min(1).max(maxScriptLength).optional(),
+      script: z.string().trim().min(1).max(20000).optional(),
       pace: z.number().finite().min(0.4).max(2.5).optional(),
     }),
   },
   editorPrevisScript: {
-    description: "剧本一键预演（“粘贴剧本/按剧本一键预演”按钮）：按剧本地点搭景、按角色站位、定日夜、按对白分镜并打开时间轴。多场剧本按场次顺序预演。不给script时直接用画布上连进来的上游剧本，无需重复传入原文。",
-    parameters: z.strictObject({ script: z.string().trim().min(1).max(maxScriptLength).optional() }),
+    description: "剧本一键预演（“粘贴剧本/按剧本一键预演”按钮）：按剧本地点搭景、按角色站位、定日夜、按对白分镜并打开时间轴。不给script时用画布上连进来的上游剧本。多场剧本只做第一场。",
+    parameters: z.strictObject({ script: z.string().trim().min(1).max(20000).optional() }),
   },
   editorExport: {
-    description: "导出（右上角导出面板，可多选，一次做完）。items每镜七样：first首帧图、last尾帧图（每镜第一帧、最后一帧）、sprite精灵图（按sprite的每行张数×行数，从这一镜里均匀取帧排成一张宫格图）、clip分镜视频（干净画面无字幕）、normWire NormWire视频（法线着色叠三角线框）、lineArt线稿视频（白底黑线）、depth深度视频（近白远黑）；整场七样内容一样、按成片聚合成一份：sceneFirst/sceneLast所有镜头的首帧/尾帧各拼一张总览图、sceneSprite从整场均匀取帧的宫格图、sceneClip/sceneNormWire/sceneLineArt/sceneDepth整场一段视频（没有镜头的时段补黑，线稿补白）。sprite不给时用导出面板里设的格数。to=canvas（默认）在画布上建图片/视频节点（左边一列整场的、右边每镜一行）；to=files全部存进工作区返回路径。longEdge 1280或1920（图片和视频清晰度）。需要先有镜头段；带视频较慢，超时会返回jobId再用editorWait等。",
+    description: "导出（右上角导出面板，可多选，一次做完）。items每镜三样：frames分镜图（每镜关键帧，多于1镜时加一张分镜总览）、views场景四视图（以这一镜主体为中心前右后左四向斜俯拍拼成一张）、clips白模视频（每镜一段，无字幕，做视频参考）；整场：overview场景微缩图（整场鸟瞰全貌）、script分镜脚本文本、previs预演小样整片（带镜号时间码台词字幕）、shotList镜头表HTML、edl剪辑表。to=canvas（默认）在画布上按镜分行建图片/视频/文本节点，镜头表和剪辑表存进工作区返回路径；to=files全部存进工作区返回路径。longEdge 1280或1920（图片和视频清晰度）。需要先有镜头段；带视频较慢，超时会返回jobId再用editorWait等。",
     parameters: z.strictObject({
       items: z.array(z.enum(exportItemKeys)).min(1).max(exportItemKeys.length),
-      sprite: z.strictObject({ columns: z.number().int().min(1).max(spriteGridLimit), rows: z.number().int().min(1).max(spriteGridLimit) }).optional(),
       to: z.enum(["canvas", "files"]).optional(),
       longEdge: z.union([z.literal(1280), z.literal(1920)]).optional(),
     }),
@@ -205,7 +202,7 @@ export const editorEvents = {
   editorAgentChat: {
     description: "把一句话交给节点里的内置导演Agent去做（和在编辑器对话框里发送一样，结果合并进场景并保存）。适合整段需求：“搭一个夜晚客栈，林冲进门点酒，拍成正反打”。返回它的回复；超过约100秒会先返回jobId，用editorWait取回。model不给时沿用对话框已选的模型，没选过用第一个可用文本模型。",
     parameters: z.strictObject({
-      message: z.string().trim().min(1).max(12000),
+      message: z.string().trim().min(1).max(8000),
       model: z.string().trim().min(1).max(200).optional().describe("模型名或modelId（editorState的agent.models里）"),
       thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional(),
       newSession: z.boolean().optional().describe("true=开一段新对话再发"),
@@ -246,7 +243,7 @@ export const nodeLevelEvents = ["editorOpen", "editorClose", "editorSave", "edit
 export type StudioEventName = Exclude<EditorEventName, (typeof nodeLevelEvents)[number]>;
 /** 节点读好工作区文件后交给编辑器：导入模型的GLB、对话附图。 */
 export type StudioEventInput<Name extends StudioEventName> = EditorEventArgs<Name> & { file?: File; files?: File[] };
-/** 编辑器返回的待存文件（截图、导出的图片和视频），节点存进工作区后换成路径。 */
+/** 编辑器返回的待存文件（截图、镜头表、剪辑表），节点存进工作区后换成路径。 */
 export type StudioEventFile = { label: string; file: File };
 
 const round = (value: number) => Math.round(value * 100) / 100;

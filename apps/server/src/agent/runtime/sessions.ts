@@ -1,22 +1,17 @@
 import { z } from "zod";
-import { basename, dirname, resolve, sep } from "node:path";
-import { readFile, readdir, stat } from "@toonflow/file";
+import { basename, dirname, resolve } from "node:path";
+import { readFile, readdir } from "@toonflow/file";
 import { calculateContextTokens, estimateTokens, getLastAssistantUsage, parseSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, FileEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { UserMessage } from "@earendil-works/pi-ai";
-import type { AgentAutomationSource, AgentCommand, AgentEvent, AgentMention, AgentMessageDelivery, AgentPeerMessage, AgentQueue, AgentQueuedMessage, AgentSubAgent, AgentToolCall } from "@/agent/runtime/types";
-import { readAgentPlan, setAgentPlan } from "@/agent/runtime/plan";
-import { autoCompactSettings, readAutoCompact } from "@/agent/runtime/autoCompact";
-import { applyGoalCommand, readAgentGoal } from "@/agent/runtime/goal";
+import type { AgentEvent, AgentMention, AgentMessageDelivery, AgentPeerMessage, AgentQueue, AgentQueuedMessage, AgentSubAgent, AgentToolCall } from "@/agent/runtime/types";
 import { agentMentionsSchema } from "@/agent/runtime/mentions";
 import conf from "@/utils/conf";
-import { localProviderSchema, getModelLimits, getConfiguredProviders } from "@/utils/ai";
-import { agentDirectory, lockWorkspaceFiles, resolveWorkspacePath, writeProjectFile } from "@/utils/workspace/files";
-import { currentIdentity } from "@/utils/multiTenant/context";
+import { providerSchema, getModelLimits, getConfiguredProviders } from "@/utils/ai";
+import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { thinkingLevels } from "@/lib/modelReasoning";
 import { translateMessage } from "@/lib/i18n";
-import { createSession, flushSession, listSessions, openSession, saveNewSession } from "@/agent/runtime/sessionStore";
 
 export const agentAttachmentsSchema = z
   .array(
@@ -34,22 +29,7 @@ export const agentUserMessageSchema = z.object({
   messageId: z.string(), content: z.string(), attachments: agentAttachmentsSchema, mentions: agentMentionsSchema.optional(),
   queueId: z.uuid().optional(),
   delivery: z.object({ mode: z.enum(["steer", "followUp"]), taskMessageId: z.string().min(1) }).optional(),
-  automation: z.strictObject({ taskId: z.uuid(), runId: z.uuid(), name: z.string().min(1).max(120) }).optional(),
 });
-
-export const panelPresetSchema = z.strictObject({
-  id: z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,63}$/),
-  title: z.string().max(80).regex(/^[^\r\n\u2028\u2029]+$/).trim().min(1),
-  instructions: z.string().max(16000).trim().min(1),
-});
-
-export function readPanelPreset(branch: FileEntry[], listing = false) {
-  const entry = branch.find(item => item.type === "custom" && item.customType === "toonflowPanelPreset");
-  if (entry?.type !== "custom") return;
-  const parsed = panelPresetSchema.safeParse(entry.data);
-  if (!parsed.success && !listing) throw Object.assign(new Error("对话中的面板类型数据无效"), { status: 400 });
-  return parsed.data;
-}
 
 export function getAgentUserMessage(history: SessionManager, messageId: string) {
   const entry = history.getBranch().findLast(entry => entry.type === "custom"
@@ -61,7 +41,6 @@ export function getAgentUserMessage(history: SessionManager, messageId: string) 
 
 export function getAgentTaskId(entry?: SessionEntry) {
   if (!entry) return undefined;
-  if (entry.type === "custom_message" && entry.customType === "toonflowGoalRound") return entry.id;
   if ((entry.type === "message" && entry.message.role === "user") || (entry.type === "custom" && entry.customType === "toonflowDeletedUser")) return entry.id;
   if (entry.type === "custom_message" && entry.customType === "agentMessage") {
     const details = entry.details as AgentPeerMessage | undefined;
@@ -72,13 +51,11 @@ export function getAgentTaskId(entry?: SessionEntry) {
 
 export type ActiveAgentSession = {
   runId: string;
-  scheduled?: boolean;
   signal: AbortSignal;
   queueRevision: number;
   history: SessionManager; session?: AgentSession; send: (event: AgentEvent) => void;
   entryOffset: number; tools: Map<string, AgentToolCall>;
   waitingForAgent?: string;
-  goalRound?: { id: string; revision: number; firstRound: number; handlingFollowUp?: boolean };
   forgetQueuedMessage?: (message: UserMessage) => void;
   abort(): Promise<void>;
 };
@@ -90,7 +67,6 @@ type SessionMessage = {
   agentMessage?: Omit<AgentPeerMessage, "id" | "content">;
   mentions?: AgentMention[];
   delivery?: AgentMessageDelivery;
-  automation?: AgentAutomationSource;
   parts: ({ id: string; type: "text" | "thinking"; content: string; collapsed?: boolean } | { id: string; type: "tool"; tool: AgentToolCall })[];
 };
 // ACT: 复用正在运行的 SDK 会话，文件锁仍由 run 持有；多进程部署时需共享会话所有权。
@@ -103,39 +79,23 @@ type ActiveAgentRun = {
 };
 // ACT: 请求进入时即登记，停止操作也覆盖工作区授权和 SDK 初始化期间；进程退出后不恢复任务。
 const activeRuns = new Map<string, ActiveAgentRun>();
-const runKey = (runId: string) => `${currentIdentity()?.id ?? ""}:${runId}`;
 
 export function registerAgentRun(run: ActiveAgentRun) {
-  const key = runKey(run.runId);
-  if (activeRuns.has(key)) throw Object.assign(new Error("Agent 请求标识已存在"), { status: 409 });
-  activeRuns.set(key, run);
-  return () => { activeRuns.delete(key); };
+  if (activeRuns.has(run.runId)) throw Object.assign(new Error("Agent 请求标识已存在"), { status: 409 });
+  activeRuns.set(run.runId, run);
+  return () => { activeRuns.delete(run.runId); };
 }
 
 export async function stopAgentRuns(cwd: string, runIds: string[]) {
   const directory = sessionKey(cwd);
   await Promise.all([...new Set(runIds)].map(async runId => {
-    const key = runKey(runId);
-    const run = activeRuns.get(key);
+    const run = activeRuns.get(runId);
     if (!run) return;
     const path = await run.directory;
-    if (!path || sessionKey(path) !== directory || activeRuns.get(key) !== run) return;
+    if (!path || sessionKey(path) !== directory || activeRuns.get(runId) !== run) return;
     run.abort();
     await run.finished;
   }));
-}
-
-/** 本进程里有没有正在运行的对话：切换数据库前用来确认复制期间没有对话在写库（模型调用扣费）。 */
-export function hasActiveAgentRuns() {
-  return activeRuns.size > 0 || activeSessions.size > 0;
-}
-
-/** 这个工作区里有没有正在运行的对话（本进程内）：项目改名要搬文件夹前用来确认没有对话还在往旧文件夹里写。 */
-export async function hasActiveAgentSessions(cwd: string) {
-  const directory = sessionKey(cwd);
-  if ([...activeSessions.keys()].some(key => key.startsWith(`${directory}${sep}`))) return true;
-  const directories = await Promise.all([...activeRuns.values()].map(run => run.directory.catch(() => undefined)));
-  return directories.some(path => path !== undefined && sessionKey(path) === directory);
 }
 
 export function getActiveAgentSession(path: string) {
@@ -215,7 +175,7 @@ export function hasPendingAgentQuestion(active: ActiveAgentSession, visited = ne
 
 export function trackAgentEvent(cwd: string, file: string | undefined, event: AgentEvent) {
   if (!file || event.type !== "question") return;
-  const active = getActiveAgentSession(resolve(agentDirectory(cwd), "sessions", file));
+  const active = getActiveAgentSession(resolve(cwd, ".agent/sessions", file));
   const tool = active?.tools.get(event.toolCallId);
   if (tool) tool.question = { callId: event.callId, title: event.title, question: event.question, options: event.options, fields: event.fields };
 }
@@ -236,43 +196,16 @@ export function getParentSessionFile(history: SessionManager) {
   return parent && getSubAgentInfo(history) ? basename(parent) : undefined;
 }
 
-async function updateAgentSession<T>(cwd: string, file: string, update: (history: SessionManager, active?: ActiveAgentSession) => T | Promise<T>) {
+async function updateAgentSession(cwd: string, file: string, update: (history: SessionManager, active?: ActiveAgentSession) => void | Promise<void>) {
   if (!/^[\w-]+\.jsonl$/.test(file)) throw new Error("父会话标识无效");
   const { path } = await resolveWorkspacePath(cwd, `.agent/sessions/${file}`);
   const active = getActiveAgentSession(path);
   if (active) return update(active.history, active);
   const release = lockWorkspaceFiles([path]);
   try {
-    const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") throw Object.assign(new Error("会话不存在，请重新打开对话"), { status: 404 });
-      throw error;
-    });
-    if (!info.isFile() || !info.size) throw Object.assign(new Error("会话文件无效"), { status: 400 });
-    const history = await openSession(path, cwd);
-    const result = await update(history);
-    await flushSession(history);
-    return result;
+    const pending = update(SessionManager.open(path, dirname(path), cwd));
+    if (pending) await pending;
   } finally { release(); }
-}
-
-export async function applyAgentCommand(cwd: string, file: string, command: AgentCommand) {
-  return updateAgentSession(cwd, file, (history, active) => {
-    if (getParentSessionFile(history)) throw Object.assign(new Error("请在主对话中使用此命令"), { status: 400 });
-    if (command.action === "plan") {
-      if (active && [...active.tools.values()].some(tool => tool.name === "exit_plan_mode" && tool.status === "running")) {
-        throw Object.assign(new Error("请先停止当前回复再切换计划模式"), { status: 409 });
-      }
-      const plan = setAgentPlan(history, command.enabled);
-      active?.send({ type: "plan", plan });
-    } else if (command.action === "autoCompact") {
-      if (readAutoCompact(history) !== command.percent) history.appendCustomEntry("toonflowAutoCompact", command.percent);
-      // 运行中的对话从下一次模型请求起按新阈值判断。
-      active?.session?.settingsManager.applyOverrides(autoCompactSettings(command.percent, active.session.model?.contextWindow));
-    } else {
-      applyGoalCommand(history, command, active);
-    }
-    return { plan: readAgentPlan(history), goal: readAgentGoal(history, active), autoCompact: readAutoCompact(history) };
-  });
 }
 
 export async function updateSubAgent(cwd: string, parentFile: string, agent: AgentSubAgent) {
@@ -391,7 +324,7 @@ export async function deleteAgentMessage(cwd: string, path: string, options: { e
         };
       }),
     ];
-    await writeProjectFile(path, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    await writeWorkspaceFile(path, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
     return await getAgentSession(cwd, path);
   } finally {
     release();
@@ -454,20 +387,20 @@ export async function branchAgentConversation(cwd: string, path: string, options
         ...(entry.type === "compaction" ? { firstKeptEntryId: replacements.get(entry.firstKeptEntryId) ?? entry.firstKeptEntryId } : {}) });
     }
     const source = await getAgentSession(cwd, path);
-    const target = await createSession(cwd, dirname(path));
+    const target = SessionManager.create(cwd, dirname(path));
     const snapshot = SessionManager.inMemory(cwd, undefined, [target.getHeader()!, ...copied]);
     snapshot.appendSessionInfo(`${source.name.slice(0, 75)} · 分支`);
     const targetPath = target.getSessionFile()!;
-    await writeProjectFile(targetPath, [snapshot.getHeader(), ...snapshot.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n", true);
+    await writeWorkspaceFile(targetPath, [snapshot.getHeader(), ...snapshot.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n", true);
     return await getAgentSession(cwd, targetPath);
   } finally {
     release();
   }
 }
 
-export async function createAgentConversation(cwd: string, child?: Omit<AgentSubAgent, "file" | "status">, panelPreset?: z.infer<typeof panelPresetSchema>) {
+export async function createAgentConversation(cwd: string, child?: Omit<AgentSubAgent, "file" | "status">) {
   const { path: directory } = await resolveWorkspacePath(cwd, ".agent/sessions", true);
-  const history = await createSession(cwd, directory, child ? { parentSession: child.parentFile } : undefined);
+  const history = SessionManager.create(cwd, directory, child ? { parentSession: child.parentFile } : undefined);
   const path = history.getSessionFile()!;
   history.appendCustomEntry("toonflowReasoning", { thinkingLevel: child?.thinkingLevel ?? null });
   if (child) {
@@ -475,12 +408,9 @@ export async function createAgentConversation(cwd: string, child?: Omit<AgentSub
     history.appendCustomEntry("toonflowSubAgentInfo", { ...child, file: basename(path), status: "running" });
     if (child.providerId && child.modelId) history.appendModelChange(child.providerId, child.modelId);
     if (child.thinkingLevel) history.appendThinkingLevelChange(child.thinkingLevel);
-  } else if (panelPreset) {
-    history.appendCustomEntry("toonflowPanelPreset", panelPreset);
-    history.appendSessionInfo(panelPreset.title);
   }
   // ACT: SDK 默认等首条回复才落盘；先保存会话头，让空对话也能被历史列表读取。
-  await saveNewSession(history);
+  await writeWorkspaceFile(path, [history.getHeader(), ...history.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n", true);
   return getAgentSession(cwd, path);
 }
 
@@ -489,41 +419,34 @@ export async function renameAgentSession(cwd: string, path: string, name: string
   try {
     const entries = parseSessionEntries(await readFile(path, "utf8"));
     if (entries[0]?.type !== "session") throw Object.assign(new Error("会话文件无效"), { status: 400 });
-    const history = await openSession(path, cwd);
+    const history = SessionManager.open(path, dirname(path), cwd);
     history.appendSessionInfo(name);
-    await flushSession(history);
     return { name: history.getSessionName()! };
   } finally {
     release();
   }
 }
 
-export async function listAgentSessions(cwd: string, directory: string, panelPresets = false) {
-  const files = panelPresets ? undefined : new Set((await readdir(directory, { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name));
+export async function listAgentSessions(cwd: string, directory: string) {
+  const files = new Set((await readdir(directory, { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name));
   // 克隆项目会保留原始 .agent 会话，header.cwd 仍指向源项目；以当前工作区目录中的文件为准列出历史。
-  const sessions = await listSessions(directory, panelPresets ? async (path, entries, name) => {
-    // 预设在首条消息前写入，改名、重发或分支均保留。未命名时沿用当前分支的取名逻辑。
-    if (name) return { name, panelPresetId: readPanelPreset(entries, true)?.id };
-    const session = await getAgentSession(cwd, path, entries);
-    return { name: session.name, panelPresetId: session.panelPresetId };
-  } : undefined);
+  const sessions = await SessionManager.listAll(directory);
   return Promise.all(sessions
-    .filter((item) => (!files || files.has(basename(item.path))) && !item.parentSessionPath)
+    .filter((item) => files.has(basename(item.path)) && !item.parentSessionPath)
     .sort((left, right) => right.modified.getTime() - left.modified.getTime())
     .map(async (item) => ({
       file: basename(item.path),
       name: item.name || (await getAgentSession(cwd, item.path)).name,
-      ...(panelPresets && item.panelPresetId && { panelPresetId: item.panelPresetId }),
       modified: item.modified,
       messageCount: item.messageCount,
     })));
 }
 
-export async function getAgentSession(cwd: string, path: string, listingEntries?: FileEntry[]) {
+export async function getAgentSession(cwd: string, path: string) {
   const active = getActiveAgentSession(path);
   const entries = active
     ? [active.history.getHeader()!, ...active.history.getEntries()]
-    : listingEntries ?? parseSessionEntries(await readFile(path, "utf8"));
+    : parseSessionEntries(await readFile(path, "utf8"));
   if (entries[0]?.type !== "session") throw Object.assign(new Error("会话文件无效"), { status: 400 });
   const partial = active?.session?.agent.state.streamingMessage;
   if (partial?.role === "assistant") entries.push({
@@ -556,11 +479,6 @@ export async function getAgentSession(cwd: string, path: string, listingEntries?
   let replyTo: string | undefined;
   let delivery: AgentMessageDelivery | undefined;
   const entriesMessages = branch.flatMap<SessionMessage>((entry) => {
-    if (entry.type === "custom_message" && entry.customType === "toonflowGoalRound") {
-      replyTo = entry.id;
-      delivery = undefined;
-      return [];
-    }
     if (entry.type === "custom" && entry.customType === "toonflowDeletedUser") {
       replyTo = entry.id;
       const parsed = agentUserMessageSchema.shape.delivery.safeParse((entry.data as { delivery?: unknown } | null)?.delivery);
@@ -628,9 +546,11 @@ export async function getAgentSession(cwd: string, path: string, listingEntries?
                 .map((part) => part.text)
                 .join(""));
     const cancelled = message.role === "assistant" && message.stopReason === "aborted"
-      && ["The operation was aborted.", "已停止生成"].includes(message.errorMessage ?? "");
+      && ["The operation was aborted.", "This operation was aborted.", "已停止生成", "连接已中断"].includes(message.errorMessage ?? "");
     const error = cancelled
-      ? parts.some(part => part.type === "tool" || part.content.trim()) ? translateMessage("已停止生成") : undefined
+      ? message.errorMessage === "连接已中断"
+        ? translateMessage("上次运行已中断，可重新生成")
+        : parts.some(part => part.type === "tool" || part.content.trim()) ? translateMessage("已停止生成") : undefined
       : message.role === "assistant" && message.errorMessage ? translateMessage(message.errorMessage) : undefined;
     return [
       {
@@ -643,7 +563,6 @@ export async function getAgentSession(cwd: string, path: string, listingEntries?
         error,
         attachments,
         mentions: attachmentMessage?.mentions,
-        automation: attachmentMessage?.automation,
         queueId: attachmentMessage?.queueId,
         delivery,
         report: undefined,
@@ -668,6 +587,14 @@ export async function getAgentSession(cwd: string, path: string, listingEntries?
   if (activeReply) activeReply.streaming = true;
   const messages = groupedMessages.filter((message) => (message.role === "assistant" ? message.content.trim() : message.content)
     || message.parts.some(part => part.type === "tool" || part.content.trim()) || message.error || message.attachments?.length || message.mentions?.length);
+  const runEntry = branch.findLast(entry => entry.type === "custom" && entry.customType === "toonflowRun");
+  const runState = z.object({ runId: z.string(), status: z.enum(["running", "completed", "cancelled", "error"]) })
+    .safeParse(runEntry?.type === "custom" ? runEntry.data : undefined);
+  if (!active && runState.success && runState.data.status === "running") {
+    const lastUserIndex = messages.findLastIndex(message => message.role === "user");
+    const target = messages.slice(lastUserIndex + 1).findLast(message => !message.report && !message.agentMessage) ?? messages[lastUserIndex];
+    if (target && !target.error) target.error = translateMessage("上次运行已中断，可重新生成");
+  }
   const firstUserMessage = messages.find((item) => item.role === "user");
   const context = history.buildSessionContext();
   const lastReply = history.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
@@ -675,24 +602,19 @@ export async function getAgentSession(cwd: string, path: string, listingEntries?
     lastReply?.type === "message" && lastReply.message.role === "assistant"
       ? { provider: lastReply.message.provider, modelId: lastReply.message.model }
       : context.model;
-  const provider = localProviderSchema.safeParse(getConfiguredProviders().find((item) => item?.id === model?.provider));
+  const provider = providerSchema.safeParse(getConfiguredProviders().find((item) => item?.id === model?.provider));
   const configuredModel = provider.success ? provider.data.models.find((item) => item.id === model?.modelId) : undefined;
   const subAgents = new Map<string, AgentSubAgent>();
   for (const entry of history.getEntries()) {
     if (entry.type !== "custom" || entry.customType !== "toonflowSubAgent") continue;
     const agent = entry.data as AgentSubAgent;
-    if (!agent || !/^[\w-]+\.jsonl$/.test(agent.file)) continue;
     const child = getActiveAgentSession(resolve(dirname(path), agent.file));
     const interrupted = agent.status === "running" && !active && !child;
     subAgents.set(agent.file, { ...(interrupted ? { ...agent, status: "cancelled" as const, result: translateMessage("上次运行已中断") } : agent), runId: child?.runId });
   }
   return {
     file: basename(path),
-    panelPresetId: readPanelPreset(branch, !!listingEntries)?.id,
     name: history.getSessionName() || (firstUserMessage?.content.trim() || firstUserMessage?.attachments?.[0]?.name)?.slice(0, 60) || translateMessage("新对话"),
-    plan: readAgentPlan(history),
-    goal: readAgentGoal(history, active),
-    autoCompact: readAutoCompact(history),
     messages,
     stats: getAgentStats(history),
     contextUsage: getAgentContext(history, active?.session?.model?.contextWindow ?? (configuredModel && model ? getModelLimits(model.provider, configuredModel).contextWindow : 0)),
@@ -702,7 +624,6 @@ export async function getAgentSession(cwd: string, path: string, listingEntries?
     parentFile: getParentSessionFile(history),
     subAgents: [...subAgents.values()],
     running: Boolean(active),
-    scheduled: active?.scheduled || undefined,
     runId: active?.runId,
     queue: getAgentQueue(active),
   };

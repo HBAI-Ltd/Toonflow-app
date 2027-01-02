@@ -1,17 +1,11 @@
 <template>
   <teleport to="body">
     <div v-if="visible" class="loadingPage" role="status" aria-label="正在加载项目">
-      <div v-for="side in 2" :key="side" class="tunnelPlane" aria-hidden="true">
-        <svg viewBox="-268 0 536 100" preserveAspectRatio="none">
-          <line v-for="ray in 45" :key="ray" :x2="(ray - 23) * 100" y2="100" vector-effect="non-scaling-stroke" />
-        </svg>
-        <div v-for="row in 16" :key="row" class="gridRow" :style="{ '--row': row }" />
-      </div>
       <div class="logoWrap" :class="{ drawn, filling }" aria-hidden="true">
         <div class="logoOutline" @animationend="finishDrawing">
           <div ref="logoElement" class="logoPulse" v-html="logoSvg" />
         </div>
-        <div class="logoFill" v-html="logoRaw" @animationend="finishFilling" />
+        <img class="logoFill" :src="logoUrl" alt="" @animationend="finishFilling" />
       </div>
     </div>
   </teleport>
@@ -20,6 +14,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
 import logoRaw from "@toonflow/assets/logo.svg?raw";
+import logoUrl from "@toonflow/assets/logo.svg";
 
 const props = defineProps<{ active: boolean }>();
 const visible = defineModel<boolean>("visible", { default: false });
@@ -78,65 +73,33 @@ function finishFilling() {
 <style lang="scss" scoped>
 .loadingPage {
   position: fixed;
-  inset: var(--titleBarHeight, 0px) 0 0;
+  inset: 0;
   z-index: 1100;
-  overflow: hidden;
-  background: var(--el-bg-color-page);
-  color: color-mix(in srgb, var(--el-color-primary) 40%, var(--el-text-color-primary));
+  background: var(--el-bg-color);
 
-  .tunnelPlane {
-    --perspective: 100px;
-    --gridColor: color-mix(in srgb, currentColor 19%, transparent);
+  // 网格单独成层，用 transform 从中心缩小入场，不逐帧重绘背景尺寸。
+  &::before {
+    content: "";
     position: absolute;
-    inset: 50% 0 0;
-    transform-origin: center top;
-    perspective: var(--perspective);
-    perspective-origin: center top;
-    background:
-      radial-gradient(ellipse 33% 55% at 50% 105%, color-mix(in srgb, var(--el-color-primary) 22%, transparent), transparent),
-      radial-gradient(ellipse 34% 52% at 73% 105%, color-mix(in srgb, var(--el-color-primary-dark-2) 12%, transparent), transparent),
-      radial-gradient(ellipse 36% 54% at 27% 105%, color-mix(in srgb, var(--el-color-primary) 14%, transparent), transparent);
-    -webkit-mask-image: linear-gradient(transparent 12%, #0005 45%, #000);
-    mask-image: linear-gradient(transparent 12%, #0005 45%, #000);
-    pointer-events: none;
+    inset: 0;
+    background-image: radial-gradient(var(--el-border-color) 1px, transparent 1px);
+    background-position: center;
+    background-size: 20px 20px;
+    animation: gridZoom 1.2s cubic-bezier(0.33, 1, 0.68, 1) both;
 
-    &:first-child { transform: scaleY(-1); }
-
-    svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-      stroke: var(--gridColor);
-      stroke-width: clamp(1px, 0.14vh, 2px);
-    }
-
-    .gridRow {
-      // 每轮向镜头移动一格。按景深补偿横向缩放，让横线始终铺满窗口。
-      --spacing: 0.53;
-      --depth: calc(0.65 + var(--row) * var(--spacing));
-      --nextDepth: calc(var(--depth) - var(--spacing));
-      position: absolute;
-      top: 100%;
-      width: 100%;
-      height: clamp(2px, 0.28vh, 4px);
-      background: var(--gridColor);
-      transform: translateZ(calc((1 - var(--depth)) * var(--perspective))) scaleX(var(--depth));
-      animation: gridAdvance 1.67s linear infinite;
-
-      @media (prefers-reduced-motion: reduce) { animation: none; }
-    }
+    @media (prefers-reduced-motion: reduce) { animation: none; }
   }
 
   .logoWrap {
     position: absolute;
-    top: 50%;
-    left: 50%;
+    top: 50dvh;
+    left: 50vw;
     width: 96px;
     aspect-ratio: 1;
     transform: translate(-50%, -50%);
-    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--el-color-primary) 50%, transparent));
 
-    :deep(svg) { display: block; width: 100%; height: auto; overflow: visible; }
+    // 深色主题下填充图已是鎏金双色，无需反相；仅保留阴影提升边缘层次。
+    .dark & { filter: drop-shadow(0 0 3px rgb(0 0 0 / 60%)); }
 
     .logoOutline {
       width: 100%;
@@ -145,8 +108,9 @@ function finishFilling() {
       // 时长不超过描边，避免收尾填充提前打断模糊过渡。
       animation: logoFocus 0.7s ease-out both;
 
+      :deep(svg) { display: block; width: 100%; height: auto; overflow: visible; }
       :deep(path) {
-        stroke: currentColor;
+        stroke: #000;
         stroke-width: 14;
         stroke-linecap: round;
         stroke-linejoin: round;
@@ -158,13 +122,17 @@ function finishFilling() {
       :deep(path[data-part="1"]) { animation-delay: 0.08s; }
     }
 
+    // 深色背景上黑色描边不可见，改用亮金描边。
+    .dark & .logoOutline :deep(path) { stroke: #f0c877; }
+
     .logoFill {
       position: absolute;
       inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
       opacity: 0;
       will-change: opacity;
-
-      :deep(path) { fill: currentColor; }
     }
 
     &.drawn .logoOutline :deep(path) { animation: none; stroke-dashoffset: 0; }
@@ -184,8 +152,9 @@ function finishFilling() {
   }
 }
 
-@keyframes gridAdvance {
-  to { transform: translateZ(calc((1 - var(--nextDepth)) * var(--perspective))) scaleX(var(--nextDepth)); }
+@keyframes gridZoom {
+  from { opacity: 0; transform: scale(1.2); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 @keyframes logoFocus {

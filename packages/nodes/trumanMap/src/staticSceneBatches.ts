@@ -1,7 +1,6 @@
 import { Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial } from "three";
 import type { Material, Object3D, Scene, Vector3 } from "three";
 import { createMergedProxy, disposeMergedProxy } from "./staticMergedProxy";
-import { surfaceFinishes } from "./surfaceKinds";
 
 type Member = { root: Object3D; parts: Mesh[]; wind?: Vector3; active: boolean; last: Matrix4 };
 type Cluster = { members: Member[]; draws: InstancedMesh[]; windMaterials: Map<Material, Material>; dirty: boolean };
@@ -66,8 +65,6 @@ export function createStaticSceneBatches(scene: Scene, objects: Group) {
     const cached = cache.get(source);
     if (cached) return cached as T;
     const copy = source.clone();
-    const finish = surfaceFinishes.get(source);
-    if (finish) surfaceFinishes.set(copy, finish);
     copy.defines = { ...source.defines, sceneBatchUsesWind: 1 };
     copy.onBeforeCompile = source.onBeforeCompile;
     copy.customProgramCacheKey = () => source.customProgramCacheKey() + "/sceneBatchWind";
@@ -223,20 +220,6 @@ export function createStaticSceneBatches(scene: Scene, objects: Group) {
     if (bucket.roots.size) changed.add(bucket);
     else { buckets.delete(key); changed.delete(bucket); }
   }
-
-  // 保留原物件的登记信息，下次绘制时再生成实例缓冲和合并网格。
-  function releaseBuffers() {
-    for (const [root, proxy] of solos) {
-      if (!proxy) continue;
-      removeSolo(root);
-      soloQueue.add(root);
-    }
-    for (const bucket of buckets.values()) {
-      if (!bucket.cluster) continue;
-      clearBucket(bucket);
-      changed.add(bucket);
-    }
-  }
   return {
     register(root: Group, key: string, wind?: Vector3) {
       remove(root);
@@ -258,11 +241,10 @@ export function createStaticSceneBatches(scene: Scene, objects: Group) {
     needsWind(root: Object3D) { return weatherSources.has(root); },
     remove,
     render,
-    releaseBuffers,
     dispose() {
-      releaseBuffers();
-      solos.clear();
+      for (const root of [...solos.keys()]) removeSolo(root);
       soloQueue.clear();
+      for (const bucket of buckets.values()) clearBucket(bucket);
       buckets.clear();
       changed.clear();
       layer.removeFromParent();

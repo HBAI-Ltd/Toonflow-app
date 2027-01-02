@@ -121,7 +121,7 @@ export const appOperations: {
     name: "renameAsset", description: "在全局素材库移动或重命名文件、文件夹，不覆盖已有目标。", method: "POST", path: "/api/assets/rename", parameters: z.strictObject({ path, target: path }),
   },
   {
-    name: "removeAsset", description: "从全局素材库删除文件或文件夹，文件夹连同其中内容递归删除。", method: "DELETE", path: "/api/assets/remove", parameters: z.strictObject({ path }),
+    name: "removeAsset", description: "从全局素材库删除文件或空文件夹，不递归删除内容。", method: "DELETE", path: "/api/assets/remove", parameters: z.strictObject({ path }),
   },
   {
     name: "readAsset", description: "读取不超过 20 MB 的全局素材文件，返回 base64 和 MIME 类型。", method: "GET", path: "/api/assets/read", parameters: z.strictObject({ path }),
@@ -168,7 +168,7 @@ export async function runAppOperation(name: string, parameters: Record<string, u
     return addMediaProvider(source, installSignal, provider?.terminal);
   }
   const origin = getMcpRuntime().appOrigin;
-  if (!origin) throw new Error("Toonflow 服务尚未就绪");
+  if (!origin) throw new Error("名导漫剧创客AI 服务尚未就绪");
   const url = new URL(operation.path, origin);
   const headers: Record<string, string> = { ...getAppRequestHeaders(), "x-toonflow-workspace": "1", Origin: origin, Referer: `${origin}/`, "Accept-Language": getLocale() };
   let body: string | ArrayBuffer | undefined;

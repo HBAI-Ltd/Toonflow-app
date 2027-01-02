@@ -1,12 +1,10 @@
 <template>
   <teleport :to="target ?? 'body'" :disabled="!target">
     <el-card v-show="!!target" class="inpaintPrompt" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
-      <promptInput ref="promptEditor" v-model="promptModel" v-model:text="prompt" :references="[]" />
-      <teleport :to="promptEditor?.footerTarget || 'body'" :disabled="!promptEditor?.footerTarget">
-        <div class="promptFooter">
-          <el-button type="primary" :icon="IconCheck" :loading="creating" :disabled="disabled || !prompt.trim()" @click="confirmInpaint">确认</el-button>
-        </div>
-      </teleport>
+      <promptInput v-model="promptModel" v-model:text="prompt" :references="[]" expandable />
+      <div class="promptFooter">
+        <el-button type="primary" :icon="IconCheck" :loading="creating" :disabled="disabled || !prompt.trim()" @click="confirmInpaint">确认</el-button>
+      </div>
     </el-card>
   </teleport>
 </template>
@@ -26,7 +24,6 @@ const props = defineProps<{
 }>();
 const prompt = ref("");
 const promptModel = ref<NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>>([]);
-const promptEditor = ref<InstanceType<typeof promptInput>>();
 const creating = ref(false);
 let creationController: AbortController | undefined;
 let disposed = false;
@@ -53,9 +50,11 @@ async function confirmInpaint() {
 </script>
 
 <style scoped lang="scss">
-.promptFooter {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 8px;
+.inpaintPrompt {
+  .promptFooter {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+  }
 }
 </style>

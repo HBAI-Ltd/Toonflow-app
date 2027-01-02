@@ -1,6 +1,5 @@
 <template>
   <el-popover
-    v-if="trigger"
     v-model:visible="visible"
     virtualTriggering
     :virtualRef="trigger"
@@ -12,7 +11,7 @@
     :popperStyle="{ maxWidth: 'calc(100vw - 24px)', padding: '16px', borderRadius: '12px' }">
     <div class="gridSplitPanel nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @keydown.esc.prevent="visible = false; trigger?.focus()">
       <div class="panelHeader">
-        <strong>分格切图</strong>
+        <strong>宫格切分</strong>
         <span>保留原图</span>
       </div>
       <div class="gridPresets" aria-label="常用宫格">
@@ -39,7 +38,7 @@
       </div>
       <div v-if="visible" class="previewArea">
         <div class="previewImage">
-          <img :src="src" alt="分格切图预览" @load="readSize" @error="imageSize = { width: 0, height: 0 }" />
+          <img :src="src" alt="宫格切分预览" @load="readSize" @error="imageSize = { width: 0, height: 0 }" />
           <div v-if="validGrid" class="previewGrid" :style="{ gridTemplateColumns: `repeat(${columns}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }" aria-hidden="true">
             <span v-for="cell in rows * columns" :key="cell"><small>{{ cell }}</small></span>
           </div>
@@ -57,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow, type Node } from "@vue-flow/core";
 import { ElButton, ElInputNumber, ElMessage, ElPopover } from "element-plus";
 import { uploadNodeFile, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
@@ -96,11 +95,9 @@ onSelectionStart(() => { visible.value = false; });
 onMoveStart(() => { visible.value = false; });
 onBeforeUnmount(() => splitController?.abort());
 
-// 弹层到第一次打开时才创建：每个图片节点都带着它，几百个节点同屏时不必先各建一个。
-async function open(event: MouseEvent) {
+function open(event: MouseEvent) {
   if (props.disabled || !props.src) return;
   trigger.value = event.currentTarget as HTMLElement;
-  await nextTick();
   visible.value = !visible.value;
 }
 

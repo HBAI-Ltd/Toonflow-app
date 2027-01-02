@@ -3,7 +3,6 @@ import { ElMessage } from "element-plus";
 import type { useVueFlow } from "@vue-flow/core";
 import { uploadNodeFile } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
-import { assetUrl } from "@/lib/assetUrl";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getMediaMimeType, mediaMimeTypes } from "@toonflow/node-shared/mediaTypes";
 
@@ -61,10 +60,10 @@ export function getClipboardMediaFiles(event: ClipboardEvent) {
   return files.map((file, index) => createClipboardMediaFile(file, index));
 }
 
-export function startAssetDrag(event: DragEvent, paths: string[]) {
-  if (!paths.length || !event.dataTransfer) return;
+export function startAssetDrag(event: DragEvent, entry: { type: string; path: string }) {
+  if (entry.type !== "file" || !event.dataTransfer) return;
   event.dataTransfer.effectAllowed = "copy";
-  event.dataTransfer.setData(assetDragType, JSON.stringify(paths));
+  event.dataTransfer.setData(assetDragType, entry.path);
 }
 
 export function isCanvasFileDrag(event: DragEvent) {
@@ -75,54 +74,51 @@ type CanvasFileContext = {
   directory: string;
   availableNodes: { type: string }[];
   signal: AbortSignal;
-  readImageSize?: boolean;
   flow: Pick<ReturnType<typeof useVueFlow>, "addNodes" | "screenToFlowCoordinate">;
 };
 
 export async function dropCanvasFiles(event: DragEvent, context: CanvasFileContext) {
   const transfer = event.dataTransfer;
   if (!transfer) return;
-  const position = context.flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
-  const assetPaths = transfer.getData(assetDragType);
-  await importCanvasFiles(assetPaths ? JSON.parse(assetPaths) as string[] : Array.from(transfer.files), position, context);
+  const path = transfer.getData(assetDragType);
+  let droppedFiles = Array.from(transfer.files);
+  const { signal, flow } = context;
+  const position = flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
+  try {
+    signal.throwIfAborted();
+    if (path) {
+      const { data } = await axios.get<Blob>("/api/assets/read", { params: { path }, responseType: "blob", signal });
+      droppedFiles = [new File([data], path.split("/").pop()!, { type: data.type })];
+    }
+    await importCanvasFiles(droppedFiles, position, context);
+  } catch (error) {
+    if (!signal.aborted) showError(error);
+  }
 }
 
-// 字符串为素材库路径（拖放与素材菜单「插入到画布」），逐个读成文件后按普通文件导入，单项失败只提示该项。
-export async function importCanvasFiles(sources: (File | string)[], position: { x: number; y: number }, context: CanvasFileContext) {
+export async function importCanvasFiles(droppedFiles: File[], position: { x: number; y: number }, context: CanvasFileContext) {
   const { signal, flow, availableNodes } = context;
   const files = useWorkspaceFiles(context.directory);
   const importedIds: string[] = [];
-  for (const [index, source] of sources.entries()) {
+  for (const [index, file] of droppedFiles.entries()) {
     if (signal.aborted) break;
     const id = crypto.randomUUID();
     let copiedPath: string | undefined;
     try {
-      let file = source;
-      if (typeof file === "string") {
-        const { data, headers } = await axios.get<ArrayBuffer>(assetUrl("/api/assets/read", file), { responseType: "arraybuffer", signal });
-        file = new File([data], file.split("/").pop()!, { type: String(headers["content-type"] || "") });
-      }
       const { mimeType, kind, type } = getCanvasFileType(file);
       if (!kind || !type) throw new Error(`${file.name}：该文件类型暂不支持导入画布`);
       if (!availableNodes.some(node => node.type === type)) throw new Error(`${file.name}：请先安装并启用对应的基础节点`);
       let output: NodeOutput | undefined;
       let textSnapshot: string | undefined;
-      let mediaSize: { url: string; width: number; height: number } | undefined;
       if (kind === "text") {
         textSnapshot = await file.text();
       } else {
         copiedPath = await uploadNodeFile(files, id, file);
-        // 引用图片先按实际比例排版。尺寸不可用时仍照常导入，由节点读取原图。
-        if (kind === "image" && context.readImageSize) {
-          signal.throwIfAborted();
-          const size = await files.imageSize(copiedPath).catch(() => undefined);
-          if (size && size.width > 0 && size.height > 0) mediaSize = { url: copiedPath, ...size };
-        }
         output = { dataType: kind === "image" ? "IMAGE" : kind === "audio" ? "AUDIO" : "VIDEO", value: { url: copiedPath, mimeType } };
       }
       signal.throwIfAborted();
       flow.addNodes({ id, type, position: { x: position.x + index * 32, y: position.y + index * 32 },
-        data: kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output }, ...(mediaSize && { mediaSize }) } });
+        data: kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output } } });
       importedIds.push(id);
     } catch (error) {
       if (copiedPath) await files.remove(copiedPath).catch(showError);

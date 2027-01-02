@@ -2,9 +2,11 @@
   <section ref="root" class="performanceTimeline" :class="{ collapsed, resizing: !!resizeDrag, razor: tool === 'razor', groupMoving: !!groupDrag, multiPick: picked.size > 1 }" :style="collapsed ? undefined : { height: `${panelHeight}px`, '--groupShift': `${groupShift}px` }" tabindex="-1" aria-label="演绎时间轴" @pointermove="move" @pointerup="finish" @pointercancel="cancel" @lostpointercapture="cancel" @wheel.stop="wheel">
     <div v-if="!collapsed" class="resizeGrip" role="separator" aria-orientation="horizontal" aria-label="拖动调整时间轴高度" title="拖动调整高度" @pointerdown.stop="beginResize" @pointermove.stop="moveResize" @pointerup.stop="endResize" @pointercancel.stop="endResize" @lostpointercapture.stop="endResize" @dblclick="emit('update:height', defaultHeight)" />
     <header class="timelineHeader">
-      <timelineTransport :disabled="disabled || interacting" :running="running" :completed="completed" :totalLabel="totalLabel" @rewind="seekTo(playbackRange.start)" @togglePlayback="emit('togglePlayback')">
-        <span ref="elapsedWhole" /><span ref="elapsedFraction" class="fraction" />
-      </timelineTransport>
+      <div class="transportGroup">
+        <button type="button" :disabled="disabled || interacting" aria-label="回到开头" title="回到开头（Home）" @click="seekTo(playbackRange.start)"><icon-player-skip-back :size="16" /></button>
+        <button type="button" class="playButton" :disabled="disabled || interacting" :aria-label="playLabel" :title="playLabel" @click="emit('togglePlayback')"><component :is="completed ? IconRotate : running ? IconPlayerPause : IconPlayerPlay" :size="17" /></button>
+      </div>
+      <output class="timeReadout" aria-label="当前位置及总时长"><b><span ref="elapsedWhole" /><span ref="elapsedFraction" class="fraction" /></b><span class="total">/ {{ totalLabel }}</span></output>
       <template v-if="!collapsed">
         <i class="headerDivider" aria-hidden="true" />
         <div class="editTools" role="group" aria-label="编辑">
@@ -12,19 +14,18 @@
           <button v-if="overrunCount" type="button" class="lineFix" :disabled="disabled || interacting" :title="`有${overrunCount}个镜头太短、台词说不完：把它们拉长到台词需要的时长，后面的镜头整体往后推`" @click="emit('fixLineTiming')">⚠ 台词太长 {{ overrunCount }} 处 · 拉长</button>
           <button type="button" :disabled="disabled || interacting || cameraCount + 3 > maxCameras" aria-label="一键分镜" title="一键分镜：给主体（选中的人；没选时挑走动线最长的人，没人走动就挑画面中心最近的人）排全景、中景跟拍、近景三台机位，镜头按全景→中景→近景交替切好；选中两个人时排对话戏正反打（双人全景+两个过肩，不越轴），选中3到6人排群戏（全景+每人近景轮切）。再点一次重新生成，每段都可再拖、再切" @click="emit('autoCoverage', undefined, coveragePace)"><icon-movie :size="16" /><span class="primaryLabel">分镜</span></button>
           <el-popover trigger="click" placement="top-start" :width="300" popperClass="dialogueCoveragePopover" :disabled="disabled || interacting">
-            <template #reference><button type="button" class="coverageMore" :disabled="disabled || interacting || cameraCount + 3 > maxCameras" aria-label="按对白分镜" title="粘贴剧本，按场次、△动作和“角色：台词”分镜，自动为说话的角色安排站位"><icon-chevron-down :size="12" /></button></template>
+            <template #reference><button type="button" class="coverageMore" :disabled="disabled || interacting || cameraCount + 3 > maxCameras" aria-label="按对白分镜" title="按对白分镜：粘贴“角色：台词”（两人正反打，3到6人群戏），按每句台词切到说话的人并配字幕；场景里没有的角色自动新建站位"><icon-chevron-down :size="12" /></button></template>
             <div class="dialogueCoverage" @keydown.stop>
-              <div class="coveragePace" role="radiogroup" aria-label="剪辑节奏"><span>节奏</span><button v-for="item in paceOptions" :key="item.value" type="button" role="radio" :aria-checked="coveragePace === item.value" :class="{ active: coveragePace === item.value }" :title="item.title" @click="coveragePace = item.value">{{ translate(item.name) }}</button></div>
-              <textarea v-model="dialogueScript" rows="6" :maxlength="maxScriptLength" placeholder="每行一句“角色：台词”；场景里没有这些角色会自动新建并站好位（也可先选中说话的人）：&#10;林冲：这风雪，怕是要下一夜了。&#10;陆谦：兄长且饮一杯。&#10;（两人对视）" aria-label="对白" />
-              <small v-if="scriptSpeakers.length" class="scriptSpeakers">识别到 {{ scriptSpeakers.length }} 个角色：{{ scriptSpeakers.join("、") }}</small>
+              <div class="coveragePace" role="radiogroup" aria-label="剪辑节奏"><span>节奏</span><button v-for="item in paceOptions" :key="item.value" type="button" role="radio" :aria-checked="coveragePace === item.value" :class="{ active: coveragePace === item.value }" :title="item.title" @click="coveragePace = item.value">{{ item.name }}</button></div>
+              <textarea v-model="dialogueScript" rows="6" maxlength="6000" placeholder="每行一句“角色：台词”；场景里没有这些角色会自动新建并站好位（也可先选中说话的人）：&#10;林冲：这风雪，怕是要下一夜了。&#10;陆谦：兄长且饮一杯。&#10;（两人对视）" aria-label="对白" />
+              <small v-if="scriptSpeakers.length" class="scriptSpeakers">识别到 {{ scriptSpeakers.length }} 个角色：{{ scriptSpeakers.join("、") }}{{ scriptSpeakers.length === 1 ? "（至少要两个人说话）" : "" }}</small>
               <template v-if="upstreamScenes.length > 1"><button v-for="(scene, index) in upstreamScenes" :key="index" type="button" class="paceApply" :title="'把上游剧本的这一场填进对白框：' + sceneTitle(scene)" @click="dialogueScript = scene">带入第{{ index + 1 }}场</button></template>
               <button v-else-if="upstreamScript" type="button" class="paceApply" title="把画布上连进来的上游剧本填进对白框，可再删改" @click="dialogueScript = upstreamScript">带入上游剧本</button>
               <button type="button" class="dialogueApply" :disabled="!dialogueScript.trim()" @click="emit('autoCoverage', dialogueScript, coveragePace)">按对白剪辑</button>
               <button type="button" class="paceApply" @click="emit('autoCoverage', undefined, coveragePace)">只按节奏重新分镜</button>
             </div>
           </el-popover>
-          <button v-if="lighting" type="button" :disabled="disabled || interacting || !selectedLight || selectedLight.keys.length >= maxLightKeys" aria-label="在播放头处添加灯光关键帧" title="在播放头处添加灯光关键帧" @click="selectedLight && addLightKey(selectedLight)"><icon-keyframe :size="16" /><span class="toolLabel">加帧</span></button>
-          <button v-else type="button" :disabled="disabled || interacting || (selectedCameraId ? !keyShotAtPlayhead : !selectedRouteRow)" :aria-label="selectedCameraId ? '在播放头处加镜头关键点' : '在播放头处添加锚点'" :title="selectedCameraId ? (keyShotAtPlayhead ? '在播放头处加镜头关键点：这一刻的焦段、转向、俯仰、翻滚' : '把播放头放进这台机位的一段镜头里再加关键点') : '在播放头处添加锚点'" @click="addPointAtPlayhead"><icon-map-pin-plus :size="16" /><span class="toolLabel">加点</span></button>
+          <button type="button" :disabled="disabled || interacting || (selectedCameraId ? !keyShotAtPlayhead : !selectedRouteRow)" :aria-label="selectedCameraId ? '在播放头处加镜头关键点' : '在播放头处添加锚点'" :title="selectedCameraId ? (keyShotAtPlayhead ? '在播放头处加镜头关键点：这一刻的焦段、转向、俯仰、翻滚' : '把播放头放进这台机位的一段镜头里再加关键点') : '在播放头处添加锚点'" @click="addPointAtPlayhead"><icon-map-pin-plus :size="16" /><span class="toolLabel">加点</span></button>
           <button type="button" :disabled="disabled || interacting || folderCount >= maxFolders" aria-label="新建分组" :title="selectedRowKey && !folderOf.has(selectedRowKey) ? '把所选轨道放进新分组' : '新建分组（把轨道名拖进分组即可归组）'" @click="createFolder"><icon-folder-plus :size="16" /><span class="toolLabel">分组</span></button>
           <button type="button" class="toolToggle" :class="{ active: tool === 'razor' }" :aria-pressed="tool === 'razor'" :disabled="disabled || interacting" aria-label="切割" title="切割：点镜头段或片段，就在那里切成两段（Ctrl+B 在播放头处切开所选）" @click="toggleRazor"><icon-scissors :size="16" /><span class="toolLabel">切割</span></button>
           <button type="button" class="deleteAction" :disabled="disabled || interacting || !deleteTarget" :aria-label="deleteTarget?.label ?? '删除所选'" :title="`${deleteTarget?.label ?? '删除所选'}（Delete）`" @click="deleteSelection"><icon-trash :size="16" /></button>
@@ -32,10 +33,10 @@
       </template>
       <span v-if="error" class="timelineError" role="alert" :title="error">{{ error }}</span>
       <div v-if="!collapsed" class="zoomGroup" role="group" aria-label="时间轴缩放">
-        <button type="button" class="snapToggle" :class="{ active: snapping }" :aria-pressed="snapping" :title="snapping ? '吸附已开：拖动时贴到播放头、关键帧、镜头段和片段边缘（按住 Alt 临时关闭）' : '吸附已关：可自由放到任意时刻'" @click="emit('update:snapping', !snapping)"><icon-magnet :size="16" /></button>
+        <button type="button" class="snapToggle" :class="{ active: snapping }" :aria-pressed="snapping" :title="snapping ? '吸附已开：拖动时贴到播放头、镜头段和片段边缘（按住 Alt 临时关闭）' : '吸附已关：可自由放到任意时刻'" @click="emit('update:snapping', !snapping)"><icon-magnet :size="16" /></button>
         <button type="button" aria-label="适应全片" title="缩放到正好放下整部成片" :disabled="interacting" @click="fitZoom"><icon-arrows-horizontal :size="16" /></button>
-        <button type="button" aria-label="缩小时间轴" :title="`缩小时间轴（${translate(zoomHint)}）`" :disabled="interacting || scale <= minZoom" @click="zoomBy(0.5)"><icon-zoom-out :size="16" /></button>
-        <button type="button" aria-label="放大时间轴" :title="`放大时间轴（${translate(zoomHint)}）`" :disabled="interacting || scale >= maxScale" @click="zoomBy(2)"><icon-zoom-in :size="16" /></button>
+        <button type="button" aria-label="缩小时间轴" :title="`缩小时间轴（${zoomHint}）`" :disabled="interacting || scale <= minZoom" @click="zoomBy(0.5)"><icon-zoom-out :size="16" /></button>
+        <button type="button" aria-label="放大时间轴" :title="`放大时间轴（${zoomHint}）`" :disabled="interacting || scale >= maxScale" @click="zoomBy(2)"><icon-zoom-in :size="16" /></button>
       </div>
       <button type="button" class="collapseAction" :aria-label="collapsed ? '展开时间轴' : '收起时间轴'" :title="collapsed ? '展开时间轴' : '收起时间轴'" :aria-expanded="!collapsed" @click="cancel(); emit('update:collapsed', !collapsed)"><icon-chevron-down :size="16" /></button>
     </header>
@@ -57,11 +58,6 @@
                 <button type="button" class="removeTrack" :disabled="disabled || interacting" aria-label="解散分组" title="解散分组（轨道保留）" @click="removeFolder(row.id)"><icon-folder-off :size="15" /></button>
               </template>
               <span v-else-if="row.kind === 'program'" class="rowName programName" title="成片：每一刻实际播出的机位，由各机位的镜头段决定"><icon-broadcast :size="14" />成片</span>
-              <template v-else-if="row.kind === 'light'">
-                <button type="button" class="rowName" draggable="true" :disabled="disabled" :title="row.name + ' · 拖到分组上可归组'" :aria-pressed="selectedRowKey === row.key"
-                  @dragstart="dragRow($event, row)" @dragend="dropKey = ''" @click="selectLight(row.id)"><component :is="row.enabled ? IconBulb : IconBulbOff" :size="15" />{{ row.name }}</button>
-                <button type="button" class="addLightKey" :disabled="disabled || interacting || row.keys.length >= maxLightKeys" :aria-label="'为' + row.name + '添加关键帧'" title="在播放头处添加关键帧" @click="addLightKey(row)"><icon-plus :size="15" /></button>
-              </template>
               <template v-else>
                 <input v-if="row.kind === 'camera' && renamingCamera === row.id" ref="cameraInput" class="folderName" :value="row.name" maxlength="40" aria-label="机位名称" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" @keydown.esc.prevent="renamingCamera = ''" @blur="finishCameraRename(row.id, ($event.target as HTMLInputElement).value)" />
                 <button v-else type="button" class="rowName" :disabled="disabled" :title="row.kind === 'camera' ? `${row.name} · 双击改名 · 拖到分组上可归组` : `${row.name} · 拖到分组上可归组`" draggable="true" @dragstart="dragRow($event, row)" @dragend="dropKey = ''" @click="selectRow(row)" @dblclick.prevent="row.kind === 'camera' && startCameraRename(row.id)" @keydown="row.kind === 'track' && nudge($event, row)"><icon-camera v-if="row.kind === 'camera'" :size="14" /><i v-else />{{ row.name }}</button>
@@ -75,21 +71,6 @@
               <div v-if="programMenu" ref="programMenuEl" class="programMenu" role="menu" aria-label="选择这一段播出的机位" :style="{ left: `${filmX(programMenu.start)}px` }" @pointerdown.stop>
                 <button v-for="id in programMenu.choices" :key="id" type="button" role="menuitem" :class="{ active: id === programMenu.cameraId }" :style="{ '--cutColor': performanceColor('camera:' + id) }" @click="chooseProgram(id)"><i />{{ cameraMap.get(id)?.name ?? '机位' }}</button>
               </div>
-            </div>
-            <div v-else-if="row.kind === 'light'" class="rowLane lightLane">
-              <button type="button" class="lightStrip" :disabled="disabled" :aria-label="row.name + '灯光轨道'" title="单击定位，双击添加灯光关键帧"
-                @click="pickLightTime($event, row)" @dblclick.prevent="pickLightTime($event, row, true)">
-                <i aria-hidden="true" :style="lightStripStyle(row)" />
-              </button>
-              <button v-for="key in row.keys" :key="key.id" type="button" class="routeAnchor lightKey" :disabled="disabled"
-                :class="{ active: selectedLight?.id === row.id && selectedLightKey?.id === key.id, dragging: lightDrag?.id === row.id && lightDrag.keyId === key.id }"
-                :style="{ left: filmX(key.time) + 'px', '--keyColor': key.color }" :aria-pressed="selectedLight?.id === row.id && selectedLightKey?.id === key.id"
-                :title="clock(key.time, 2) + ' · 强度 ' + key.intensity + ' · ' + key.color + ' · 拖动改时刻'"
-                :aria-label="row.name + '灯光关键帧 ' + clock(key.time, 2) + '，左右键移动，Delete 删除'"
-                @pointerdown="beginLightKey($event, row, key)" @keydown="nudgeLightKey($event, row, key)"
-                @click="$event.detail === 0 && selectLight(row.id, key.id)">
-                <span v-if="lightDrag?.id === row.id && lightDrag.keyId === key.id" class="keyTime">{{ clock(key.time, 2) }}</span>
-              </button>
             </div>
             <div v-else-if="row.kind === 'camera'" class="rowLane cameraLane" @pointerdown="beginLane($event, row)">
               <button type="button" class="cameraStrip" :class="{ active: selectedCameraId === row.id && !selectedShotId }" :style="{ left: `${filmX(0)}px`, width: `${filmLength > 0 ? Math.max(8, filmLength * scale) : 0}px` }" :disabled="disabled" :title="`${row.name} · 在轨道上拖出一段时间就是一段镜头`" :aria-label="`${row.name}，拖动框选镜头段`" @click="keyboardCamera($event, row)" />
@@ -115,41 +96,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { nextTick } from "vue";
-import { markMessages, translate } from "@toonflow/i18n/vue";
-import { extractSpeakers, findAxisCrossings, maxScriptLength, splitScenes } from "./shotCoverage";
+import { extractSpeakers, findAxisCrossings, splitScenes } from "./shotCoverage";
 import { lineOverrun } from "./shotList";
 // 对白框里识别到的角色（按出场先后），让人点之前就知道谁会被站位、拍到。
 const scriptSpeakers = computed(() => dialogueScript.value.trim() ? extractSpeakers(dialogueScript.value) : []);
-// 保留动作场和画外音场，带入时的场号和原剧本一致。
-const upstreamScenes = computed(() => props.upstreamScript ? splitScenes(props.upstreamScript) : []);
+// 上游剧本有好几场时按场带入（只列有对白的场，最多8场）。
+const upstreamScenes = computed(() => props.upstreamScript ? splitScenes(props.upstreamScript).filter(scene => extractSpeakers(scene).length >= 1).slice(0, 8) : []);
 function sceneTitle(scene: string) { return scene.split(/\r?\n/)[0]?.trim() ?? ""; }
 import { ElPopover } from "element-plus";
-import { IconBulb, IconBulbOff, IconKeyframe, IconPlus, IconEye, IconEyeOff, IconScissors, IconChevronDown, IconChevronRight, IconTrash, IconCamera, IconCameraPlus, IconMapPinPlus, IconZoomIn, IconZoomOut, IconArrowNarrowRight, IconRoute, IconFolder, IconFolderPlus, IconFolderOff, IconMagnet, IconArrowsHorizontal, IconBroadcast, IconMovie } from "@tabler/icons-vue";
-import timelineTransport from "./timelineTransport.vue";
+import { IconEye, IconEyeOff, IconScissors, IconPlayerSkipBack, IconPlayerPlay, IconPlayerPause, IconRotate, IconChevronDown, IconChevronRight, IconTrash, IconCamera, IconCameraPlus, IconMapPinPlus, IconZoomIn, IconZoomOut, IconArrowNarrowRight, IconRoute, IconFolder, IconFolderPlus, IconFolderOff, IconMagnet, IconArrowsHorizontal, IconBroadcast, IconMovie } from "@tabler/icons-vue";
 import { getCameraGap, getCameraShot, getCamerasDuration, getProgramSegments, minFilmSeconds, numberProgramSegments, type CameraShot, type SceneCamera, type ShotKey } from "./cameraDocument";
-import { maxLightKeys, type SceneLight, type SceneLightKey, type TimelineFolder } from "./sceneDocument";
-import { lightFrameTime } from "./lightAnimation";
+import type { TimelineFolder } from "./sceneDocument";
 import { getPerformanceEventDuration, getPerformanceSegmentDuration, insertPerformancePoint, performanceTrackSchema, type PerformanceTrack } from "./performanceDocument";
 import { findClipRoutePoint, getClipRoute, getClipRouteTiming, setClipRouteArrival, getPerformanceClips, getPerformanceClipDuration, getPerformanceClipSourceTime, getPerformancePointOffsets, insertClipRoutePoint, type PerformanceClip } from "./performanceClips";
 import { performanceColor } from "./performanceOverlay";
 import type { SceneObject, SceneObjectGroup } from "./sceneDocument";
 
-const props = defineProps<{
-  active: boolean;
-  lights?: SceneLight[]; selectedLightId?: string; selectedLightKeyId?: string; lighting?: boolean;
-  folders?: TimelineFolder[]; snapping?: boolean; tracks: PerformanceTrack[]; objects: SceneObject[]; groups?: SceneObjectGroup[]; cameras?: SceneCamera[]; worldSeconds: number; clock?: () => number; starts?: Record<string, number>; selectedTrackId?: string; selectedPoint?: number; selectedClipId?: string; selectedCameraId?: string; selectedShotId?: string; selectedShotKey?: string; disabled?: boolean; collapsed?: boolean; running: boolean; completed?: boolean; range?: { start: number; end: number }; height?: number; canExportFrames?: boolean; exportHint?: boolean; upstreamScript?: string }>();
+const props = defineProps<{ folders?: TimelineFolder[]; snapping?: boolean; tracks: PerformanceTrack[]; objects: SceneObject[]; groups?: SceneObjectGroup[]; cameras?: SceneCamera[]; worldSeconds: number; clock?: () => number; starts?: Record<string, number>; selectedTrackId?: string; selectedPoint?: number; selectedClipId?: string; selectedCameraId?: string; selectedShotId?: string; selectedShotKey?: string; disabled?: boolean; collapsed?: boolean; running: boolean; completed?: boolean; range?: { start: number; end: number }; height?: number; canExportFrames?: boolean; exportHint?: boolean; upstreamScript?: string }>();
 // 按对白分镜的剧本，本次编辑会话里保留。
 const dialogueScript = ref("");
 // 剪辑节奏：一键分镜时每个镜头的时长倍数（动作戏快切、文戏舒缓），本次编辑会话里保留。
-const paceOptions = markMessages([{ name: "快切", value: 0.6, title: "镜头约2秒一切，适合打斗、追逐、紧张场面" }, { name: "标准", value: 1, title: "镜头约3到4秒一切" }, { name: "舒缓", value: 1.6, title: "镜头约5到6秒一切，适合文戏、抒情、交代环境" }]);
+const paceOptions = [{ name: "快切", value: 0.6, title: "镜头约2秒一切，适合打斗、追逐、紧张场面" }, { name: "标准", value: 1, title: "镜头约3到4秒一切" }, { name: "舒缓", value: 1.6, title: "镜头约5到6秒一切，适合文戏、抒情、交代环境" }];
 const coveragePace = ref(1);
 const emit = defineEmits<{ change: [id: string, patch: Partial<PerformanceTrack>]; select: [id: string, index?: number]; selectClip: [id: string, clipId: string]; removeClip: [id: string, clipId: string]; remove: [id: string]; addCamera: []; autoCoverage: [script?: string, pace?: number]; exportShots: []; exportEdl: []; exportFrames: []; exportVideo: [longEdge: number]; fixLineTiming: []; selectCamera: [id: string, shotId?: string]; createShot: [id: string, start: number, end: number]; changeShot: [id: string, shotId: string, start: number, end: number]; removeShot: [id: string, shotId: string]; removeCamera: [id: string]; "update:collapsed": [value: boolean]; togglePlayback: []; seek: [seconds: number, phase: "start" | "move" | "end" | "cancel"]; "update:folders": [value: TimelineFolder[]]; "update:snapping": [value: boolean]; "update:height": [value: number]; pickProgram: [cameraId: string, time: number];
   splitShot: [cameraId: string, shotId: string, time: number]; splitClip: [trackId: string, clipId: string, time: number];
   moveItems: [items: TimelineItem[], delta: number]; removeItems: [items: TimelineItem[]];
   renameCamera: [id: string, name: string]; toggleCamera: [id: string]; duplicateItems: [items: TimelineItem[]];
   addShotKey: [cameraId: string, shotId: string, at: number, clientX?: number]; selectShotKey: [cameraId: string, shotId: string, keyId: string, clientX?: number];
-  selectLight: [id: string]; selectLightKey: [id: string, keyId: string]; addLightKey: [id: string, time: number];
-  moveLightKey: [id: string, keyId: string, time: number]; removeLightKey: [id: string, keyId: string];
   moveShotKey: [cameraId: string, shotId: string, keyId: string, at: number, clientX?: number]; removeShotKey: [] }>();
 // 时间轴上可框选、成组移动、切割的东西：镜头段（owner=机位）或演绎片段（owner=动线）。
 export type TimelineItem = { kind: "shot" | "clip"; owner: string; id: string };
@@ -160,8 +133,7 @@ type CameraRow = { kind: "camera"; key: string; id: string; enabled?: boolean; n
 type FolderRow = { kind: "folder"; key: string; id: string; name: string; color: string; collapsed: boolean; count: number; start?: number; end?: number };
 type Cut = { start: number; end: number; cameraId: string; choices: string[]; name: string; color: string; number: number; crossesAxis?: boolean; overrun?: number; note?: string };
 type ProgramRow = { kind: "program"; key: string; id: string; name: string; color: string; cuts: Cut[] };
-type LightRow = { kind: "light"; key: string; id: string; name: string; enabled: boolean; color: string; light: SceneLight; keys: SceneLightKey[] };
-type Row = TrackRow | CameraRow | LightRow | FolderRow | ProgramRow;
+type Row = TrackRow | CameraRow | FolderRow | ProgramRow;
 type Drag = { pointer: number; x: number; scroll: number; scale: number; now: number; row: TrackRow; block?: Block; index?: number; delta: number };
 
 // 机位时间都是成片秒：from/to是按下时的镜头段范围（新建时两者都是按下的时刻）。
@@ -171,7 +143,7 @@ type ShotDrag = { pointer: number; x: number; scroll: number; scale: number; key
 const maxCameras = 24;
 const maxShots = 64;
 const minDragShot = 0.3;
-const zoomHint = markMessages("Ctrl / ⌘ + 滚轮缩放 · Shift + 滚轮横移");
+const zoomHint = "Ctrl / ⌘ + 滚轮缩放 · Shift + 滚轮横移";
 const maxFolders = 32;
 // ACT: 缩放从整天总览（约每像素百秒）到逐帧（每秒2400像素，1/24秒约100像素）；内容宽度上限按浏览器可承受的DOM宽度给。
 const minZoom = 0.01, maxZoom = 2400;
@@ -192,7 +164,6 @@ const pan = shallowRef<{ pointer: number; x: number; scroll: number }>();
 const anchorDrag = shallowRef<{ pointer: number; x: number; scroll: number; scale: number; now: number; row: TrackRow; index: number; delta: number }>();
 // 拖镜头关键点：只在本段镜头里左右移动，改的是它在这段里的时刻（0–1）。
 const keyDrag = shallowRef<{ pointer: number; x: number; scroll: number; scale: number; cameraId: string; shotId: string; keyId: string; from: number; start: number; span: number; delta: number }>();
-const lightDrag = shallowRef<{ pointer: number; x: number; scroll: number; scale: number; id: string; keyId: string; from: number; delta: number }>();
 function anchorPatchFor(row: TrackRow, index: number, delta: number): Partial<PerformanceTrack> {
   if (index <= 0 || row.track.teleports?.includes(index - 1)) return {};
   if (row.track.clips) {
@@ -225,7 +196,7 @@ function beginAnchor(event: PointerEvent, row: TrackRow, anchor: { index: number
   anchorDrag.value = { pointer: event.pointerId, x: event.clientX, scroll: scroll.value?.scrollLeft ?? scrollX.value, scale: scale.value, now: props.worldSeconds, row, index: anchor.index, delta: 0 };
   root.value?.setPointerCapture(event.pointerId);
 }
-const interacting = computed(() => !!(drag.value || shotDrag.value || keyDrag.value || lightDrag.value || anchorDrag.value || seekDrag.value || pan.value || marquee.value || groupDrag.value));
+const interacting = computed(() => !!(drag.value || shotDrag.value || keyDrag.value || anchorDrag.value || seekDrag.value || pan.value || marquee.value || groupDrag.value));
 const playhead = computed(() => clampSeek(seekDrag.value?.position ?? props.worldSeconds));
 const zoom = ref(8);
 let zoomOffset: number | undefined;
@@ -254,13 +225,7 @@ watch(() => props.cameras, cameras => {
   const camera = cameras?.find(item => item.id === current.id);
   if (!camera || current.shotId && !getCameraShot(camera, current.shotId)) cancel();
 });
-watch(() => props.lights, lights => {
-  const drag = lightDrag.value;
-  if (drag && !lights?.find(light => light.id === drag.id)?.keys?.some(key => key.id === drag.keyId && key.time === drag.from)) cancel();
-});
-watch(() => !props.active || props.disabled, disabled => {
-  if (disabled) { cancel(); closeProgramMenu(); }
-});
+watch(() => props.disabled, disabled => { if (disabled) cancel(); });
 watch(() => props.collapsed, collapsed => { if (collapsed) cancel(); });
 function clockValue(seconds: number) { return ((Math.round(seconds) % 86400) + 86400) % 86400; }
 /** 成片时间文字：m:ss，满一小时为h:mm:ss；digits为小数位。 */
@@ -276,10 +241,9 @@ function stamp(seconds: number) { return filmStamp(seconds - filmStart.value); }
 function roundTenth(value: number) { return Math.round(value * 10) / 10; }
 function snap(value: number, owner = "") { return snapFilm(value, owner); }
 let snapBypass = false;
-// 吸附点（成片秒）：成片首尾、播放头、灯光关键帧、各机位镜头段边缘、动作片段边缘和动线锚点。owner用于拖动时排除自己。
+// 吸附点（成片秒）：成片首尾、播放头、各机位镜头段边缘、动作片段边缘和动线锚点。owner用于拖动时排除自己。
 const snapPoints = computed(() => {
   const points: { time: number; owner: string }[] = [{ time: 0, owner: "" }, { time: filmLength.value, owner: "" }];
-  for (const row of lightRows.value) for (const key of row.keys) points.push({ time: key.time, owner: row.key });
   for (const camera of props.cameras ?? []) for (const shot of camera.shots ?? []) points.push({ time: shot.start, owner: "shot:" + shot.id }, { time: shot.end, owner: "shot:" + shot.id });
   for (const row of trackRows.value) {
     const base = row.start - filmStart.value;
@@ -331,17 +295,13 @@ function makeRow(track: PerformanceTrack, start: number): TrackRow {
   const anchors: Anchor[] = track.clips ? (track.controller === "object" ? [] : getClipRouteTiming(track.clips).arrivals.map((offset, index) => ({ index, offset, teleport: false })))
     : getPerformancePointOffsets(clips, track.points.length).map((offset, index) => ({ index, offset, teleport: !!track.teleports?.includes(index) }));
   const length = Math.max(0, ...blocks.map(block => block.offset + block.seconds));
-  return { kind: "track", key: "track:" + track.id, id: track.id, enabled: track.enabled, startAt: track.startAt, track, start, length, blocks, anchors, name: track.name ?? object?.name ?? translate("场景物体"), color: performanceColor(track.id) };
+  return { kind: "track", key: "track:" + track.id, id: track.id, enabled: track.enabled, startAt: track.startAt, track, start, length, blocks, anchors, name: track.name ?? object?.name ?? "场景物体", color: performanceColor(track.id) };
 }
 function makeCameraRow(camera: SceneCamera): CameraRow {
   return { kind: "camera", key: "camera:" + camera.id, id: camera.id, enabled: camera.enabled, camera, shots: camera.shots ?? [], name: camera.name, color: performanceColor("camera:" + camera.id) };
 }
 const cameraMap = computed(() => new Map((props.cameras ?? []).map(camera => [camera.id, camera])));
 const cameraCount = computed(() => props.cameras?.length ?? 0);
-const lightRows = computed<LightRow[]>(() => (props.lights ?? []).map(light => ({
-  kind: "light", key: "light:" + light.id, id: light.id, name: light.name, enabled: light.enabled, color: "var(--el-color-warning)", light, keys: light.keys ?? [],
-})));
-const lastLightTime = computed(() => Math.max(0, ...lightRows.value.map(row => row.keys.at(-1)?.time ?? 0)));
 const trackRows = computed(() => props.tracks.map(track => makeRow(track, trackStart(track))));
 // ACT: 面板高度可拖上沿调整（双击恢复默认），宿主保存；行区跟着变高变矮。
 const defaultHeight = 214;
@@ -384,8 +344,7 @@ const folderList = computed(() => props.folders ?? []);
 const folderCount = computed(() => folderList.value.length);
 // 每条轨道属于哪个分组（行key → 分组id）；分组里登记了但已不存在的轨道直接忽略。
 const folderOf = computed(() => { const map = new Map<string, string>(); for (const folder of folderList.value) for (const key of folder.items) if (!map.has(key)) map.set(key, folder.id); return map; });
-function rowSpan(row: TrackRow | CameraRow | LightRow): [number, number] {
-  if (row.kind === "light") return [filmStart.value + (row.keys[0]?.time ?? 0), filmStart.value + (row.keys.at(-1)?.time ?? filmLength.value)];
+function rowSpan(row: TrackRow | CameraRow): [number, number] {
   if (row.kind === "track") return [row.start, row.start + row.length];
   return row.shots.length ? [filmStart.value + Math.min(...row.shots.map(shot => shot.start)), filmStart.value + Math.max(...row.shots.map(shot => shot.end))] : [filmStart.value, filmStart.value + filmLength.value];
 }
@@ -397,14 +356,12 @@ const programRow = computed<ProgramRow | undefined>(() => {
   if (!cameras.length) return undefined;
   return { kind: "program", key: "program", id: "program", name: "成片", color: "var(--el-color-danger)", cuts: (() => { const segments = getProgramSegments(cameras, filmLength.value); const numbers = numberProgramSegments(cameras, segments); const routes = new Map(props.tracks.filter(track => track.enabled !== false).map(track => { const object = props.objects.find(item => item.id === track.objectId); return [track.objectId, [...(object ? [{ x: object.position.x, z: object.position.z }] : []), ...track.points.map(point => ({ x: point[0]!, z: point[2]! }))]] as const; })); const crossings = new Set(findAxisCrossings(props.objects, cameras, segments.map((segment, index) => ({ ...segment, number: numbers[index]! })), routes)); return segments.map((segment, index) => ({ ...segment, number: numbers[index]!, crossesAxis: crossings.has(numbers[index]!), ...(camera => { const shots = camera?.shots?.filter(item => item.end > segment.start + 0.001 && item.start < segment.end - 0.001) ?? []; const overrun = Math.max(0, ...shots.map(shot => lineOverrun({ start: shot.start, end: shot.end, shot }) ?? 0)); return { overrun: overrun || undefined, note: shots.find(shot => shot.note)?.note }; })(cameraMap.value.get(segment.cameraId)), name: cameraMap.value.get(segment.cameraId)?.name ?? "", color: performanceColor("camera:" + segment.cameraId) })); })() };
 });
-// 打光时把未分组的灯放在最前，已分组的轨道始终遵循分组与折叠设置。
+// ACT: 行的顺序：成片 → 各分组（组头 + 展开时的成员）→ 未分组的机位 → 未分组的动线；组内保持加入分组的先后。
 const baseRows = computed<Row[]>(() => {
   const cameraRows = (props.cameras ?? []).map(makeCameraRow);
-  const all = new Map<string, TrackRow | CameraRow | LightRow>([...cameraRows, ...trackRows.value, ...lightRows.value].map(row => [row.key, row]));
+  const all = new Map<string, TrackRow | CameraRow>([...cameraRows, ...trackRows.value].map(row => [row.key, row]));
   const result: Row[] = programRow.value ? [programRow.value] : [];
   const grouped = folderOf.value;
-  const lights = lightRows.value.filter(row => !grouped.has(row.key));
-  if (props.lighting) result.unshift(...lights);
   for (const folder of folderList.value) {
     const members = folder.items.flatMap(key => { const row = all.get(key); return row && grouped.get(key) === folder.id ? [row] : []; });
     const spans = members.map(rowSpan);
@@ -412,18 +369,12 @@ const baseRows = computed<Row[]>(() => {
     if (!folder.collapsed) result.push(...members);
   }
   result.push(...cameraRows.filter(row => !grouped.has(row.key)), ...trackRows.value.filter(row => !grouped.has(row.key)));
-  if (!props.lighting) result.push(...lights);
   return result;
 });
-const selectedLight = computed(() => props.lighting ? lightRows.value.find(row => row.id === props.selectedLightId) : undefined);
-const selectedLightKey = computed(() => selectedLight.value?.keys.find(key => key.id === props.selectedLightKeyId));
-const selectedRowKey = computed(() => props.lighting ? selectedLight.value?.key ?? "" : props.selectedCameraId ? "camera:" + props.selectedCameraId : props.selectedTrackId ? "track:" + props.selectedTrackId : "");
+const selectedRowKey = computed(() => props.selectedCameraId ? "camera:" + props.selectedCameraId : props.selectedTrackId ? "track:" + props.selectedTrackId : "");
 const selectedShot = computed(() => { const camera = props.selectedCameraId ? cameraMap.value.get(props.selectedCameraId) : undefined; return camera ? getCameraShot(camera, props.selectedShotId) : undefined; });
 // 选中变化时把它滚进视野：镜头段对准段首，整条机位只滚到那一行。
-const selectedRevealTime = computed(() => {
-  if (props.lighting) return selectedLightKey.value && filmStart.value + selectedLightKey.value.time;
-  return props.selectedCameraId ? selectedShot.value && filmStart.value + selectedShot.value.start : trackRows.value.find(row => row.id === props.selectedTrackId)?.start;
-});
+const selectedRevealTime = computed(() => props.selectedCameraId ? selectedShot.value && filmStart.value + selectedShot.value.start : trackRows.value.find(row => row.id === props.selectedTrackId)?.start);
 const selectedClipBlock = computed(() => {
   const row = trackRows.value.find(row => row.id === props.selectedTrackId);
   const block = row?.blocks.find(block => block.clip.id === props.selectedClipId);
@@ -433,34 +384,31 @@ const selectedClipBlock = computed(() => {
 const selectedRouteRow = computed(() => trackRows.value.find(row => row.id === props.selectedTrackId && row.track.controller !== "object" && (!row.track.clips || row.track.clips.some(clip => clip.kind === "move" && clip.enabled !== false))));
 const deleteTarget = computed(() => {
   if (picked.value.size > 1) { const items = pickedItems(); return { label: `删除所选 ${items.length} 项`, run: () => { emit("removeItems", items); clearPicks(); } }; }
-  if (props.lighting) {
-    const light = selectedLight.value, key = selectedLightKey.value;
-    return light && key ? { label: translate("删除灯光关键帧"), run: () => emit("removeLightKey", light.id, key.id) } : undefined;
-  }
-  if (props.selectedShotKey && selectedShot.value?.keys?.some(key => key.id === props.selectedShotKey)) return { label: translate("删除关键点"), run: () => emit("removeShotKey") };
+  if (props.selectedShotKey && selectedShot.value?.keys?.some(key => key.id === props.selectedShotKey)) return { label: "删除关键点", run: () => emit("removeShotKey") };
   const camera = props.selectedCameraId ? cameraMap.value.get(props.selectedCameraId) : undefined;
   const shot = selectedShot.value;
-  if (camera && shot) return { label: translate("删除镜头段"), run: () => emit("removeShot", camera.id, shot.id) };
+  if (camera && shot) return { label: "删除镜头段", run: () => emit("removeShot", camera.id, shot.id) };
   const clip = selectedClipBlock.value;
-  if (clip) return { label: translate("删除片段"), run: () => emit("removeClip", clip.row.id, clip.block.clip.id) };
-  if (camera) return { label: translate("删除机位"), run: () => emit("removeCamera", camera.id) };
+  if (clip) return { label: "删除片段", run: () => emit("removeClip", clip.row.id, clip.block.clip.id) };
+  if (camera) return { label: "删除机位", run: () => emit("removeCamera", camera.id) };
   const track = props.selectedTrackId ? props.tracks.find(track => track.id === props.selectedTrackId) : undefined;
-  return track ? { label: translate("删除动线"), run: () => emit("remove", track.id) } : undefined;
+  return track ? { label: "删除动线", run: () => emit("remove", track.id) } : undefined;
 });
 const playbackRange = computed(() => {
   const range = props.range;
   if (range && Number.isFinite(range.start) && Number.isFinite(range.end) && range.end >= range.start) return range;
   const tracks = trackRows.value, cameras = props.cameras ?? [];
   const start = tracks.length ? Math.min(...tracks.map(row => row.start)) : initialTime;
-  return { start, end: Math.max(lightRows.value.length ? start + Math.max(lastLightTime.value, minFilmSeconds) : start, ...tracks.map(row => row.start + row.length), cameras.length ? start + Math.max(minFilmSeconds, getCamerasDuration(cameras)) : start) };
+  return { start, end: Math.max(start, ...tracks.map(row => row.start + row.length), cameras.length ? start + Math.max(minFilmSeconds, getCamerasDuration(cameras)) : start) };
 });
 const filmStart = computed(() => playbackRange.value.start);
 const filmLength = computed(() => Math.max(0, playbackRange.value.end - playbackRange.value.start));
 const filmNow = computed(() => clampSeek(playhead.value) - filmStart.value);
 const totalLabel = computed(() => clock(Math.max(0, Math.ceil(filmLength.value - 0.05))));
+const playLabel = computed(() => props.completed ? "重播" : props.running ? "暂停" : "播放");
 const origin = computed(() => Math.floor(Math.min(filmStart.value, ...trackRows.value.map(row => row.start))) - 1);
 // ACT: 空时间轴（只等着加机位）也至少铺开minFilmSeconds秒，宽度不会塌成0或NaN。
-const span = computed(() => Math.max(filmStart.value + Math.max(minFilmSeconds, filmLength.value, lastLightTime.value), ...trackRows.value.map(row => row.start + row.length)) - origin.value + 4);
+const span = computed(() => Math.max(filmStart.value + Math.max(minFilmSeconds, filmLength.value), ...trackRows.value.map(row => row.start + row.length)) - origin.value + 4);
 const maxScale = computed(() => Math.min(maxZoom, 8000000 / span.value));
 const scale = computed(() => Math.min(zoom.value, maxScale.value));
 const width = computed(() => Math.max(0, viewportWidth.value - 150) + span.value * scale.value);
@@ -475,12 +423,6 @@ const shotPreview = computed(() => {
 });
 const rows = computed<Row[]>(() => baseRows.value.map(row => {
   if (row.kind === "folder" || row.kind === "program") return row;
-  if (row.kind === "light") {
-    const current = lightDrag.value;
-    if (!current || current.id !== row.id || Math.abs(dragOffset(current) * current.scale) <= 3) return row;
-    const time = lightDragTime(current, row);
-    return { ...row, keys: row.keys.map(key => key.id === current.keyId ? { ...key, time } : key) };
-  }
   if (row.kind === "camera") {
     const preview = shotPreview.value;
     return preview?.shotId && preview.key === row.key ? { ...row, shots: row.shots.map(shot => shot.id === preview.shotId ? { ...shot, start: preview.start, end: preview.end } : shot) } : row;
@@ -520,7 +462,7 @@ function measure() {
   viewportWidth.value = area.clientWidth;
   viewportHeight.value = area.clientHeight;
 }
-watch([origin, scale, scroll, selectedRowKey, selectedRevealTime, () => props.collapsed], ([value, size, area, key, time], [previous, oldSize, oldArea, oldKey, oldTime, wasCollapsed]) => {
+watch([origin, scale, scroll, selectedRowKey, selectedRevealTime], ([value, size, area, key, time], [previous, oldSize, oldArea, oldKey, oldTime]) => {
   if (!area?.clientWidth) return;
   if (area === oldArea && (value !== previous || size !== oldSize)) {
     const x = zoomOffset ?? (viewportWidth.value - 150) / 2;
@@ -528,10 +470,10 @@ watch([origin, scale, scroll, selectedRowKey, selectedRevealTime, () => props.co
   }
   zoomOffset = undefined;
   measure();
-  if (interacting.value || !key || area === oldArea && key === oldKey && time === oldTime && !wasCollapsed) return;
+  if (interacting.value || !key || area === oldArea && key === oldKey && time === oldTime) return;
   const index = baseRows.value.findIndex(row => row.key === key);
   if (index < 0) return;
-  if (time !== undefined) revealTime(time, props.lighting ? 12 : 0);
+  if (time !== undefined) revealTime(time);
   const top = index * 34;
   if (top < area.scrollTop) area.scrollTop = top;
   else if (top + 60 > area.scrollTop + area.clientHeight) area.scrollTop = top + 60 - area.clientHeight;
@@ -559,7 +501,7 @@ function paint() {
 }
 function stopLive() { if (liveFrame !== undefined) cancelAnimationFrame(liveFrame); liveFrame = undefined; }
 function live() { liveFrame = requestAnimationFrame(live); paint(); }
-watch(() => props.active && props.running && !!props.clock, active => { stopLive(); if (active) liveFrame = requestAnimationFrame(live); }, { immediate: true });
+watch(() => props.running && !!props.clock, active => { stopLive(); if (active) liveFrame = requestAnimationFrame(live); }, { immediate: true });
 watch([playhead, origin, scale, scrollX, viewportWidth, filmStart, () => props.running, needle, elapsedWhole], () => paint(), { flush: "post" });
 onMounted(() => {
   observer = new ResizeObserver(measure);
@@ -650,86 +592,6 @@ function nudgeShotKey(event: KeyboardEvent, row: CameraRow, shot: CameraShot, ke
   if (Math.abs(at - key.at) > 0.00001) emit("moveShotKey", row.id, shot.id, key.id, at, (event.currentTarget as HTMLElement).getBoundingClientRect().left);
 }
 function keyboardShotKey(event: MouseEvent, row: CameraRow, shot: CameraShot, key: ShotKey) { if (!props.disabled && event.detail === 0) emit("selectShotKey", row.id, shot.id, key.id, (event.currentTarget as HTMLElement).getBoundingClientRect().left); }
-function lightStripStyle(row: LightRow) {
-  const length = Math.max(filmLength.value, row.keys.at(-1)?.time ?? 0);
-  const stops = row.keys.map(key => key.color + " " + key.time * scale.value + "px");
-  return {
-    left: filmX(0) + "px", width: Math.max(8, length * scale.value) + "px",
-    background: stops.length > 1 ? "linear-gradient(to right," + stops.join(",") + ")" : row.keys[0]?.color ?? row.light.color,
-  };
-}
-function selectLight(id: string, keyId?: string) {
-  if (props.disabled || interacting.value) return;
-  clearPicks();
-  error.value = "";
-  if (keyId) emit("selectLightKey", id, keyId);
-  else emit("selectLight", id);
-}
-function addLightKey(row: LightRow, seconds = clampSeek(liveSeconds()) - filmStart.value) {
-  if (props.disabled || interacting.value) return;
-  clearPicks();
-  error.value = "";
-  const time = lightFrameTime(Math.min(86400, Math.max(0, seconds)));
-  const key = row.keys.find(key => lightFrameTime(key.time) === time);
-  if (key) emit("selectLightKey", row.id, key.id);
-  else if (row.keys.length >= maxLightKeys) error.value = `每盏灯最多设置 ${maxLightKeys} 个关键帧`;
-  else emit("addLightKey", row.id, time);
-}
-function pickLightTime(event: MouseEvent, row: LightRow, add = false) {
-  if (props.disabled || interacting.value) return;
-  if (!event.detail) { selectLight(row.id); return; }
-  snapBypass = event.altKey;
-  const time = snapFilm(laneTime(event.clientX), "playhead", false);
-  if (add) { addLightKey(row, time); return; }
-  if (event.detail > 1) return;
-  selectLight(row.id);
-  seekTo(filmStart.value + time);
-}
-// 拖动和键盘微调都停在相邻关键帧之前，避免覆盖另一帧。
-function limitLightTime(row: LightRow, id: string, seconds: number) {
-  const index = row.keys.findIndex(key => key.id === id);
-  const previous = row.keys[index - 1], next = row.keys[index + 1];
-  const low = previous ? lightFrameTime(previous.time) + 0.01 : 0;
-  const high = next ? lightFrameTime(next.time) - 0.01 : 86400;
-  if (low > high) return row.keys[index]!.time;
-  return lightFrameTime(Math.min(high, Math.max(low, seconds)));
-}
-function lightDragTime(current: NonNullable<typeof lightDrag.value>, row: LightRow) {
-  return limitLightTime(row, current.keyId, snapFilm(current.from + dragOffset(current), row.key));
-}
-function beginLightKey(event: PointerEvent, row: LightRow, key: SceneLightKey) {
-  if (props.disabled || interacting.value || !event.isPrimary || event.button !== 0) return;
-  event.preventDefault(); event.stopPropagation();
-  clearPicks();
-  error.value = "";
-  (event.currentTarget as HTMLElement).focus({ preventScroll: true });
-  lightDrag.value = { pointer: event.pointerId, x: event.clientX, scroll: scroll.value?.scrollLeft ?? scrollX.value, scale: scale.value, id: row.id, keyId: key.id, from: key.time, delta: 0 };
-  root.value?.setPointerCapture(event.pointerId);
-}
-function finishLightKey(pointer: number) {
-  const current = lightDrag.value!;
-  lightDrag.value = undefined;
-  release(pointer);
-  const row = lightRows.value.find(row => row.id === current.id);
-  if (props.disabled || !row?.keys.some(key => key.id === current.keyId)) return;
-  const moved = Math.abs(dragOffset(current) * current.scale) > 3;
-  const time = moved ? lightDragTime(current, row) : current.from;
-  if (time === current.from) emit("selectLightKey", row.id, current.keyId);
-  else emit("moveLightKey", row.id, current.keyId, time);
-}
-function nudgeLightKey(event: KeyboardEvent, row: LightRow, key: SceneLightKey) {
-  if (props.disabled || interacting.value || event.isComposing || event.metaKey || event.ctrlKey) return;
-  if (event.key === "Delete" || event.key === "Backspace") {
-    event.preventDefault(); event.stopPropagation();
-    if (!event.repeat && !event.altKey && !event.shiftKey) emit("removeLightKey", row.id, key.id);
-    return;
-  }
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  event.preventDefault(); event.stopPropagation();
-  const step = event.shiftKey ? 1 : event.altKey ? 0.01 : 0.1;
-  const time = limitLightTime(row, key.id, key.time + (event.key === "ArrowRight" ? step : -step));
-  if (time !== key.time) emit("moveLightKey", row.id, key.id, time);
-}
 function addAnchorAtPlayhead() {
   error.value = "";
   const row = trackRows.value.find(item => item.id === props.selectedTrackId);
@@ -938,11 +800,11 @@ function pointerTime(clientX: number) {
   // 拖播放头时也贴到镜头段与片段边缘，方便对齐剪辑点。
   return clampSeek(filmStart.value + snapFilm(raw - filmStart.value, "playhead", false));
 }
-function revealTime(seconds: number, margin = 0) {
+function revealTime(seconds: number) {
   const area = scroll.value;
   if (!area) return;
   const left = (seconds - origin.value) * scale.value;
-  if (left < area.scrollLeft + margin || left > area.scrollLeft + area.clientWidth - 150 - margin) area.scrollLeft = Math.max(0, left - 80);
+  if (left < area.scrollLeft || left > area.scrollLeft + area.clientWidth - 150) area.scrollLeft = Math.max(0, left - 80);
   measure();
 }
 function seekTo(seconds: number) {
@@ -970,9 +832,6 @@ function beginSeek(event: PointerEvent) {
 // 切割工具下点镜头段或片段就在那里切开，Ctrl+B在播放头处切开所选。中键拖动平移时间轴。
 const tool = ref<"select" | "razor">("select");
 const picked = ref<Set<string>>(new Set());
-watch(() => props.lighting, active => {
-  if (active) { clearPicks(); tool.value = "select"; razorX.value = null; }
-});
 const marquee = shallowRef<{ pointer: number; x0: number; y0: number; x1: number; y1: number; additive: boolean; base: Set<string> }>();
 const groupDrag = shallowRef<{ pointer: number; x: number; scroll: number; scale: number; delta: number; items: TimelineItem[]; lead: number }>();
 const razorX = ref<number | null>(null);
@@ -1106,16 +965,8 @@ function splitAtPlayhead() {
   error.value = done || !items.length ? "" : "播放头不在所选的镜头段或片段中间";
 }
 function editKey(event: KeyboardEvent) {
-  if (!props.active) return;
   const target = event.target instanceof Element ? event.target : null;
-  if (props.disabled || props.collapsed || target?.closest("input,textarea,[contenteditable],.sceneShortcuts,.shortcutButton[aria-expanded=true],.worldCanvas.walking")) return;
-  if (props.lighting && !picked.value.size && event.key !== "Escape") {
-    if ((event.key === "Delete" || event.key === "Backspace") && root.value?.contains(target) && !target?.closest(".timelineRow")) {
-      event.preventDefault(); event.stopPropagation();
-      if (!event.repeat && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) deleteSelection();
-    }
-    return;
-  }
+  if (props.disabled || props.collapsed || target?.closest("input,textarea,[contenteditable]")) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") { event.preventDefault(); event.stopPropagation(); splitAtPlayhead(); return; }
   if (event.key === "Escape" && (tool.value === "razor" || picked.value.size)) { tool.value = "select"; razorX.value = null; clearPicks(); return; }
   if ((event.key === "Delete" || event.key === "Backspace") && picked.value.size > 1) { event.preventDefault(); event.stopPropagation(); deleteSelection(); return; }
@@ -1130,7 +981,6 @@ function editKey(event: KeyboardEvent) {
     return;
   }
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && picked.value.size > 1 && !interacting.value) {
-    if (target?.matches("canvas[data-navigation=unity],canvas[data-navigation=ue]")) return;
     event.preventDefault(); event.stopPropagation();
     const items = pickedItems();
     const delta = Math.round(clampGroupDelta(items, (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 1 : 0.1)) * 1000) / 1000;
@@ -1207,11 +1057,6 @@ function move(event: PointerEvent) {
     shotDrag.value = { ...shotDrag.value, delta: (event.clientX - shotDrag.value.x) / shotDrag.value.scale };
     return;
   }
-  if (lightDrag.value?.pointer === event.pointerId) {
-    event.preventDefault();
-    lightDrag.value = { ...lightDrag.value, delta: (event.clientX - lightDrag.value.x) / lightDrag.value.scale };
-    return;
-  }
   if (keyDrag.value?.pointer === event.pointerId) {
     event.preventDefault();
     keyDrag.value = { ...keyDrag.value, delta: (event.clientX - keyDrag.value.x) / keyDrag.value.scale };
@@ -1238,8 +1083,8 @@ function release(pointer: number) { if (root.value?.hasPointerCapture(pointer)) 
 function cancel() {
   clearSeekFrame();
   const seeking = seekDrag.value;
-  const pointer = (drag.value ?? shotDrag.value ?? keyDrag.value ?? lightDrag.value ?? anchorDrag.value ?? seeking ?? pan.value ?? marquee.value ?? groupDrag.value)?.pointer;
-  drag.value = undefined; shotDrag.value = undefined; keyDrag.value = undefined; lightDrag.value = undefined; anchorDrag.value = undefined; seekDrag.value = undefined; pan.value = undefined; marquee.value = undefined; groupDrag.value = undefined;
+  const pointer = (drag.value ?? shotDrag.value ?? keyDrag.value ?? anchorDrag.value ?? seeking ?? pan.value ?? marquee.value ?? groupDrag.value)?.pointer;
+  drag.value = undefined; shotDrag.value = undefined; keyDrag.value = undefined; anchorDrag.value = undefined; seekDrag.value = undefined; pan.value = undefined; marquee.value = undefined; groupDrag.value = undefined;
   if (pointer !== undefined) release(pointer);
   if (seeking) emit("seek", seeking.before, "cancel");
 }
@@ -1280,7 +1125,6 @@ function finish(event: PointerEvent) {
   }
   if (shotDrag.value?.pointer === event.pointerId && event.button === 0) { move(event); measure(); finishShot(event.pointerId); return; }
   if (keyDrag.value?.pointer === event.pointerId && event.button === 0) { move(event); finishShotKey(event); return; }
-  if (lightDrag.value?.pointer === event.pointerId && event.button === 0) { move(event); finishLightKey(event.pointerId); return; }
   if (!drag.value || drag.value.pointer !== event.pointerId || event.button !== 0) return;
   move(event);
   measure();
@@ -1312,10 +1156,6 @@ function removeRow(event: KeyboardEvent, row: Row) {
   event.stopPropagation();
   if (event.repeat || props.disabled || interacting.value || row.kind === "program") return;
   if (row.kind === "folder") { removeFolder(row.id); return; }
-  if (row.kind === "light") {
-    if (selectedLight.value?.id === row.id && selectedLightKey.value) emit("removeLightKey", row.id, selectedLightKey.value.id);
-    return;
-  }
   if (row.kind === "camera") {
     // 选着关键点先删关键点；焦点在镜头段上删那一段；否则有选中的镜头段删镜头段，没有才删整个机位。
     if (props.selectedShotKey && props.selectedCameraId === row.id && selectedShot.value?.keys?.some(key => key.id === props.selectedShotKey)) { emit("removeShotKey"); return; }
@@ -1357,6 +1197,9 @@ function removeRow(event: KeyboardEvent, row: Row) {
   .timelineHeader {
     display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px; white-space: nowrap;
     button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-width: 30px; height: 30px; padding: 0 7px; &:active:not(:disabled) { background: var(--studioPressedBackground); transform: scale(0.94); } }
+    .transportGroup { display: flex; align-items: center; gap: 2px; flex-shrink: 0; padding: 2px; border-radius: 8px; background: var(--studioControlBackground); }
+    .playButton { width: 38px; color: var(--el-color-white, #fff); background: var(--el-color-primary); box-shadow: 0 1px 3px color-mix(in srgb, var(--el-color-primary) 40%, transparent); &:hover:not(:disabled) { background: color-mix(in srgb, var(--el-color-primary) 84%, #fff); } &:active:not(:disabled) { background: color-mix(in srgb, var(--el-color-primary) 86%, #000); } }
+    .timeReadout { flex-shrink: 0; font-variant-numeric: tabular-nums; b { font-weight: 600; } .total { margin-inline-start: 4px; color: var(--el-text-color-secondary); } }
     .headerDivider { flex-shrink: 0; width: 1px; height: 18px; background: var(--el-border-color-lighter); }
     .editTools, .zoomGroup { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
     .editTools .deleteAction:hover:not(:disabled) { color: var(--el-color-danger); }
@@ -1384,9 +1227,7 @@ function removeRow(event: KeyboardEvent, row: Row) {
     .rowHeader {
       position: sticky; left: 0; z-index: 3; display: flex; align-items: center; width: 150px; height: 33px; background: var(--el-bg-color-overlay);
       .rowName { flex: 1; min-width: 0; height: 100%; padding: 4px 10px; border-radius: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; i { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--trackColor); } svg { display: inline-block; margin-right: 6px; vertical-align: -3px; color: var(--trackColor); } }
-      .addLightKey, .removeTrack { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; color: var(--el-text-color-regular); }
-      .addLightKey:hover:not(:disabled) { color: var(--el-color-primary); }
-      .removeTrack:hover:not(:disabled) { color: var(--el-color-danger); }
+      .removeTrack { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; color: var(--el-text-color-regular); &:hover:not(:disabled) { color: var(--el-color-danger); } }
     }
     .rowLane { position: absolute; z-index: 0; inset: 0 0 0 150px; }
     .startHandle { position: absolute; z-index: 2; top: 2px; width: 9px; height: 30px; padding: 0; transform: translateX(-6px); border-left: 2px solid var(--trackColor); border-radius: 0; cursor: ew-resize; touch-action: none; }
@@ -1399,18 +1240,6 @@ function removeRow(event: KeyboardEvent, row: Row) {
       &.approximate { border-bottom: 1px dashed var(--trackColor); }
       &.active { outline: 1px solid var(--trackColor); outline-offset: 1px; }
       &.clipStopped { opacity: 0.4; text-decoration: line-through; }
-    }
-    .lightLane {
-      .lightStrip {
-        position: absolute; inset: 0; width: 100%; padding: 0; cursor: crosshair;
-        i { position: absolute; top: 13px; height: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-text-color-primary) 28%, transparent); opacity: 0.72; }
-      }
-      .lightKey {
-        &::before { background: var(--keyColor); border-color: var(--el-text-color-regular); }
-        &.active, &.dragging, &:focus-visible { z-index: 5; }
-        &.active::before, &.dragging::before { background: var(--keyColor); border-color: var(--el-bg-color-overlay); box-shadow: 0 0 0 2px var(--trackColor); }
-        .keyTime { position: absolute; top: 1px; left: 21px; padding: 2px 5px; border-radius: 4px; color: var(--el-bg-color-overlay); background: var(--el-text-color-primary); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
-      }
     }
     .cameraLane { cursor: crosshair; }
     &.inFolder .rowHeader { padding-left: 14px; &::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 1px; background: var(--el-border-color); } }
@@ -1466,13 +1295,6 @@ function removeRow(event: KeyboardEvent, row: Row) {
   }
   .worldNeedle { position: absolute; z-index: 5; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--el-color-primary); pointer-events: none; will-change: transform; .playheadHandle { position: sticky; display: block; top: 2px; width: 14px; height: 22px; padding: 0; transform: translateX(-6px); border-radius: 2px; background: var(--el-color-primary); clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); pointer-events: auto; cursor: ew-resize; touch-action: none; } }
   @media (prefers-reduced-motion: reduce) { &, * { transition: none !important; } }
-  // 触屏没有悬停：常显静音、删除轨道和片段拖柄，高度拖条加大到手指可按。
-  @media (any-pointer: coarse) {
-    .muteToggle { opacity: 1; }
-    .resizeGrip { height: 14px; &::after { top: 5px; opacity: 1; } }
-    .timelineRow.folderRow .removeTrack { opacity: 1; }
-    .timelineRow .shotBlock .grip { width: min(14px, 30%); opacity: 1; }
-  }
 }
 // ACT: 时间轴宽度跟着窗口70%走，按自身宽度而不是视口宽度收起次要元素：先藏文字标签，再藏小数和分隔线，最后藏缩放。
 @container performanceTimeline (max-width: 720px) { .performanceTimeline .toolLabel { display: none; } }
@@ -1481,10 +1303,10 @@ function removeRow(event: KeyboardEvent, row: Row) {
 </style>
 
 <style lang="scss">
-.dialogueCoveragePopover .dialogueCoverage { display: flex; flex-direction: column; gap: 8px; max-height: 72vh; overflow-y: auto;
+.dialogueCoveragePopover .dialogueCoverage { display: flex; flex-direction: column; gap: 8px;
   .coveragePace { display: flex; align-items: center; gap: 4px; font-size: 12px; span { margin-right: 4px; color: var(--el-text-color-secondary); } button { padding: 2px 10px; border: 0; border-radius: 11px; cursor: pointer; background: var(--el-fill-color-light); color: var(--el-text-color-regular); &.active { background: var(--el-color-primary); color: #fff; } } }
   .paceApply { align-self: flex-end; padding: 2px 4px; border: 0; cursor: pointer; background: none; color: var(--el-color-primary); font-size: 12px; }
-  textarea { flex-shrink: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); font: inherit; font-size: 12px; line-height: 1.5; resize: vertical; outline: none; &:focus { border-color: var(--el-color-primary); } }
+  textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); font: inherit; font-size: 12px; line-height: 1.5; resize: vertical; outline: none; &:focus { border-color: var(--el-color-primary); } }
   .dialogueApply { align-self: flex-end; padding: 4px 12px; border: 0; cursor: pointer; border-radius: 6px; background: var(--el-color-primary); color: #fff; font-size: 12px; &:disabled { opacity: 0.5; } }
 }
 </style>
@@ -1497,11 +1319,6 @@ function removeRow(event: KeyboardEvent, row: Row) {
   .exportChoices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px;
     .el-checkbox { height: 28px; margin-right: 0; }
     .el-checkbox__label { display: inline-flex; align-items: center; gap: 5px; padding-left: 6px; font-size: 12px; svg { flex-shrink: 0; color: var(--el-color-primary); } }
-  }
-  // 勾了精灵图才出现：每行几张 × 几行。
-  .spriteGrid { display: flex; align-items: center; gap: 6px; color: var(--el-text-color-secondary); font-size: 12px;
-    > span { margin-right: auto; color: var(--el-text-color-regular); }
-    .el-input-number { width: 64px; }
   }
   footer { display: flex; align-items: center; gap: 4px; padding-top: 10px; border-top: 1px solid var(--el-border-color-lighter); .el-button + .el-button { margin-left: 0; } }
 }

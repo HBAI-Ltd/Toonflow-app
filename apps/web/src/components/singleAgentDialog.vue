@@ -2,7 +2,6 @@
   <el-dialog
     v-model="visible"
     class="singleAgentDialog"
-    data-theme-part="agent"
     :title="title ?? 'Agent 对话'"
     :width="slots.aside ? 'min(1240px, calc(100vw - 32px))' : 'min(800px, calc(100vw - 32px))'"
     alignCenter
@@ -12,9 +11,8 @@
     <div class="singleAgentBody" :class="{ withAside: !!slots.aside }">
       <div class="conversationColumn">
         <div ref="messageList" class="messageList" role="region" aria-label="对话消息" tabindex="0" @scroll="updateFollowing">
-          <article v-for="message in msgList" :key="message.id" class="messageItem" :class="{ userMessage: message.role === 'user' }"
-            :data-theme-part="message.role === 'assistant' ? 'assistantMessage' : undefined" :aria-label="message.role === 'user' ? '我的消息' : '助手回复'">
-            <div v-if="message.role === 'user'" class="userContent" data-theme-part="userMessage">{{ message.content }}</div>
+          <article v-for="message in msgList" :key="message.id" class="messageItem" :class="{ userMessage: message.role === 'user' }" :aria-label="message.role === 'user' ? '我的消息' : '助手回复'">
+            <div v-if="message.role === 'user'" class="userContent">{{ message.content }}</div>
             <messageMarkdown v-else-if="!message.parts?.length && message.content" :content="message.content" :streaming="!!message.streaming" :directory="sessionDirectory" />
             <template v-for="part in message.parts" :key="part.id">
               <details v-if="part.type === 'thinking' && part.content" class="thinkingContent">
@@ -32,16 +30,16 @@
         </div>
         <div class="composerArea">
           <div v-if="formError" class="formError" role="alert">{{ formError }}</div>
-          <div class="messageComposer" data-theme-part="composer">
+          <div class="messageComposer">
             <el-input v-model="draft" type="textarea" :rows="3" resize="none" :placeholder="placeholder" :disabled="busy" aria-label="对话消息输入" @keydown="handleInputKeydown" />
             <div class="composerActions">
-              <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :choices="adminChoices" :active="visible" :disabled="busy" />
+              <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="visible" :autoAvailable="autoModelSelectionAvailable" :disabled="busy" />
               <span v-if="status !== 'idle'" class="executionStatus" :class="{ pausedStatus: status === 'paused' }" role="status" aria-live="polite">{{ statusLabels[status] }}</span>
               <div class="executionActions">
                 <el-button v-if="status === 'running'" text :icon="IconPlayerPause" @click="pause">暂停</el-button>
                 <el-button v-if="status === 'pausing' || status === 'paused'" text :icon="IconPlayerPlay" @click="resume">继续</el-button>
                 <el-button v-if="busy" class="sendButton" type="primary" circle aria-label="停止生成" title="停止生成" @click="stop"><icon-player-stop-filled :size="14" /></el-button>
-                <el-button v-else class="sendButton" type="primary" circle :disabled="!draft.trim() || !selectedModel" aria-label="发送消息" title="发送消息" @click="send()"><icon-arrow-up :size="16" /></el-button>
+                <el-button v-else class="sendButton" type="primary" circle :disabled="!draft.trim() || !modelState.canSend" aria-label="发送消息" title="发送消息" @click="send()"><icon-arrow-up :size="16" /></el-button>
               </div>
             </div>
           </div>
@@ -56,7 +54,7 @@
 </template>
 
 <script lang="ts">
-import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@toonflow/contracts/singleAgent/types";
+import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@toonflow/server/singleAgent/types";
 import type { AgentMessage } from "./agent/types";
 
 export type SingleAgentTool = SingleAgentToolReference | (SingleAgentToolDescriptor & {
@@ -71,24 +69,21 @@ import { translate } from "@toonflow/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useSlots, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconArrowUp, IconChevronRight, IconPlayerPause, IconPlayerPlay, IconPlayerStopFilled } from "@tabler/icons-vue";
-import type { SingleAgentEvent } from "@toonflow/contracts/singleAgent/types";
-import type { ThinkingLevel } from "@toonflow/contracts/modelReasoning";
+import type { SingleAgentEvent } from "@toonflow/server/singleAgent/types";
+import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
 import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
-import { getNodeModelKey, useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
+
 import modelPopover from "@/components/modelPopover.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import toolMessage from "./agent/toolMessage.vue";
 import { createReplyStream, readAgentEvents } from "./agent/replyStream";
-import { missingModelHint, modelChoices, refreshModelChoices, type ResolvedAiModel } from "@/stores/settings";
-import { adminPath } from "@/lib/http";
+import { autoModelSelectionAvailable, modelChoices, refreshModelChoices } from "@/stores/settings";
+import { resolveTextModelState, textModelErrorMessage } from "@/lib/textModelSelection";
 import { writeClipboardText } from "@/lib/clipboard";
 import { showNotification } from "@/lib/notification";
-import { brandName, publicWeb } from "@/stores/multiTenant";
 
 const props = withDefaults(defineProps<{
   tools?: SingleAgentTool[];
-  adminModels?: ResolvedAiModel[];
-  validatePrompt?: (prompt: string) => void;
   systemPrompt?: string;
   initialMessage?: string;
   directory?: string;
@@ -98,8 +93,6 @@ const props = withDefaults(defineProps<{
 const visible = defineModel<boolean>({ default: false });
 const msgList = defineModel<AgentMessage[]>("msgList", { default: () => [] });
 const selectedModel = defineModel<string>("model", { default: "" });
-const adminChoices = computed(() => props.adminModels?.map(model => ({ ...model, value: getNodeModelKey(model) })));
-const selectedModelChoice = useNodeModelSelection(() => adminChoices.value ?? modelChoices.value, selectedModel);
 const thinkingLevel = defineModel<ThinkingLevel | undefined>("thinkingLevel", { default: undefined });
 const emit = defineEmits<{
   complete: [result: SingleAgentDialogResult];
@@ -117,6 +110,7 @@ const busy = ref(false);
 const messageList = ref<HTMLElement>();
 const tools = computed<ToolCall[]>(() => msgList.value.flatMap(message => message.parts?.flatMap(part => part.type === "tool" ? [part.tool] : []) ?? []));
 const reasoningEffort = computed({ get: () => thinkingLevel.value ?? "", set: (value: string) => { thinkingLevel.value = value ? value as ThinkingLevel : undefined; } });
+const modelState = computed(() => resolveTextModelState({ models: modelChoices.value, selection: selectedModel.value, reasoningEffort: reasoningEffort.value, autoAvailable: autoModelSelectionAvailable.value, manual: false }));
 const statusLabels = { idle: "", running: "执行中", pausing: "等待当前操作结束…", paused: "已暂停，可人工操作" };
 const requestHeaders = { "x-toonflow-workspace": "1" };
 let lifecycle = new AbortController();
@@ -143,7 +137,7 @@ function reportError(error: unknown) {
 
 async function closeSession(id: string) {
   if (!id) return;
-  const response = await fetch(`${adminPath}/api/singleAgent/control`, {
+  const response = await fetch("/api/singleAgent/control", {
     method: "POST", headers: { ...requestHeaders, "Content-Type": "application/json" },
     body: JSON.stringify({ sessionId: id, action: "close" }), keepalive: true,
   });
@@ -209,8 +203,8 @@ async function executeClientTool(event: Extract<SingleAgentEvent, { type: "clien
 async function send(content = draft.value) {
   const prompt = content.trim();
   if (busy.value || !visible.value || !prompt) return;
-  const model = selectedModelChoice.value;
-  if (!model) { reportError(new Error(publicWeb.value ? missingModelHint.value : "请选择已配置的文本模型")); return; }
+  const model = modelState.value.choice;
+  if (!model) { reportError(new Error(textModelErrorMessage(modelState.value.error))); return; }
   busy.value = true;
   formError.value = "";
   const owner = lifecycle;
@@ -224,27 +218,27 @@ async function send(content = draft.value) {
   let notifiedCompletion = false;
   const notifiedQuestions = new Set<string>();
   try {
-    props.validatePrompt?.(prompt);
     const id = await ensureSession(owner, signal);
-    if (!props.adminModels) await refreshModelChoices(signal);
-    const currentModel = selectedModelChoice.value;
-    if (!currentModel) throw new Error(publicWeb.value ? missingModelHint.value : "请选择已配置的文本模型");
+    await refreshModelChoices(true, signal);
+    const currentState = resolveTextModelState({ models: modelChoices.value, selection: selectedModel.value, reasoningEffort: reasoningEffort.value, autoAvailable: autoModelSelectionAvailable.value, manual: false });
+    const currentModel = currentState.choice;
+    if (!currentModel) throw new Error(textModelErrorMessage(currentState.error));
     signal.throwIfAborted();
     changeStatus("running");
     following = true;
     msgList.value = [...msgList.value, { id: crypto.randomUUID(), role: "user", content: prompt }, reply];
     draft.value = "";
     accepted = true;
-    const response = await fetch(`${adminPath}/api/singleAgent/run`, {
+    const response = await fetch("/api/singleAgent/run", {
       method: "POST", headers: { ...requestHeaders, "Content-Type": "application/json" }, signal,
-      body: JSON.stringify({ sessionId: id, runId: reply.id, prompt, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: thinkingLevel.value }),
+      body: JSON.stringify({ sessionId: id, runId: reply.id, prompt, providerId: currentModel.providerId, modelId: currentModel.modelId, thinkingLevel: currentState.reasoningLevel }),
     });
     for await (const event of readAgentEvents<SingleAgentEvent>(response, signal)) {
       if (lifecycle !== owner) break;
       if (event.type === "text" || event.type === "thinking" || event.type === "tool" || event.type === "question" || event.type === "retry") stream.receive(event);
       if (event.type === "question" && !signal.aborted && !notifiedQuestions.has(event.callId)) {
         notifiedQuestions.add(event.callId);
-        void showNotification({ title: brandName.value, body: translate("工具正在等待你的确认") })
+        void showNotification({ title: "名导漫剧创客AI", body: translate("工具正在等待你的确认") })
           .catch(error => console.warn("系统通知发送失败", error));
       }
       if (event.type === "status") changeStatus(event.status);
@@ -254,7 +248,7 @@ async function send(content = draft.value) {
         stream.finish();
         if (!notifiedCompletion && !signal.aborted) {
           notifiedCompletion = true;
-          void showNotification({ title: brandName.value, body: translate("Agent 已完成回复") })
+          void showNotification({ title: "名导漫剧创客AI", body: translate("Agent 已完成回复") })
             .catch(error => console.warn("系统通知发送失败", error));
         }
         emit("complete", { text: event.text, toolResults: event.toolResults, messages: JSON.parse(JSON.stringify(msgList.value)) });
@@ -353,20 +347,12 @@ defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
 <style lang="scss">
 .singleAgentDialog.el-dialog {
   display: flex;
-  height: min(780px, calc(100dvh - var(--titleBarHeight, 0px) - 48px));
+  height: min(780px, calc(100dvh - 48px));
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--themeAgentBorder);
-  border-radius: var(--themeAgentRadius, var(--el-dialog-border-radius));
-  background: var(--themeAgentBackground, var(--el-dialog-bg-color));
-  box-shadow: var(--themeAgentShadow, var(--el-dialog-box-shadow));
-  -webkit-backdrop-filter: blur(var(--themeAgentBlur));
-  backdrop-filter: blur(var(--themeAgentBlur));
-  --agentPrimaryText: var(--themeAgentText, var(--el-text-color-primary));
 
-  .el-dialog__title { color: var(--agentPrimaryText); }
   .el-dialog__header, .el-dialog__footer { flex-shrink: 0; }
-  .el-dialog__body { display: flex; flex: 1; min-height: 0; color: var(--themeAgentText, var(--el-text-color-regular)); }
+  .el-dialog__body { display: flex; flex: 1; min-height: 0; }
 
   .singleAgentBody {
     display: grid;
@@ -400,26 +386,11 @@ defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
           &:last-child { margin-bottom: 0; }
           &.userMessage { display: flex; flex-direction: column; align-items: flex-end; }
 
-          &[data-theme-part="assistantMessage"] {
-            --el-text-color-primary: var(--themeAssistantMessageText, var(--agentPrimaryText));
-            color: var(--themeAssistantMessageText, inherit);
-            padding: var(--themeAssistantMessagePadding, 0);
-            border-radius: var(--themeAssistantMessageRadius, 0);
-            background: var(--themeAssistantMessageBackground, transparent);
-            outline: 1px solid var(--themeAssistantMessageBorder);
-            outline-offset: -1px;
-            box-shadow: var(--themeAssistantMessageShadow, none);
-          }
-
           .userContent {
             max-width: 80%;
             padding: 6px 10px;
-            color: var(--themeUserMessageText, inherit);
-            border-radius: var(--themeUserMessageRadius, var(--el-border-radius-base));
-            background: var(--themeUserMessageBackground, color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color)));
-            outline: 1px solid var(--themeUserMessageBorder);
-            outline-offset: -1px;
-            box-shadow: var(--themeUserMessageShadow, none);
+            border-radius: var(--el-border-radius-base);
+            background: color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color));
             white-space: pre-wrap;
           }
           .thinkingContent {
@@ -449,10 +420,10 @@ defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
 
         .formError { max-height: 80px; margin-bottom: 10px; overflow: auto; color: var(--el-color-danger); overflow-wrap: anywhere; }
         .messageComposer {
-          border: 1px solid var(--themeComposerBorder, var(--el-border-color-light));
-          border-radius: var(--themeComposerRadius, calc(var(--ui-radius) * 2.75));
-          background: var(--themeComposerBackground, var(--el-bg-color));
-          box-shadow: var(--themeComposerShadow, 0 4px 16px rgb(0 0 0 / 8%));
+          border: 1px solid var(--el-border-color-light);
+          border-radius: calc(var(--ui-radius) * 2.75);
+          background: var(--el-bg-color);
+          box-shadow: 0 4px 16px rgb(0 0 0 / 8%);
           transition: border-color .2s;
           &:focus-within { border-color: var(--el-color-primary-light-5); }
 
@@ -460,7 +431,6 @@ defineExpose({ send, pause, resume, stop, sessionId, msgList, tools, status });
             min-height: 80px;
             padding: 12px 12px 4px;
             background: transparent;
-            &:not(:disabled) { color: var(--themeComposerText, var(--el-input-text-color, var(--el-text-color-regular))); }
             box-shadow: none;
             line-height: 24px;
           }

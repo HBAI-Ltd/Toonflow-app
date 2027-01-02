@@ -1,8 +1,6 @@
 import { z } from "zod";
-import { getQuoteTotal } from "@toonflow/providers";
+import type { RuntimeErrorId } from "@toonflow/contracts";
 import { t, translateMessage } from "@/lib/i18n";
-import { fetchedModelIconSchema } from "../ai/modelIcon";
-import type { MediaEstimateParams, ModelPriceData } from "./types";
 import type {
   AuthenticatedOptions, Captcha, Channel, CreateSubAccountParams, ExploreDetail, ExplorePage, ExploreParams, ExploreProcess, ExploreProject,
   ExploreSubmission, ExploreUploadSignature, ExploreUploadSignatureParams, ForgotPasswordParams, HomeAdvertisement, HomeAdvertisements, Login, LoginParams, ModelData, ModelDataParams, Plugin, PluginExistence, PluginIdentity, PluginsParams, PluginType, PluginUploadSignature, PluginUploadSignatureParams, PointsConsumption,
@@ -10,7 +8,7 @@ import type {
   UpdatePluginParams, UploadExploreProjectParams, UploadPluginParams, UsageStatistics, UsageStatisticsParams, Vendor, VendorKind, VendorSource, WalletActivity, WalletBonusBatchesPage, WalletBonusBatchesParams, WalletOrdersPage, WalletOrdersParams, WalletPayment, WalletPaymentParams, WalletPaymentStatus, WalletPlan, WalletPresentation,
 } from "./types";
 
-const pluginTypes: PluginType[] = ["node", "tool", "skill", "agent", "ext", "panel"];
+const pluginTypes: PluginType[] = ["node", "tool", "skill", "agent", "ext"];
 const vendorKind = z.enum(["language", "media"]);
 const vendor = z.object({
   id: z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/), name: z.string().min(1), description: z.string(),
@@ -26,7 +24,6 @@ const modelPriceStep = z.object({
 const modelClock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const modelBilling = z.object({
   inputPrice: modelPrice.optional(), outputPrice: modelPrice.optional(), fixedPrice: modelPrice.optional(),
-  cacheRead: modelPrice.optional().catch(undefined), cacheWrite: modelPrice.optional().catch(undefined),
   steps: z.array(modelPriceStep).optional(),
   periods: z.array(z.object({
     type: z.string(), weekdays: z.array(z.number().int().min(0).max(7)),
@@ -42,134 +39,6 @@ const modelData = z.array(z.object({
   billingType: z.number().int().nonnegative(), billingData: z.string(),
   priceUnitKey: z.string(), priceUnit: z.string(), illustrate: z.string().nullish(),
 }));
-// Web 报价按账号返回。只读取结构化的计费字段，不按说明文字或划线价倍率推算。
-const quoteItem = z.object({
-  codeName: z.string().min(1), type: z.enum(modelTypes), state: z.number().nullish(),
-  icon: fetchedModelIconSchema,
-  priceUnitKey: z.string().nullish(), priceUnit: z.string().nullish(),
-  billingType: z.number().int().nonnegative(), billingRules: z.unknown(),
-});
-// 只接受可按原值还原的十进制单价。空串、null、布尔值不能转换成零价。
-const quoteDecimal = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
-const amountPattern = /^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/;
-const quoteAmount = z.union([modelPrice, z.string().trim().regex(amountPattern)
-  .refine(value => quoteDecimal.format(Number(value)) === value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""))
-  .transform(Number)]);
-const optionalAmount = quoteAmount.nullish().transform(value => value ?? undefined);
-const estimateSpec = z.string().min(1).max(128).refine(value => value === value.trim());
-const estimateRequest = z.strictObject({
-  type: z.enum(["image", "video"]), model: estimateSpec, ratio: estimateSpec.optional(),
-  size: estimateSpec.optional(), resolution: estimateSpec.optional(), duration: z.number().positive().max(3600).optional(),
-}).refine(value => value.type === "image" ? value.duration === undefined && value.resolution === undefined : value.size === undefined);
-// getQuoteTotal 也能识别积分和外币，先限定报价明确标注了人民币，避免把美元等误当成人民币。
-const estimateResponse = z.object({
-  price: z.string().trim().max(128).regex(/^(?:(?:约为?|大约|预计|预估|合计|总计|≈|~)\s*)?(?:(?:[¥￥]|CNY|RMB)\s*[\d.,]+|[\d.,]+\s*(?:元|人民币|CNY|RMB))$/i).optional(),
-  tips: z.string().max(2048).optional(), amount: quoteAmount.optional(),
-  unit: z.string().trim().regex(/^(?:元|人民币元?|CNY|RMB|[¥￥])$/i).optional(),
-});
-const cachePrices = { cacheRead: optionalAmount, cacheWrite: optionalAmount };
-const tokenPrices = z.object({ inputPrice: quoteAmount, outputPrice: quoteAmount, ...cachePrices });
-const fixedPrices = z.object({ fixedPrice: quoteAmount });
-// 上游的空边界分别表示从零开始和不设上限。用可安全序列化的最大整数表示无上限。
-const quoteInteger = z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().int().nonnegative());
-const minTokens = quoteInteger.nullish().transform(value => value ?? 0);
-const maxTokens = quoteInteger.nullish().transform(value => value ?? Number.MAX_SAFE_INTEGER);
-const quoteSteps = z.array(z.object({
-  inputMinTokens: minTokens, inputMaxTokens: maxTokens, outputMinTokens: minTokens, outputMaxTokens: maxTokens,
-  inputPrice: quoteAmount, outputPrice: quoteAmount,
-}).refine(step => step.inputMinTokens <= step.inputMaxTokens
-  && step.outputMinTokens <= step.outputMaxTokens)).min(1);
-const tierPrices = z.object({ steps: quoteSteps, ...cachePrices });
-const scheduledPrices = z.object({
-  idleSteps: quoteSteps, idleCacheRead: optionalAmount, idleCacheWrite: optionalAmount,
-  periods: z.array(modelBilling.shape.periods.unwrap().element.extend({
-    type: z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/).default("peak"),
-    weekdays: z.array(quoteInteger.pipe(z.number().min(1).max(7))).min(1).max(7),
-    steps: quoteSteps, ...cachePrices,
-  })),
-});
-
-// 规则只转发结构化计费字段。保留条件值的类型与方案顺序，不透传说明 HTML、任意对象或鉴权字段。
-const quoteField = z.string().max(128).regex(/^[a-zA-Z_][\w-]*(?:\.[\w-]+)*$/)
-  .refine(field => !/(?:^|\.)(?:__proto__|constructor|prototype|headers?|api[_-]?key|password|user[_-]?name|authorization|cookie|secret|signature|(?:access[_-]?)?token)(?:\.|$)/i.test(field));
-const quoteScalar = z.union([z.number(), z.boolean(), z.string().max(128).regex(/^[^<>\x00-\x1f]+$/)
-  .refine(value => !/(?:bearer\s+|sk-|sk_(?:live|test)_|-----BEGIN |https?:\/\/|(?:token|secret|password|api[_-]?key)\s*[:=])/i.test(value))]);
-const quoteValue = z.union([quoteScalar, z.array(quoteScalar).min(1).max(100)]);
-const quoteSource = z.enum(["request", "response", "auto"]);
-const quoteOperator = z.string().regex(/^[a-zA-Z_]{1,32}$/);
-const quoteCondition = z.strictObject({
-  field: quoteField, source: quoteSource.optional(), op: quoteOperator, value: quoteValue.optional(),
-  aggregate: z.strictObject({
-    field: quoteField, filterField: quoteField.optional(), filterValue: quoteValue.optional(),
-    round: z.enum(["ceil", "floor", "round"]).optional(),
-  }).optional(),
-}).refine(condition => condition.op === "exists" || condition.value !== undefined);
-const quoteExtras = z.array(z.strictObject({
-  field: quoteField, source: quoteSource.optional(), calcMethod: z.enum(["count", "count_per_item", "value"]).optional(),
-  filterField: quoteField.optional(), filterOp: quoteOperator.optional(), filterValue: quoteValue.optional(),
-  unitPrice: quoteAmount, freeCount: modelPrice.optional(), divisor: z.number().positive().optional(),
-}).refine(extra => extra.calcMethod === "count_per_item"
-  ? !!extra.filterField && !!extra.filterOp && (extra.filterOp === "exists" || extra.filterValue !== undefined)
-  : extra.filterOp === undefined && extra.filterValue === undefined && (extra.filterField === undefined
-    || extra.calcMethod === "count" && extra.field === "images" && extra.source === "request" && extra.filterField === "type"))
-  .transform(extra => ({ ...extra, calcMethod: extra.calcMethod ?? "count" as const })))
-  .nullish().transform(value => value ?? undefined);
-const quoteMetadata = { model: z.string().nullish(), description: z.string().nullish() };
-const quotePlan = z.strictObject({
-  description: z.string().nullish(), targetModel: z.string().nullish(), price: quoteAmount,
-  conditions: z.array(quoteCondition).nullish().transform(value => value ?? undefined),
-  multiply_by: quoteField.nullish().transform(value => value ?? undefined),
-  multiply_bySource: z.enum(["request", "response"]).optional(), extra: quoteExtras,
-}).refine(plan => !plan.multiply_bySource || !!plan.multiply_by).transform(({ description, targetModel, ...plan }) => plan);
-const quoteRule = z.strictObject({
-  ...quoteMetadata, plans: z.array(quotePlan).min(1), extra: quoteExtras,
-  multiply_by: z.union([quoteField, z.array(quoteField).min(1)]).nullish().transform(value => value ?? undefined),
-  multiply_divisor: z.number().positive().nullish().transform(value => value ?? undefined),
-}).transform(({ model, description, multiply_divisor, ...rule }) => ({
-  ...rule, ...(rule.multiply_by && multiply_divisor !== undefined ? { multiply_divisor } : {}),
-}));
-const wrappedRule = z.strictObject({ ruleText: z.unknown(), ...quoteMetadata });
-const quoteBasePrices = z.object({ plans: z.array(z.object({ price: quoteAmount })).min(1) });
-
-function quoteObject(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try { return JSON.parse(value); } catch { return undefined; }
-}
-
-function quoteBilling(type: number, billingRules: unknown): ModelPriceData["billing"] {
-  // 缺字段或格式有误的单条报价不影响其它模型。
-  const rules = quoteObject(billingRules);
-  if (type === 0) return { type, tokenUnit: 1000000, ...tokenPrices.safeParse(rules).data };
-  if (type === 1 || type === 2) return { type, ...fixedPrices.safeParse(rules).data };
-  if (type === 3 || type === 5) {
-    const parsed = (type === 3 ? tierPrices : scheduledPrices).safeParse(rules);
-    if (parsed.success) return { type, tokenUnit: 1000000, ...parsed.data };
-  }
-  if (type === 4 && rules && typeof rules === "object") {
-    const wrapped = "ruleText" in rules;
-    const rule = wrapped ? quoteObject(rules.ruleText) : rules;
-    const parsed = !wrapped || wrappedRule.safeParse(rules).success ? quoteRule.safeParse(rule).data : undefined;
-    if (!parsed) {
-      // 未识别的条件、附加费或乘数不能直接忽略。只展示全部方案的基础单价范围，避免按次低收。
-      const base = quoteBasePrices.safeParse(rule).data;
-      if (!base) return { type };
-      let min = Infinity;
-      let max = 0;
-      for (const { price } of base.plans) {
-        min = Math.min(min, price);
-        max = Math.max(max, price);
-      }
-      return { type, basePriceRange: { min, max } };
-    }
-    const { plans, multiply_by, extra } = parsed;
-    const first = plans[0]!;
-    if (plans.length === 1 && !multiply_by && !extra?.length && !first.multiply_by && !first.conditions?.length && !first.extra?.length) {
-      return { type, fixedPrice: first.price };
-    }
-    return { type, rule: parsed };
-  }
-  return { type };
-}
 const taskTimestamp = z.number().int().nonnegative().refine(value => Number.isFinite(new Date(value).getTime()));
 const taskRecordsPage = z.object({
   data: z.array(z.object({
@@ -258,8 +127,26 @@ const subAccountsPage = z.object({
   total: z.number().int().nonnegative(),
 });
 
-function fail(message: string, status = 400): never {
-  throw Object.assign(new Error(message), { status });
+const upstreamTarget = "https://api.toonflow.net:443";
+
+function fail(message: string, status = 400, options?: { errorId?: RuntimeErrorId; target?: string }): never {
+  throw Object.assign(new Error(message), {
+    status,
+    ...(options?.errorId ? { errorId: options.errorId } : {}),
+    ...(options?.target ? { target: options.target } : {}),
+  });
+}
+
+// ACT: 只按无响应时的错误文本分型，TLS/代理认证优先于通用不可达。
+function upstreamFailure(error: unknown) {
+  const text = [
+    error instanceof Error ? error.message : "",
+    error instanceof Error && error.cause instanceof Error ? error.cause.message : "",
+    typeof error === "string" ? error : "",
+  ].join(" ");
+  if (/cert|tls|ssl|self-signed|unable_to_verify_leaf_signature|证书/i.test(text)) return "runtime.upstreamTls" as const;
+  if (/proxy authentication required|proxy auth|407/i.test(text)) return "runtime.upstreamProxyAuth" as const;
+  return "runtime.upstreamUnreachable" as const;
 }
 
 function requireText(value: unknown, message: string) {
@@ -275,7 +162,9 @@ function parseModelJson<T>(value: string, schema: z.ZodType<T>): T {
 }
 
 function authenticated(options: AuthenticatedOptions) {
-  if (typeof options?.token !== "string" || !options.token.trim()) fail("请先在账号与余额中登录 Toonflow 账号", 401);
+  if (typeof options?.token !== "string" || !options.token.trim()) {
+    fail("请先在账号与余额中登录名导漫剧创客AI 账号", 401, { errorId: "runtime.authRequired" });
+  }
   return { token: options.token.trim(), signal: options.signal };
 }
 
@@ -310,7 +199,7 @@ function validateExploreProject(project: ExploreProject) {
     || (project.author.avatarUrl !== undefined && !isExploreUrl(project.author.avatarUrl, true))) fail("探索项目响应格式不正确", 502);
 }
 
-const advertisementSettingsPanels = ["account", "general", "languageModel", "mediaModel", "pluginMarket", "mcp", "deviceLink", "personalization", "developer", "multiTenant", "about"];
+const advertisementSettingsPanels = ["account", "general", "languageModel", "mediaModel", "pluginMarket", "mcp", "network", "deviceLink", "personalization", "developer", "multiTenant", "about"];
 const advertisementColor = z.string().regex(/^(?:|#[\da-f]{3}|#[\da-f]{6}|#[\da-f]{8})$/i);
 const homeAdvertisement = z.object({
   title: z.string().trim().min(1).max(120), content: z.string().max(500), imageUrl: z.string().refine(value => isExploreUrl(value, true)), buttonText: z.string().max(40),
@@ -341,23 +230,32 @@ export class Toonflow implements Channel {
         ...(params.cache ? { cache: params.cache } : {}),
         headers: {
           Accept: "application/json",
-          ...(params.cache === "no-store" ? { "Cache-Control": "no-cache, no-store", Pragma: "no-cache" } : {}),
           ...(params.data !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(params.token ? { Authorization: "Bearer " + params.token } : {}),
         },
         ...(params.data !== undefined ? { body: JSON.stringify(params.data) } : {}),
       });
       body = await response.json() as typeof body;
-    } catch {
+    } catch (error) {
       if (params.signal?.aborted) fail("请求已取消", 499);
-      if (timeout.aborted) fail("Toonflow 请求超时，请重试", 504);
-      if (response && !response.ok) fail(t`Toonflow 请求失败（HTTP ${response.status}）`, response.status >= 400 && response.status <= 599 ? response.status : 502);
-      fail(response ? "Toonflow 响应格式不正确" : "Toonflow 请求失败，请检查网络连接", 502);
+      if (timeout.aborted) {
+        fail("名导漫剧创客AI 请求超时，可重试；本地功能仍可用", 504, { errorId: "runtime.upstreamTimeout", target: upstreamTarget });
+      }
+      if (response) {
+        fail("名导漫剧创客AI 响应格式不正确，可重试；本地功能仍可用", 502, { errorId: "runtime.upstreamResponseInvalid", target: upstreamTarget });
+      }
+      const errorId = upstreamFailure(error);
+      const message = errorId === "runtime.upstreamTls"
+        ? "名导漫剧创客AI 上游证书或 TLS 校验失败，请检查系统时间与代理；本地功能仍可用"
+        : errorId === "runtime.upstreamProxyAuth"
+          ? "名导漫剧创客AI 上游代理认证失败，请检查网络设置中的代理账号；本地功能仍可用"
+          : "名导漫剧创客AI 上游云服务不可达，本地功能仍可用；请检查网络/代理，或改用本地供应商";
+      fail(message, 502, { errorId, target: upstreamTarget });
     }
     if (params.signal?.aborted) fail("请求已取消", 499);
     if (!response.ok || body?.code !== 200) {
       const status = !response.ok ? response.status : body?.code;
-      let message = typeof body?.message === "string" && body.message.trim() ? body.message : "Toonflow 请求失败";
+      let message = typeof body?.message === "string" && body.message.trim() ? body.message : "名导漫剧创客AI 请求失败";
       const input = params.data as Record<string, unknown> | null | undefined;
       const verify = input?.verify as Record<string, unknown> | null | undefined;
       for (const secret of [...(params.sensitiveValues ?? []), params.token, input?.key, input?.code, input?.password, input?.newPassword, input?.confirmPassword, input?.captcha,
@@ -365,21 +263,20 @@ export class Toonflow implements Channel {
         if (typeof secret === "string" && secret) message = message.replaceAll(secret, "••••••");
       }
       message = message.replace(/(Bearer\s+)[^\s"'<>]+/gi, "$1••••••").slice(0, 1000);
-      fail(message, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502);
+      const httpStatus = !response.ok ? response.status : undefined;
+      const errorId = httpStatus === undefined || httpStatus === 401 && !params.token
+        ? undefined
+        : params.token && (httpStatus === 401 || httpStatus === 403)
+          ? "runtime.authRejected" as const
+          : "runtime.upstreamResponseInvalid" as const;
+      fail(message, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502,
+        errorId ? { errorId, target: upstreamTarget } : undefined);
     }
     return body.data as T;
   }
 
-  getCaptcha(options?: RequestOptions) {
-    return this.requestCaptcha("/web/toonflow/user/getCaptcha", options);
-  }
-
-  getWebCaptcha(options?: RequestOptions) {
-    return this.requestCaptcha("/web/other/getCaptcha", options);
-  }
-
-  private async requestCaptcha(path: string, options?: RequestOptions): Promise<Captcha> {
-    const data = await this.request<Captcha>({ method: "GET", path, signal: options?.signal, cache: "no-store" });
+  async getCaptcha(options?: RequestOptions): Promise<Captcha> {
+    const data = await this.request<Captcha>({ method: "GET", path: "/web/toonflow/user/getCaptcha", signal: options?.signal });
     if (!data || typeof data.svg !== "string" || !data.svg.trim() || typeof data.captcha !== "string" || !data.captcha.trim()) {
       fail("图形验证码响应格式不正确", 502);
     }
@@ -420,31 +317,20 @@ export class Toonflow implements Channel {
     return { userCode: data.userCode };
   }
 
-  private async requestLogin(path: string, params: LoginParams, options?: RequestOptions) {
+  async login(params: LoginParams, options?: RequestOptions): Promise<Login> {
     requireText(params.userName, "请输入手机号或邮箱");
     if (typeof params.password !== "string" || !params.password) fail("请输入密码");
     requireText(params.captcha, "请输入图形验证码");
     requireText(params.originalCaptcha, "请先获取图形验证码");
-    const data = await this.request<{ token: string; info?: Login["info"] }>({
-      method: "POST", path, signal: options?.signal, cache: "no-store",
+    const data = await this.request<Login>({
+      method: "POST", path: "/web/toonflow/user/login", signal: options?.signal,
       data: {
         userName: params.userName.trim(), password: params.password,
         captcha: params.captcha.trim(), originalCaptcha: params.originalCaptcha,
       },
     });
-    if (!data || typeof data.token !== "string" || !data.token.trim()) fail("登录响应格式不正确", 502);
-    return data;
-  }
-
-  async loginWeb(params: LoginParams, options?: RequestOptions): Promise<Pick<Login, "token">> {
-    const { token } = await this.requestLogin("/web/user/login", params, options);
-    if (token.trim().startsWith("sk-")) fail("请使用 Toonflow 网页账号登录", 401);
-    return { token: token.trim() };
-  }
-
-  async login(params: LoginParams, options?: RequestOptions): Promise<Login> {
-    const data = await this.requestLogin("/web/toonflow/user/login", params, options);
-    if (!data.info || typeof data.info.userName !== "string" || typeof data.info.phone !== "string") fail("登录响应格式不正确", 502);
+    if (!data || typeof data.token !== "string" || !data.token.trim() || !data.info
+      || typeof data.info.userName !== "string" || typeof data.info.phone !== "string") fail("登录响应格式不正确", 502);
     return { token: data.token, info: { userName: data.info.userName, phone: data.info.phone } };
   }
 
@@ -658,44 +544,6 @@ export class Toonflow implements Channel {
     });
     if (!data || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) fail("消耗查询响应格式不正确", 502);
     return { total: parseAmount(data.total), count: data.count };
-  }
-
-  async getModelPrice(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelPriceData[]> {
-    if (!["all", ...modelTypes].includes(params.type)) fail("不支持的模型类型");
-    const auth = authenticated(options);
-    if (auth.token.startsWith("sk-")) fail("请先登录 Toonflow 网页账号获取报价", 401);
-    const data = await this.request<unknown>({
-      ...auth, method: "GET", path: "/web/web/model/getModelPrice?" + new URLSearchParams({ type: params.type }), cache: "no-store",
-    });
-    if (!Array.isArray(data)) fail("模型报价响应格式不正确", 502);
-    const prices: ModelPriceData[] = [];
-    for (const raw of data) {
-      const item = quoteItem.safeParse(raw).data;
-      if (!item) continue;
-      // 官方接口的默认报价为人民币。明确返回其它币种时保留币种，不按人民币折算。
-      const currency = item.priceUnitKey?.trim().toUpperCase() || "CNY";
-      prices.push({
-        name: item.codeName, type: item.type, available: item.state === 1, currency,
-        ...(item.icon ? { icon: item.icon } : {}),
-        priceUnit: item.priceUnit?.trim() || currency, billing: quoteBilling(item.billingType, item.billingRules),
-      });
-    }
-    return prices;
-  }
-
-  async getMediaEstimate(params: MediaEstimateParams, options: AuthenticatedOptions): Promise<number | undefined> {
-    const data = estimateRequest.safeParse(params).data;
-    if (!data) return;
-    const result = await this.request<unknown>({
-      ...authenticated(options), method: "POST", path: "/v1/price", data, cache: "no-store",
-    });
-    const quote = estimateResponse.safeParse(result).data;
-    if (!quote || quote.amount !== undefined && !quote.unit) return;
-    const value = quote.price ?? quote.amount;
-    if (value === undefined) return;
-    const total = getQuoteTotal(value, quote.tips);
-    if (!total || !amountPattern.test(quoteDecimal.format(total)) || quote.amount !== undefined && quote.amount !== total) return;
-    return total;
   }
 
   async getModelData(params: ModelDataParams, options: AuthenticatedOptions): Promise<ModelData[]> {

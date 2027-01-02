@@ -1,4 +1,3 @@
-import { glbLength, readGlbStream } from "@toonflow/node-shared/glb";
 import type { AssetCategory, SceneAsset } from "./sceneDocument";
 import { catalogAssets } from "./assetCatalog";
 
@@ -6,6 +5,7 @@ const sourceCommit = "96eb3121e62f15aa7e761d75cbbfa3efcdbafda2";
 const sourceBase = `https://raw.githubusercontent.com/instruktlabs/holodeck/${sourceCommit}/examples/`;
 const sourcePageBase = `https://github.com/instruktlabs/holodeck/blob/${sourceCommit}/examples/`;
 const packIds = ["courtyard", "meridian-sanctuary", "crescent-cove", "tidemark", "winter-mountainside-cabin"];
+const maxModelBytes = 50 * 1024 * 1024;
 const maxManifestBytes = 1024 * 1024;
 const objaverseCommit = "556637099bf4fa79ea7b239d0d9c328b8a2e9ac8";
 const objaverseBase = `https://huggingface.co/datasets/allenai/objaverse/resolve/${objaverseCommit}/`;
@@ -161,30 +161,36 @@ export function usesNativeScale(asset: SceneAsset): boolean {
   catch { return false; }
 }
 
-async function readManifest(response: Response) {
+async function readResponse(response: Response, maxBytes: number, expectedBytes?: number) {
   if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`);
   const declaredBytes = response.headers.get("content-length");
-  if (declaredBytes !== null && (!/^\d+$/.test(declaredBytes) || Number(declaredBytes) > maxManifestBytes)) {
+  if (declaredBytes !== null && (!/^\d+$/.test(declaredBytes) || Number(declaredBytes) > maxBytes)) {
     await response.body?.cancel();
     throw new Error("下载内容超过大小限制");
   }
   if (!response.body) throw new Error("下载内容为空");
   const reader = response.body.getReader();
+  const fixed = expectedBytes === undefined ? undefined : new Uint8Array(expectedBytes);
   const chunks: Uint8Array[] = [];
   let length = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (length + value.byteLength > maxManifestBytes) {
+      if (length + value.byteLength > maxBytes || fixed && length + value.byteLength > fixed.byteLength) {
         await reader.cancel();
         throw new Error("下载内容超过大小限制");
       }
-      chunks.push(value);
+      if (fixed) fixed.set(value, length);
+      else chunks.push(value);
       length += value.byteLength;
     }
   } finally {
     reader.releaseLock();
+  }
+  if (fixed) {
+    if (length !== fixed.byteLength) throw new Error("在线模型下载不完整或版本不匹配");
+    return fixed.buffer;
   }
   const content = new Uint8Array(length);
   let offset = 0;
@@ -198,14 +204,14 @@ async function readManifest(response: Response) {
 async function loadPack(packId: string, signal?: AbortSignal): Promise<SceneAsset[]> {
   const manifestUrl = `${sourceBase}${packId}/example.json`;
   const response = await fetch(manifestUrl, { signal, redirect: "error" });
-  const content = await readManifest(response);
+  const content = await readResponse(response, maxManifestBytes);
   const manifest: unknown = JSON.parse(new TextDecoder().decode(content));
   if (!isRecord(manifest) || manifest.format !== "holodeck-example-v1" || manifest.id !== packId || !Array.isArray(manifest.assets) || manifest.assets.length > 256) {
     throw new Error("在线资产清单格式无效");
   }
   const assets: SceneAsset[] = [];
   for (const asset of manifest.assets) {
-    if (!isRecord(asset) || typeof asset.id !== "string" || !/^[a-z0-9-]{1,100}$/.test(asset.id) || typeof asset.file !== "string" || !/^assets\/imports\/[a-f0-9]{64}\.glb$/.test(asset.file) || typeof asset.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(asset.sha256) || !Number.isSafeInteger(asset.bytes) || Number(asset.bytes) <= 20 || asset.file !== `assets/imports/${asset.sha256}.glb`) {
+    if (!isRecord(asset) || typeof asset.id !== "string" || !/^[a-z0-9-]{1,100}$/.test(asset.id) || typeof asset.file !== "string" || !/^assets\/imports\/[a-f0-9]{64}\.glb$/.test(asset.file) || typeof asset.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(asset.sha256) || !Number.isSafeInteger(asset.bytes) || Number(asset.bytes) <= 20 || Number(asset.bytes) > maxModelBytes || asset.file !== `assets/imports/${asset.sha256}.glb`) {
       throw new Error("在线资产清单包含无效模型记录");
     }
     if (excludedIds.has(asset.id) || asset.id.startsWith("island-hut-")) continue;
@@ -237,8 +243,11 @@ export async function loadOnlineAssets(signal?: AbortSignal, onWarning?: (messag
 }
 
 export function validateModel(content: ArrayBuffer): void {
-  if (glbLength(new Uint8Array(content)) !== content.byteLength) throw new Error("GLB 文件长度与实际内容不一致");
+  if (content.byteLength < 20 || content.byteLength > maxModelBytes) throw new Error("模型必须为不超过 50 MB 的 GLB 文件");
   const view = new DataView(content);
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== content.byteLength) {
+    throw new Error("GLB 文件头、版本或文件长度无效");
+  }
   let offset = 12;
   let document: Record<string, unknown> | undefined;
   let binaryFound = false;
@@ -291,7 +300,7 @@ export function validateModel(content: ArrayBuffer): void {
 export async function downloadAsset(asset: SceneAsset, signal?: AbortSignal): Promise<ArrayBuffer> {
   const url = getModelUrl(asset.url);
   const objaverse = !!getObjaverseUid(url);
-  if (asset.kind !== "model" || (asset.bytes !== undefined && (!Number.isSafeInteger(asset.bytes) || asset.bytes <= 20))) {
+  if (asset.kind !== "model" || (asset.bytes !== undefined && (!Number.isSafeInteger(asset.bytes) || asset.bytes <= 20 || asset.bytes > maxModelBytes))) {
     throw new Error("在线模型记录无效");
   }
   if (objaverse && (asset.provider !== "objaverse" || !asset.bytes || !/^[a-f\d]{64}$/.test(asset.sha256 ?? "")) || !objaverse && asset.provider === "objaverse") throw new Error("Objaverse 模型缺少固定来源、实际大小或 SHA256");
@@ -299,16 +308,13 @@ export async function downloadAsset(asset: SceneAsset, signal?: AbortSignal): Pr
   const downloadSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   const response = await fetch(url, { signal: downloadSignal, redirect: objaverse ? "follow" : "error", credentials: "omit", referrerPolicy: "no-referrer" });
   if (!isModelResponseUrl(response.url, url)) { await response.body?.cancel(); throw new Error("模型下载重定向到了未允许的来源"); }
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`下载失败（HTTP ${response.status}）`);
-  }
   const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (!["model/gltf-binary", "application/octet-stream", "application/gltf-buffer"].includes(mimeType ?? "")) {
+  if (response.ok && !["model/gltf-binary", "application/octet-stream", "application/gltf-buffer"].includes(mimeType ?? "")) {
     await response.body?.cancel();
     throw new Error("在线资源不是 GLB 模型文件");
   }
-  const content = await readGlbStream(response.body, asset.bytes, downloadSignal);
+  const content = await readResponse(response, maxModelBytes, asset.bytes);
+  if (asset.bytes !== undefined && content.byteLength !== asset.bytes) throw new Error("在线模型下载不完整或版本不匹配");
   validateModel(content);
   const expectedHash = objaverse ? asset.sha256! : url.slice(url.lastIndexOf("/") + 1, -4);
   const digest = await crypto.subtle.digest("SHA-256", content);

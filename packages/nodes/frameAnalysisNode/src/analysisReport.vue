@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" title="镜头分析报告" width="min(1040px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
+  <el-dialog v-model="visible" title="拉片报告" width="min(1040px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
     <div class="analysisReport nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
       <div class="reportToolbar">
         <div class="reportFacts">
@@ -11,7 +11,7 @@
         <el-button v-if="manifestUrl" class="downloadButton" tag="a" :href="manifestUrl" download="sceneManifest.json" :icon="IconDownload" text size="small">下载清单</el-button>
       </div>
       <el-alert v-if="manifestError" :title="manifestError" type="error" :closable="false" showIcon />
-      <el-alert v-if="result.ai?.overviewError" :title="`全片总结失败：${result.ai.overviewError}`" type="warning" :closable="false" showIcon />
+      <el-alert v-if="result.ai?.overviewError" :title="`整段归纳未完成：${result.ai.overviewError}`" type="warning" :closable="false" showIcon />
       <el-tabs v-model="activeTab" class="reportTabs" :class="{ singleView: !result.overview }">
         <el-tab-pane label="镜头明细" name="scenes">
           <div class="sceneLayout">
@@ -47,7 +47,7 @@
                 <div v-if="previewFile" class="previewStage">
                   <p v-if="previewError" class="previewMessage" role="alert">{{ previewError }}</p>
                   <img v-else-if="previewUrl && previewFile.mimeType === 'image/jpeg'" :key="previewUrl" :src="previewUrl" :alt="`镜头 S${String(selectedScene.index).padStart(2, '0')} 关键帧`" @error="previewError = '关键帧无法预览，文件可能已被移动或删除'" />
-                  <videoPlayer v-else-if="previewUrl" ref="previewVideo" :key="previewUrl" class="scenePlayer" :src="previewUrl" readOnly :label="`镜头 S${String(selectedScene.index).padStart(2, '0')} 视频片段`" />
+                  <video v-else-if="previewUrl" ref="previewVideo" :key="previewUrl" :src="previewUrl" controls playsinline preload="metadata" :aria-label="`镜头 S${String(selectedScene.index).padStart(2, '0')} 视频片段`" @error="previewError = '视频片段无法预览，文件可能已被移动或删除'" />
                   <p v-else class="previewMessage" role="status">正在读取画面…</p>
                 </div>
                 <div v-if="selectedScene.annotation" class="sceneAnnotation">
@@ -90,7 +90,6 @@ import { ElAlert, ElButton, ElDialog, ElRadioButton, ElRadioGroup, ElScrollbar, 
 import { IconClock, IconDownload, IconMovie, IconSparkles, IconWaveSine } from "@tabler/icons-vue";
 import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
-import videoPlayer from "@toonflow/node-video/videoPlayer";
 import type { AnalysisResult } from "./videoAnalysis";
 import { formatSceneTime } from "./resultNodes";
 
@@ -100,7 +99,7 @@ const files = useNodeFiles();
 const activeTab = ref("scenes");
 const selectedIndex = ref(0);
 const previewKind = ref("image");
-const previewVideo = ref<InstanceType<typeof videoPlayer>>();
+const previewVideo = ref<HTMLVideoElement>();
 const detailScroll = ref<InstanceType<typeof ElScrollbar>>();
 const selectedScene = computed(() => props.result.scenes.find(scene => scene.index === selectedIndex.value) ?? props.result.scenes[0]);
 const previewFile = computed<NodeMediaValue | undefined>(() => {
@@ -120,7 +119,7 @@ onBeforeUnmount(() => previewVideo.value?.pause());
 const previewUrl = files.useFileUrl(previewFile, () => { previewError.value = "画面读取失败，文件可能已被移动或删除"; });
 const manifestUrl = files.useFileUrl(
   computed(() => visible.value ? { url: props.result.manifest, mimeType: "application/json" } : undefined),
-  () => { manifestError.value = "镜头清单读取失败，文件可能已被移动或删除"; },
+  () => { manifestError.value = "拉片清单读取失败，文件可能已被移动或删除"; },
 );
 watch(selectedScene, scene => {
   if (scene && !(previewKind.value === "image" ? scene.image : scene.video)) previewKind.value = scene.image ? "image" : "video";
@@ -238,8 +237,7 @@ watch(() => props.result.overview, overview => {
         border-radius: var(--ui-radius-large, 12px);
         background: var(--el-fill-color-light);
 
-        img { display: block; width: 100%; height: 100%; object-fit: contain; }
-        .scenePlayer { --nodeMediaHeight: 100%; background: transparent; cursor: default; }
+        img, video { display: block; width: 100%; height: 100%; object-fit: contain; }
         .previewMessage { margin: 0; padding: 24px; text-align: center; color: var(--el-text-color-secondary); font-size: 13px; }
       }
 

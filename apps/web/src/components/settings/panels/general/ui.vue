@@ -1,160 +1,176 @@
 <template>
   <div class="ui">
-    <settingGroup title="基础设置">
-      <template v-if="!draft && !memberDefaults" #action>
-        <span>{{ isAdmin ? "仅影响后台界面，修改后自动保存" : "修改后自动保存" }}</span>
-      </template>
-      <settingRow title="语言" titleId="languageTitle" :icon="IconLanguage">
-        <el-select v-if="draft" class="siteLanguage" :modelValue="uiSettings.language" aria-label="默认语言"
-          @change="language => updateUiSettings({ language })">
-          <el-option label="跟随系统" value="system" />
-          <el-option v-for="item in supportedLocales" :key="item.code" :label="item.name" :value="item.code" />
-        </el-select>
-        <languageSelect v-else popover />
-      </settingRow>
-    </settingGroup>
+    <div class="intro">
+      <span class="introIcon" aria-hidden="true"><icon-sparkles :size="20" /></span>
+      <p>让创作空间更合你的习惯，修改会自动保存。</p>
+      <span class="saveState"><i aria-hidden="true"></i>自动保存</span>
+    </div>
 
-    <settingGroup title="主题与外观">
-      <template #action>
-        <el-button class="resetTheme" link :icon="IconRestore" @click="resetAppearance">{{ resetLabel }}</el-button>
-      </template>
-      <settingRow title="外观模式" titleId="themeTitle" :icon="IconSunMoon" wide>
-        <el-segmented
-          class="themeOptions"
-          :options="themes"
-          :modelValue="uiSettings.theme"
-          ariaLabel="外观模式"
-          @click.capture="captureThemeClickPoint"
-          @change="value => changeTheme(String(value))">
-          <template #default="{ item }">
-            <span class="themeLabel" :title="item.description">
-              <component :is="item.icon" :size="16" aria-hidden="true" />
-              {{ item.label }}
+    <section v-if="isMobile" class="settingSection" aria-labelledby="mobileScaleTitle">
+      <div class="settingHeader">
+        <h3 id="mobileScaleTitle">界面缩放</h3>
+        <span class="settingValue">{{ mobileScale }}%</span>
+      </div>
+      <p class="description">缩小后可显示更多内容，字体大小仍可单独调整。</p>
+      <el-slider
+        v-model="mobileScale"
+        class="settingSlider"
+        :min="50"
+        :max="100"
+        :step="5"
+        :marks="{ 50: '50%', 75: '75%（默认）', 100: '100%' }"
+        showStops
+        aria-label="界面缩放"
+        @change="value => typeof value === 'number' && updateUiSettings({ mobileScale: value })" />
+    </section>
+
+    <section class="settingSection" aria-labelledby="languageTitle">
+      <h3 id="languageTitle"><icon-language :size="18" />语言</h3>
+      <p class="description">界面语言立即生效，默认跟随电脑语言。</p>
+      <languageSelect class="languageCards" />
+    </section>
+
+    <section class="settingSection" aria-labelledby="themeTitle">
+      <h3 id="themeTitle">
+        <icon-sun-moon :size="18" />
+        外观模式
+      </h3>
+      <el-radio-group
+        class="themeOptions"
+        :modelValue="uiSettings.theme"
+        aria-label="外观模式"
+        @click="captureThemeClickPoint"
+        @change="(value) => changeTheme(String(value))">
+        <el-radio v-for="item in themes" :key="item.value" :value="item.value" border>
+          <span class="themeCard">
+            <span class="themeVisual" :class="item.previewClass" aria-hidden="true">
+              <span class="visualBar"><i></i><i></i><i></i></span>
+              <span class="visualBody"><i></i><span><b></b><b></b><b></b></span></span>
             </span>
-          </template>
-        </el-segmented>
-      </settingRow>
+            <span class="themeLabel">
+              <span class="themeName"><component :is="item.icon" :size="18" /><strong>{{ item.label }}</strong></span>
+              <small>{{ item.description }}</small>
+            </span>
+          </span>
+        </el-radio>
+      </el-radio-group>
+    </section>
 
-      <themeFileSettings v-if="!draft" />
-      <settingRow title="主题颜色" titleId="colorTitle" :icon="IconPalette" wide>
-        <template #description>{{ uiSettings.primaryColor.toUpperCase() }}</template>
-        <div class="colorOptions">
-          <button
-            v-for="color in colors"
-            :key="color.value"
-            type="button"
-            class="colorSwatch"
-            :style="{ '--swatchColor': color.value }"
-            :aria-label="color.label"
-            :aria-pressed="uiSettings.primaryColor.toLowerCase() === color.value"
-            :title="color.label"
-            @click="updateUiSettings({ primaryColor: color.value })">
-            <transition name="selection">
-              <icon-check v-if="uiSettings.primaryColor.toLowerCase() === color.value" :size="16" stroke="3" aria-hidden="true" />
-            </transition>
-          </button>
-          <el-color-picker
-            :modelValue="uiSettings.primaryColor"
-            colorFormat="hex"
-            aria-label="自定义主题颜色"
-            @change="changeColor" />
-        </div>
-      </settingRow>
+    <section class="settingSection" aria-labelledby="colorTitle">
+      <div class="settingHeader">
+        <h3 id="colorTitle">
+          <icon-palette :size="18" />
+          主题颜色
+        </h3>
+        <span class="settingValue">{{ uiSettings.primaryColor.toUpperCase() }}</span>
+      </div>
+      <p class="description">用于按钮、选中状态与创作背景。</p>
+      <div class="colorOptions">
+        <el-button
+          v-for="color in colors"
+          :key="color.value"
+          class="colorSwatch"
+          circle
+          :style="{ '--swatchColor': color.value }"
+          :aria-label="color.label"
+          :aria-pressed="uiSettings.primaryColor.toLowerCase() === color.value"
+          :title="color.label"
+          @click="updateUiSettings({ primaryColor: color.value })">
+          <icon-check v-if="uiSettings.primaryColor.toLowerCase() === color.value" :size="18" />
+        </el-button>
+        <el-color-picker
+          :modelValue="uiSettings.primaryColor"
+          colorFormat="hex"
+          aria-label="自定义主题颜色"
+          @change="changeColor" />
+        <span class="description">自定义</span>
+      </div>
+    </section>
 
-      <details>
-        <settingRow tag="summary" title="界面显示" titleId="displayTitle" :icon="IconAdjustmentsHorizontal" description="界面缩放、字体大小和圆角" />
-        <settingRow v-for="field in scaleFields" :key="field" class="scaleRow" :title="scaleLabel(field)"
-          :titleId="field + 'Title'" :icon="field === 'mobileScale' ? IconDeviceMobile : IconDeviceDesktop"
-          description="调整整个界面的大小，字体大小可单独设置。" wide>
-          <div ref="scaleControls" class="scaleControl">
-            <el-slider v-model="scales[field]" v-bind="interfaceScale" :aria-label="scaleLabel(field)"
-              :marks="{ 10: '10%', 100: '100%', 200: '200%', 300: '300%' }" tooltipClass="scaleTooltip"
-              :formatTooltip="formatScale" :formatValueText="formatScale"
-              @change="value => typeof value === 'number' && changeScale(field, value)" />
-            <span>{{ formatScale(scales[field]) }}</span>
-          </div>
-        </settingRow>
-        <settingRow class="scaleRow" title="字体大小" titleId="fontTitle" :icon="IconTextSize"
-          :description="isAdmin ? '统一调整界面中的文字大小。' : '统一调整界面、聊天和节点中的文字大小。'" wide>
-          <div class="scaleControl">
-            <el-slider v-model="fontScale" :min="85" :max="125" :step="5"
-              :marks="{ 85: '较小', 100: '默认', 125: '较大' }" aria-label="字体大小"
-              @change="value => typeof value === 'number' && updateUiSettings({ fontScale: value })" />
-            <span>{{ fontScale }}%</span>
-          </div>
-        </settingRow>
-        <settingRow class="scaleRow" title="界面圆角" titleId="radiusTitle" :icon="IconBorderRadius" wide>
-          <div class="scaleControl">
-            <el-slider v-model="radius" :min="0" :max="16" :step="2"
-              :marks="{ 0: '直角', 8: '默认', 16: '圆润' }" aria-label="界面圆角"
-              @change="value => typeof value === 'number' && updateUiSettings({ radius: value })" />
-            <span>{{ radius }} px</span>
-          </div>
-        </settingRow>
-      </details>
-      <slot />
-    </settingGroup>
+    <section class="settingSection" aria-labelledby="fontTitle">
+      <div class="settingHeader">
+        <h3 id="fontTitle">
+          <icon-text-size :size="18" />
+          字体大小
+        </h3>
+        <span class="settingValue">{{ fontScale }}%</span>
+      </div>
+      <p class="description">统一调整界面、聊天和节点中的文字大小。</p>
+      <el-slider
+        v-model="fontScale"
+        class="settingSlider"
+        :min="85"
+        :max="125"
+        :step="5"
+        :marks="{ 85: '较小', 100: '默认', 125: '较大' }"
+        aria-label="字体大小"
+        @change="(value) => typeof value === 'number' && updateUiSettings({ fontScale: value })" />
+    </section>
+
+    <section class="settingSection" aria-labelledby="radiusTitle">
+      <div class="settingHeader">
+        <h3 id="radiusTitle">
+          <icon-border-radius :size="18" />
+          界面圆角
+        </h3>
+        <span class="settingValue">{{ radius }} px</span>
+      </div>
+      <el-slider
+        v-model="radius"
+        class="settingSlider"
+        :min="0"
+        :max="16"
+        :step="2"
+        :marks="{ 0: '直角', 8: '默认', 16: '圆润' }"
+        aria-label="界面圆角"
+        @change="(value) => typeof value === 'number' && updateUiSettings({ radius: value })" />
+    </section>
+
+    <el-card class="appearancePreview" shadow="never">
+      <div class="previewIcon"><icon-sparkles :size="20" /></div>
+      <div class="previewText">
+        <span class="previewEyebrow">LIVE / INTERFACE</span>
+        <strong>名导漫剧创客AI 每一个灵感，都值得被看见</strong>
+        <p>这是当前颜色、字体与圆角的实际效果。</p>
+      </div>
+      <el-tag type="primary" effect="light">预览</el-tag>
+    </el-card>
+
+    <div class="settingsFooter">
+      <el-button :icon="IconRestore" @click="updateUiSettings({ ...defaultUiSettings, language: uiSettings.language, startupAnimation: uiSettings.startupAnimation })">恢复界面默认设置</el-button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ElMessageBox } from "element-plus";
-import { supportedLocales } from "@toonflow/i18n";
-import { translate } from "@toonflow/i18n/vue";
-import type { SiteDefaults } from "@toonflow/multi-tenant-scaffold/admin/types";
-import { computed, nextTick, ref, watch, watchEffect } from "vue";
+import { nextTick, ref, watchEffect } from "vue";
 import {
-  IconSun, IconMoon, IconDeviceDesktop, IconSunMoon, IconLanguage, IconDeviceMobile,
-  IconPalette, IconTextSize, IconBorderRadius, IconCheck, IconRestore, IconAdjustmentsHorizontal,
+  IconSun,
+  IconMoon,
+  IconDeviceDesktop,
+  IconSunMoon,
+  IconPalette,
+  IconSparkles,
+  IconCheck,
+  IconRestore,
 } from "@tabler/icons-vue";
-import { memberDefaults, previewScale } from "@/stores/settings";
-import { resetTheme, scaleField, useSettingsEditor } from "./editor";
-import { currentUser } from "@/stores/multiTenant";
-import { interfaceScale, needsScalePreview } from "@/lib/appearance";
-import themeFileSettings from "./themeFileSettings.vue";
-import settingGroup from "../../settingGroup.vue";
-import settingRow from "../../settingRow.vue";
+import { defaultUiSettings, uiSettings, updateUiSettings } from "@/stores/settings";
+import { isMobile } from "@/lib/platform";
 import languageSelect from "@/components/languageSelect.vue";
 
-const draft = defineModel<SiteDefaults>();
-const { uiSettings, updateUiSettings } = useSettingsEditor(draft);
-const isAdmin = computed(() => !draft.value && currentUser.value?.role === "admin");
-const scaleFields = draft.value ? ["desktopScale", "mobileScale"] as const : [scaleField] as const;
-const scales = ref({ desktopScale: uiSettings.value.desktopScale, mobileScale: uiSettings.value.mobileScale });
-const scaleControls = ref<HTMLElement[]>([]);
+const mobileScale = ref(uiSettings.value.mobileScale);
 const fontScale = ref(uiSettings.value.fontScale);
 const radius = ref(uiSettings.value.radius);
-
-// 个人设置只有当前设备的滑块，放大或恢复默认后让整行留在可视区域。
-if (!draft.value) watch(() => uiSettings.value[scaleField], () => {
-  scaleControls.value[0]?.closest(".scaleRow")?.scrollIntoView({ block: "nearest" });
-}, { flush: "post" });
-
-function formatScale(value: number) {
-  return `${value}%`;
-}
-
-function changeScale(field: "mobileScale" | "desktopScale", value: number) {
-  if (uiSettings.value[field] === value) return;
-  if (!draft.value && needsScalePreview(value)) previewScale.value = value;
-  else updateUiSettings({ [field]: value });
-}
-
-function scaleLabel(field: "mobileScale" | "desktopScale") {
-  if (!draft.value) return translate("界面缩放");
-  return field === "mobileScale" ? translate("移动端界面缩放") : translate("桌面端与网页缩放");
-}
-
 watchEffect(() => {
-  for (const field of scaleFields) scales.value[field] = uiSettings.value[field];
+  mobileScale.value = uiSettings.value.mobileScale;
   fontScale.value = uiSettings.value.fontScale;
   radius.value = uiSettings.value.radius;
 });
 
 const themes = [
-  { value: "light", label: "浅色", description: "明亮清晰", icon: IconSun },
-  { value: "dark", label: "深色", description: isAdmin.value ? "柔和护眼" : "沉浸创作", icon: IconMoon },
-  { value: "system", label: "跟随系统", description: "自动切换", icon: IconDeviceDesktop },
+  { value: "light", label: "浅色", description: "明亮清晰", icon: IconSun, previewClass: "lightPreview" },
+  { value: "dark", label: "深色", description: "沉浸创作", icon: IconMoon, previewClass: "darkPreview" },
+  { value: "system", label: "跟随系统", description: "自动切换", icon: IconDeviceDesktop, previewClass: "systemPreview" },
 ];
 const colors = [
   { value: "#409eff", label: "天空蓝" },
@@ -164,23 +180,6 @@ const colors = [
   { value: "#e89524", label: "琥珀橙" },
   { value: "#18a17c", label: "松石绿" },
 ];
-
-const resetLabel = computed(() => memberDefaults.value ? translate("主题恢复跟随站点") : translate("恢复默认主题"));
-
-async function resetAppearance() {
-  let message = translate("将移除已应用的主题和自定义 CSS，恢复默认界面外观、画布布局与背景、节点聚焦和连线效果。语言和工作区设置会保留。");
-  if (draft.value) message = translate("将站点的界面外观、画布布局与背景、节点聚焦和连线效果恢复为产品默认值。保存修改后生效，成员的个人设置会保留。");
-  else if (isAdmin.value) message = translate("将恢复后台默认外观，移除个人主题文件和自定义 CSS。当前语言和站点设置会保留。");
-  else if (memberDefaults.value) message = translate("将移除已应用的主题和自定义 CSS。界面外观、画布布局与背景、节点聚焦和连线效果将跟随站点，其他偏好会保留。");
-  try {
-    await ElMessageBox.confirm(message, resetLabel.value, {
-      confirmButtonText: translate("确认恢复"), cancelButtonText: translate("取消"), closeOnClickModal: false,
-      customClass: "resetThemeDialog",
-    });
-  } catch { return; }
-  resetTheme(draft, !isAdmin.value);
-}
-
 function changeColor(value: string | null) {
   if (value) updateUiSettings({ primaryColor: value });
 }
@@ -191,10 +190,6 @@ function captureThemeClickPoint(event: MouseEvent) {
   themeClickPoint = { x: event.clientX, y: event.clientY };
 }
 function changeTheme(value: string) {
-  if (draft.value) {
-    updateUiSettings({ theme: value });
-    return;
-  }
   const { x, y } = themeClickPoint;
   const root = document.documentElement;
   root.style.setProperty("--themeX", `${x}px`);
@@ -212,134 +207,442 @@ function changeTheme(value: string) {
 </script>
 
 <style lang="scss" scoped>
-:global(.el-message-box.resetThemeDialog) {
-  zoom: calc(var(--controlZoom) / var(--uiZoom));
-  max-width: min(420px, calc(100vw / var(--controlZoom) - 32px));
-}
-
 .ui {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 
-  .resetTheme {
-    color: var(--el-text-color-primary);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    margin-block: -4px;
-    min-height: 28px;
-    font-size: 13px;
-    @media (any-pointer: coarse) { min-height: 40px; }
-  }
-  .siteLanguage { width: min(46cqi, 180px); }
-  :deep(.languageTrigger) {
-    max-width: 55cqi;
-    min-height: 32px;
-    padding: 4px 0 4px 8px;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    &:hover { color: var(--el-color-primary); }
-  }
-
-  .themeOptions {
-    width: min(56cqi, 340px);
-    .themeLabel {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      gap: 6px;
-      line-height: 1.4;
-      white-space: normal;
-      overflow-wrap: anywhere;
-      svg { flex-shrink: 0; }
-    }
-  }
-
-  .colorOptions {
+  .intro {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--consoleLine);
+    border-radius: 12px;
+    background: linear-gradient(100deg, var(--consoleGlow), transparent 65%);
 
-    .colorSwatch {
+    .introIcon {
       display: grid;
       place-items: center;
-      position: relative;
+      flex-shrink: 0;
       width: 36px;
       height: 36px;
-      padding: 0;
-      border: 0;
-      border-radius: 50%;
-      color: white;
-      background: transparent;
-      cursor: pointer;
-
-      &::before {
-        content: "";
-        position: absolute;
-        inset: 5px;
-        border-radius: inherit;
-        background: var(--swatchColor);
-      }
-      &[aria-pressed="true"]::before { outline: 2px solid var(--swatchColor); outline-offset: 2px; }
-      &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 1px; }
-      svg { position: relative; }
+      border: 1px solid color-mix(in srgb, var(--el-color-primary) 42%, transparent);
+      border-radius: 9px;
+      background: var(--consoleGlow);
+      color: var(--el-color-primary);
+      box-shadow: 0 0 18px var(--consoleGlow);
     }
-    .el-color-picker { margin-inline-start: 6px; }
+
+    p {
+      flex: 1;
+      margin: 0;
+      color: var(--el-text-color-secondary);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .saveState {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      color: var(--el-text-color-secondary);
+      font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      font-size: 10px;
+
+      i {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--consoleSpectrum);
+        box-shadow: 0 0 7px var(--consoleSpectrum);
+      }
+    }
   }
 
-  .scaleControl {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 48px;
-    align-items: center;
-    gap: 20px;
-    width: clamp(240px, 42cqi, 360px);
-    padding-bottom: 20px;
-    padding-inline-start: 20px;
-    text-align: end;
-
-    :deep(.el-slider__marks-text) { font-size: 11px; line-height: 1.4; margin-top: 15px; }
-    :deep(.el-slider__stop) { background: var(--el-text-color-secondary); }
+  .description {
+    margin: 0;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    line-height: 1.65;
   }
 
-  @container generalGroup (max-width: 540px) {
-    .scaleControl { width: 100%; }
-    .themeOptions { width: 100%; }
-    .colorOptions {
-      width: 100%;
+  .settingSection {
+    position: relative;
+    min-width: 0;
+    padding: 20px;
+    overflow: hidden;
+    border: 1px solid var(--consoleLine);
+    border-radius: 12px;
+    background: linear-gradient(115deg, var(--consolePanel), color-mix(in srgb, var(--el-bg-color-overlay) 92%, transparent));
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+
+    &::after {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 28px;
+      height: 28px;
+      border-top: 1px solid var(--el-color-primary);
+      border-right: 1px solid var(--el-color-primary);
+      border-radius: 0 12px 0 0;
+      content: "";
+      opacity: 0.35;
+      pointer-events: none;
+    }
+
+    &:hover {
+      border-color: color-mix(in srgb, var(--el-color-primary) 38%, var(--consoleLine));
+      box-shadow: 0 8px 24px color-mix(in srgb, var(--consoleGlow) 45%, transparent);
+    }
+
+    h3 {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 12px;
+      color: var(--el-text-color-primary);
+      font-size: 14px;
+      font-weight: 600;
+
+      > svg { color: var(--el-color-primary); }
+    }
+
+    .settingHeader {
+      display: flex;
+      align-items: baseline;
       justify-content: space-between;
-      gap: 0;
-      .el-color-picker { margin: 0; }
-    }
-  }
+      gap: 12px;
 
-  @container generalGroup (max-width: 320px) {
-    :deep(.languageTrigger) { gap: 6px; padding-inline-start: 0; }
-    .themeOptions .themeLabel { flex-direction: column; gap: 3px; }
-    .colorOptions {
-      .colorSwatch { width: clamp(28px, calc((100% - 32px) / 6), 36px); }
-      .colorSwatch::before { inset: 7px auto; width: 22px; }
-    }
-  }
+      h3 { margin-bottom: 7px; }
 
-  @container generalGroup (max-width: 224px) {
-    .scaleRow {
-      position: relative;
-      :deep(.rowTitle) { padding-inline-end: 48px; }
-      .scaleControl {
-        grid-template-columns: minmax(0, 1fr);
-        padding-inline: 16px;
-        > span { position: absolute; inset-inline-end: 0; top: 14px; }
+      .settingValue {
+        padding: 4px 7px;
+        border: 1px solid var(--consoleLine);
+        border-radius: 5px;
+        background: var(--consoleGlow);
+        color: var(--el-color-primary);
+        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
       }
     }
-    :deep(.languageTrigger > svg:first-child) { display: none; }
-    .colorOptions {
+
+    .languageCards { margin-top: 14px; }
+
+    .themeOptions {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      justify-items: center;
-      .colorSwatch { width: min(100%, 36px); }
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      width: 100%;
+
+      :deep(.el-radio) {
+        position: relative;
+        height: auto;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        border: 1px solid var(--consoleLine);
+        border-radius: 10px;
+        background: var(--el-bg-color-overlay);
+        transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+
+        &:hover {
+          border-color: var(--el-color-primary-light-5);
+          transform: translateY(-2px);
+        }
+
+        &.is-checked {
+          border-color: var(--el-color-primary);
+          background: var(--el-color-primary-light-9);
+          box-shadow: 0 0 0 1px var(--consoleGlow), 0 8px 22px var(--consoleGlow);
+        }
+      }
+
+      :deep(.el-radio__input) {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        z-index: 2;
+        margin: 0;
+      }
+
+      :deep(.el-radio__label) {
+        width: 100%;
+        min-width: 0;
+        padding: 0;
+      }
+
+      .themeCard { display: block; width: 100%; }
+
+      .themeVisual {
+        --previewBackground: #e9eff4;
+        --previewSurface: #fff;
+        --previewInk: #718295;
+        --previewLine: #d9e3eb;
+        display: block;
+        height: 86px;
+        padding: 13px 12px 10px;
+        background: var(--previewBackground);
+        color: var(--previewInk);
+
+        &.darkPreview {
+          --previewBackground: #0e171f;
+          --previewSurface: #17232d;
+          --previewInk: #7894a6;
+          --previewLine: #293c49;
+        }
+
+        &.systemPreview {
+          --previewBackground: linear-gradient(115deg, #e9eff4 0 50%, #0e171f 50%);
+          --previewSurface: rgb(128 150 165 / 32%);
+          --previewInk: #9bb0bd;
+          --previewLine: rgb(128 150 165 / 34%);
+        }
+
+        .visualBar {
+          display: flex;
+          align-items: center;
+          gap: 3px;
+          height: 4px;
+
+          i {
+            width: 3px;
+            height: 3px;
+            border-radius: 50%;
+            background: currentColor;
+            opacity: 0.65;
+          }
+        }
+
+        .visualBody {
+          display: flex;
+          gap: 7px;
+          height: 48px;
+          margin-top: 9px;
+
+          > i {
+            width: 22%;
+            border: 1px solid var(--previewLine);
+            border-radius: 3px;
+            background: var(--previewSurface);
+          }
+
+          > span {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+            padding: 7px;
+            border: 1px solid var(--previewLine);
+            border-radius: 3px;
+            background: var(--previewSurface);
+
+            b {
+              display: block;
+              width: 72%;
+              height: 4px;
+              border-radius: 3px;
+              background: var(--previewLine);
+
+              &:first-child {
+                width: 54%;
+                height: 8px;
+                background: var(--el-color-primary);
+                box-shadow: 0 0 8px var(--consoleGlow);
+                opacity: 0.85;
+              }
+
+              &:last-child { width: 42%; }
+            }
+          }
+        }
+      }
+
+      .themeLabel {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 12px 14px 14px;
+        white-space: normal;
+
+        .themeName {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          color: var(--el-text-color-primary);
+
+          svg { color: var(--el-color-primary); }
+          strong { font-size: 13px; font-weight: 600; }
+        }
+
+        small {
+          padding-left: 25px;
+          color: var(--el-text-color-secondary);
+          font-size: 11px;
+        }
+      }
     }
+
+    .colorOptions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 16px;
+
+      .colorSwatch {
+        width: 34px;
+        height: 34px;
+        margin: 0;
+        border: 2px solid color-mix(in srgb, var(--el-bg-color-overlay) 72%, transparent);
+        color: #fff;
+        background: var(--swatchColor);
+        box-shadow: 0 3px 10px color-mix(in srgb, var(--swatchColor) 30%, transparent);
+        transition: transform 160ms ease, box-shadow 160ms ease;
+
+        &:hover { transform: scale(1.08); box-shadow: 0 0 16px color-mix(in srgb, var(--swatchColor) 55%, transparent); }
+
+        &[aria-pressed="true"] {
+          outline: 2px solid var(--swatchColor);
+          outline-offset: 3px;
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--el-text-color-primary);
+          outline-offset: 3px;
+        }
+      }
+    }
+
+    .settingSlider {
+      width: calc(100% - 48px);
+      margin: 14px 24px 22px;
+
+      :deep(.el-slider__runway) { background: var(--consoleLine); }
+      :deep(.el-slider__bar) {
+        background: linear-gradient(90deg, var(--el-color-primary), var(--consoleSpectrum));
+        box-shadow: 0 0 10px var(--consoleGlow);
+      }
+      :deep(.el-slider__button) {
+        border: 3px solid var(--el-color-primary);
+        box-shadow: 0 0 0 4px var(--consoleGlow), 0 0 12px var(--consoleGlow);
+      }
+      :deep(.el-slider__stop) {
+        background-color: var(--el-text-color-secondary);
+        box-shadow: 0 0 0 1px var(--el-bg-color-overlay);
+      }
+      :deep(.el-slider__marks-text) { font-size: 10px; }
+    }
+  }
+
+  .appearancePreview {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--consoleLine);
+    border-radius: 12px;
+    background:
+      radial-gradient(circle at 100% 0, var(--consoleGlow), transparent 48%),
+      var(--consolePanel);
+
+    &::before {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(var(--consoleLine) 0.7px, transparent 0.7px);
+      background-size: 12px 12px;
+      opacity: 0.3;
+      content: "";
+      pointer-events: none;
+    }
+
+    :deep(.el-card__body) {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 20px;
+    }
+
+    .previewIcon {
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      width: 44px;
+      height: 44px;
+      border: 1px solid var(--el-color-primary);
+      border-radius: 10px;
+      background: var(--consoleGlow);
+      color: var(--el-color-primary);
+      box-shadow: 0 0 18px var(--consoleGlow);
+    }
+
+    .previewText {
+      flex: 1;
+      min-width: 0;
+
+      .previewEyebrow {
+        display: block;
+        margin-bottom: 6px;
+        color: var(--el-color-primary);
+        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        font-size: 8px;
+        letter-spacing: 0.14em;
+      }
+
+      strong {
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--el-text-color-primary);
+      }
+
+      p {
+        margin: 6px 0 0;
+        color: var(--el-text-color-secondary);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+    }
+  }
+
+  .settingsFooter {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 4px;
+  }
+
+  @media (max-width: 700px) {
+    gap: 10px;
+
+    .intro { flex-wrap: wrap; padding: 12px; }
+    .intro p { flex-basis: calc(100% - 52px); }
+    .saveState { margin-left: 48px; }
+    .settingSection { padding: 16px; }
+
+    .settingSection .themeOptions {
+      grid-template-columns: 1fr;
+
+      .themeCard {
+        display: grid;
+        grid-template-columns: minmax(110px, 38%) minmax(0, 1fr);
+        align-items: stretch;
+      }
+
+      .themeVisual { height: 100%; min-height: 88px; }
+      .themeLabel { justify-content: center; }
+    }
+
+    .appearancePreview :deep(.el-card__body) {
+      flex-wrap: wrap;
+      padding: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .settingSection,
+    .themeOptions :deep(.el-radio),
+    .colorSwatch { transition: none; }
   }
 }
 </style>

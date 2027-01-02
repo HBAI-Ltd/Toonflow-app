@@ -12,12 +12,11 @@
     "@toonflow/file": "workspace:*",
     "@toonflow/server": "workspace:*",
     "@toonflow/startup": "workspace:*",
-    "@toonflow/title-bar": "workspace:*",
     "@toonflow/i18n": "workspace:*",
     "express": "^5.2.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "electrobun": "2.0.7"
+    "electrobun": "2.0.5"
   }
 }

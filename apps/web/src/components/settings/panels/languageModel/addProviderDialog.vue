@@ -4,11 +4,8 @@
       <h3>{{ activeProvider.label }}</h3>
       <el-tag v-if="activeProvider.version" size="small" type="info" effect="plain">v{{ activeProvider.version }}</el-tag>
     </header>
-    <details v-if="providerReadme" class="providerHelp">
-      <summary>查看供应商说明</summary>
-      <messageMarkdown class="providerReadme" :content="providerReadme" />
-    </details>
-    <p v-if="providerRules.some(rule => rule.field === 'apiKey')" class="providerHelp">请在{{ activeProvider.label }}的控制台创建 API Key，复制到下方。带星号的项目必填。</p>
+    <messageMarkdown v-if="providerReadme" class="providerReadme" :content="providerReadme" />
+    <h4 class="sectionTitle">连接配置</h4>
     <form-create v-model="formValues" v-model:api="formApi" :rule="providerRules" :option="formOptions" />
     <div class="modelHeader">
       <el-text tag="strong">模型列表 <el-text type="info">{{ models.length }}</el-text></el-text>
@@ -24,16 +21,15 @@
       </el-auto-resizer>
     </div>
     <el-text v-else-if="!fetching" type="info" size="small">{{ formValues.apiKey ? '未获取到模型' : '填写 API Key 后自动获取模型列表' }}</el-text>
-    <el-alert v-if="formError" ref="errorAlert" :title="formError" type="error" :closable="false" showIcon />
+    <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
 import { IconRefresh } from "@tabler/icons-vue";
-import formCreate, { readValidatedForm, type Api } from "@toonflow/forms";
-import { copyProviderRules, providerFormOptions } from "@toonflow/provider-web/providerRules";
+import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
 import type { BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import type { Column } from "element-plus";
@@ -53,9 +49,6 @@ const modelColumns: Column[] = [
   { key: "label", dataKey: "label", title: "显示名称", width: 180, flexGrow: 1 },
 ];
 const formError = ref("");
-const errorAlert = ref<ComponentPublicInstance>();
-// 错误提示在添加对话框滚动区底部，首屏常常看不到：出错时滚进可见区。
-watch(formError, message => { if (message) errorAlert.value?.$el.scrollIntoView({ block: "nearest" }); }, { flush: "post" });
 watch(() => props.provider, () => {
   formError.value = "";
   formValues.value = {};
@@ -67,7 +60,7 @@ const providerReadme = computed(() => {
   const provider = activeProvider.value;
   return provider && "readme" in provider && typeof provider.readme === "string" ? provider.readme : "";
 });
-const formOptions = computed(() => providerFormOptions(saving.value));
+const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, submitBtn: false, resetBtn: false }));
 const providerRules = computed(() => copyProviderRules(activeProvider.value?.rules?.length ? activeProvider.value : {
   id: activeProvider.value?.id ?? "",
   rules: [{ type: "input", field: "apiKey", title: "API Key", value: "", props: { type: "password", showPassword: true, autocomplete: "off" } }],
@@ -119,16 +112,15 @@ async function addProvider() {
   if (saving.value || fetching.value || modelError.value || !activeProvider.value || !formApi.value) return;
   formError.value = "";
   const provider = activeProvider.value;
+  const values = formApi.value.formData();
+  const apiKey = typeof values.apiKey === "string" ? values.apiKey.trim() : "";
+  if (!apiKey) {
+    formError.value = "请填写 API Key";
+    return;
+  }
   saving.value = true;
   try {
-    const api = formApi.value;
-    const values = await readValidatedForm(api);
-    if (!values || api !== formApi.value || provider !== activeProvider.value) return;
-    const apiKey = typeof values.apiKey === "string" ? values.apiKey.trim() : "";
-    if (!apiKey) {
-      formError.value = "请填写 API Key";
-      return;
-    }
+    if (!(await formApi.value.validate().then(() => true, () => false))) return;
     const addedProvider = {
       id: provider.id,
       label: provider.label,

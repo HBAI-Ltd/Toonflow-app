@@ -1,16 +1,6 @@
 <template>
   <div class="attachmentList">
-    <attachmentPreview
-      v-for="(attachment, index) in attachments"
-      :key="attachment.path || index"
-      :class="{ newAttachment: restorable && attachment.file }"
-      :attachment="attachment"
-      :directory="directory"
-      :removable="removable"
-      :restorable="restorable"
-      :disabled="disabled"
-      @remove="emit('remove', index)"
-      @restore="emit('restore', index)" />
+    <attachmentPreview v-for="(attachment, index) in attachments" :key="attachment.path || index" :attachment="attachment" :directory="directory" :removable="removable" :restorable="restorable" :disabled="disabled" @remove="emit('remove', index)" @restore="emit('restore', index)" />
   </div>
 </template>
 
@@ -27,9 +17,5 @@ const emit = defineEmits<{ remove: [index: number]; restore: [index: number] }>(
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-
-  @media (prefers-reduced-motion: no-preference) {
-    .newAttachment { animation: iconPop 180ms ease-out; }
-  }
 }
 </style>

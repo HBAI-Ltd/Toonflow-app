@@ -28,8 +28,6 @@ data/nodes/
 
 `packages/nodeScaffold` 仅提供通用节点基础能力、构建配置与宿主接口，运行时能力从 `@toonflow/nodes-scaffold/runtime` 导入。插件专属组件、交互、提示词、预设与业务逻辑放在所属插件中，通过其公开导出复用；跨插件共享组件与业务逻辑统一放在 `packages/nodeShared`，通过独立包 `@toonflow/node-shared` 的公开子路径导入，不混入脚手架。根入口 `@toonflow/nodes-scaffold` 仅供 Vite 配置导入 `createNodeConfig`，不要在浏览器组件中引用。
 
-节点可在自身目录的 `i18n/` 维护多语言字典（`en.json`、`ja.json` 等），构建时并入 `.umd.js`，界面写法与宿主 Web 相同，语言随宿主切换；详见 [插件多语言](../i18n/readme.md#插件多语言)。
-
 ## 共享 Markdown 编辑依赖
 
 Tiptap、marked 和 DOMPurify 通过构建配置的 external 复用宿主依赖。编辑器、预览组件、工具栏和生命周期由各扩展或节点在自己的包内实现，不导入宿主组件，也没有组件转发层。子包使用这些依赖时声明与宿主兼容的 peerDependencies：当前 Tiptap 各包为 `3.31.3`，`marked` 为 `18.0.13`，`dompurify` 为 `3.4.16`。
@@ -68,31 +66,6 @@ const { refList, referenceMentions, setReferencePreview, removeReference } = use
 
 图片编辑、宫格切分、局部重绘和打光从 `@toonflow/node-image` 的对应子路径导入；视频播放器从 `@toonflow/node-video/videoPlayer` 导入。共享源码随使用方节点打包，Vue、VueFlow 和 Element Plus 继续复用宿主实例。
 
-## 本地模型
-
-在 `createNodeConfig` 的元数据中声明 `localModels`。每条定义包含插件内的小驼峰 `id`、模型名 `name`、可选的用途说明 `description`、`version`、`fileName`、字节数 `size`、完整文件的 `sha256`，以及下载源 `sources: [{ id, label, url }]`。只提供手动导入时可传空数组。列表默认显示 `name`。如果模型使用技术名称，可用可选的 `displayName` 提供易懂的标题，技术名称会显示在标题下方。启用插件后，用户可从「设置 → 插件市场 → 本地模型」选择下载源或导入对应权重。升级插件可以调整声明，禁用或卸载插件会撤下该插件的目录项。
-
-组件 setup 中取 `useNode().model` 或调用 `useNodeModel()`。用 `model.list()` 查询目录，按 `canRun` 决定是否启用操作。本地执行要求模型和所需运行库均已安装，部署端为该模型配置执行适配器也可提供推理。`installed` 仅表示文件已安装到磁盘。
-
-调用 `model.run(request, signal?)` 时，传入目录返回的完整模型 ID 和输入张量，由宿主后端选择执行方式。也可以用 `localModelId({ kind: "node", name: 插件名 }, 短ID)` 构造 ID。内置模型沿用原 ID。模型定义决定输入名、张量类型、尺寸与预处理。组件卸载会取消等待中的请求。
-
-浏览器的 `model.run` 用于单次推理，例如用户点击一次局部预览。宿主对同一客户端、同一模型在一秒窗口内最多接受 4 次单次推理请求，超出返回 HTTP 429。整图超分、整段视频增强和人声分离使用 `@toonflow/node-shared/mediaModelJob` 的 `runMediaModelJob` 一次提交素材，分块或分帧推理在后端执行，进度通过同一响应推送。
-
-```ts
-import { useNodeModel, packLocalTensor, unpackLocalTensor } from "@toonflow/nodes-scaffold/nodeModel";
-
-const model = useNodeModel();
-async function infer(id: string, inputName: string, pixels: Float32Array, dims: number[], outputName: string) {
-  const result = await model.run({
-    id, device: "auto", inputs: { [inputName]: packLocalTensor("float32", dims, pixels) }, outputs: [outputName],
-  });
-  const tensor = result.outputs[outputName];
-  return { type: tensor.type, dims: tensor.dims, bytes: unpackLocalTensor(tensor), provider: result.provider };
-}
-```
-
-`device` 可选 `auto`、`cpu` 或 `gpu`，返回值 `provider` 指明实际执行后端。节点需要动态调整自己的模型目录时，可以在随包的 `serverTool` 中调用[工具脚手架的模型接口](../toolScaffold/readme.md#本地模型)。
-
 ## 节点骨架
 
 从 `@toonflow/nodes-scaffold/runtime` 导入 `nodeSkeleton` 和 `useNode`，在节点入口用 `<nodeSkeleton v-bind="nodeProps">` 包裹内容。`label` 默认是“未命名节点”，上方标题栏无边框，下方内容使用 Element Plus Card，默认插槽用于节点内容。节点入口保留 `defineOptions({ inheritAttrs: false })`，避免 VueFlow 传入的顶层属性覆盖骨架的 `label` 等参数。
@@ -125,27 +98,15 @@ const { nodeProps, outputs } = useNode({
 </script>
 ```
 
-`useNode(options?)` 接受 `label`、`icon`、`handles`、`outputs`，返回 `id`、`node`、`config`、`nodeProps`、`handles`、`outputs`、`nodeEvent`、`nodeTools`、`files`、`db`、`ai`、`ffmpeg`、`asr`、`server`、`updateNodeInternals`。`nodeProps` 是供骨架绑定的 computed，包含标题、图标、端口和输出；`outputs` 根据默认值推导类型，并恢复当前节点保存的合法输出，只接受仍存在的 source 端口及匹配类型。文本默认值保持 `STRING`；图片节点无已保存输出时保持为空。
+`useNode(options?)` 接受 `label`、`icon`、`handles`、`outputs`，返回 `id`、`node`、`config`、`nodeProps`、`handles`、`outputs`、`nodeEvent`、`nodeTools`、`files`、`ai`、`ffmpeg`、`asr`、`server`、`updateNodeInternals`。`nodeProps` 是供骨架绑定的 computed，包含标题、图标、端口和输出；`outputs` 根据默认值推导类型，并恢复当前节点保存的合法输出，只接受仍存在的 source 端口及匹配类型。文本默认值保持 `STRING`；图片节点无已保存输出时保持为空。
 
 `files.uploadFile(file)`、`files.removeNodeFiles()` 和 `updateNodeInternals()` 已绑定当前节点，无需再次传 ID；`files` 同时提供 `getWorkspaceFiles()`、`useFileUrl()`。端口定义、具体 UI、上传校验和上传/删除互斥仍由业务节点管理。选中状态可直接使用 `node.selected`，例如绑定 `v-model:bottomVisible="node.selected"`。
 
-`useNode()` 还返回 `previewReady`，并通过 `nodeProps` 传给骨架：节点首次靠近视口时才挂载默认槽位（创建时已经在视口附近的节点随节点一起挂载，不多等一帧），之后保留预览和 UI 状态。工具注册、输出及生成任务应放在节点自身的 `setup` 中，不依赖预览子组件挂载；需要立即挂载内容时，可在骨架上显式设置 `:previewReady="true"`。框选或拖动时上下槽位不挂载，单击单个节点后恢复。
-
-同一个画面里可能有几百个节点，节点挂载时只创建看得见的内容。骨架标题栏的刷新、移除、更多按钮和未连接端口的图标，到指针第一次移到节点上或焦点进入节点时才创建。节点自己的对话框、下拉菜单、弹出面板等只能从工具栏打开的组件，同样等工具栏第一次出现再创建并一直保留（例如监听工具栏里某个组件的 ref，出现后置位一个开关，再用 `v-if` 挂载）；组件内部的 `el-dialog` 等到第一次打开时再创建。这些组件里登记的 `nodeEvent` 处理只应针对它自己发起的任务。
-
-打开节点很多的画布时，宿主只立即挂载视口里的节点，其余节点（分组里的除外）先显示加载占位，页面空闲时由近到远补挂，几秒内挂完；所以节点的 `setup`（包括恢复生成任务）可能比画布打开晚几秒才执行，挂载时节点自己写入的数据不算修改。宿主复制、删除节点，调用节点函数或把节点挂到文档之前，会先把这个节点挂上（`mountPendingNodes`），`copy`、`delete` 处理照常收到；保存事件不等还没挂载的节点，它们没有要写入的内容。
-
-图片、视频等以单个媒体为主体的节点，在媒体加载后向骨架传入 `mediaAspect`（媒体宽高比，未加载时传 `0`），不要自行设置宽度。骨架让内容区按比例铺满：未缩放时内容高 240px，宽度随比例且整体不小于 160px；拖动缩放锁定比例，已保存的尺寸只取宽度、高度按比例计算。
+`useNode()` 还返回 `previewReady`，并通过 `nodeProps` 传给骨架：节点首次靠近视口时才挂载默认槽位，之后保留预览和 UI 状态。工具注册、输出及生成任务应放在节点自身的 `setup` 中，不依赖预览子组件挂载；需要立即挂载内容时，可在骨架上显式设置 `:previewReady="true"`。框选或拖动时上下槽位不挂载，单击单个节点后恢复。
 
 连接点未连接时使用 `IconCircleDashed`，连接后使用 `IconCircleDot`，最后一条连线移除后恢复虚线圆。图标为 18px，透明鼠标交互区域向外扩大 8px（总计 34px），不会显示原来的实心圆背景。
 
 
-
-### 插件数据
-
-在组件的 `setup` 中取得 `const { db } = useNode()`。宿主按已启用的插件名绑定数据，同一插件的所有节点实例共用一份。单机版保存在数据目录下的 `pluginDB/node/{插件名}.json`。读写接口不接受插件名、节点 ID 或路径。
-
-`await db.read()` 读取完整 JSON 对象。尚未保存时返回 `{}`，首次执行 `await db.write(value)` 才创建文件。写入会整体覆盖，字段、默认值和数据校验由插件自行管理。基于已有数据修改时先读取，若其他实例在此期间保存了新版本，写入会失败。请重新读取并合并修改后再保存。节点卸载、插件停用或换版后，旧实例不能继续读写。
 
 ### FFmpeg 媒体处理
 
@@ -212,15 +173,11 @@ await ai.generate({
 });
 ```
 
-- `ai.getModels(signal?)` 和 `ai.getMediaModels(signal?)` 不缓存目录结果。宿主与节点只合并同类进行中的请求；单个调用方取消等待不影响其他调用方。
-- 多租户下，使用 `modelSelect` 的媒体节点应传入 `modelType="image"`、`"video"` 或 `"audio"`（默认 `"text"`）。目录为空时由宿主按分类提示原因，不能用媒体目录的总长度判断某一类是否已定价。
-- 切回窗口时，宿主先同步设置，再复查已读取且当前空闲的目录。目录只保留摘要，读取到内容变动时通知其他节点共享本次请求。供应商配置变化会取消受影响的旧请求，等待中的调用方改用新请求。仅切回窗口不清空报价。
 - `ai.getModels(signal?)`：读取设置中已配置的模型，返回 `providerId`、`providerLabel`、`modelId`、`label`、`protocol` 和可选的上下文、输出长度；`protocol` 为 `openai-completions`、`openai-responses` 或 `anthropic-messages`，不返回密钥或接口地址。
 - `ai.generate(input)`：始终返回 `{ text, reasoning? }`。`input` 包含 `providerId`、`modelId`、`prompt`，可选 `systemPrompt`、`references`、`directory`、`tools`、`onEvent` 和 `signal`。
 - `onEvent` 接收正文或思考增量 `{ type: "text" | "reasoning", delta }`，以及工具开始 `{ type: "toolStart", id, name, args }`、工具完成 `{ type: "toolEnd", id, name, result, isError }`。不传回调也使用相同执行流程，等待最终结果即可。
 - `references` 按列表顺序传入 `STRING`、`IMAGE`、`VIDEO` 的 `{ dataType, value }`，对应 `{{ref 1}}` 等编号；文本携带原文，媒体携带工作区相对路径与 MIME 类型，后端校验目录并读取为附件。媒体参考必须传入工作区绝对路径 `directory`。节点不预判模型附件能力，接口错误原样回传；视频使用 Chat Completions 的 `video_url`，Responses/Anthropic 按文件提交，是否接受取决于供应商。
 - 组件卸载会中止浏览器请求；Bun 1.3.14 在部分静默 SSE 场景下不能及时感知断连，上游生成可能继续到结束。需要提前中止时传入 `signal: controller.signal`。HTTP 错误、流内错误和缺少完成事件的断流都会抛错，调用方负责显示错误；客户端不自动重试。
-- 节点和 `nodeShared` 里自己请求本应用接口时，用 `@toonflow/nodes-scaffold/nodeFetch` 的 `nodeFetch` 代替 `fetch`，参数和返回值相同：没有收到响应，或读响应体（流式输出、大文件）时连接断开，都抛出与宿主一致的“请求失败，请检查网络连接”“请求超时，请重试”，不把浏览器的英文原文（Failed to fetch、network error 等）显示给用户；主动取消原样抛出。返回的响应不带 `url`、`redirected`。
 - 文本节点保留上次输出，直到收到新文本；流中断时保留已生成部分。
 
 需要工具调用时向同一个入口传入 `tools: localTools`，类型为 `NodeAiTool[]`，从运行时入口导出。每个工具包含 `{ name, description, parameters, execute }`；`parameters` 是 JSON Schema，`execute(args, signal)` 在节点侧执行并校验参数。工具循环复用 SDK，本次上下文由浏览器维护，每次请求携带模型所需的上下文；服务端仅代理单次模型请求、读取密钥和处理附件，不创建会话、不执行工具。私有工具不注册到 `nodeTools`，后者仅用于外部总 Agent 操作节点。
@@ -230,16 +187,14 @@ await ai.generate({
 文本 AI 只提供 `generate({ ...input, onEvent, signal })`；服务端只接收 `Context` 请求并返回 SSE，不保留旧调用格式。
 
 
-- `useNodeModelMemory(type)`：读写该类型节点上次手动选择的模型及参数，返回 `{ get(), set(value) }`，值为 `{ model, ...参数 }` 对象；旧版只存模型键的字符串读取为 `{ model }`。宿主通过 `provide("nodeModelMemory", { get(type), set(type, value) })` 提供；图片、视频、音频生成节点分别使用 `image`、`video`、`audio`，经 `@toonflow/node-shared/useModelForm` 的 `useModelMemory` 在手动改模型或参数时记住，仅在模型为空且记住的模型仍可用时套用记忆参数。未提供宿主能力时读取为空、写入忽略。
-- `ai.getMediaModels(signal?)` 返回可用的图片、视频和音频模型及其能力。图片从 `imageSizes`、`imageRatios` 读取选项。视频按所选时长和分辨率匹配 `durationResolutionMap`，合并匹配行的 `ratio` 数组并去重。旧模型未声明映射，或匹配行省略 `ratio`、传空数组时，视频节点沿用 `16:9`、`9:16`、`1:1`、`4:3`、`3:4`。生成时通过 `ratio` 传入单个选中值。
+- `useNodeModelMemory(type)`：读写该类型节点上次手动选择的模型键，返回 `{ get(), set(key) }`。宿主通过 `provide("nodeModelMemory", { get(type), set(type, key) })` 提供；图片、视频、音频生成节点分别使用 `image`、`video`、`audio`，仅在模型为空时优先采用仍可用的记忆值。未提供宿主能力时读取为空、写入忽略。
+- `ai.getMediaModels(signal?)`：读取已安装供应商声明的图片、视频模型，返回供应商与模型 ID、名称、类型及模式参数。图片模型可通过 `imageSizes`、`imageRatios` 声明支持的分辨率与比例选项，节点生成时使用 `size`、`ratio` 传入选择值。
 - `ai.generateImage(input, signal?)`：非流式生成并落盘，返回 `{ path, mimeType, mediaType: "image" }[]`。`input` 包含工作区绝对路径 `directory`、`providerId`、`modelId`、`prompt`、工作区相对目录 `outputDirectory`；可传 `images: { path, mimeType }[]`、`ratio`、`size`。图片参考只传工作区相对路径，由后端读取。
 - `ai.generateVideo(input, signal?)`：视频生成并落盘，返回 `{ path, mimeType, mediaType: "video" }[]`。基础字段同图片生成；使用 `duration`、`resolution`、`ratio`、`generateAudio`、`mode` 配置视频，可传 `images`、`videos`、`audios` 和 `firstFrame`、`lastFrame`，素材均为工作区内 `{ path, mimeType }` 引用。
 
-三个媒体 `generate*` 方法保留原返回值，并接受可选第三参数 `{ taskId, nodeId, canvasPath, onStatus }`。`ai.resumeMedia(directory, taskId, signal?, options?)` 只复查已有任务；`ai.cancelMedia(directory, taskId)` 显式取消服务端任务。传入已持久化 `taskId` 时，节点卸载和查询断线仅停止本地等待；旧的两参调用保留卸载或显式 abort 时取消任务的行为。状态查询没有响应或返回 5xx 时按临时断线最多等 90 秒；返回 4xx（例如项目已移入回收站的 404）时立即失败并带服务端的说明。408、429，一批里按单个任务抛出的 402、409，以及带系统错误码（响应 `data.code`，如 EPERM、EACCES）的 4xx 仍按临时故障等待。
+三个媒体 `generate*` 方法保留原返回值，并接受可选第三参数 `{ taskId, nodeId, canvasPath, onStatus }`。`ai.resumeMedia(directory, taskId, signal?, options?)` 只复查已有任务；`ai.cancelMedia(directory, taskId)` 显式取消服务端任务。传入已持久化 `taskId` 时，节点卸载和查询断线仅停止本地等待；旧的两参调用保留卸载或显式 abort 时取消任务的行为。
 
-生成节点复用 `@toonflow/node-shared/useNodeGeneration`，在 `node.data.mediaTask` 保存任务身份和非敏感恢复数据，先通过宿主保存画布再提交。重开画布只查询已有 ID，完成后保存输出。宿主的 `useNodePersistence()` 位于 `@toonflow/nodes-scaffold/nodeDocument`，返回的上下文绑定当前目录和画布，`save()` 可等待保存完成。供应商未提供可恢复任务凭据时，服务进程中断后的同步生成不能自动重做。生成或恢复失败保留原输出并结束任务，节点回到可发送状态，不需手动复查或放弃。
-
-节点在 `defineOptions` 中声明 `nodeProject: "tab"` 后，宿主可将它作为独立项目打开，例如首页的白模预演。通过同一模块的 `useNodeProject()` 获取项目上下文，在普通画布中它返回 `undefined`。独立项目将编辑界面挂到 `project.target`，切到后台时根据 `project.active` 暂停绘制与全局快捷键。标题栏关闭标签前会等待节点的 `save` 事件完成，保存失败需抛出错误以保留标签。编辑器自行保存退出或打开失败时调用 `project.close(error?)`。可选的 `chooseAssetFolder(defaultName)` 让用户在素材库里选位置并命名，取消时返回 `undefined`。`saveAssets(folder, files)` 把一组文件存进全局素材库，文件夹重名时自动编号。
+生成节点复用 `@toonflow/node-shared/useNodeGeneration`，在 `node.data.mediaTask` 保存任务身份和非敏感恢复数据，先通过宿主保存画布再提交；重开画布只查询已有 ID，完成后保存输出。宿主的 `useNodePersistence()` 位于 `@toonflow/nodes-scaffold/nodeDocument`，返回的上下文绑定当前目录和画布，`save()` 可等待保存完成。节点在 `defineOptions` 中声明 `nodeProject: true` 才会被宿主作为独立项目全屏打开（如白模预演），挂载后须自行打开编辑界面；此时同一模块的 `useNodeProject()` 返回 `{ close, chooseAssetFolder?, saveAssets? }`：`close(error?)` 退出项目，`chooseAssetFolder(defaultName)` 让用户在素材库里选位置并命名（取消返回 `undefined`），`saveAssets(folder, files)` 把一组文件存进全局素材库的该文件夹（重名自动编号）；在画布中返回 `undefined`。供应商未提供可恢复任务凭据时，服务进程中断后的同步生成不能自动重做；生成或恢复失败保留原输出并结束任务，节点回到可发送状态，不需手动复查或放弃。
 
 `directory` 在生成前通过 `files.getWorkspaceFiles().list()` 取得快照，`outputDirectory` 使用 `assets/${id}`。结果可直接赋给 `outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } }`；使用 `files.useFileUrl` 预览。图片生成节点会合并文本参考、传入图片参考，成功后替换输出，失败或停止时保留上次图片；删除节点前取消请求。当前画布为支持撤销而保留节点素材，不随节点删除物理文件。
 
@@ -290,15 +245,9 @@ nodeTools.register({
 
 ### 上下悬浮插槽
 
-骨架提供 `top`、`bottom` 两个具名插槽，分别通过 `v-model:topVisible`、`v-model:bottomVisible` 控制原有内容的显隐，默认隐藏。未提供 `top` 插槽时，上方默认显示“添加到素材库、下载、全屏”工具栏。没有原生下方面板时，其他插件仍可挂载下方按钮。浮层水平居中，与节点相距 12px，上方浮层位于标题栏之上，避免遮挡标题。两者不占据节点布局空间，不影响卡片和连接点位置。
+骨架提供 `top`、`bottom` 两个具名插槽，分别通过 `v-model:topVisible`、`v-model:bottomVisible` 控制显隐，默认隐藏。未提供 `top` 插槽时，上方默认显示“添加到素材库、下载、全屏”工具栏；未提供 `bottom` 插槽时不渲染下方浮层。浮层水平居中，与节点相距 12px，上方浮层位于标题栏之上，避免遮挡标题。两者不占据节点布局空间，不影响卡片和连接点位置。
 
-`topWidth`、`bottomWidth` 默认均为 `"20vw"`。数字按 px 处理，字符串支持百分比等 CSS 宽度。默认工具栏建议设置 `topWidth="max-content"`。通过 `downloadUrl` 传入下载地址，`downloadName` 传入素材原文件名。下载时用当前节点名称 `label` 命名，只从 `downloadName` 取扩展名，节点名称已有相同扩展名时不会重复追加。通过 `@fullscreen` 打开节点自己的全屏视图。素材库按钮复用节点的输出与宿主保存弹窗，没有输出时禁用。额外按钮放在 `topActions` 插槽，位置在下载按钮前；图片、视频、音频节点在此提供替换按钮。自定义 `top` 则替换整个工具栏。编辑浮层内容不会拖动画布或弹出节点右键菜单。
-
-标题栏悬停时出现的刷新、移除按钮之间留有 `titleActions` 插槽，放进去的 `el-button` 自动与它们同样大小，用于节点自己的图标按钮（如视频生成节点的“生成信息”）。`processing` 传 `true` 只显示加载遮罩；传字符串时遮罩上显示这段文字（如“生成中(14s)”），节点仍可操作；传 `{ text, cancelling, cancel }` 会锁住节点、隐藏上下浮层，取消按钮移到标题栏。
-
-提供 `#processingMask="{ text }"` 插槽时，骨架在有进度文字时用该插槽替换默认遮罩。插槽位于卡片内容区外，保留原有的锁定和取消行为。只传 `true` 的上传等操作仍使用默认遮罩。
-
-预览就绪且没有处理任务时，`#statusMask` 可显示错误等状态。两个遮罩插槽各使用单个根元素，由骨架负责淡入淡出。退出中的遮罩不接收交互。
+`topWidth`、`bottomWidth` 默认均为 `"20vw"`。数字按 px 处理，字符串支持百分比等 CSS 宽度。默认工具栏建议设置 `topWidth="max-content"`；传入 `downloadUrl`、`downloadName` 控制下载，通过 `@fullscreen` 打开节点自己的全屏视图。素材库按钮复用节点的输出与宿主保存弹窗，没有输出时禁用。额外按钮放在 `topActions` 插槽，位置在下载按钮前；图片、视频、音频节点在此提供替换按钮。自定义 `top` 则替换整个工具栏。编辑浮层内容不会拖动画布或弹出节点右键菜单。
 
 ```vue
 <template>
@@ -317,63 +266,6 @@ const topVisible = ref(true);
 const bottomVisible = ref(false);
 </script>
 ```
-
-### 向其他节点注册按钮
-
-在提供按钮的插件中，用 `createNodeConfig` 的 `slotButtons` 声明挂载位置，再在入口的 `slotActions` 里按 ID 提供操作。管理页从插件头读取挂载信息，无需运行插件。画布加载插件后即可显示按钮，无需创建提供方的节点实例。
-
-普通节点在 `src/index.vue` 的 `defineOptions` 中增加 `slotActions`，具体见 [逐帧拉片的声明](../nodes/frameAnalysisNode/vite.config.ts)和[操作](../nodes/frameAnalysisNode/src/index.vue)。只提供按钮的插件设置 `slotOnly: true`，入口改用 `src/index.ts`，默认导出含 `slotActions` 的对象。它仍作为节点插件安装和启停，不进入可创建节点列表。
-
-下面的纯按钮插件为两个视频节点添加上方操作，并为普通视频节点添加一个下拉菜单。
-
-```ts
-// vite.config.ts
-import { createNodeConfig } from "@toonflow/nodes-scaffold";
-
-export default createNodeConfig({
-  name: "videoShortcuts",
-  displayName: "视频快捷操作",
-  author: "",
-  github: "",
-  slotOnly: true,
-  slotButtons: [
-    { id: "copyName", targets: ["videoNode", "videoGenerationNode"], slot: "top", index: 0 },
-    { id: "copyInfo", targets: ["videoNode"], slot: "bottom" },
-  ],
-}, import.meta.url);
-```
-
-```ts
-// src/index.ts
-import type { NodeSlotActions } from "@toonflow/nodes-scaffold/runtime";
-
-export default {
-  slotActions: {
-    copyName: {
-      label: "复制节点名",
-      visible: () => !!navigator.clipboard?.writeText,
-      onClick: ({ label }) => navigator.clipboard.writeText(label),
-    },
-    copyInfo: {
-      label: "复制信息",
-      visible: () => !!navigator.clipboard?.writeText,
-      items: [
-        { id: "copyId", label: "节点 ID", onClick: ({ nodeId }) => navigator.clipboard.writeText(nodeId) },
-        { id: "copyType", label: "节点类型", onClick: ({ nodeType }) => navigator.clipboard.writeText(nodeType) },
-      ],
-    },
-  } satisfies NodeSlotActions,
-};
-```
-
-- 每条注册使用插件内唯一的小驼峰 `id`，`targets` 至少填写一个节点插件名，省略 `remote-` 前缀。多条注册可指向同一目标。没有安装或启用任何目标也能安装、启用插件，管理页会标出缺失、禁用或不支持的目标。各目标独立生效，重新启用后自动恢复。
-- `index` 从 0 开始，表示插在第几个原有操作之前。上栏只计 `topActions` 内的直接操作，不含素材库、分隔线和右侧工具。下栏的按钮另起一行，在原有下方面板之后，按 `index` 从小到大排列。越界时排在原有操作之后，省略时排在所有指定位置的按钮之后。同一位置按插件名、插件内声明顺序排列，下拉菜单整体占一位。
-- 每个按钮提供 `label` 和可选 `icon`，普通按钮用 `onClick`，单层下拉用 `items`。菜单项按数组顺序显示，需有菜单内唯一的小驼峰 `id`。按钮和菜单项都能声明同步、无副作用的 `visible`、`disabled`。没有可见菜单项时隐藏整个下拉。
-- 判断条件可读取目标的 `nodeId`、`nodeType`、`label`、只读 `handles` 和 `outputs`。只读 `config` 来自提供按钮的插件。点击回调还会取得绑定当前工作区的 `files`、取消信号 `signal` 和 `canvas.createConnectedNode({ type, label, sourceHandle, targetHandle, data? })`。创建并连接时要求源端口有有效输出，检查目标端口及连接规则，并合并成一次撤销。
-- 异步回调应返回或等待整个任务，按 `signal` 响应取消。执行时同一目标节点的扩展按钮暂时禁用，收起工具栏不取消任务。切换画布、移除目标节点、停用或替换提供方会取消操作。
-- 普通按钮和菜单项的 `onClick` 通过 `context.db` 读写提供按钮的插件数据。目标节点及其工作区不影响数据归属。请在回调内等待操作完成，回调结束或取消后访问失效。
-
-目标节点的 `supportedSlots` 默认是 `["top", "bottom"]`，只开放部分槽位时显式声明，均不开放时传 `[]`。使用旧骨架的目标需重新构建。默认上栏跟随 `topVisible`，自定义 `#top` 时从运行时导入 `nodeSlotButtons`，在工具栏内用它包裹可插入的原有操作。下方按钮在单选或文档视图中独立显示，不强制打开原生面板。可向骨架传 `slotHidden`、`slotDisabled` 处理独占编辑或忙碌状态，监听 `@slotBusyChange` 与原有操作互斥。
 
 ### 数据类型与连接校验
 
@@ -463,18 +355,16 @@ outputs.value.image = { dataType: "IMAGE", value: { url: "assets/example.png", m
 import { useNode } from "@toonflow/nodes-scaffold/runtime";
 
 const { files } = useNode();
-const path = await files.uploadFile(file); // 以唯一文件名仅新建写入当前节点目录，目录随写入创建
+const path = await files.uploadFile(file); // 创建当前节点目录，使用唯一文件名写入
 const workspaceFiles = files.getWorkspaceFiles();
 const bytes = await workspaceFiles.read(path);
 ```
 
-`getWorkspaceFiles()` 返回宿主的完整文件方法：`list`、`read`、`readText`、`readJson`、`write`、`writeJson`、`rename`、`remove`、`mkdir`。每次调用绑定当时的工作目录，多步操作复用同一个返回值；`uploadFile` 内部也只取得一次，避免上传中切换项目导致文件写到另一目录。文件类型和大小校验由具体节点负责。`uploadFile`（`uploadNodeFile`）不预先建目录，`assets/<nodeId>` 由宿主的仅新建写入在空间检查通过后、落盘前创建：被 `413` 或其他检查拒绝时不留空目录，落盘本身失败（磁盘写满等）或上传成功后节点被取消时，目录可能留下，宿主不回滚删除；插件自己写新文件（`write(path, content, true)`）同样不用先建上级目录，覆盖写入仍要求上级目录已存在。
+`getWorkspaceFiles()` 返回宿主的完整文件方法：`list`、`read`、`readText`、`readJson`、`write`、`writeJson`、`rename`、`remove`、`mkdir`。每次调用绑定当时的工作目录，多步操作复用同一个返回值；`uploadFile` 内部也只取得一次，避免上传中切换项目导致文件写到另一目录。文件类型和大小校验由具体节点负责。
 
 画布通过 Vue `provide("workspaceFiles", factory)` 提供宿主文件能力，脚手架负责注入，不打包 Axios 或 Pinia。宿主通过可选的 `acquireUrl(path, mimeType)` 共享相同工作区文件的读取与 Blob URL，返回 `{ url: Promise<string>, release() }`；最后一个使用者释放后撤销 URL，文件写入、改名或删除后使缓存失效。画布 JSON 只持久化相对路径与 MIME 类型。
 
 `files.useFileUrl(media, onError)` 在 `setup` 中接收 `{ url, mimeType }` 的 ref、computed 或 getter，返回可绑定到图片、音视频 `src` 的 URL ref。它在节点首次靠近视口后读取文件，忽略过期请求，并在替换或卸载时释放资源引用；旧宿主未提供 `acquireUrl` 时仍使用普通读取。错误交给 `onError` 处理。图片节点只需 `const previewUrl = files.useFileUrl(image, error => showError(error, "图片读取失败"))`。
-
-画布上的媒体按需读取：宿主可选提供 `thumbnailUrl(path, size)`，返回最长边不超过 `size` 的缩略图地址（视频为封面帧），缩略图由宿主保存在原文件所在目录；可选提供 `imageSize(path)`，返回图片的像素尺寸。`useZoomLevel()` 返回 `{ level, nearby, zooming }`：`level` 是画布停下来时的缩放（已乘设备像素比），`nearby` 是那时视口附近的节点数，`zooming` 表示画布正在缩放；同一画布的所有节点（包括不同插件的）共用一个监听，视口停下约 0.2 秒后才更新（设备像素比变了也一样，例如窗口拖到另一块屏幕、改了系统或浏览器的缩放），连续放大缩小的过程中节点不换缩略图、不读文件，由已有的画面拉伸显示。节点骨架通过 `provide("nodeVisible")` 告诉节点内容自己是否在视口附近，缩放过程中这个值同样不变，停下后和 `level` 一起更新。显示图片、视频的节点用 `@toonflow/node-shared/mediaThumbnail`：`useMediaThumbnail(file)` 按节点在屏幕上的大小取刚好够用的一档缩略图，放大到最大一档也不够时仍用最大一档；视口附近的节点很多时整体少用高档位（几百张高档位的图同时显示会超出浏览器的图片解码缓存，画面会停住），视口外的节点不换档；返回的 `coarse` 表示现在用的这一档不够清晰；`useMediaSize(file)` 把媒体的像素尺寸记在 `node.data.mediaSize`（随画布保存），节点一挂载就按最终大小排版并显示分辨率，图片的尺寸向宿主查询，视频的尺寸在第一次加载后由 `mediaNodePreview` 的 `size` 事件报告给 `remember`。原图和视频本身只在需要时读取：节点在视口附近且没有缩略图可用（读不到、宿主不提供）、缩略图不够清晰而指针移到了这个节点上、选中、编辑、指针移到视频上或挂到文档时，不再需要就放掉；缩略图不够清晰时不为视口里的每个节点都读一份原文件；只为读尺寸、截封面而加载视频要经 `acquireMediaLoad()` 排队，同时最多两个；视频用完就放掉、回到封面，用户亲手播放、暂停、定位或全屏过的才保留，指针悬停自动播放的不算。节点里可滚动的内容在画布上平时不要可滚动：像素比达到 1.5 时浏览器给每个可滚动区域单独建合成层，同屏的可滚动区域一多，平移缩放每帧光安排图层就要几十毫秒。文本节点的做法：正文预览只在指针停在节点上、选中或节点里有焦点时 `overflow: auto`，其余时候 `overflow: hidden`，并用 `scrollbar-gutter: stable` 预留滚动条的位置，切换时排版不变。
 
 在节点 `setup` 中使用工具集读取指定 target：
 
@@ -545,7 +435,7 @@ bun run --filter '@toonflow/node-image' dev
 
 单包构建不清空这两个目录，避免删掉其它节点的产物。根目录 `bun run build:nodes` 先清空 `build/nodes` 再构建全部节点，不改动 `data/nodes`。已安装但不再需要的节点通过设置页卸载。
 
-server 从 `data/nodes` 提供节点列表 `/api/nodes/get`，并通过 `/api/nodes/files?name=<节点名>` 提供脚本。画布加载对应的 `window.toonflowNodes[节点名]`，汇总已启用插件的槽位按钮，只将可创建的节点注册到 VueFlow。无需配置 `VITE_NODES_URL` 或单独启动产物服务。
+server 从 `data/nodes` 提供节点列表 `/api/nodes/get`，并通过 `/api/nodes/files?name=<节点名>` 提供脚本。首页自动读取列表，加载对应 `window.toonflowNodes[节点名]` 并注册到 VueFlow，右键菜单中可添加已加载的节点；无需配置 `VITE_NODES_URL` 或单独启动产物服务。
 
 已安装列表支持启用、禁用和卸载。禁用状态存为 `data/nodes/<节点名>.disabled` 标记，开发同步不会重置；禁用包仍显示在已安装列表，后端停止提供它的脚本。卸载只删除 `data/nodes` 中对应的 UMD 和状态标记，保留源码及 `build/nodes` 产物；重新安装或开发同步会再次添加该节点。操作后画布添加菜单立即同步，当前画布已有实例和连线保留，刷新页面后仅加载已启用包。
 
@@ -632,4 +522,3 @@ WebSocket 回调收到桥接 socket，提供 `id`、`request`、`params`、`quer
 - 其它依赖随各节点独立打包；不同节点可以使用不同 UI 框架和第三方库版本，同一个库也可能重复出现在不同 UMD 中。
 - 其它 UI 库的组件优先局部 import，所需 CSS 也在节点源码中 import。Vite 的 UMD 模式配合 `cssCodeSplit: true` 将 CSS 注入同一个 JS。需要 provider 的组件库，在节点根组件内包裹它自己的 provider。
 - 独立子包提供依赖管理边界，不提供页面样式隔离；全局 CSS、reset 或依赖 `app.use()` 全局安装的库需要单独适配。节点自有样式优先使用 `<style scoped>`。
-- 节点的样式表注入到整个页面，写成全局的规则必须限定在节点自己的元素之内，例如 `.promptInput ::highlight(promptSearch)`。不带限定的 `::highlight()` 对页面上每个元素都成立，每次样式计算都要给每个元素多算一遍；同屏几百个节点时，整页样式计算会慢到三四倍，而且每个打包了这段样式的插件各带一份。

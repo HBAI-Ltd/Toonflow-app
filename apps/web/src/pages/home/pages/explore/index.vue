@@ -3,16 +3,26 @@
     <div class="exploreToolbar">
       <h2 id="exploreTitle">探索</h2>
       <div class="toolbarActions">
-        <el-input v-model="search" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索项目" :aria-label="tools ? '搜索社区项目' : '搜索云端项目'" clearable />
-        <el-button v-if="submissions && openSettingsPanel" aria-haspopup="dialog" @click="openSettingsPanel('account', submissions.section)">{{ submissions.label }}</el-button>
-        <el-button v-if="publication" :icon="IconPlus" aria-haspopup="dialog" :aria-expanded="publishVisible" @click="publishVisible = true">发布作品</el-button>
+        <el-input v-model="search" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索项目" aria-label="搜索云端项目" clearable />
+        <el-button :icon="IconPlus" aria-haspopup="dialog" :aria-expanded="publishVisible" @click="publishVisible = true">发布作品</el-button>
       </div>
     </div>
     <div class="categoryFilters" role="group" aria-label="项目分类">
       <button type="button" :class="{ active: !selectedCategory }" :aria-pressed="!selectedCategory" @click="selectedCategory = ''">全部</button>
-      <button v-for="category in categories" :key="category.id" type="button" :class="{ active: selectedCategory === category.id }" :aria-pressed="selectedCategory === category.id" @click="selectedCategory = category.id">{{ category.name }}</button>
+      <button
+        v-for="category in orderedCategories"
+        :key="category.id"
+        type="button"
+        :class="{ active: selectedCategory === category.id, preferred: category.preferred }"
+        :aria-pressed="selectedCategory === category.id"
+        :title="category.preferred ? '依据你的立项偏好优先展示' : undefined"
+        @click="selectedCategory = category.id"
+      >{{ category.name }}<span v-if="category.preferred" class="preferredTag">偏好</span></button>
     </div>
-    <div ref="gridElement" class="projectGrid" :style="{ height: `${rowVirtualizer.getTotalSize()}px` }" :aria-busy="loading" :aria-label="tools ? '社区项目' : '云端项目'">
+    <p v-if="preferenceGenres.length" class="preferenceNote">
+      你的立项偏好：{{ preferenceGenres.slice(0, 5).join(" / ") }}<template v-if="hasPreferredCategory">，命中分类已排前</template>
+    </p>
+    <div ref="gridElement" class="projectGrid" :style="{ height: `${rowVirtualizer.getTotalSize()}px` }" :aria-busy="loading" aria-label="云端项目">
       <div v-for="{ row, items } in visibleRows" :key="String(row.key)" class="projectRow" :style="{ height: `${row.size}px`, gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`, transform: `translateY(${row.start - scrollMargin}px)` }">
         <exploreCard v-for="item in items" :key="item.id" :item="item" @click="selectedProjectId = item.id" />
       </div>
@@ -25,33 +35,26 @@
       </template>
       <span v-else>正在加载作品…</span>
     </div>
-    <exploreDetail v-if="selectedProjectId" :projectId="selectedProjectId" @close="selectedProjectId = ''" />
-    <publishWorkDialog v-if="publishVisible && publication" @closed="publishVisible = false" />
+    <exploreDetail v-if="selectedProjectId" :projectId="selectedProjectId" @close="selectedProjectId = ''" @open="emit('open', $event)" />
+    <publishWorkDialog v-if="publishVisible" @closed="publishVisible = false" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import { IconPlus, IconSearch } from "@tabler/icons-vue";
-import type { ExploreCategory, ExplorePage, ExploreProject } from "@toonflow/contracts/channel";
+import type { ExploreCategory, ExplorePage, ExploreProject } from "@toonflow/server/channel";
+import { useWorkspaceStore, type Project } from "@/stores/workspace";
+import { readBusinessRecords } from "@/lib/businessRecords";
+import { recommendGenres } from "@/lib/genrePreference";
 import http from "@/lib/http";
-import { useTenantPolicy } from "@/pages/multiTenant/tenantUi";
-import { usePublication } from "./publication";
 import exploreCard from "./exploreCard.vue";
+import exploreDetail from "./exploreDetail.vue";
 import publishWorkDialog from "./publishWorkDialog.vue";
 
-const exploreDetail = defineAsyncComponent(() => import("./exploreDetail.vue"));
 const props = defineProps<{ scrollElement?: HTMLElement }>();
-const tools = useTenantPolicy("community.tools");
-const publication = usePublication(tools);
-const submissions = computed(() => {
-  const data = tools.value?.data;
-  if (typeof data?.accountSection === "string" && typeof data.accountLabel === "string") {
-    return { section: data.accountSection, label: data.accountLabel };
-  }
-});
-const openSettingsPanel = inject<(id: string, section?: string) => void>("openSettingsPanel");
+const emit = defineEmits<{ open: [project: Project] }>();
 const exploreElement = ref<HTMLElement>();
 const gridElement = ref<HTMLElement>();
 const categories = ref<ExploreCategory[]>([]);
@@ -59,6 +62,38 @@ const projects = ref<ExploreProject[]>([]);
 const selectedCategory = ref("");
 const selectedProjectId = ref("");
 const publishVisible = ref(false);
+const workspaceStore = useWorkspaceStore();
+// ACT: 立项偏好只用于分类排序和说明，不隐藏任何云端作品，也不上传本地选题记录。
+const preferenceGenres = ref<string[]>([]);
+const orderedCategories = computed(() => {
+  const genres = preferenceGenres.value;
+  return categories.value
+    .map((category, index) => ({
+      ...category,
+      index,
+      preferred: genres.some(genre => category.name.includes(genre) || genre.includes(category.name)),
+    }))
+    .sort((left, right) => Number(right.preferred) - Number(left.preferred) || left.index - right.index);
+});
+const hasPreferredCategory = computed(() => orderedCategories.value.some(category => category.preferred));
+
+async function loadPreferenceGenres() {
+  const directory = workspaceStore.project?.directory;
+  if (!directory) {
+    preferenceGenres.value = [];
+    return;
+  }
+  try {
+    const records = await readBusinessRecords(directory, "idea");
+    const genres = recommendGenres({ records, limit: 10 })
+      .filter(item => item.approved > 0)
+      .map(item => item.genre);
+    // ACT: 目录已切换时丢弃旧项目的异步结果。
+    if (workspaceStore.project?.directory === directory) preferenceGenres.value = genres;
+  } catch {
+    if (workspaceStore.project?.directory === directory) preferenceGenres.value = [];
+  }
+}
 const search = ref("");
 const loading = ref(false);
 const loadError = ref("");
@@ -107,7 +142,7 @@ async function loadMore() {
       data: { cursor, limit: 24, categoryId: selectedCategory.value || undefined, searchKeyword: search.value.trim() || undefined },
     });
     if (controller.signal.aborted) return;
-    if (result.nextCursor !== null && (result.nextCursor === cursor || loadedCursors.has(result.nextCursor))) throw new Error(tools.value ? "社区分页游标重复，请重试" : "云端分页游标重复，请重试");
+    if (result.nextCursor !== null && (result.nextCursor === cursor || loadedCursors.has(result.nextCursor))) throw new Error("云端分页游标重复，请重试");
     const newItems = [...new Map(result.list.map(item => [item.id, item])).values()].filter(item => !loadedIds.has(item.id));
     categories.value = result.categories;
     for (const item of newItems) loadedIds.add(item.id);
@@ -160,14 +195,7 @@ watch([() => props.scrollElement, exploreElement], ([scroll, element], _previous
   });
 }, { immediate: true, flush: "post" });
 
-watch(() => publication.value?.signal, () => { publishVisible.value = false; }, { flush: "sync" });
-watch([selectedCategory, search, () => tools.value?.signal], ([category, , source], [previousCategory, , previousSource]) => {
-  if (source !== previousSource) {
-    selectedProjectId.value = "";
-    categories.value = [];
-    unavailable.value = false;
-    selectedCategory.value = "";
-  }
+watch([selectedCategory, search], ([category], [previousCategory]) => {
   const version = ++filterVersion;
   requestController?.abort();
   clearTimeout(searchTimer);
@@ -194,6 +222,7 @@ watch([selectedCategory, search, () => tools.value?.signal], ([category, , sourc
 }, { flush: "sync" });
 
 onMounted(() => {
+  void loadPreferenceGenres();
   void loadMore();
   scheduleLayout();
 });
@@ -235,14 +264,11 @@ onUnmounted(() => {
 
     .toolbarActions {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      max-width: 100%;
-      margin-inline-start: auto;
+      margin-left: auto;
 
-      .searchInput { flex: 1 1 216px; width: 216px; min-width: 0; }
-      .el-button { margin: 0; }
+      .searchInput { width: 216px; }
     }
   }
 
@@ -250,9 +276,12 @@ onUnmounted(() => {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 20px 0 24px;
+    margin: 20px 0 8px;
 
     button {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       padding: 9px 12px;
       border: 0;
       border-radius: var(--ui-radius-large);
@@ -268,7 +297,24 @@ onUnmounted(() => {
         color: var(--el-text-color-primary);
         font-weight: 600;
       }
+
+      &.preferred { color: var(--el-color-primary); }
+
+      .preferredTag {
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--el-color-primary-light-9);
+        color: var(--el-color-primary);
+        font-size: 10px;
+        line-height: 16px;
+      }
     }
+  }
+
+  .preferenceNote {
+    margin: 0 0 20px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
   }
 
   .projectGrid {
@@ -294,6 +340,14 @@ onUnmounted(() => {
     padding: 20px 0;
     color: var(--el-text-color-secondary);
     font-size: 13px;
+  }
+
+  @media (max-width: 480px) {
+    .exploreToolbar .toolbarActions {
+      width: 100%;
+
+      .searchInput { flex: 1; width: 0; }
+    }
   }
 }
 </style>

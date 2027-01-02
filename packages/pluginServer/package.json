@@ -5,18 +5,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./browserGlobals": "./src/browserGlobals.ts",
     "./protocol": "./src/protocol.ts",
-    "./pluginDB": "./src/pluginDB.ts",
-    "./localModelInference": "./src/localModelInference.ts",
-    "./localModels": "./src/localModels.ts",
-    "./nodeSlots": "./src/nodeSlots.ts",
     "./client": "./src/client.ts",
-    "./localModelClient": "./src/localModelClient.ts",
     "./vue": "./src/vue.ts",
     "./readme.md": "./readme.md"
   },
   "scripts": { "typecheck": "tsc" },
-  "dependencies": { "zod": "^4.6.2" },
   "peerDependencies": { "vue": "^3.5.42" }
 }

@@ -1,14 +1,9 @@
-import { currentModules, nodeBinding, nodeSlots } from "@/utils/multiTenant/registry";
 import { t } from "@/lib/i18n";
-import { errorFromCause } from "@/lib/responseFormat";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, writeAtomic } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
-import { mergeLocalModelDeclarations } from "@toonflow/plugin-server/localModels";
-import { nodeSlotMetadataSchema } from "@toonflow/plugin-server/nodeSlots";
 import conf from "@/utils/conf";
-import { parseNodeMetadata } from "./nodeMetadata";
 import { loadToolModule, parseTool, validateToolConfig } from "./tools";
 
 export const nodeNameSchema = z.string().max(96).regex(/^[a-z][a-zA-Z0-9]*$/);
@@ -16,59 +11,27 @@ export const nodesDirectory = resolve(dirname(conf.path), "nodes");
 export const configRulesSchema = z.array(z.record(z.string(), z.json())).max(100);
 type ConfigRule = z.infer<typeof configRulesSchema>[number];
 
-function missing(cause: NodeJS.ErrnoException) {
-  if (cause.code !== "ENOENT") throw cause;
+function parseNodeMetadata(source: string): Record<string, unknown> {
+  try {
+    const header = source.match(/^\/\*! toonflowNode:([^\r\n]*) \*\/(?:\r?\n|$)/)?.[1];
+    const parsed = header ? JSON.parse(header) : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
 }
 
-// 审批包即使在磁盘没有同名文件也要列出。清单已下线的节点不得退回到旧的磁盘版本。
-export async function listNodeNames() {
-  const directory = await lstat(nodesDirectory).catch(missing);
-  const files = directory?.isDirectory() ? await readdir(nodesDirectory, { withFileTypes: true }).catch(missing) : [];
-  const names = new Set<string>();
-  for (const file of files ?? []) {
-    const name = file.isFile() && /^([a-z][a-zA-Z0-9]{0,95})\.umd\.js$/.exec(file.name)?.[1];
-    if (name && nodeBinding(name) !== null) names.add(name);
-  }
-  const snapshot = currentModules();
-  for (const name of nodeSlots) if (snapshot?.bindings.get(name)?.asset) names.add(name);
-  return [...names].sort((left, right) => left.localeCompare(right));
-}
-
-export function parseNodeDeclaration(source: string) {
-  const metadata = parseNodeMetadata(source);
-  if (source.startsWith("/*! toonflowNode:") && !Object.keys(metadata).length) {
-    throw Object.assign(new Error("节点声明无效，请重新构建节点"), { status: 400 });
-  }
-  const slots = nodeSlotMetadataSchema.safeParse(metadata);
-  if (!slots.success) throw Object.assign(new Error("节点槽位声明无效，请重新构建节点", { cause: slots.error }), { status: 400 });
-  return { metadata, slotMetadata: slots.data };
-}
-
-export async function readNodePackage(name: string, includeDisabled = false) {
+async function readNodePackage(name: string) {
   nodeNameSchema.parse(name);
-  const binding = nodeBinding(name);
-  if (binding === null) throw Object.assign(new Error("节点未启用"), { status: 404, code: "ENOENT" });
-  const directory = await lstat(nodesDirectory).catch(missing);
-  if (directory && !directory.isDirectory()) throw Object.assign(new Error("节点目录必须是普通文件夹"), { status: 403 });
-  const marker = await lstat(resolve(nodesDirectory, name + ".disabled")).catch(missing);
-  if (marker && !includeDisabled) throw Object.assign(new Error("节点已禁用"), { status: 404, code: "ENOENT" });
-  const asset = binding?.asset;
-  let bytes: Buffer;
-  let installedAt = 0;
-  if (asset) bytes = asset.bytes;
-  else {
-    const path = resolve(nodesDirectory, name + ".umd.js");
-    const file = await lstat(path).catch(missing);
-    if (!file) throw Object.assign(new Error("节点不存在"), { status: 404, code: "ENOENT" });
-    if (!file.isFile()) throw Object.assign(new Error("节点文件无效"), { status: 400 });
-    if (file.size > 20 * 1024 * 1024) throw Object.assign(new Error("节点文件不能超过 20 MB"), { status: 400 });
-    installedAt = file.mtimeMs;
-    bytes = await readFile(path);
-  }
-  if (bytes.length > 20 * 1024 * 1024) throw Object.assign(new Error("节点文件不能超过 20 MB"), { status: 400 });
-  const source = bytes.toString("utf8");
-  const revision = asset?.digest ?? createHash("sha256").update(bytes).digest("hex");
-  return { source, bytes, ...parseNodeDeclaration(source), installedAt, revision, enabled: !marker, origin: asset ? "module" : "disk" };
+  const path = resolve(nodesDirectory, `${name}.umd.js`);
+  const file = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") throw Object.assign(error, { status: 404, message: "节点不存在" });
+    throw error;
+  });
+  if (!file.isFile()) throw Object.assign(new Error("节点文件无效"), { status: 400 });
+  if (file.size > 20 * 1024 * 1024) throw Object.assign(new Error(t`节点文件不能超过 20 MB`), { status: 400 });
+  // ACT: 当前整包读取，内存开销随节点总体积增长；节点变多或包变大时改为只读首行。
+  const source = await readFile(path, "utf8");
+  if (Buffer.byteLength(source, "utf8") > 20 * 1024 * 1024) throw Object.assign(new Error(t`节点文件不能超过 20 MB`), { status: 400 });
+  return { source, metadata: parseNodeMetadata(source), file };
 }
 
 function nodeDetails(name: string, metadata: Record<string, unknown>, installedAt: number) {
@@ -82,7 +45,6 @@ function nodeDetails(name: string, metadata: Record<string, unknown>, installedA
   return {
     name,
     installedAt: conf.get("pluginInstalledAt", {})[`node:${name}`] ?? installedAt,
-    projectKind: typeof metadata.projectKind === "string" ? metadata.projectKind : undefined,
     displayName: typeof metadata.displayName === "string" && metadata.displayName.trim() ? metadata.displayName : name,
     version: typeof metadata.version === "string" ? metadata.version.trim() : "",
     author: typeof metadata.author === "string" ? metadata.author : "",
@@ -93,15 +55,8 @@ function nodeDetails(name: string, metadata: Record<string, unknown>, installedA
 }
 
 export async function readNode(name: string) {
-  const { metadata, slotMetadata, installedAt, revision, enabled, origin } = await readNodePackage(name, true);
-  return { ...nodeDetails(name, metadata, installedAt), ...slotMetadata, revision, enabled, origin };
-}
-
-export function parseNodeModels(source: string) {
-  const { localModels, serverTool } = parseNodeMetadata(source);
-  const toolHeader = typeof serverTool === "string" ? serverTool.match(/^\/\*! toonflowTool:([^\r\n]*) \*\/(?:\r?\n|$)/)?.[1] : undefined;
-  try { return mergeLocalModelDeclarations(localModels, toolHeader ? JSON.parse(toolHeader).localModels : undefined); }
-  catch (cause) { throw Object.assign(new Error("节点或配套工具的本地模型声明无效或冲突", { cause }), { status: 400 }); }
+  const { metadata, file } = await readNodePackage(name);
+  return nodeDetails(name, metadata, file.mtimeMs);
 }
 
 export function parseNodeServerTool(source: string, name: string) {
@@ -118,32 +73,31 @@ export function parseNodeServerTool(source: string, name: string) {
 }
 
 export async function listNodeServerTools() {
-  const result: { name: string; displayName: string; revision: string; loadError?: string }[] = [];
-  for (const name of await listNodeNames()) {
-    let revision = "";
-    try {
-      const bundle = await readNodePackage(name);
-      revision = bundle.revision;
-      const tool = parseNodeServerTool(bundle.source, name);
-      if (tool) result.push({ name, revision, displayName: tool.metadata.displayName });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      // 保留故障节点的名称，不能静默改用同名全局工具。
-      result.push({ name, revision, displayName: name, loadError: errorFromCause(error).message });
-    }
+  const files = await readdir(nodesDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const result: { name: string; displayName: string }[] = [];
+  for (const entry of files.filter(file => file.isFile() && /^[a-z][a-zA-Z0-9]*\.umd\.js$/.test(file.name)).sort((left, right) => left.name.localeCompare(right.name))) {
+    const name = entry.name.slice(0, -7);
+    if (files.some(file => file.name === `${name}.disabled`)) continue;
+    const bundle = await readNodePackage(name);
+    const tool = parseNodeServerTool(bundle.source, name);
+    if (tool) result.push({ name, displayName: tool.metadata.displayName });
   }
   return result;
 }
 
-export async function loadNodeServerTool(name: string, expectedRevision?: string) {
+export async function loadNodeServerTool(name: string) {
+  nodeNameSchema.parse(name);
+  const disabled = await lstat(resolve(nodesDirectory, `${name}.disabled`)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+  if (disabled) throw Object.assign(new Error(t`节点 ${name} 未启用`), { status: 400 });
   const bundle = await readNodePackage(name);
-  if (expectedRevision && bundle.revision !== expectedRevision) throw new Error("节点已更新，请重试");
   const tool = parseNodeServerTool(bundle.source, name);
   if (!tool) throw Object.assign(new Error(t`节点 ${name} 没有配套服务工具，请重新安装完整节点`), { status: 400 });
   const revision = createHash("sha256").update(tool.source).digest("hex");
   // ACT: 仅缓存已安装可信节点内的同名服务，源码修订使用独立文件；不写全局工具、不清理旧修订或用户作品。
   let directory = nodesDirectory;
-  if (bundle.origin === "module") await mkdir(directory, { recursive: true });
   for (const segment of ["pluginResources", name]) {
     const parent = await lstat(directory);
     if (!parent.isDirectory() || parent.isSymbolicLink()) throw Object.assign(new Error(t`节点服务缓存目录无效`), { status: 403 });
@@ -160,8 +114,8 @@ export async function loadNodeServerTool(name: string, expectedRevision?: string
   }
   if (!(await lstat(path)).isFile()) throw Object.assign(new Error(t`节点服务缓存文件无效`), { status: 403 });
   if (await readFile(path, "utf8") !== tool.source) throw Object.assign(new Error(t`节点服务缓存与已安装修订不一致`), { status: 409 });
-  const loaded = await loadToolModule(path, tool.metadata, { kind: "node", name, revision: bundle.revision });
-  return { ...loaded, config: validateToolConfig(loaded.plugin, getNodeConfig(nodeDetails(name, bundle.metadata, bundle.installedAt))) };
+  const loaded = await loadToolModule(path, tool.metadata);
+  return { ...loaded, config: validateToolConfig(loaded.plugin, getNodeConfig(nodeDetails(name, bundle.metadata, bundle.file.mtimeMs))) };
 }
 
 export function configFields(rules: ConfigRule[], conditional = false): { rule: ConfigRule; conditional: boolean }[] {

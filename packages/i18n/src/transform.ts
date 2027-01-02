@@ -118,22 +118,10 @@ function analyze(source: string, id: string) {
     }
   }
 
-  // translate 的条件分支和默认值也可能是消息键。只收集返回值，不改写条件或动态参数。
-  function collectMessageArgument(node?: Node) {
-    if (node?.type === "StringLiteral" && hasChinese(node.value)) messages.add(node.value);
-    if (node?.type === "ConditionalExpression") {
-      collectMessageArgument(node.consequent);
-      collectMessageArgument(node.alternate);
-    }
-    if (node?.type === "LogicalExpression") {
-      if (node.operator !== "&&") collectMessageArgument(node.left);
-      collectMessageArgument(node.right);
-    }
-  }
-
   function collectExplicit(node: Node) {
     if (node.type === "CallExpression" && node.callee.type === "Identifier" && ["translate", "t", "msg"].includes(node.callee.name)) {
-      collectMessageArgument(node.arguments[0]);
+      const message = node.arguments[0];
+      if (message?.type === "StringLiteral" && hasChinese(message.value)) messages.add(message.value);
     }
     if (node.type === "TaggedTemplateExpression" && node.tag.type === "Identifier" && ["t", "msg"].includes(node.tag.name)) {
       const template = node.quasi.quasis.map((part, index) => `${node.quasi.expressions.length ? escapeMessageText(part.value.cooked ?? part.value.raw) : part.value.cooked ?? part.value.raw}${index < node.quasi.expressions.length ? `{${index}}` : ""}`).join("");
@@ -157,8 +145,6 @@ function analyze(source: string, id: string) {
       if (node.type === "TaggedTemplateExpression" && node.tag.type === "Identifier" && ["t", "msg"].includes(node.tag.name)) {
         const template = node.quasi.quasis.map((part, index) => `${node.quasi.expressions.length ? escapeMessageText(part.value.cooked ?? part.value.raw) : part.value.cooked ?? part.value.raw}${index < node.quasi.expressions.length ? `{${index}}` : ""}`).join("");
         if (hasChinese(template)) messages.add(template);
-        // 参数里嵌套的 t/msg/translate 只收集词条，不改写代码。
-        for (const expression of node.quasi.expressions) collectExplicit(expression);
         return;
       }
       if (node.type === "CallExpression") {
@@ -171,27 +157,15 @@ function analyze(source: string, id: string) {
             if (value !== sliceNode(argument, code)) replace(offset + argument.start!, offset + argument.end!, value);
           }
         }
-        if (callee.type === "Identifier" && ["showNodeError", "reportError", "errorMessage"].includes(callee.name)) {
+        if (callee.type === "Identifier" && ["showNodeError", "errorMessage"].includes(callee.name)) {
           for (const argument of node.arguments.slice(callee.name === "showNodeError" ? 0 : 1, 2)) {
             const value = displayExpression(argument, code);
             if (value !== sliceNode(argument, code)) replace(offset + argument.start!, offset + argument.end!, value);
           }
         }
         if (callee.type === "Identifier" && ["translate", "t", "msg"].includes(callee.name)) {
-          collectMessageArgument(node.arguments[0]);
-        }
-        // markMessages(value) 原样返回数据，只把其中的中文字面量收进字典，显示时由调用方 translate。
-        if (callee.type === "Identifier" && callee.name === "markMessages") {
-          const collectLiterals = (child: Node) => {
-            if (child.type === "ObjectProperty" && excludedName.test(propertyName(child) ?? "")) return;
-            if (child.type === "StringLiteral" && hasChinese(child.value)) messages.add(child.value);
-            if (child.type === "TemplateLiteral" && !child.expressions.length && hasChinese(child.quasis[0]?.value.cooked ?? "")) messages.add(child.quasis[0]!.value.cooked!);
-            for (const value of Object.values(child)) {
-              if (Array.isArray(value)) { for (const item of value) if (item && typeof item === "object" && "type" in item) collectLiterals(item as Node); }
-              else if (value && typeof value === "object" && "type" in value) collectLiterals(value as Node);
-            }
-          };
-          for (const argument of node.arguments) collectLiterals(argument as Node);
+          const message = node.arguments[0];
+          if (message?.type === "StringLiteral" && hasChinese(message.value)) messages.add(message.value);
         }
       }
       if (node.type === "NewExpression" && node.callee.type === "Identifier" && /^(?:Error|TypeError|RangeError|DOMException)$/.test(node.callee.name)) {

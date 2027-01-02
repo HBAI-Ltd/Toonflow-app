@@ -1,7 +1,7 @@
 import { provide, shallowRef, watch, type InjectionKey } from "vue";
 import { translate } from "@toonflow/i18n/vue";
-import type { PluginExistence, PluginIdentity } from "@toonflow/contracts/channel";
-import type { PluginUploadDraft } from "@toonflow/contracts/pluginDevelopment";
+import type { PluginExistence, PluginIdentity } from "@toonflow/server/channel";
+import type { PluginUploadDraft } from "@toonflow/server/pluginDevelopment";
 import http from "@/lib/http";
 import { toonflowAccountToken } from "@/stores/settings";
 import type { Plugin } from "./types";
@@ -23,7 +23,7 @@ export function providePluginUpload() {
   provide(openPluginUploadKey, async (load, signal) => {
     if (pending.value || preparing) return { status: "dialogBusy" };
     const token = toonflowAccountToken.value;
-    if (!token) throw new Error(translate("请先在账号与余额中登录 Toonflow 账号"));
+    if (!token) throw new Error(translate("请先在账号与余额中登录名导漫剧创客AI 账号"));
     preparing = true;
     try {
       const { source, fileName, ...plugin } = await load();

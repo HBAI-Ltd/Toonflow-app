@@ -1,11 +1,12 @@
 <template>
   <section class="nodeMenuSettings" aria-labelledby="nodeMenuTitle" :aria-busy="loading">
     <div class="menuHeader">
-      <p class="description">拖动可调整顺序或移入子菜单，点击眼睛可隐藏节点。修改后自动保存。</p>
+      <h3 id="nodeMenuTitle">节点菜单管理</h3>
       <div class="menuActions">
         <el-button text size="small" :icon="IconRestore" :disabled="loading || !!loadError" @click="resetMenu">恢复默认</el-button>
       </div>
     </div>
+    <p class="description">像右键菜单一样整理节点。拖动调整顺序或移入子菜单，点击眼睛隐藏，修改后自动保存。</p>
     <div v-if="loadError" class="loadError" role="alert">
       <span>{{ loadError }}</span>
       <el-button size="small" :loading="loading" @click="loadNodes">重试</el-button>
@@ -28,11 +29,10 @@
           </header>
           <div class="menuList">
             <div
-              v-for="(item, index) in column.items"
+              v-for="item in column.items"
               :key="item.id"
               class="menuRow"
               :class="{
-                touchRow: touchScreen,
                 selectedItem: selectedId === item.id || openGroups.includes(item.id),
                 editingItem: editingId === item.id,
                 hiddenItem: item.hidden,
@@ -53,14 +53,6 @@
                 <span v-if="item.type && disabledTypes.has(item.type)" class="itemStatus" title="已停用">停用</span>
               </button>
               <div class="rowActions" @dragstart.stop.prevent>
-                <template v-if="touchScreen">
-                  <button class="rowAction" type="button" aria-label="上移" title="上移" :disabled="index === 0" @click.stop="shiftItem(item, -1)">
-                    <icon-arrow-up :size="14" aria-hidden="true" />
-                  </button>
-                  <button class="rowAction" type="button" aria-label="下移" title="下移" :disabled="index === column.items.length - 1" @click.stop="shiftItem(item, 1)">
-                    <icon-arrow-down :size="14" aria-hidden="true" />
-                  </button>
-                </template>
                 <el-popover
                   :visible="editingId === item.id"
                   trigger="click"
@@ -74,7 +66,7 @@
                   @afterEnter="focusName">
                   <template #reference>
                     <button class="rowAction" type="button" :aria-label="`编辑${item.label}`" title="编辑" @click.stop>
-                      <icon-pencil :size="14" aria-hidden="true" />
+                      <icon-edit :size="14" aria-hidden="true" />
                     </button>
                   </template>
                   <div v-if="editing?.item.id === item.id" class="menuItemEditor" @keydown.stop @keydown.esc="setEditingVisible(item.id, false)">
@@ -131,10 +123,9 @@ import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconPencil, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi, IconCube3dSphere, IconMovie, IconArrowUp, IconArrowDown } from "@tabler/icons-vue";
-import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@toonflow/contracts/nodeMenu";
+import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconCube3dSphere, IconPhotoAi, IconCameraAi } from "@tabler/icons-vue";
+import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@toonflow/server/nodeMenu";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
-import { touchScreen } from "@/lib/platform";
 
 type MenuEntry = { item: NodeMenuItem; parentId: string; depth: number; siblings: NodeMenuItem[]; index: number; path: string[] };
 type MenuColumn = { id: string; depth: number; label: string; items: NodeMenuItem[] };
@@ -146,10 +137,9 @@ const nodeIcons: Record<string, Component> = {
   "remote-videoNode": IconVideo,
   "remote-audioNode": IconMusic,
   "remote-audioGenerationNode": IconMusicBolt,
+  "remote-director3dNode": IconCube3dSphere,
   "remote-imageGenerationNode": IconPhotoAi,
   "remote-videoGenerationNode": IconCameraAi,
-  "remote-frameAnalysisNode": IconMovie,
-  "remote-trumanMap": IconCube3dSphere,
 };
 const installedNodes = ref<{ type: string; label: string; enabled: boolean }[]>([]);
 const installedTypes = computed(() => new Set(installedNodes.value.map(node => node.type)));
@@ -290,13 +280,6 @@ function moveEntry(entry: MenuEntry, parentId: string, index: number) {
   saveMenu();
 }
 
-// ACT: 触屏不能依赖原生拖放，只补同级上移、下移；移入或移出子菜单仍用拖动，后续可加「移到…」目标选择。
-function shiftItem(item: NodeMenuItem, offset: -1 | 1) {
-  const entry = menuEntries.value.find(entry => entry.item.id === item.id);
-  const index = entry ? entry.index + (offset > 0 ? 2 : -1) : -1;
-  if (entry && index >= 0 && index <= entry.siblings.length) moveEntry(entry, entry.parentId, index);
-}
-
 function saveMenu() {
   updateGeneralSettings({ nodeMenu: serializeNodeMenu(menuItems.value, installedTypes.value) });
 }
@@ -368,18 +351,14 @@ async function loadNodes() {
   const request = ++loadRequest;
   loading.value = true;
   try {
-    const { data } = await axios.get<{ code: number; data: { name: string; displayName: string; enabled?: boolean; slotOnly?: boolean }[] }>("/api/nodes/get", {
+    const { data } = await axios.get<{ code: number; data: { name: string; displayName: string; enabled?: boolean }[] }>("/api/nodes/get", {
       headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" },
     });
     if (request !== loadRequest) return;
     if (data.code !== 200 || !Array.isArray(data.data) || data.data.some(node => !node || typeof node.name !== "string" || !/^[a-z][a-zA-Z0-9]*$/.test(node.name))) {
       throw new Error("节点列表格式错误");
     }
-    installedNodes.value = data.data.filter(node => !node.slotOnly).map(node => ({
-      type: `remote-${node.name}`,
-      label: typeof node.displayName === "string" && node.displayName ? node.displayName : node.name,
-      enabled: node.enabled !== false,
-    }));
+    installedNodes.value = data.data.map(node => ({ type: `remote-${node.name}`, label: typeof node.displayName === "string" && node.displayName ? node.displayName : node.name, enabled: node.enabled !== false }));
     loadError.value = "";
   } catch {
     if (request === loadRequest) loadError.value = "节点列表读取失败，请重试。已保存的菜单配置仍会保留。";
@@ -408,11 +387,10 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px 12px;
+    gap: 12px;
     flex-wrap: wrap;
-    margin-bottom: 12px;
 
-    .description { margin: 0; flex: 1 1 280px; }
+    h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--el-text-color-primary); }
     .menuActions {
       display: flex;
       gap: 4px;
@@ -442,12 +420,8 @@ onBeforeUnmount(() => {
     background-image: radial-gradient(var(--el-border-color) 0.7px, transparent 0.7px);
     background-size: 12px 12px;
 
-    @container generalGroup (max-width: 300px) {
-      padding: 6px;
-    }
-
     .menuCard {
-      flex: 0 0 min(224px, 100%);
+      flex: 0 0 224px;
       min-width: 0;
       padding: 6px;
       border: 1px solid var(--el-border-color-light);
@@ -484,6 +458,7 @@ onBeforeUnmount(() => {
           outline: none;
 
           &:hover, &.selectedItem { background: var(--el-fill-color); }
+          &:focus-within { box-shadow: inset 0 0 0 2px var(--el-color-primary); }
           &.draggingItem { opacity: 0.35; }
           &.hiddenItem {
             .itemIcon, .itemLabel, .submenuArrow { opacity: 0.4; }
@@ -491,7 +466,6 @@ onBeforeUnmount(() => {
           }
           &:hover, &:focus-within, &.editingItem {
             .itemSelect { padding-right: 76px; }
-            &.touchRow .itemSelect { padding-right: 136px; }
             .submenuArrow { opacity: 0; }
             .rowActions { background: var(--el-fill-color); }
             .rowActions .rowAction { opacity: 1; pointer-events: auto; }
@@ -526,8 +500,7 @@ onBeforeUnmount(() => {
             cursor: inherit;
 
             .itemIcon { flex-shrink: 0; }
-            .itemLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
-            &:focus-visible .itemLabel { opacity: 1; text-decoration: underline 2px; text-underline-offset: 2px; }
+            .itemLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
             .itemStatus { flex-shrink: 0; color: var(--el-text-color-placeholder); font-size: 10px; }
           }
           .rowActions {
@@ -557,7 +530,6 @@ onBeforeUnmount(() => {
               transition: opacity 0.12s, background 0.12s;
 
               &.isHidden { opacity: 1; pointer-events: auto; color: var(--el-text-color-placeholder); }
-              &:disabled, &:disabled:hover { color: var(--el-text-color-disabled); background: transparent; cursor: not-allowed; }
               &:hover, &:focus-visible { color: var(--el-color-primary); background: var(--el-fill-color-dark); }
               &.deleteButton:hover, &.deleteButton:focus-visible { color: var(--el-color-danger); background: var(--el-color-danger-light-9); }
             }

@@ -1,7 +1,6 @@
 import { lstat, readFile } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
-import { localModelDefinitionsSchema } from "@toonflow/plugin-server/localModels";
 import { parse } from "@babel/parser";
 import { t } from "@/lib/i18n";
 import conf from "@/utils/conf";
@@ -34,7 +33,6 @@ export async function resolveExtPath(name: string, directory = extDirectory) {
   return paths[0]!;
 }
 const metadataSchema = z.object({
-  localModels: localModelDefinitionsSchema.optional(),
   id: extNameSchema,
   displayName: z.string().trim().min(1),
   extensions: z.array(z.string().regex(/^[a-z0-9]+$/)),
@@ -98,7 +96,7 @@ export function validateExtSource(source: string, name: string) {
       if (!["comments", "leadingComments", "trailingComments", "innerComments", "loc", "extra"].includes(key)) pending.push(child);
     }
   }
-  throw Object.assign(new Error("文件不是兼容的 Toonflow 文件扩展，请使用扩展脚手架构建并保留原文件名"), { status: 400 });
+  throw Object.assign(new Error("文件不是兼容的名导漫剧创客AI 文件扩展，请使用扩展脚手架构建并保留原文件名"), { status: 400 });
 }
 
 export async function readExt(name: string) {

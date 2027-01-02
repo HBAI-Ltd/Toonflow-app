@@ -94,7 +94,7 @@ import { translate } from "@toonflow/i18n/vue";
 import { IconChevronRight, IconSearch } from "@tabler/icons-vue";
 import { modelIcon } from "@toonflow/model-icons";
 import DOMPurify from "dompurify";
-import type { ModelData, ModelPriceStep, ModelType } from "@toonflow/contracts/channel";
+import type { ModelData, ModelPriceStep, ModelType } from "@toonflow/server/channel";
 import http from "@/lib/http";
 
 const props = withDefaults(defineProps<{ visible: boolean; token: string; scope?: "all" | "text" | "media" }>(), { scope: "all" });
@@ -246,7 +246,6 @@ defineExpose({ refresh });
 
       .modelHeader {
         display: flex;
-        flex-wrap: wrap;
         align-items: flex-start;
         gap: 12px;
         min-width: 0;
@@ -262,7 +261,7 @@ defineExpose({ refresh });
         }
 
         .modelHeading {
-          flex: 1 1 6em;
+          flex: 1;
           min-width: 0;
 
           h3 { margin: 0 0 5px; color: var(--el-text-color-primary); font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
@@ -301,7 +300,7 @@ defineExpose({ refresh });
 
         .billingSummary {
           display: grid;
-          flex: 1 1 auto;
+          flex: 1;
           gap: 6px;
           min-width: 0;
           font-size: 12px;
@@ -370,7 +369,7 @@ defineExpose({ refresh });
 .modelDetailsDialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 48px);
+  max-height: calc(100dvh - 48px);
 
   .el-dialog__header { flex-shrink: 0; }
 
@@ -381,7 +380,7 @@ defineExpose({ refresh });
   }
 
   @media (max-width: 600px) {
-    max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
+    max-height: calc(100dvh - 32px);
   }
 }
 </style>

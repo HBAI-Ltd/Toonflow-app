@@ -11,7 +11,16 @@ export function boneShaft(name: string, start: Triple, end: Triple, radius: numb
 }
 
 export function boneGroups(name: string, bones: ModelPart[]): ModelPart[] {
-  return bones.length ? [combineMeshes(name, specimenBone, bones)] : [];
+  const result: ModelPart[] = [];
+  let batch: ModelPart[] = [], vertices = 0, indices = 0;
+  for (const bone of bones) {
+    if (batch.length && (vertices + bone.vertices!.length > 480 || indices + bone.indices!.length > 2800)) {
+      result.push(combineMeshes(`${name}${result.length + 1}`, specimenBone, batch)); batch = []; vertices = 0; indices = 0;
+    }
+    batch.push(bone); vertices += bone.vertices!.length; indices += bone.indices!.length;
+  }
+  if (batch.length) result.push(combineMeshes(`${name}${result.length + 1}`, specimenBone, batch));
+  return result;
 }
 
 export function neuralArch(position: Triple, radius: number, depth: number): ModelPart {

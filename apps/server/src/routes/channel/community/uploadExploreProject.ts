@@ -13,5 +13,4 @@ const fields = {
 const schema = z.strictObject(fields);
 
 export default Router().post("/", validateFields(fields), (req, res) => channelRequest(req, res,
-  (source, options) => source.uploadExploreProject(schema.parse(req.body), options), true,
-  (source, options) => source.uploadExploreProject(schema.parse(req.body), options)));
+  (source, options) => source.uploadExploreProject(schema.parse(req.body), options), true));

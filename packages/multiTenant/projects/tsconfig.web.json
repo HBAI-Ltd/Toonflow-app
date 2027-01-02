@@ -1,8 +1,0 @@
-{
-  "extends": "../../../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
-  },
-  "include": ["admin/**/*.ts", "admin/**/*.vue", "teamAdmin/**/*.ts", "teamAdmin/**/*.vue", "member/**/*.ts", "member/**/*.vue"]
-}

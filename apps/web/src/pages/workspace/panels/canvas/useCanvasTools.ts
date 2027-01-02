@@ -1,27 +1,21 @@
 import { inject, nextTick, watch, type Ref } from "vue";
-import { useVueFlow, type GraphNode, type XYPosition } from "@vue-flow/core";
-import { connectionError, mountPendingNodes, useNodeToolsContext } from "@toonflow/nodes-scaffold/runtime";
+import { useVueFlow, type XYPosition } from "@vue-flow/core";
+import { useNodeEvent, useNodeToolsContext, validateConnection } from "@toonflow/nodes-scaffold/runtime";
 import { canvasSchemas, isNodeToolAllowed, type CanvasContext, type CanvasToolCall } from "@toonflow/tool-canvas/runtime";
 import { asrRequestSchema } from "@toonflow/tools-scaffold/runtime";
-import { pluginDevelopmentSchema, type PluginInstallPreview, type PluginUploadDraft } from "@toonflow/contracts/pluginDevelopment";
+import { pluginDevelopmentSchema, type PluginInstallPreview, type PluginUploadDraft } from "@toonflow/server/pluginDevelopment";
 import { isBrowserAudioAsrSupported, transcribeBrowserAudio } from "@toonflow/asr";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import http from "@/lib/http";
 import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";
 import { openPluginUploadKey } from "@/components/settings/panels/pluginMarket/marketUpload";
-import { useWorkspaceProject } from "@/stores/workspace";
+import { useWorkspaceStore } from "@/stores/workspace";
 import { agentNodeToolPermissions } from "@/stores/settings";
 import { arrangeCanvas } from "./arrangeCanvas";
-import type { FitCanvasView } from "./useCanvasView";
-import { deleteCanvasNodes } from "./selectionNodes";
-import { canConnectNode, mountRemoteNode } from "./useDeferredNodes";
 import { canvasEdgeSummary, canvasNodeSummary, createCanvasQueries, isCanvasRead } from "./canvasQueries";
 
 export function useCanvasTools(options: {
-  fitView: FitCanvasView;
   availableNodes: Ref<{ type: string; label: string }[]>;
-  nodes: Ref<GraphNode[]>;
-  findNode(id: string): GraphNode | undefined;
   flushSave(): Promise<void>;
   reloadPlugin(type: "node" | "tool", name: string): Promise<void>;
   menu(): {
@@ -32,23 +26,21 @@ export function useCanvasTools(options: {
     renameCanvas(canvasId: string, name: string, signal?: AbortSignal): Promise<void>;
   };
   getCanvasBinding(): { id: string; signal: AbortSignal };
-  resolveCanvasContext?(id: string, signal?: AbortSignal): Promise<CanvasContext | undefined>;
+  resolveCanvasContext?(id: string): CanvasContext | undefined;
 }) {
   const flow = useVueFlow();
-  const project = useWorkspaceProject();
+  const workspaceStore = useWorkspaceStore();
   const openPluginUpload = inject(openPluginUploadKey)!;
   const getNodeTools = useNodeToolsContext();
   let nodeRevision = 0;
   let edgeRevision = 0;
-  // ACT: 同一实例的所有 Agent/MCP 上下文共用队列；不同画布各自执行，互不等待。
-  let callQueue = Promise.resolve();
   // 只跟踪列表结构，不深读节点 data；批量更新合并到同一 tick。
-  watch(options.nodes, () => nodeRevision++);
+  watch(flow.nodes, () => nodeRevision++, { deep: 1 });
   watch(flow.edges, () => edgeRevision++, { deep: 1 });
   const readCanvas = createCanvasQueries({
-    nodes: () => options.nodes.value,
+    nodes: () => flow.nodes.value,
     edges: () => flow.edges.value,
-    findNode: options.findNode,
+    findNode: flow.findNode,
     viewport: () => flow.viewport.value,
     selectedCount: () => flow.getSelectedNodes.value.length,
     nodeRevision: () => nodeRevision,
@@ -60,7 +52,7 @@ export function useCanvasTools(options: {
   });
 
   function findNode(nodeId: string) {
-    const node = options.findNode(nodeId);
+    const node = flow.findNode(nodeId);
     if (!node) throw new Error(`节点不存在：${nodeId}`);
     return node;
   }
@@ -86,86 +78,62 @@ export function useCanvasTools(options: {
       tools: [],
       getNodeLabel(nodeId) {
         if (redirected) return redirected.getNodeLabel?.(nodeId);
-        const node = options.findNode(nodeId);
+        const node = flow.findNode(nodeId);
         const label = node?.data.label ?? node?.label;
         return typeof label === "string" && label.trim() ? label : undefined;
       },
       async call(request, signal) {
+        if (redirected) return redirected.call(request, signal);
         const changesCanvas = request.name === "addCanvas" || request.name === "switchCanvas" || request.name === "renameCanvas";
-        let callSignal: AbortSignal | undefined;
+        // ACT: 生成、转写、插件开发等长耗时操作按实际执行时长自动顺延，不设固定总时限；仅在用户停止或画布/工作区切换时取消。
+        const callSignal = AbortSignal.any([workspaceSignal, ...(changesCanvas ? [] : [canvasSignal]), ...(signal ? [signal] : [])]);
         let cancel = () => {};
         try {
-          workspaceSignal.throwIfAborted();
-          signal?.throwIfAborted();
-          if (request.name !== "switchCanvas" && Object.hasOwn(canvasSchemas, request.name) && request.args.canvasId !== undefined) {
-            const { canvasId: targetId, ...args } = request.args;
-            if (typeof targetId !== "string" || !targetId || targetId.length > 256) throw new Error("画布 ID 无效");
-            const targetSignal = AbortSignal.any([workspaceSignal, ...(signal ? [signal] : [])]);
-            const target = await options.resolveCanvasContext?.(targetId, targetSignal);
-            targetSignal.throwIfAborted();
-            if (!target) throw new Error("目标画布不可用");
-            return await target.call({ name: request.name, args }, targetSignal);
-          }
-          if (redirected) return await redirected.call(request, signal);
           canvasSignal.throwIfAborted();
-          // ACT: 转写按音频时长运行，复用 ASR 的停滞与收尾超时，不套用画布操作的总时限。
-          callSignal = AbortSignal.any([workspaceSignal, ...(changesCanvas ? [] : [canvasSignal]), ...(request.name === "transcribeAudio" ? [] : [AbortSignal.timeout(request.name === "developPlugin" ? 360000 : 120000)]), ...(signal ? [signal] : [])]);
+          id = options.getCanvasBinding().id;
           callSignal.throwIfAborted();
-          const executionSignal = callSignal;
-          const pending = callQueue.then(async () => {
-            executionSignal.throwIfAborted();
-            canvasSignal.throwIfAborted();
-            id = options.getCanvasBinding().id;
-            const result = await execute(request, executionSignal, id);
-            executionSignal.throwIfAborted();
-            if (!isCanvasRead(request.name) && !["selectNodes", "transcribeAudio", "developPlugin"].includes(request.name)) await options.flushSave();
-            executionSignal.throwIfAborted();
-            return result;
-          });
-          // 取消可以立即回传，但队列仍等待已开始的操作收尾，避免同画布交叉写入。
-          callQueue = pending.then(() => {}, () => {});
-          let result = await Promise.race([
-            pending,
+          return await Promise.race([
+            Promise.resolve().then(async () => {
+              canvasSignal.throwIfAborted();
+              let result = await execute(request, callSignal, id);
+              callSignal.throwIfAborted();
+              if (changesCanvas) {
+                const nextContext = options.resolveCanvasContext?.(String(result));
+                if (nextContext) {
+                  redirected = nextContext;
+                  return nextContext.call({ name: "getCanvas", args: {} }, callSignal);
+                }
+                const binding = options.getCanvasBinding();
+                if (binding.id !== result) throw Object.assign(new Error("画布已再次切换，请重新发送消息"), { code: "CANVAS_UNAVAILABLE" });
+                id = binding.id;
+                canvasSignal = binding.signal;
+                canvasSignal.throwIfAborted();
+                result = await execute({ name: "getCanvas", args: {} }, callSignal, id);
+              }
+              if (!isCanvasRead(request.name) && !["selectNodes", "transcribeAudio", "developPlugin"].includes(request.name)) await options.flushSave();
+              callSignal.throwIfAborted();
+              canvasSignal.throwIfAborted();
+              return result;
+            }),
             new Promise<never>((_resolve, reject) => {
-              cancel = () => reject(executionSignal.reason);
-              executionSignal.addEventListener("abort", cancel, { once: true });
+              cancel = () => reject(callSignal.reason);
+              callSignal.addEventListener("abort", cancel, { once: true });
             }),
           ]);
-          callSignal.throwIfAborted();
-          if (changesCanvas) {
-            // 释放原画布队列后再读取目标，避免切换/重命名时嵌套等待同一队列。
-            const nextContext = await options.resolveCanvasContext?.(String(result), callSignal);
-            callSignal.throwIfAborted();
-            if (nextContext) {
-              redirected = nextContext;
-              return await nextContext.call({ name: "getCanvas", args: {} }, callSignal);
-            }
-            const binding = options.getCanvasBinding();
-            if (binding.id !== result) throw Object.assign(new Error("画布已再次切换，请重新发送消息"), { code: "CANVAS_UNAVAILABLE" });
-            id = binding.id;
-            canvasSignal = binding.signal;
-            result = await execute({ name: "getCanvas", args: {} }, callSignal, id);
-          }
-          canvasSignal.throwIfAborted();
-          return result;
         } catch (error) {
-          if (workspaceSignal.aborted) throw Object.assign(new Error("工作区已关闭或切换，本轮画布操作已停止"), { code: "WORKSPACE_UNAVAILABLE" });
           if (signal?.aborted) throw signal.reason;
-          if (canvasSignal.aborted || callSignal?.aborted) {
+          if (canvasSignal.aborted || workspaceSignal.aborted || callSignal.aborted) {
             throw Object.assign(new Error(error instanceof Error ? error.message : "画布已不可用，请重新发送消息"), { code: "CANVAS_UNAVAILABLE" });
           }
           throw error;
         } finally {
-          callSignal?.removeEventListener("abort", cancel);
+          callSignal.removeEventListener("abort", cancel);
         }
       },
-    };
+      };
   }
 
   async function execute(request: CanvasToolCall, signal: AbortSignal, canvasId: string): Promise<unknown> {
-    signal.throwIfAborted();
-    // 画布延后挂载的节点先全部挂上：Agent 看到的节点函数、做的复制和删除都要用节点自己的组件。
-    await mountPendingNodes(flow);
     signal.throwIfAborted();
     if (!canvasId && !["getCanvas", "addCanvas", "switchCanvas", "developPlugin"].includes(request.name)) throw new Error("请先选择画布");
     if (isCanvasRead(request.name)) {
@@ -176,7 +144,7 @@ export function useCanvasTools(options: {
     switch (request.name) {
       case "developPlugin": {
         const args = pluginDevelopmentSchema.parse(request.args);
-        const directory = project.value?.directory;
+        const directory = workspaceStore.project?.directory;
         if (!directory) throw new Error("请先选择工作目录");
         const develop = <T>(action: typeof args.action | "previewInstall" = args.action, installDigest?: string) =>
           http<T>({ method: "POST", url: "/api/plugins/develop", data: { directory, ...args, action, installDigest }, signal, timeout: 360000 });
@@ -203,7 +171,7 @@ export function useCanvasTools(options: {
       case "transcribeAudio": {
         const { path, lang } = asrRequestSchema.parse(request.args);
         if (!isBrowserAudioAsrSupported()) throw new Error("当前浏览器或 WebView 不支持音频文件语音识别");
-        const directory = project.value?.directory;
+        const directory = workspaceStore.project?.directory;
         if (!directory) throw new Error("请先选择工作目录");
         const content = await useWorkspaceFiles(directory).read(path);
         signal.throwIfAborted();
@@ -234,20 +202,38 @@ export function useCanvasTools(options: {
       }
       case "addNode": {
         const args = canvasSchemas.addNode.parse(request.args);
-        const type = options.availableNodes.value.find(node => node.type === args.type);
+        // ACT: 画布 registry 的远程节点带 "remote-" 前缀（见 canvas/index.vue:1388），
+        // 外部调用者（如 Harness executor）通常传裸类型名。兼容两种写法：
+        const type = options.availableNodes.value.find(node =>
+          node.type === args.type || node.type === `remote-${args.type}`,
+        );
         if (!type) throw new Error("节点类型未启用或尚未加载，请先查询 getCanvas");
         const id = crypto.randomUUID();
         flow.addNodes({ id, type: type.type, position: nodePosition(args.position), data: { label: args.label ?? type.label } });
-        await mountRemoteNode(flow, flow.findNode(id));
+        await nextTick();
         signal.throwIfAborted();
         return nodeInfo(id);
       }
       case "deleteNodes": {
         const { nodeIds } = canvasSchemas.deleteNodes.parse(request.args);
-        const nodes = [...new Set(nodeIds)].map(findNode);
-        const edges = await deleteCanvasNodes(flow, nodes, signal);
+        const idSet = new Set(nodeIds);
+        const nodes = nodeIds.map(findNode);
+        nodes.forEach(node => {
+          if (node.deletable === false) throw new Error(`节点不允许删除：${node.id}`);
+          if (flow.getNodes.value.some(item => item.parentNode === node.id && !idSet.has(item.id))) {
+            throw new Error(`请先删除此节点的子节点：${node.id}`);
+          }
+          if (flow.getConnectedEdges(node.id).some(edge => edge.deletable === false)) throw new Error(`节点存在不可删除的连接：${node.id}`);
+        });
+        for (const node of nodes) {
+          await useNodeEvent(node.id, flow).emit("delete");
+          signal.throwIfAborted();
+          if (flow.findNode(node.id) !== node) throw new Error("节点已被替换，请重新查询画布");
+        }
+        const edgeIds = flow.getEdges.value.filter(edge => idSet.has(edge.source) || idSet.has(edge.target)).map(edge => edge.id);
+        flow.removeNodes(nodeIds, true);
         await nextTick();
-        return { nodeIds, removedEdgeIds: edges.slice(0, 100).map(edge => edge.id), removedEdgeCount: edges.length, truncated: edges.length > 100 };
+        return { nodeIds, removedEdgeIds: edgeIds.slice(0, 100), removedEdgeCount: edgeIds.length, truncated: edgeIds.length > 100 };
       }
       case "moveNodes": {
         const { moves } = canvasSchemas.moveNodes.parse(request.args);
@@ -269,14 +255,15 @@ export function useCanvasTools(options: {
         const entries = connections.map(connection => {
           const sourceNode = findNode(connection.source);
           const targetNode = findNode(connection.target);
-          if (!flow.nodesConnectable.value || !canConnectNode(sourceNode) || !canConnectNode(targetNode)) {
+          if (!flow.nodesConnectable.value || sourceNode.connectable === false || targetNode.connectable === false) {
             throw new Error(`节点不允许连接：${connection.source} -> ${connection.target}`);
           }
           const existing = edges.find(edge => edge.source === connection.source && edge.target === connection.target
             && edge.sourceHandle === connection.sourceHandle && edge.targetHandle === connection.targetHandle);
           if (existing) return { id: existing.id, connection, isNew: false };
-          const reason = connectionError(connection, { sourceNode, targetNode, nodes: flow.getNodes.value, edges });
-          if (reason) throw new Error(`连接无效：${connection.source} -> ${connection.target}，${reason}`);
+          if (!validateConnection(connection, { sourceNode, targetNode, nodes: flow.getNodes.value, edges })) {
+            throw new Error(`连接无效：${connection.source} -> ${connection.target}，请检查端口方向、数据类型以及目标节点的连接规则`);
+          }
           const id = crypto.randomUUID();
           // ACT: 候选边只参与本批校验，全部通过后再一次提交画布。
           edges.push({
@@ -317,7 +304,7 @@ export function useCanvasTools(options: {
       }
       case "arrangeCanvas": {
         canvasSchemas.arrangeCanvas.parse(request.args);
-        const { arrangedNodeIds, viewport } = await arrangeCanvas(flow, options.fitView, signal, () => options.nodes.value);
+        const { arrangedNodeIds, viewport } = await arrangeCanvas(flow, signal);
         return { arrangedNodeIds: arrangedNodeIds.slice(0, 100), arrangedCount: arrangedNodeIds.length, truncated: arrangedNodeIds.length > 100, viewport };
       }
       case "fitCanvas": {
@@ -325,11 +312,10 @@ export function useCanvasTools(options: {
         nodeIds?.forEach(findNode);
         await nextTick();
         signal.throwIfAborted();
-        const targetIds = nodeIds ?? options.nodes.value.map(node => node.id);
-        flow.updateNodeInternals(targetIds);
-        const fitted = await options.fitView({ nodes: targetIds, padding: 0.2, duration: 0 });
+        flow.updateNodeInternals(nodeIds ?? flow.getNodes.value.map(node => node.id));
+        const fitted = await flow.fitView({ nodes: nodeIds, padding: 0.2, duration: 0 });
         signal.throwIfAborted();
-        return { fitted, nodeIds: nodeIds?.slice(0, 100), nodeCount: targetIds.length, truncated: (nodeIds?.length ?? 0) > 100, viewport: { ...flow.viewport.value } };
+        return { fitted, nodeIds: nodeIds?.slice(0, 100), nodeCount: nodeIds?.length ?? flow.nodes.value.length, truncated: (nodeIds?.length ?? 0) > 100, viewport: { ...flow.viewport.value } };
       }
       case "nodeTools": {
         const args = canvasSchemas.nodeTools.parse(request.args);

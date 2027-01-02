@@ -13,12 +13,13 @@ function loadNativeLibrary(assetDir: string) {
 // ACT: Objective-C 类会注册到进程运行时；桥接库保留到退出，窗口和像素仍逐次释放。
 let nativeLibrary: ReturnType<typeof loadNativeLibrary> | undefined;
 
-export function showMacSplash(assetDir: string, onClose: () => void, onError: (error: unknown) => void) {
+export function showMacSplash(assetDir: string, onClose: () => void) {
   const library = nativeLibrary ??= loadNativeLibrary(assetDir);
   let window: ReturnType<typeof library.symbols.createNativeSplash> = null;
   let player: ReturnType<typeof createSplashPlayer> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let isClosed = false;
+  const { promise: finished, resolve: finishAnimation } = Promise.withResolvers<void>();
 
   function close() {
     if (isClosed) return;
@@ -26,20 +27,20 @@ export function showMacSplash(assetDir: string, onClose: () => void, onError: (e
     clearInterval(timer);
     player?.close();
     if (window) library.symbols.closeNativeSplash(window);
+    finishAnimation();
   }
 
   try {
-    // 原生层写入宽、高和是否浅色外观。
-    const size = new Uint32Array(3);
+    const size = new Uint32Array(2);
     window = library.symbols.createNativeSplash(ptr(size));
     if (!window) throw new Error("无法创建 macOS 启动画面");
     const width = size[0]!, height = size[1]!;
     const pixels = new Uint8Array(width * height * 4);
-    player = createSplashPlayer(assetDir, width, height, pixels, size[2] === 1);
+    player = createSplashPlayer(assetDir, width, height, pixels);
     const startedAt = performance.now();
 
     function draw() {
-      player!.draw(performance.now() - startedAt);
+      const isEnded = player!.draw(performance.now() - startedAt);
       const status = library.symbols.presentNativeSplash(window, ptr(pixels));
       if (status === 1) {
         close();
@@ -47,19 +48,28 @@ export function showMacSplash(assetDir: string, onClose: () => void, onError: (e
         return;
       }
       if (status !== 0) throw new Error("macOS 启动画面绘制失败");
+      if (isEnded) {
+        clearInterval(timer);
+        finishAnimation();
+      }
     }
 
-    function tick() {
+    draw();
+    if (!isClosed) timer = setInterval(() => {
       try {
         draw();
       } catch (error) {
-        onError(error);
+        console.error("原生启动动画失败：", error);
         close();
       }
-    }
-    draw();
-    if (!isClosed) timer = setInterval(tick, 1000 / 60);
-    return { close };
+    }, 1000 / 60);
+    return {
+      finish() {
+        if (!isClosed) player!.finish(performance.now() - startedAt);
+        return finished;
+      },
+      close,
+    };
   } catch (error) {
     close();
     throw error;

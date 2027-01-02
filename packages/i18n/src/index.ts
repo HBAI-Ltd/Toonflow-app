@@ -1,11 +1,11 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import { escapeMessageText } from "./messageText.ts";
 export { escapeMessageText } from "./messageText.ts";
+import zhCn from "./locales/zhCn.json";
 
 export type Locale = "zh-CN" | "zh-TW" | "en" | "ja" | "ru" | "vi" | "th" | "ko" | "hi"
   | "id" | "ms" | "fil" | "bn" | "ur" | "ta" | "te" | "mr" | "pa" | "ar" | "fa" | "tr" | "pt";
 export interface MessageDescriptor { id: string; values?: Record<string, unknown> }
-export type Catalogs = Partial<Record<Locale, Record<string, string>>>;
 export const supportedLocales: { code: Locale; name: string }[] = [
   { code: "zh-CN", name: "简体中文" }, { code: "zh-TW", name: "繁體中文" },
   { code: "en", name: "English" }, { code: "ja", name: "日本語" },
@@ -17,42 +17,63 @@ export const supportedLocales: { code: Locale; name: string }[] = [
   { code: "ar", name: "العربية" }, { code: "fa", name: "فارسی" }, { code: "tr", name: "Türkçe" },
   { code: "pt", name: "Português (Brasil)" },
 ];
-const catalogs: Catalogs = {};
-let loadCatalog: ((locale: Locale) => void) | undefined;
-
-export function catalogName(locale: Locale) {
-  return locale === "zh-TW" ? "zhTw" : locale === "zh-CN" ? "zhCn" : locale;
-}
-
-export function setCatalogLoader(loader: (locale: Locale) => void) { loadCatalog = loader; }
-
-// 构建时每种语言只保留译文，缺失项使用 null，空字符串仍是合法的译文。
-export function installCatalog(locale: Locale, keys: unknown, values: unknown) {
-  if (!Array.isArray(keys) || !Array.isArray(values) || keys.length !== values.length) {
-    throw new Error(`语言词典长度不匹配：${locale}`);
-  }
-  const catalog: Record<string, string> = Object.create(null);
-  for (let index = 0; index < keys.length; index++) {
-    const key = keys[index];
-    const value = values[index];
-    if (typeof key !== "string" || (value !== null && typeof value !== "string")) {
-      throw new Error(`语言词典格式错误：${locale}`);
-    }
-    if (value !== null) catalog[key] = value;
-  }
-  catalogs[locale] = catalog;
-}
-
+// ACT: 只静态打包简体中文，其余语言包按需动态加载；22 种语言的字典合计约 10 MB。
+// Node 运行环境（服务端、MCP）通过 ./full 入口一次注册全部语言，行为与之前一致。
+const catalogLoaders: Record<Exclude<Locale, "zh-CN">, () => Promise<{ default: Record<string, string> }>> = {
+  "zh-TW": () => import("./locales/zhTw.json"),
+  en: () => import("./locales/en.json"),
+  ja: () => import("./locales/ja.json"),
+  ru: () => import("./locales/ru.json"),
+  vi: () => import("./locales/vi.json"),
+  th: () => import("./locales/th.json"),
+  ko: () => import("./locales/ko.json"),
+  hi: () => import("./locales/hi.json"),
+  id: () => import("./locales/id.json"),
+  ms: () => import("./locales/ms.json"),
+  fil: () => import("./locales/fil.json"),
+  bn: () => import("./locales/bn.json"),
+  ur: () => import("./locales/ur.json"),
+  ta: () => import("./locales/ta.json"),
+  te: () => import("./locales/te.json"),
+  mr: () => import("./locales/mr.json"),
+  pa: () => import("./locales/pa.json"),
+  ar: () => import("./locales/ar.json"),
+  fa: () => import("./locales/fa.json"),
+  tr: () => import("./locales/tr.json"),
+  pt: () => import("./locales/pt.json"),
+};
+const catalogs: Record<string, Record<string, string>> = { "zh-CN": zhCn };
+const catalogRequests = new Map<Locale, Promise<void>>();
 let activeLocale: Locale = "zh-CN";
 const listeners = new Set<(locale: Locale) => void>();
 const formatters = new Map<string, IntlMessageFormat>();
 
+export function registerCatalog(locale: Locale, catalog: Record<string, string>) {
+  catalogs[locale] = catalog;
+}
+
+/** 按需加载语言包；已加载时立即完成。加载失败由调用方决定是否回退原文。 */
+export function loadLocale(locale: Locale): Promise<void> {
+  if (Object.hasOwn(catalogs, locale)) return Promise.resolve();
+  const pending = catalogRequests.get(locale);
+  if (pending) return pending;
+  const request = catalogLoaders[locale as Exclude<Locale, "zh-CN">]()
+    .then(module => { catalogs[locale] = module.default; })
+    .finally(() => { catalogRequests.delete(locale); });
+  catalogRequests.set(locale, request);
+  return request;
+}
+
+
+
 export function normalizeLocale(value: unknown): Locale | undefined {
   if (typeof value !== "string") return;
   let language: Intl.Locale;
-  try { language = new Intl.Locale(value.trim().replaceAll("_", "-")); }
-  catch { return; }
-  const script = language.maximize().script;
+  let script: string | undefined;
+  try {
+    language = new Intl.Locale(value.trim().replaceAll("_", "-"));
+    script = language.maximize().script;
+  } catch { return; }
   if (language.language === "zh") {
     if (script === "Hans") return "zh-CN";
     if (script === "Hant") return "zh-TW";
@@ -93,12 +114,10 @@ export function msg(strings: TemplateStringsArray, ...values: unknown[]): Messag
   };
 }
 
-export function translate(message: string | MessageDescriptor, values?: Record<string, unknown>, language: Locale = activeLocale, dictionaries: Catalogs = catalogs): string {
+export function translate(message: string | MessageDescriptor, values?: Record<string, unknown>, language: Locale = activeLocale): string {
   const id = typeof message === "string" ? message : message.id;
   const parameters = values ?? (typeof message === "string" ? undefined : message.values);
-  if (dictionaries === catalogs && language !== "zh-CN" && !Object.hasOwn(catalogs, language) && loadCatalog
-    && supportedLocales.some(item => item.code === language)) loadCatalog(language);
-  const catalog = Object.hasOwn(dictionaries, language) ? dictionaries[language] : undefined;
+  const catalog = Object.hasOwn(catalogs, language) ? catalogs[language] : undefined;
   const translated = catalog && Object.hasOwn(catalog, id) && typeof catalog[id] === "string" ? catalog[id] : id;
   if (!parameters || !Object.keys(parameters).length) return translated;
   const format = (text: string) => {
@@ -125,21 +144,4 @@ export function translate(message: string | MessageDescriptor, values?: Record<s
 
 export function t(strings: TemplateStringsArray, ...values: unknown[]): string {
   return translate(msg(strings, ...values));
-}
-
-/**
- * 原样返回参数，只供文案抽取识别：其中的中文字面量会收进字典，数据本身保持原文。
- * 用于业务比较或交给 Agent 的数据数组，显示时再在显示边界调用 translate。
- */
-export function markMessages<T>(value: T): T { return value; }
-
-// 插件使用自带字典翻译，语言由宿主提供：Web 读取响应式语言，Server 读取请求语言。
-export function createTranslator(dictionaries: Catalogs, getLanguage: () => Locale = getLocale, hostFallback = false) {
-  const translateText = (message: string | MessageDescriptor, values?: Record<string, unknown>) => {
-    const language = getLanguage();
-    const id = typeof message === "string" ? message : message.id;
-    const local = dictionaries[language];
-    return translate(message, values, language, hostFallback && (!local || !Object.hasOwn(local, id)) ? catalogs : dictionaries);
-  };
-  return { msg, translate: translateText, t: (strings: TemplateStringsArray, ...values: unknown[]) => translateText(msg(strings, ...values)) };
 }

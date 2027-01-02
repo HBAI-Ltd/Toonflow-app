@@ -1,9 +1,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import type { Response } from "express";
 import { z } from "zod";
-import { getQuoteTotal, type ProviderBalance, type ProviderPrice, type ProviderPriceRequest } from "@toonflow/providers";
+import type { ProviderBalance, ProviderPrice, ProviderPriceRequest } from "@toonflow/providers";
 import conf from "@/utils/conf";
 import { getMediaProvider, loadMediaProviderSource } from "@/utils/media/provider";
-import * as pageEvents from "@/utils/pageEvents";
 
 type RuntimeProvider = Awaited<ReturnType<typeof loadMediaProviderSource>>;
 type BalanceSnapshot = { accountId: string; balance: ProviderBalance | null; revision: number };
@@ -12,24 +12,15 @@ type Account = BalanceSnapshot & {
   epoch: number;
   refreshRequested: boolean;
   pending?: Promise<void>;
-  connections: Set<pageEvents.PageStream>;
+  connections: Set<Response>;
 };
 
 const unitSchema = z.string().trim().min(1).max(64);
-const amountSchema = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER);
-
-const legacyPriceSchema = z.object({ amount: z.number().finite().nonnegative(), unit: unitSchema });
-const priceSchema = z.object({
-  price: z.string().trim().min(1), tips: z.string(), totalAmount: amountSchema.optional(),
-  amount: z.unknown().optional(), unit: z.unknown().optional(),
-}).transform(({ price, tips, totalAmount, amount, unit }) => {
-  if (totalAmount !== undefined) return { price, tips, totalAmount };
-  const legacy = amount === undefined ? undefined : legacyPriceSchema.safeParse({ amount, unit });
-  const total = legacy?.success ? getQuoteTotal(legacy.data.amount, [price, tips, legacy.data.unit].join(" ")) : getQuoteTotal(price, tips);
-  return { price, tips, totalAmount: total };
-}).or(legacyPriceSchema.transform(({ amount, unit }) => ({
-  price: `${amount} ${unit}`, tips: "以实际扣费为准", totalAmount: getQuoteTotal(amount, unit),
-})));
+// ACT: 已安装的旧供应商仍可返回数值报价，统一转换为展示文本。
+const priceSchema = z.object({ price: z.string().trim().min(1), tips: z.string() }).or(
+  z.object({ amount: z.number().finite().nonnegative(), unit: unitSchema })
+    .transform(({ amount, unit }) => ({ price: `${amount} ${unit}`, tips: "以实际扣费为准" })),
+);
 const balanceSchema = z.object({
   balance: z.number().finite(), unit: unitSchema,
   keyBalance: z.number().finite().nullable().optional(),
@@ -50,21 +41,10 @@ function accountId(provider: RuntimeProvider) {
 function queryContext(provider: RuntimeProvider, timeout: number) {
   const signal = AbortSignal.timeout(timeout);
   const fetchRequest = provider.queryFetch;
-  let requests = 0;
-  let status: number | undefined;
-  const fetchQuery = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    requests++;
+  return { ...provider, signal, tool: { ...provider.tool, fetch: Object.assign((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const response = await fetchRequest(input, { ...init, signal: requestSignal ? AbortSignal.any([signal, requestSignal]) : signal });
-    status = response.status;
-    return response;
-  };
-  const context = { ...provider, signal, tool: { ...provider.tool, fetch: Object.assign(fetchQuery, { preconnect: fetchRequest.preconnect }) as typeof fetch } };
-  return {
-    context,
-    // 供应商可能只抛普通 Error。仅在单次请求时用实际响应补回鉴权状态，避免把重试前的 401 归到后续错误上。
-    unauthorized: () => requests === 1 && status === 401 && !signal.aborted,
-  };
+    return fetchRequest(input, { ...init, signal: requestSignal ? AbortSignal.any([signal, requestSignal]) : signal });
+  }, { preconnect: fetchRequest.preconnect }) as typeof fetch } };
 }
 
 async function waitForQuery<T>(query: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -87,7 +67,10 @@ function snapshot(account: Account): BalanceSnapshot {
 
 function publish(account: Account) {
   account.revision++;
-  for (const stream of account.connections) stream.send("balance", snapshot(account));
+  const message = `data: ${JSON.stringify(snapshot(account))}\n\n`;
+  for (const response of account.connections) {
+    if (!response.destroyed && !response.writableEnded) response.write(message);
+  }
 }
 
 async function refresh(account: Account): Promise<void> {
@@ -98,16 +81,11 @@ async function refresh(account: Account): Promise<void> {
   account.refreshRequested = false;
   account.pending = (async () => {
     let balance: ProviderBalance;
-    const { context, unauthorized } = queryContext(provider, 20000);
     try {
+      const context = queryContext(provider, 20000);
       balance = balanceSchema.parse(await waitForQuery(Promise.resolve().then(() => provider.getBalance!.call(context)), context.signal));
-    } catch (error) {
-      const failure = new Error(provider.tool.errorMessage(error) || "余额查询失败");
-      if (unauthorized() || (error as { status?: unknown } | null)?.status === 401) {
-        throw Object.assign(failure, { status: 401 });
-      }
-      throw failure;
     }
+    catch (error) { throw new Error(provider.tool.errorMessage(error) || "余额查询失败"); }
     if (epoch !== account.epoch) {
       account.refreshRequested = true;
       return;
@@ -143,19 +121,19 @@ export async function getProviderBalance(providerId: string, apiKey?: string): P
   return snapshot(account);
 }
 
-export async function getProviderPrice(provider: RuntimeProvider, request: ProviderPriceRequest, fresh = false): Promise<ProviderPrice | null> {
+export async function getProviderPrice(provider: RuntimeProvider, request: ProviderPriceRequest): Promise<ProviderPrice | null> {
   if (!provider.getPrice) return null;
   const now = Date.now();
   for (const [key, cached] of prices) if (cached.expires <= now) prices.delete(key);
   const key = createHash("sha256").update(accountId(provider)).update(provider.sourceRevision).update(JSON.stringify(request)).digest("hex");
   const cached = prices.get(key);
-  if (cached && !fresh) return cached.value;
+  if (cached) return cached.value;
   // ACT: 报价缓存仅保留哈希与结果，最多 500 项 / 30 秒；不缓存媒体内容。
   if (prices.size >= 500) prices.delete(prices.keys().next().value!);
   const entry = { expires: now + 30000, value: Promise.resolve<ProviderPrice | null>(null) };
   entry.value = (async () => {
     try {
-      const { context } = queryContext(provider, 8000);
+      const context = queryContext(provider, 8000);
       const price = await waitForQuery(Promise.resolve().then(() => provider.getPrice!.call(context, request)), context.signal);
       return price === null ? null : priceSchema.parse(price);
     } catch (error) {
@@ -182,25 +160,26 @@ export function beginGeneration(provider: RuntimeProvider) {
   };
 }
 
-// 页面订阅的余额账户，按页面事件流编号记录；每次订阅整体替换，事件流断开时退订。
-const balanceSubscriptions = new Map<string, Account[]>();
-
-export function subscribeBalances(streamId: string, ids: string[]) {
-  const stream = pageEvents.get(streamId);
-  const subscribed = [...new Set(ids)].map(id => {
+export function connectBalanceEvents(ids: string | string[], response: Response) {
+  const subscribedAccounts = [...new Set(typeof ids === "string" ? [ids] : ids)].map(id => {
     const account = accounts.get(id);
     if (!account) throw Object.assign(new Error("余额账户已失效，请刷新余额"), { status: 404 });
     return account;
   });
-  const previous = balanceSubscriptions.get(streamId);
-  for (const account of previous ?? []) account.connections.delete(stream);
-  if (!previous) stream.onClose(() => {
-    for (const account of balanceSubscriptions.get(streamId) ?? []) account.connections.delete(stream);
-    balanceSubscriptions.delete(streamId);
-  });
-  balanceSubscriptions.set(streamId, subscribed);
-  for (const account of subscribed) {
-    account.connections.add(stream);
-    stream.send("balance", snapshot(account));
+  response.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+  response.flushHeaders();
+  for (const account of subscribedAccounts) {
+    account.connections.add(response);
+    response.write(`data: ${JSON.stringify(snapshot(account))}\n\n`);
   }
+  const heartbeat = setInterval(() => { if (!response.destroyed) response.write(": keepalive\n\n"); }, 20000);
+  const socket = response.socket;
+  const close = () => {
+    clearInterval(heartbeat);
+    for (const account of subscribedAccounts) account.connections.delete(response);
+    response.off("close", close);
+    socket?.off("close", close);
+  };
+  response.once("close", close);
+  socket?.once("close", close);
 }

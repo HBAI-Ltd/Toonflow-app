@@ -28,16 +28,12 @@
           </div>
           <div class="projectActions">
             <div class="socialActions">
-              <el-button v-if="detail.shareUrl" text :icon="IconShare" :loading="sharing" @click="shareProject">分享</el-button>
+              <el-button text :icon="IconShare" :loading="sharing" @click="shareProject">分享</el-button>
             </div>
-            <!-- 本站社区作品没有制作过程，直接克隆作者附上的项目文件。 -->
-            <el-button v-if="tools?.data.clone === true" class="processButton" type="primary" :icon="IconCopy" :loading="cloning" @click="cloneProject">克隆项目</el-button>
-            <el-button v-else class="processButton" type="primary" :icon="IconTopologyStar3" :loading="processLoading" @click="showProcess">查看制作过程</el-button>
+            <el-button class="processButton" type="primary" :icon="IconTopologyStar3" :loading="processLoading" @click="showProcess">查看制作过程</el-button>
           </div>
         </div>
         <p v-if="actionError" class="actionError" role="alert">{{ actionError }}</p>
-        <p v-if="tools?.data.clone === true && cloneStatus" role="status" aria-live="polite">{{ cloneStatus }}</p>
-        <p v-if="tools?.data.clone === true && cloneError" class="actionError" role="alert">{{ cloneError }}</p>
       </div>
     </div>
   </el-dialog>
@@ -45,7 +41,8 @@
     <template #footer>
       <div class="cloneActions">
         <span v-if="cloneStatus" role="status" aria-live="polite">{{ cloneStatus }}</span>
-        <el-button type="primary" :icon="IconCopy" :loading="cloning" @click="cloneProject">克隆项目</el-button>
+        <el-button v-if="clonedProject" type="primary" :icon="IconFolderOpen" @click="emit('open', clonedProject)">打开项目</el-button>
+        <el-button v-else type="primary" :icon="IconCopy" :loading="cloning" @click="cloneProject">克隆项目</el-button>
       </div>
       <p v-if="cloneError" class="cloneError" role="alert">{{ cloneError }}</p>
     </template>
@@ -58,21 +55,19 @@ import axios from "axios";
 import { t, translate } from "@toonflow/i18n/vue";
 import { onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { IconArrowLeft, IconShare, IconTopologyStar3, IconCopy, IconX } from "@tabler/icons-vue";
-import type { ExploreDetail, ExploreProcess } from "@toonflow/contracts/channel";
+import { IconArrowLeft, IconShare, IconTopologyStar3, IconCopy, IconX, IconFolderOpen } from "@tabler/icons-vue";
+import type { ExploreDetail, ExploreProcess } from "@toonflow/server/channel";
 import http from "@/lib/http";
+import anonymousData from "@/lib/anonymousData";
 import { writeClipboardText } from "@/lib/clipboard";
-import useWorkspaceFiles, { cloneAsProject } from "@/lib/workspaceFiles";
-import { publicWeb } from "@/stores/multiTenant";
-import { useTenantPolicy } from "@/pages/multiTenant/tenantUi";
-import { useWorkspaceStore } from "@/stores/workspace";
+import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import videoPlayer from "@/components/videoPlayer.vue";
 import exploreProcess from "./exploreProcess.vue";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 
 const props = defineProps<{ projectId: string }>();
-const emit = defineEmits<{ close: [] }>();
-const tools = useTenantPolicy("community.tools");
+const emit = defineEmits<{ close: []; open: [project: Project] }>();
 const workspace = useWorkspaceStore();
 const directoryPicker = ref<InstanceType<typeof workspacePicker>>();
 const videoFailed = ref(false);
@@ -85,6 +80,7 @@ const sharing = ref(false);
 const processLoading = ref(false);
 const processVisible = ref(false);
 const cloning = ref(false);
+const clonedProject = ref<Project>();
 const cloneStatus = ref("");
 const cloneError = ref("");
 let controller = new AbortController();
@@ -102,6 +98,9 @@ async function loadDetail() {
   processVisible.value = false;
   processLoading.value = false;
   actionError.value = "";
+  clonedProject.value = undefined;
+  cloneStatus.value = "";
+  cloneError.value = "";
   loadError.value = "";
   videoFailed.value = false;
   loading.value = true;
@@ -150,25 +149,22 @@ async function showProcess() {
 
 async function cloneProject() {
   const project = detail.value;
-  const policy = tools.value;
-  if (!project || cloning.value || (publicWeb.value && policy?.data.clone !== true)) return;
-  const signal = policy ? AbortSignal.any([controller.signal, policy.signal]) : controller.signal;
+  if (!project || cloning.value) return;
+  const { signal } = controller;
   cloning.value = true;
   cloneStatus.value = "";
   cloneError.value = "";
   try {
-    // 多租户下克隆直接生成新项目；单机模式先选存放的上级目录。
-    const parentDirectory = publicWeb.value ? undefined : await directoryPicker.value?.chooseDirectory();
-    if (!publicWeb.value && !parentDirectory || signal.aborted) return;
+    const parentDirectory = await directoryPicker.value?.chooseDirectory();
+    if (!parentDirectory || signal.aborted) return;
     cloneStatus.value = translate("正在下载项目…");
     const { downloadUrl } = await http<{ downloadUrl: string }>({ method: "POST", url: "/api/channel/community/getExploreDownload", data: { projectId: project.id }, signal });
     signal.throwIfAborted();
-    const cloned = parentDirectory ? await useWorkspaceFiles(parentDirectory).cloneProject({ url: downloadUrl, name: project.title }, signal)
-      : await cloneAsProject({ url: downloadUrl, name: project.title }, signal);
-    const location = cloned.name ?? cloned.directory;
-    cloneStatus.value = t`已下载到 ${location}`;
-    await workspace.addProject(cloned.directory, project.title);
-    cloneStatus.value = t`已添加到项目列表 · ${location}`;
+    const { directory } = await useWorkspaceFiles(parentDirectory).cloneProject({ url: downloadUrl, name: project.title }, signal);
+    cloneStatus.value = t`已下载到 ${directory}`;
+    clonedProject.value = await workspace.addProject(directory, project.title, signal);
+    cloneStatus.value = translate("已添加到项目列表，可打开继续创作");
+    anonymousData.track("explore.clone");
     ElMessage.success("项目已克隆并添加到项目列表");
   } catch (error) {
     if (!signal.aborted) cloneError.value = errorMessage(error, "克隆项目失败");
@@ -329,7 +325,6 @@ onBeforeUnmount(() => controller.abort());
 
 .cloneActions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
@@ -344,7 +339,7 @@ onBeforeUnmount(() => controller.abort());
 .exploreDetailDialog.el-dialog {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 32px);
+  max-height: calc(100dvh - 32px);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);

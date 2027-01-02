@@ -32,16 +32,10 @@ internal static class startupLauncher
                     runtime.WaitForExit();
                     if (runtime.ExitCode == 2) return 2;
                     if (runtime.ExitCode != 0 || !File.Exists(Path.Combine(bin, "bun.exe")))
-                        throw new InvalidOperationException("必要运行时尚未准备完成，请重新打开 Toonflow。");
+                        throw new InvalidOperationException("必要运行时尚未准备完成，请重新打开 名导漫剧创客AI。");
                 }
             }
             exitCode = startApp(bin, compatibility);
-            // 应用里“立即重启”以这个退出码退出（与 src/index.ts 的 relaunchExitCode 一致）：重新启动，不再带着已确认过的更新事务。
-            while (exitCode == 99)
-            {
-                Environment.SetEnvironmentVariable("TOONFLOW_UPDATE_TRANSACTION", null);
-                exitCode = startApp(bin, compatibility);
-            }
             if (exitCode == 0) return 0;
             detail = "退出码：" + exitCode + "（0x" + exitCode.ToString("X8") + "）";
         }
@@ -63,7 +57,7 @@ internal static class startupLauncher
         if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TOONFLOW_UPDATE_TRANSACTION"))) return exitCode;
         if (!compatibility) detail += "\r\n\r\n可双击安装目录中的“闪退请双击我兼容运行.bat”尝试兼容运行。";
         MessageBox.Show((compatibility ? "兼容" : "正常") + "启动方式失败或程序异常退出。\r\n" + detail,
-            "Toonflow", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            "名导漫剧创客AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
         return exitCode;
     }
 
@@ -78,21 +72,13 @@ internal static class startupLauncher
         };
         if (compatibility)
             options.Arguments = "\"" + Path.GetFullPath(Path.Combine(bin, "../Resources/main.js")) + "\"";
-        // 环境里有仅大小写不同的同名变量（如 HTTPS_PROXY 与 https_proxy）时，读取 options.EnvironmentVariables 会抛 ArgumentException；改写本进程环境，由子进程原样继承。
-        Environment.SetEnvironmentVariable("ELECTROBUN_LAUNCHER_PID", null);
-        Environment.SetEnvironmentVariable("ELECTROBUN_INSTALL_ROOT_NAME", null);
+        options.EnvironmentVariables.Remove("ELECTROBUN_LAUNCHER_PID");
+        options.EnvironmentVariables.Remove("ELECTROBUN_INSTALL_ROOT_NAME");
         using (Process current = Process.GetCurrentProcess())
-            Environment.SetEnvironmentVariable("TOONFLOW_STARTUP_PID", current.Id.ToString());
-        Environment.SetEnvironmentVariable("TOONFLOW_STARTUP_WINDOW", null);
-#if startupAnimation
-        using (var window = startupWindow.open(bin))
-#endif
+            options.EnvironmentVariables["TOONFLOW_STARTUP_PID"] = current.Id.ToString();
         using (Process child = Process.Start(options))
         {
-            if (child == null) throw new InvalidOperationException("无法取得 Toonflow 启动进程。");
-#if startupAnimation
-            if (window != null) window.play(child);
-#endif
+            if (child == null) throw new InvalidOperationException("无法取得 名导漫剧创客AI 启动进程。");
             child.WaitForExit();
             return child.ExitCode;
         }

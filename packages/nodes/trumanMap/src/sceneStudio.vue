@@ -1,8 +1,7 @@
 <template>
-  <div ref="studioRoot" class="sceneStudio" :class="{ splitLayout: timelineVisible, filmPreview, lightingOpen: editorPanel === 'lights', inspectorBeside: !!editorPanel && !timelineVisible }" :style="{ '--performanceBottom': timelineVisible ? (timelineCollapsed ? '68px' : `${timelineHeight + 24}px`) : '0px', '--chatHeight': `${chatHeight}px` }" tabindex="-1" @keydown.stop="handleKeyDown" @pointerdown.capture="dismissShortcuts" @focusin="dismissShortcuts">
-    <main class="worldCanvas" :class="{ dragOver, trackPicking, walking }" @dragover.prevent.stop @drop.prevent.stop @pointerdown.capture="cancelTrackPick">
-      <canvas ref="canvas" tabindex="0" :aria-label="navigationLabel" :data-navigation="navigationMode" />
-      <icon-target v-if="walking" class="walkAim" :size="18" aria-hidden="true" />
+  <div ref="studioRoot" class="sceneStudio" :class="{ splitLayout: timelineVisible, filmPreview, inspectorBeside: !!editorPanel && editorPanel !== 'life' }" :style="{ '--performanceBottom': timelineVisible ? (timelineCollapsed ? '68px' : `${timelineHeight + 24}px`) : '0px', '--chatHeight': `${chatHeight}px` }" tabindex="-1" @keydown.stop="handleKeyDown">
+    <main class="worldCanvas" :class="{ dragOver, trackPicking }" @dragover.prevent.stop @drop.prevent.stop @pointerdown.capture="cancelTrackPick">
+      <canvas ref="canvas" tabindex="0" aria-label="3D 场景，左键拖动框选，中键平移，按住右键环视，WASD 移动，Shift 下降，空格上升，滚轮放大缩小" @contextmenu.prevent />
       <div v-if="filmPreview && filmAspectValue < 1" class="filmSafeFrame" aria-hidden="true"><i /></div>
     </main>
 
@@ -16,22 +15,17 @@
       </div>
       <div class="worldActions">
         <span class="saveStatus" role="status">{{ busy || (aiController ? 'AI 正在创作' : statusMessage) }}</span>
-        <button ref="shortcutButton" type="button" class="shortcutButton" :class="{ active: shortcutsOpen }" :aria-expanded="shortcutsOpen" :disabled="exporting" aria-label="设置" title="设置" @click="shortcutsOpen = !shortcutsOpen"><icon-settings :size="19" /></button>
         <button type="button" :disabled="locked || (performanceDraft ? performanceDraft.points.length < 2 : !history.length)" aria-label="撤销" title="撤销 Ctrl+Z" @click="undo"><icon-arrow-back-up :size="18" /></button>
         <button type="button" class="redoAction" :disabled="locked || !!performanceDraft || !redoHistory.length" aria-label="重做" title="重做 Ctrl+Shift+Z" @click="redo"><icon-arrow-forward-up :size="18" /></button>
-        <button v-if="exportCanvas" type="button" :disabled="locked" aria-label="拍照" title="拍照：按当前视角拍一张，存到画布上本节点旁边" @click="takeSnapshot"><icon-photo-scan :size="19" /></button>
         <el-popover v-model:visible="exportMenuOpen" trigger="click" placement="bottom-end" :width="288" popperClass="exportMenuPopover" :disabled="locked || !studioCameras.length">
-          <template #reference><button type="button" :class="{ exportHint: exportHint && studioCameras.length }" :disabled="locked || !studioCameras.length" aria-label="导出" :title="studioCameras.length ? '导出：首帧/尾帧图、分镜视频、NormWire、线稿视频、深度视频（保存用 Ctrl+S，关闭时自动保存）' : '先分镜或加机位，再导出（保存用 Ctrl+S，关闭时自动保存）'"><icon-download :size="19" /></button></template>
+          <template #reference><button type="button" :class="{ exportHint: exportHint && studioCameras.length }" :disabled="locked || !studioCameras.length" aria-label="导出" :title="studioCameras.length ? '导出：分镜图、四视图、白模视频、场景微缩图、预演小样、镜头表（保存用 Ctrl+S，关闭时自动保存）' : '先分镜或加机位，再导出（保存用 Ctrl+S，关闭时自动保存）'"><icon-table-export :size="19" /></button></template>
           <div class="exportPanel">
-            <section v-for="group in exportGroups" :key="group.name" :aria-label="translate(group.name)">
-              <header>{{ translate(group.name) }}<small v-if="group.perShot && exportShotCount">{{ exportShotCount }} 镜</small></header>
+            <section v-for="group in exportGroups" :key="group.name" :aria-label="group.name">
+              <header>{{ group.name }}<small v-if="group.perShot && exportShotCount">{{ exportShotCount }} 镜</small></header>
               <div class="exportChoices">
-                <el-checkbox v-for="key in group.keys" :key="key" :modelValue="exportPicks[key]" :title="translate(exportItemInfo[key].title)" @update:modelValue="value => setExportPick(key, !!value)"><component :is="exportIcons[key]" :size="15" />{{ translate(exportItemInfo[key].name) }}</el-checkbox>
+                <el-checkbox v-for="key in group.keys" :key="key" :modelValue="exportPicks[key]" :title="exportItemInfo[key].title" @update:modelValue="value => setExportPick(key, !!value)"><component :is="exportIcons[key]" :size="15" />{{ exportItemInfo[key].name }}</el-checkbox>
               </div>
             </section>
-            <div v-if="exportPicks.sprite || exportPicks.sceneSprite" class="spriteGrid" title="精灵图：按格数从镜头里均匀取帧，依次排满">
-              <span>精灵图</span>每行<el-input-number :modelValue="spriteGrid.columns" :min="1" :max="spriteGridLimit" size="small" controlsPosition="right" aria-label="精灵图每行几张" @change="value => setSpriteGrid('columns', value)" />张 ×<el-input-number :modelValue="spriteGrid.rows" :min="1" :max="spriteGridLimit" size="small" controlsPosition="right" aria-label="精灵图共几行" @change="value => setSpriteGrid('rows', value)" />行
-            </div>
             <footer>
               <button type="button" class="videoQuality" :title="videoEdge === 1920 ? '1080p（长边1920）：画质高、文件大、导出慢一些' : '720p（长边1280）：够看、导出快'" @click="setVideoEdge(videoEdge === 1920 ? 1280 : 1920)">{{ videoEdge === 1920 ? '1080p' : '720p' }}</button>
               <el-button v-if="exportTarget !== 'files'" size="small" text :disabled="!exportPickCount" :title="exportTarget === 'canvas' ? '不建节点，打成一个ZIP下载' : '不存素材库，打成一个ZIP下载'" @click="startExport('files')">下载</el-button>
@@ -42,8 +36,6 @@
         <button type="button" class="closeStudio" aria-label="关闭场景" title="保存并关闭场景" @click="requestClose"><icon-x :size="19" /></button>
       </div>
     </header>
-    <sceneShortcuts v-if="shortcutsOpen" v-model="navigationMode" :quality="renderQuality" :profile="qualityProfile"
-      :shadowsEnabled="modelValue.display?.shadowsEnabled !== false" @update:quality="changeQuality" @close="closeShortcuts" />
 
     <p v-if="filmPreview && programCaption" class="filmCaption" :class="{ portrait: filmAspectValue < 1 }">{{ programCaption }}</p>
     <transition v-bind="panelTransition">
@@ -51,31 +43,15 @@
     </transition>
 
     <transition v-bind="panelTransition">
-      <div v-if="error || notice || snapshotUrl" class="studioNotice" role="alert">
-        <button v-if="snapshotUrl && !error && !notice" type="button" class="snapshotThumb" aria-label="查看刚拍的照片"
-          @pointerenter="pauseSnapshot" @pointerleave="hideSnapshotLater" @focus="pauseSnapshot" @blur="hideSnapshotLater" @click="openSnapshot">
-          <img :src="snapshotUrl" alt="" />
-        </button>
-        <span>{{ error || notice || translate("已拍照，图片节点建在画布上本节点旁边") }}</span>
-        <button type="button" aria-label="关闭提示" @click="notice = ''; clearSnapshot()"><icon-x :size="14" /></button>
-      </div>
-      <div v-else-if="qualityAdvice && !shortcutsOpen && !walking && !filmPreview && !locked && !exporting"
-        class="studioNotice qualityAdvice" role="group" aria-label="画质建议" @keydown.stop @keydown.esc.prevent="answerQualityAdvice(false)">
-        <span role="status">{{ t`预演平均只有 ${qualityAdvice.fps} 帧/秒，是否降低画质？` }}</span>
-        <div>
-          <button type="button" @click="answerQualityAdvice(false)">保持当前</button>
-          <button type="button" class="reduceQuality" @click="answerQualityAdvice(true)">{{ t`降至“${translate(presetNames[qualityAdvice.target])}”` }}</button>
-        </div>
-      </div>
+      <div v-if="error || notice" class="studioNotice" role="alert"><span>{{ error || notice }}</span><button type="button" aria-label="关闭提示" @click="notice = ''"><icon-x :size="14" /></button></div>
     </transition>
-    <el-image-viewer v-if="snapshotOpen && snapshotUrl" :urlList="[snapshotUrl]" @close="clearSnapshot" />
     <transition v-bind="panelTransition">
       <div v-if="exportProgress" class="exportProgress">
         <div class="exportProgressCard floatingPanel" role="progressbar" aria-label="导出进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="exportPercent">
           <canvas ref="exportPreview" class="exportPreview" :width="exportPreviewSize.width" :height="exportPreviewSize.height" aria-hidden="true" />
-          <div class="exportProgressInfo"><strong>{{ exportPercent }}%</strong><span>{{ translate(exportProgress.phase) }}</span><small v-if="exportEtaText">{{ exportEtaText }}</small></div>
+          <div class="exportProgressInfo"><strong>{{ exportPercent }}%</strong><span>{{ exportProgress.phase }}</span><small v-if="exportEtaText">{{ exportEtaText }}</small></div>
           <el-progress :percentage="exportPercent" :showText="false" :strokeWidth="6" />
-          <el-button size="small" @click="cancelExport"><icon-player-stop-filled :size="14" />停止</el-button>
+          <el-button size="small" @click="cancelExport"><icon-player-stop :size="14" />停止</el-button>
         </div>
       </div>
     </transition>
@@ -84,11 +60,10 @@
       <button type="button" :class="{ active: editorPanel === 'view' }" :aria-expanded="editorPanel === 'view'" :disabled="locked" aria-label="世界设置" title="世界" @click="toggleView"><icon-world :size="23" stroke="1.4" /><span>世界</span></button>
       <button type="button" :class="{ active: assetsOpen }" :aria-expanded="assetsOpen" title="素材库" @click="toggleAssets"><icon-package :size="23" stroke="1.4" /><span>素材</span></button>
       <button type="button" :class="{ active: brushPanelOpen }" :aria-expanded="brushPanelOpen" :disabled="locked" aria-label="画笔，地形与物件绘制" title="画笔" @click="toggleBrushPanel"><icon-brush :size="23" stroke="1.4" /><span>画笔</span></button>
-      <button type="button" :class="{ active: editorPanel === 'lights' }" :aria-expanded="editorPanel === 'lights'" :disabled="locked" title="打光" @click="editorPanel === 'lights' ? closeInspector() : openInspector('lights')"><icon-bulb :size="23" stroke="1.4" /><span>打光</span></button>
       <button type="button" :class="{ active: editorPanel === 'life', hinting: performanceHint && editorPanel !== 'life' }" :aria-expanded="editorPanel === 'life'" :disabled="locked" aria-label="场景演绎" :title="performanceHint ? '演绎：播放、一键分镜、导出镜头表' : '演绎'" @click="toggleLife"><icon-heartbeat :size="23" stroke="1.4" /><span>演绎</span></button>
     </nav>
     <transition v-bind="panelTransition">
-      <cameraViewfinder v-if="viewfinderVisible && monitorCamera" class="cameraViewfinder" :aspect="filmAspectValue" :name="monitorCamera.name" :color="cameraColor(monitorCamera.id)" :focalLength="viewfinderFocalLength" :rangeLabel="monitorRangeLabel" :recording="timelineRunning" :disabled="!active || cameraLocked"
+      <cameraViewfinder v-if="viewfinderVisible && monitorCamera" class="cameraViewfinder" :aspect="filmAspectValue" :name="monitorCamera.name" :color="cameraColor(monitorCamera.id)" :focalLength="viewfinderFocalLength" :rangeLabel="monitorRangeLabel" :recording="timelineRunning" :disabled="cameraLocked"
         @cameraMove="applyCameraMove" @shotSize="applyShotSize" @cameraAngle="applyCameraAngle" :hasPath="!!editTake?.path" :roll="monitorFraming?.roll ?? 0" :tracking="activeTrack?.mode ?? ''" :trackName="trackName" :trackPicking="trackPicking" :drawingPath="cameraPathDrawing" :trackSmooth="activeTrack?.smooth ?? trackingDefaults.smooth" :trackDeadzone="activeTrack?.deadzone ?? trackingDefaults.deadzone" :trackLimit="activeTrack?.limit ?? trackingDefaults.limit" :trackStabilize="activeTrack?.stabilize ?? trackingDefaults.stabilize" @trackSettings="setTrackingSettings" :shake="editTake?.shake ?? 0" :shakeRate="editTake?.shakeRate ?? 1" :hasShot="!!editTake" :keyActive="!!selectedShotKey && selectedShotKey.cameraId === monitorCamera.id" :easeInOut="editTake?.easing !== 'linear'" @shotFeel="setShotFeel"
         @canvas="setViewfinderCanvas" @gestureStart="beginCameraGesture" @gesture="moveCameraGesture" @gestureEnd="finishCameraGesture" @gestureCancel="cancelCameraGesture" @expand="setFilmPreview(true)"
         @track="toggleCameraTracking" @trackMode="setTrackingMode" @drawPath="toggleCameraPathDrawing" @addKey="addShotKeyAtPlayhead" @clearPath="clearCameraPath" />
@@ -107,8 +82,7 @@
     <transition v-bind="panelTransition">
       <performancePointEditor v-if="selectedPointEditor" :key="selectedPointEditor.key" class="performancePointCard" :style="pointEditorStyle" :name="selectedPointEditor.name" :color="selectedPointEditor.color" :index="selectedPointEditor.index" :total="selectedPointEditor.total" :arrival="selectedPointEditor.arrival" :dwell="selectedPointEditor.dwell" :speed="selectedPointEditor.speed" :height="selectedPointEditor.height" :eventText="selectedPointEditor.eventText" :inertia="selectedPointEditor.inertia" :teleportNext="selectedPointEditor.teleportNext" :clipRoute="selectedPointEditor.clipRoute" :followLine="selectedPointEditor.followLine" @updateFollowLine="changeFollowLine" :parkour="selectedPointEditor.parkour" @updateParkour="changeParkour" :incomingTeleport="selectedPointEditor.incomingTeleport" :disabled="locked" @updateArrival="changePointArrival" @updateDwell="changePointDwell" @updateSpeed="changePointSpeed" @updateHeight="changePointHeight" @updateEventText="changePointEventText" @updateInertia="changePointInertia" @updateTeleport="changePointTeleport" @remove="removeSelectedPoint" @close="closePointEditor" />
     </transition>
-    <div v-if="walking" class="drawRouteHint floatingPanel walkHint" role="status">漫游中 · WASD 移动 · 左键确认 · Esc 返回</div>
-    <div v-else-if="objectCarrying" class="drawRouteHint floatingPanel carryHint" role="status"><kbd>滚轮</kbd>/<kbd>R</kbd> 转向 · 按住 <kbd>Shift</kbd> 抬高 · <kbd>Esc</kbd> 放回</div>
+    <div v-if="objectCarrying" class="drawRouteHint floatingPanel carryHint" role="status"><kbd>滚轮</kbd>/<kbd>R</kbd> 转向 · 按住 <kbd>Shift</kbd> 抬高 · <kbd>Esc</kbd> 放回</div>
     <div v-else-if="trackPicking" class="drawRouteHint floatingPanel trackPickHint" role="status"><icon-target :size="14" />点要跟踪的那一点（物体上或地面上）· Esc 取消</div>
     <div v-else-if="cameraPathDrawing" class="drawRouteHint floatingPanel trackPickHint" role="status"><icon-route :size="14" />拖出机位轨迹 · 按住 Shift 升降 · Esc 取消</div>
     <div v-else-if="performanceDraft" class="drawRouteHud floatingPanel" role="status">
@@ -121,7 +95,7 @@
     <div v-else-if="editorPanel === 'life' && !selectedPointEditor && !selectedCameraId && !filmPreview && selectedTrackId && timelineTracks.some(track => track.id === selectedTrackId && track.controller !== 'object')" class="drawRouteHint floatingPanel" role="note">拖点改位置 · 拖线加点 · 双击删点 · 拖终点外的小点接着画</div>
 
     <transition v-bind="panelTransition">
-      <div v-if="editorPanel !== 'lights' && selectedObject && selectedObjectIds.length < 2 && objectAnchor && editorPanel !== 'life' && editorPanel !== 'terrain' && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中物体操作">
+      <div v-if="selectedObject && selectedObjectIds.length < 2 && objectAnchor && editorPanel !== 'life' && editorPanel !== 'terrain' && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中物体操作">
         <button v-if="!nameEditing" type="button" class="objectNameButton" :disabled="locked" title="点击改名" @click="startObjectNameEdit"><span class="objectNameText">{{ selectedObject.name }}</span></button>
         <input v-else ref="nameInput" v-model="nameDraft" class="objectNameInput" maxlength="160" :disabled="locked" aria-label="修改物体名称" title="回车确认，Esc 取消" @blur="commitObjectNameEdit" @keydown.enter.prevent="commitObjectNameEdit" @keydown.esc.prevent.stop="cancelObjectNameEdit" />
         <label v-if="selectedObject.asset.kind === 'primitive'" class="toolbarColor" :title="`物体颜色 ${selectedObject.color}`">
@@ -132,7 +106,7 @@
         <span class="toolbarDivider" />
         <button type="button" :disabled="locked" aria-label="交给助手" title="交给助手，围绕这个物体继续修改" @click="handToAssistant"><icon-sparkles :size="17" /></button>
         <button type="button" :disabled="locked" :aria-label="selectedObject.visible ? '隐藏物体' : '显示物体'" :aria-pressed="selectedObject.visible" :title="selectedObject.visible ? '隐藏物体（眼睛）' : '显示物体（眼睛）'" @click="toggleObjectVisibility"><component :is="selectedObject.visible ? IconEye : IconEyeOff" :size="17" /></button>
-        <button type="button" :disabled="locked" aria-label="聚焦选中物体" :title="focusTitle" @click="viewport?.focus(subjectId)"><icon-focus-centered :size="17" /></button>
+        <button type="button" :disabled="locked" aria-label="聚焦选中物体" title="聚焦 F" @click="viewport?.focus(subjectId)"><icon-focus-centered :size="17" /></button>
         <button v-if="selectedObject.asset.shape === 'person'" type="button" :disabled="locked" aria-label="换成骨骼人物" title="设为主角：换成骨骼人物，能做肢体动作；位置、朝向、动线和机位跟拍都保留" @click="promoteToRigged"><icon-user-star :size="17" /></button>
         <button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" aria-label="替换素材" title="替换素材：再去素材库点一件，换掉这件；位置、朝向、缩放、动线都保留" @click="beginReplace([subjectId])"><icon-replace :size="17" /></button>
         <button type="button" :disabled="locked" aria-label="复制物体" title="复制 Ctrl+D" @click="duplicateObject"><icon-copy :size="17" /></button>
@@ -140,10 +114,10 @@
       </div>
     </transition>
     <transition v-bind="panelTransition">
-      <div v-if="editorPanel !== 'lights' && selectedObjectIds.length > 1 && objectAnchor" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="多选物体操作"><span>已选 {{ selectedObjectIds.length }} 件</span><button v-if="selectedObjectGroup" type="button" :disabled="locked" title="编辑整组演绎动线" @click="editObjectPerformance">动线</button><button type="button" :disabled="locked" :title="focusTitle" @click="viewport?.focusObjects(selectedObjectIds)"><icon-focus-centered :size="16" />聚焦</button><button type="button" :disabled="locked" title="打组 Ctrl+G" @click="groupSelectedObjects"><icon-package :size="16" />打组</button><button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" title="替换素材：再去素材库点一件，所选全部换成它" @click="beginReplace(selectedObjectIds)"><icon-replace :size="16" />替换</button><button type="button" :disabled="locked" title="复制 Ctrl+D" @click="duplicateObjects"><icon-copy :size="16" />复制</button><button type="button" :disabled="locked" title="删除 Delete" @click="removeObjects(selectedObjectIds)"><icon-trash :size="16" />删除</button></div>
-      <div v-else-if="editorPanel !== 'lights' && selectedTerrainTree !== null && objectAnchor && !(editorPanel === 'terrain' && terrainPainting) && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中森林树木操作">
+      <div v-if="selectedObjectIds.length > 1 && objectAnchor" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="多选物体操作"><span>已选 {{ selectedObjectIds.length }} 件</span><button v-if="selectedObjectGroup" type="button" :disabled="locked" title="编辑整组演绎动线" @click="editObjectPerformance">动线</button><button type="button" :disabled="locked" title="聚焦 F" @click="viewport?.focusObjects(selectedObjectIds)"><icon-focus-centered :size="16" />聚焦</button><button type="button" :disabled="locked" title="打组 Ctrl+G" @click="groupSelectedObjects"><icon-package :size="16" />打组</button><button type="button" :disabled="locked" :class="{ active: !!replaceTargets.length }" title="替换素材：再去素材库点一件，所选全部换成它" @click="beginReplace(selectedObjectIds)"><icon-replace :size="16" />替换</button><button type="button" :disabled="locked" title="复制 Ctrl+D" @click="duplicateObjects"><icon-copy :size="16" />复制</button><button type="button" :disabled="locked" title="删除 Delete" @click="removeObjects(selectedObjectIds)"><icon-trash :size="16" />删除</button></div>
+      <div v-else-if="selectedTerrainTree !== null && objectAnchor && !(editorPanel === 'terrain' && terrainPainting) && !(editorPanel === 'brush' && sceneBrushPainting)" class="selectionToolbar floatingPanel" :ref="measureToolbar" :style="toolbarStyle" aria-label="选中森林树木操作">
         <strong>森林树木</strong><span class="toolbarDivider" />
-        <button type="button" :disabled="locked" aria-label="聚焦选中树木" :title="focusTitle" @click="focusTerrainTree"><icon-focus-centered :size="17" /></button>
+        <button type="button" :disabled="locked" aria-label="聚焦选中树木" title="聚焦 F" @click="focusTerrainTree"><icon-focus-centered :size="17" /></button>
         <button type="button" :disabled="locked" aria-label="删除选中树木" title="删除 Delete" @click="removeTerrainTree"><icon-trash :size="17" /></button>
       </div>
     </transition>
@@ -173,29 +147,29 @@
     </transition>
 
     <transition v-bind="panelTransition">
-      <aside v-if="editorPanel && !timelineVisible" class="editPanel floatingPanel" :class="{ terrainPanel: editorPanel === 'terrain', viewPanel: editorPanel === 'view' }" aria-label="场景内编辑">
+      <aside v-if="editorPanel && editorPanel !== 'life'" class="editPanel floatingPanel" :class="{ terrainPanel: editorPanel === 'terrain', viewPanel: editorPanel === 'view' }" aria-label="场景内编辑">
         <div class="panelHeading"><button v-if="editorPanel === 'object'" type="button" aria-label="返回场景物体列表" @click="openInspector('scene')"><icon-chevron-left :size="15" /></button><input v-if="editorPanel === 'object' && selectedObject" class="objectTitleInput" :value="selectedObject.name" :disabled="locked" maxlength="160" aria-label="修改物体名称" title="修改名称，回车确认" @blur="renameObject" @keydown.enter="commitObjectName" @keydown.esc="cancelObjectName" /><h2 v-else><icon-brush v-if="brushPanelOpen" :size="17" /><icon-world v-else-if="editorPanel === 'view'" :size="17" />{{ brushPanelOpen ? '画笔' : editorPanel === 'view' ? '世界' : '编辑场景' }}</h2><button v-if="editorPanel === 'terrain' || editorPanel === 'brush'" type="button" :class="{ active: !(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) }" :disabled="locked" :aria-pressed="!(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting)" :aria-label="`${(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) ? '暂停' : '继续'}${editorPanel === 'terrain' ? '地形' : '场景'}绘制`" :title="(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) ? '暂停绘制，自由浏览' : '继续绘制'" @click="togglePainting"><component :is="(editorPanel === 'terrain' ? terrainPainting : sceneBrushPainting) ? IconPlayerPause : IconBrush" :size="16" /></button><button type="button" aria-label="收起编辑面板" title="收起 Esc" @click="closeInspector"><icon-x :size="17" /></button></div>
         <div v-if="brushPanelOpen" class="brushPanelModes" role="group" aria-label="画笔类别">
           <button type="button" :class="{ active: editorPanel === 'terrain' }" :aria-pressed="editorPanel === 'terrain'" :disabled="locked" @click="chooseBrushPanel('terrain')"><icon-mountain :size="15" />地形</button>
           <button type="button" :class="{ active: editorPanel === 'brush' }" :aria-pressed="editorPanel === 'brush'" :disabled="locked" @click="chooseBrushPanel('brush')"><icon-brush :size="15" />物件</button>
         </div>
         <div v-if="editorPanel === 'view'" class="worldTabs" role="group" aria-label="世界设置分类">
-          <button v-for="tab in worldTabs" :key="tab.id" type="button" :class="{ active: worldTab === tab.id }" :aria-pressed="worldTab === tab.id" @click="selectWorldTab(tab.id)"><component :is="tab.icon" :size="15" stroke="1.6" />{{ translate(tab.name) }}</button>
+          <button v-for="tab in worldTabs" :key="tab.id" type="button" :class="{ active: worldTab === tab.id }" :aria-pressed="worldTab === tab.id" @click="selectWorldTab(tab.id)"><component :is="tab.icon" :size="15" stroke="1.6" />{{ tab.name }}</button>
         </div>
         <div class="editScroll" :class="{ worldScroll: editorPanel === 'view' }">
           <sceneBrushPanel v-if="editorPanel === 'brush'" v-model="sceneBrushSettings" :availableAssets="brushAvailableAssets" :loadModel="loadModel" :disabled="locked" :painting="sceneBrushPainting" :status="sceneBrushStatus" @togglePainting="togglePainting" @choose="chooseSceneBrush" @assetsLoaded="mergeAvailableAssets" @selecting="sceneBrushSelecting = $event" />
           <template v-else-if="editorPanel === 'terrain'">
             <section class="editSection terrainBrushPanel" aria-label="地形笔刷">
-              <div v-for="group in terrainBrushGroups" :key="group.name" class="terrainBrushGroup"><h4>{{ translate(group.name) }}</h4><div class="terrainBrushes" :class="{ shapeBrushes: group.name !== '水体', landformBrushes: group.name === '自然地形', waterBrushes: group.name === '水体' }" role="group" :aria-label="`${translate(group.name)}笔刷`"><button v-for="brush in group.brushes" :key="brush.id" type="button" :class="{ active: terrainPainting && terrainBrush === brush.id }" :disabled="locked" :aria-pressed="terrainPainting && terrainBrush === brush.id" @click="chooseTerrainBrush(brush.id)"><svg v-if="brush.profile" class="brushProfile" viewBox="0 0 36 22" fill="none" aria-hidden="true"><path :d="brush.profile" /></svg><component v-else :is="brush.icon" :size="18" stroke="1.6" /><span>{{ translate(brush.name) }}</span></button></div></div>
+              <div v-for="group in terrainBrushGroups" :key="group.name" class="terrainBrushGroup"><h4>{{ group.name }}</h4><div class="terrainBrushes" :class="{ shapeBrushes: group.name !== '水体', landformBrushes: group.name === '自然地形', waterBrushes: group.name === '水体' }" role="group" :aria-label="`${group.name}笔刷`"><button v-for="brush in group.brushes" :key="brush.id" type="button" :class="{ active: terrainPainting && terrainBrush === brush.id }" :disabled="locked" :aria-pressed="terrainPainting && terrainBrush === brush.id" @click="chooseTerrainBrush(brush.id)"><svg v-if="brush.profile" class="brushProfile" viewBox="0 0 36 22" fill="none" aria-hidden="true"><path :d="brush.profile" /></svg><component v-else :is="brush.icon" :size="18" stroke="1.6" /><span>{{ brush.name }}</span></button></div></div>
               <div v-if="selectedTerrainPaint" class="terrainPalette">
                 <div class="paletteHeading"><span>{{ isTerrainWaterBrush ? "水体颜色" : "画笔颜色" }}</span><button type="button" :disabled="locked" @click="applyTerrainColor(selectedTerrainPaint.color)">还原</button></div>
                 <div class="paletteColors" role="group" aria-label="画笔颜色"><button v-for="color in terrainPaletteColors" :key="color" type="button" :style="{ backgroundColor: color }" :class="{ active: terrainColor.toLowerCase() === color }" :disabled="locked" :aria-label="`使用颜色 ${color}`" :aria-pressed="terrainColor.toLowerCase() === color" @click="applyTerrainColor(color)" /><label class="customTerrainColor" title="自定义颜色"><input type="color" :value="terrainColor" :disabled="locked" aria-label="自定义画笔颜色" @focus="beginTerrainColor" @pointerdown="beginTerrainColor" @keydown.enter="beginTerrainColor" @keydown.space="beginTerrainColor" @input="previewTerrainColor" @change="commitTerrainColor" @blur="cancelTerrainColor" @keydown.esc.stop="cancelTerrainColor" /></label></div>
                 <p class="terrainHint">用于接下来的笔触，已刷区域保持原色。</p>
               </div>
               <div class="terrainBrushGroup">
-                <h4>地貌<span v-if="selectedTerrainSurface" class="selectedSurfaceName">{{ translate(selectedTerrainSurface.name) }}</span></h4>
-                <div class="terrainSurfaceGroups" role="group" aria-label="地表类别"><button v-for="group in terrainSurfaceGroups" :key="group.id" type="button" :class="{ active: terrainSurfaceGroup === group.id }" :aria-pressed="terrainSurfaceGroup === group.id" :disabled="locked" @click="terrainSurfaceGroup = group.id">{{ translate(group.name) }}</button></div>
-                <div class="terrainBrushes surfaceBrushes" role="group" aria-label="地表材质"><button v-for="surface in surfaceBrushes" :key="surface.id" type="button" :class="{ active: terrainPainting && terrainBrush === surface.brush }" :aria-pressed="terrainPainting && terrainBrush === surface.brush" :disabled="locked" @click="chooseTerrainBrush(surface.brush)"><span class="surfaceSwatch" :style="{ backgroundColor: terrainBrushColors[String(surface.id)] ?? surface.color }" aria-hidden="true" /><span>{{ translate(surface.name) }}</span></button></div>
+                <h4>地貌<span v-if="selectedTerrainSurface" class="selectedSurfaceName">{{ selectedTerrainSurface.name }}</span></h4>
+                <div class="terrainSurfaceGroups" role="group" aria-label="地表类别"><button v-for="group in terrainSurfaceGroups" :key="group.id" type="button" :class="{ active: terrainSurfaceGroup === group.id }" :aria-pressed="terrainSurfaceGroup === group.id" :disabled="locked" @click="terrainSurfaceGroup = group.id">{{ group.name }}</button></div>
+                <div class="terrainBrushes surfaceBrushes" role="group" aria-label="地表材质"><button v-for="surface in surfaceBrushes" :key="surface.id" type="button" :class="{ active: terrainPainting && terrainBrush === surface.brush }" :aria-pressed="terrainPainting && terrainBrush === surface.brush" :disabled="locked" @click="chooseTerrainBrush(surface.brush)"><span class="surfaceSwatch" :style="{ backgroundColor: terrainBrushColors[String(surface.id)] ?? surface.color }" aria-hidden="true" /><span>{{ surface.name }}</span></button></div>
 
                 <p class="terrainHint">涂刷地表材质，不改变地形高度。</p>
               </div>
@@ -206,7 +180,7 @@
                 <label class="terrainRange"><span>硬度 <output>{{ Math.round(terrainHardness * 100) }}<small>%</small></output></span><el-slider v-model="terrainHardness" :min="0" :max="1" :step="0.05" :disabled="locked" :showTooltip="false" aria-label="地形笔刷硬度" /></label>
                 <label v-if="terrainBrush === 'flatten' || terrainBrush === 'ramp'" class="terrainTargetField"><span>{{ terrainBrush === 'ramp' ? '坡道终点高度' : '目标高度' }}</span><span class="numberWithUnit"><input type="number" :value="terrainTargetHeight" min="-12" max="40" step="any" :disabled="locked" :aria-label="terrainBrush === 'ramp' ? '坡道终点高度' : '定高目标高度'" @change="changeTerrainTargetHeight" /><span>m</span></span></label>
               </div>
-              <p class="terrainHint">{{ terrainPainting ? '左键绘制 · [ ] 调半径 · Esc 取消本笔' : '选择笔刷继续绘制' }}</p>
+              <p class="terrainHint">{{ terrainPainting ? '左键绘制 · [ ] 调半径 · Esc 取消本笔' : '按住右键环视，选择笔刷继续绘制' }}</p>
               <p class="terrainHint">{{ isTerrainWaterBrush ? "流量越低，河道开挖与水域形成越慢。" : "流量越低叠加越慢；停留或反复涂刷逐渐加深。" }}</p>
               <p v-if="terrainBrush === 'auto'" class="terrainHint">向上拖动抬高，向下拖动降低。</p>
               <p v-else-if="terrainBrush === 'ramp'" class="terrainHint">起笔处作为起点，拖出通往目标高度的直线坡道。</p>
@@ -224,11 +198,11 @@
               <section class="editSection spaceAtmosphere">
                 <div class="sectionHeading"><h3>空气透视</h3><el-switch :modelValue="atmosphere.enabled" :disabled="locked" aria-label="空气透视" @update:modelValue="value => updateAtmosphere({ enabled: Boolean(value) })" /></div>
                 <div v-if="atmosphere.enabled" @pointerdown.capture="beginAtmosphereEdit" @keydown.capture="beginAtmosphereEdit">
-                  <label v-for="field in atmosphereFields" :key="field.key" class="terrainRange"><span>{{ translate(field.name) }}<output>{{ field.percent ? Math.round(atmosphere[field.key] * 100) : atmosphere[field.key] }}<small>{{ field.percent ? '%' : 'm' }}</small></output></span><el-slider :modelValue="atmosphere[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="`空气透视${translate(field.name)}`" @update:modelValue="value => previewAtmosphere({ [field.key]: Number(value) })" @change="commitAtmosphereDraft" /></label>
+                  <label v-for="field in atmosphereFields" :key="field.key" class="terrainRange"><span>{{ field.name }}<output>{{ field.percent ? Math.round(atmosphere[field.key] * 100) : atmosphere[field.key] }}<small>{{ field.percent ? '%' : 'm' }}</small></output></span><el-slider :modelValue="atmosphere[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="`空气透视${field.name}`" @update:modelValue="value => previewAtmosphere({ [field.key]: Number(value) })" @change="commitAtmosphereDraft" /></label>
                   <label class="lightingColor"><span>散射颜色</span><output>{{ atmosphere.color }}</output><input type="color" :value="atmosphere.color" :disabled="locked" aria-label="空气透视散射颜色" @focus="beginAtmosphereEdit" @input="previewAtmosphere({ color: ($event.target as HTMLInputElement).value })" @change="commitAtmosphereDraft" /></label>
                 </div>
               </section>
-              <section class="editSection spaceDisplay"><h3>显示效果</h3><div class="worldGridToggle"><span>地面网格</span><el-switch :modelValue="modelValue.gridVisible" :disabled="locked" aria-label="显示网格" @update:modelValue="value => commit({ ...modelValue, gridVisible: Boolean(value) })" /></div><div v-for="option in spaceDisplayOptions" :key="option.key" class="worldGridToggle"><span>{{ translate(option.name) }}</span><el-switch :modelValue="modelValue.display?.[option.key] ?? option.defaultValue" :disabled="locked" :aria-label="translate(option.name)" @update:modelValue="value => updateSpaceDisplay(option.key, Boolean(value))" /></div></section>
+              <section class="editSection spaceDisplay"><h3>显示效果</h3><div class="worldGridToggle"><span>地面网格</span><el-switch :modelValue="modelValue.gridVisible" :disabled="locked" aria-label="显示网格" @update:modelValue="value => commit({ ...modelValue, gridVisible: Boolean(value) })" /></div><div v-for="option in spaceDisplayOptions" :key="option.key" class="worldGridToggle"><span>{{ option.name }}</span><el-switch :modelValue="modelValue.display?.[option.key] ?? option.defaultValue" :disabled="locked" :aria-label="option.name" @update:modelValue="value => updateSpaceDisplay(option.key, Boolean(value))" /></div></section>
             </div>
             <div v-show="worldTab === 'time'" class="worldTabContent" role="region" aria-label="时间与天象设置">
               <worldTimePanel :modelValue="displayTime" :disabled="locked" @begin="beginTimeEdit" @preview="previewTime" @commit="commitTimeDraft" @update="updateTime" />
@@ -236,16 +210,11 @@
             <div v-show="worldTab === 'weather'" class="worldTabContent" role="region" aria-label="天气设置">
               <section class="editSection weatherSection">
                 <div class="sectionHeading"><h3>天气叠加</h3><button type="button" :disabled="locked || !activeWeatherLayers.length" @click="clearWeatherLayers">清空</button></div>
-                <p class="worldHint">{{ effectiveRain > 0 ? `${rainLevel} · ` : '' }}云型可叠加，各层强度可单独调节。在“时间”中选“傍晚”，就能看当前云层染上晚霞。</p>
+                <p class="worldHint">{{ effectiveRain > 0 ? `${rainLevel} · ` : '' }}选择效果后可独立调整强度。</p>
                 <div v-for="group in weatherGroups" :key="group.id" class="weatherGroup">
-                  <h4><icon-cloud v-if="group.id === 'clouds'" :size="15" stroke="1.5" aria-hidden="true" />{{ translate(group.name) }}</h4>
-                  <div class="weatherOptions" :class="{ cloudOptions: group.id === 'clouds' }" role="group" :aria-label="`${translate(group.name)}，可叠加`">
-                    <button v-for="layer in weatherLayerOptions.filter(layer => layer.group === group.id)" :key="layer.key" type="button" :class="{ active: weatherLayers[layer.key] > 0 }" :aria-pressed="weatherLayers[layer.key] > 0" :disabled="locked" @click="toggleWeatherLayer(layer.key)">
-                      <component v-if="layer.group !== 'clouds'" :is="weatherLayerIcons[layer.key]" :size="21" stroke="1.5" aria-hidden="true" />
-                      <span>{{ translate(layer.name) }}</span>
-                    </button>
-                  </div>
-                  <div class="weatherLayers" @pointerdown.capture="beginWeatherEdit" @keydown.capture="beginWeatherEdit"><label v-for="layer in activeWeatherLayers.filter(layer => layer.group === group.id)" :key="layer.key" class="layerIntensity"><span>{{ translate(layer.strengthLabel) }}</span><el-slider :modelValue="weatherLayers[layer.key]" :min="0" :max="1" :step="0.05" :disabled="locked" :showTooltip="false" :aria-label="`${translate(layer.name)}强度`" @update:modelValue="value => previewWeatherLayers({ ...weatherLayers, [layer.key]: Number(value) })" @change="commitWeatherDraft" /><output>{{ Math.round(weatherLayers[layer.key] * 100) }}<small>%</small></output></label></div>
+                  <h4>{{ group.name }}</h4>
+                  <div class="weatherOptions" role="group" :aria-label="`${group.name}，可叠加`"><button v-for="layer in weatherLayerOptions.filter(layer => layer.group === group.id)" :key="layer.key" type="button" :class="{ active: weatherLayers[layer.key] > 0 }" :aria-pressed="weatherLayers[layer.key] > 0" :disabled="locked" @click="toggleWeatherLayer(layer.key)"><component :is="layer.icon" :size="21" stroke="1.5" /><span>{{ layer.name }}</span></button></div>
+                  <div class="weatherLayers" @pointerdown.capture="beginWeatherEdit" @keydown.capture="beginWeatherEdit"><label v-for="layer in activeWeatherLayers.filter(layer => layer.group === group.id)" :key="layer.key" class="layerIntensity"><span>{{ layer.strengthLabel }}</span><el-slider :modelValue="weatherLayers[layer.key]" :min="0" :max="1" :step="0.05" :disabled="locked" :showTooltip="false" :aria-label="`${layer.name}强度`" @update:modelValue="value => previewWeatherLayers({ ...weatherLayers, [layer.key]: Number(value) })" @change="commitWeatherDraft" /><output>{{ Math.round(weatherLayers[layer.key] * 100) }}<small>%</small></output></label></div>
                 </div>
                 <div v-if="weatherLayers.aurora > 0" class="auroraSettings" @pointerdown.capture="beginWeatherEdit" @keydown.capture="beginWeatherEdit">
                   <label class="lightingColor"><span>极光颜色</span><output>{{ weather.auroraColor ?? '#7ce8b7' }}</output><input type="color" :value="weather.auroraColor ?? '#7ce8b7'" :disabled="locked" aria-label="极光颜色" @focus="beginWeatherEdit" @input="previewWeather({ auroraColor: ($event.target as HTMLInputElement).value })" @change="commitWeatherDraft" /></label>
@@ -264,21 +233,21 @@
             <div v-show="worldTab === 'lighting'" class="worldTabContent" role="region" aria-label="光照设置">
               <section class="editSection weatherSection lightingSection" @pointerdown.capture="beginWeatherEdit" @keydown.capture="beginWeatherEdit">
                 <div class="sectionHeading"><h3>光照</h3><button type="button" :disabled="locked || !weather.lighting" title="恢复当前时段的默认光照" @click="updateWeather({ lighting: undefined })">重置</button></div>
-                <div class="moodPresets" role="group" aria-label="光线氛围"><button v-for="mood in moodPresets" :key="mood.name" type="button" :disabled="locked" :title="translate(mood.title)" @click="applyMood(mood)">{{ translate(mood.name) }}</button></div>
+                <div class="moodPresets" role="group" aria-label="光线氛围"><button v-for="mood in moodPresets" :key="mood.name" type="button" :disabled="locked" :title="mood.title" @click="applyMood(mood)">{{ mood.name }}</button></div>
                 <div class="lightingGroup">
                   <h4>主光</h4>
-                  <label v-for="field in sunlightFields" :key="field.key" class="terrainRange"><span>{{ translate(field.name) }}<output>{{ field.unit === '°' ? Math.round(weatherLighting[field.key] * 10) / 10 : round(weatherLighting[field.key]) }}<small>{{ field.unit }}</small></output></span><el-slider :modelValue="weatherLighting[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="translate(field.name)" @update:modelValue="value => previewLighting({ [field.key]: Number(value) })" @change="commitWeatherDraft" /></label>
+                  <label v-for="field in sunlightFields" :key="field.key" class="terrainRange"><span>{{ field.name }}<output>{{ field.unit === '°' ? Math.round(weatherLighting[field.key] * 10) / 10 : round(weatherLighting[field.key]) }}<small>{{ field.unit }}</small></output></span><el-slider :modelValue="weatherLighting[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="field.name" @update:modelValue="value => previewLighting({ [field.key]: Number(value) })" @change="commitWeatherDraft" /></label>
                   <label class="lightingColor"><span>主光颜色</span><output>{{ weatherLighting.sunColor }}</output><input type="color" :value="weatherLighting.sunColor" :disabled="locked" aria-label="主光颜色" @focus="beginWeatherEdit" @input="previewLighting({ sunColor: ($event.target as HTMLInputElement).value })" @change="commitWeatherDraft" /></label>
                   <p class="lightingHint">光源来向：0° 东，90° 南，180° 西，270° 北。</p>
               </div>
               <div class="lightingGroup">
                 <h4>环境</h4>
-                <label v-for="field in environmentLightFields" :key="field.key" class="terrainRange"><span>{{ translate(field.name) }}<output>{{ round(weatherLighting[field.key]) }}</output></span><el-slider :modelValue="weatherLighting[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="translate(field.name)" @update:modelValue="value => previewLighting({ [field.key]: Number(value) })" @change="commitWeatherDraft" /></label>
+                <label v-for="field in environmentLightFields" :key="field.key" class="terrainRange"><span>{{ field.name }}<output>{{ round(weatherLighting[field.key]) }}</output></span><el-slider :modelValue="weatherLighting[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="field.name" @update:modelValue="value => previewLighting({ [field.key]: Number(value) })" @change="commitWeatherDraft" /></label>
                 <label class="lightingColor"><span>补光颜色</span><output>{{ weatherLighting.ambientColor }}</output><input type="color" :value="weatherLighting.ambientColor" :disabled="locked" aria-label="补光颜色" @focus="beginWeatherEdit" @input="previewLighting({ ambientColor: ($event.target as HTMLInputElement).value })" @change="commitWeatherDraft" /></label>
               </div>
               <div class="lightingGroup">
                 <h4>成像与天气</h4>
-                <label v-for="field in lightingResponseFields" :key="field.key" class="terrainRange"><span>{{ translate(field.name) }}<output>{{ field.key === 'weatherInfluence' ? Math.round(weatherLighting[field.key] * 100) : round(weatherLighting[field.key]) }}<small>{{ field.unit }}</small></output></span><el-slider :modelValue="weatherLighting[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="translate(field.name)" @update:modelValue="value => previewLighting({ [field.key]: Number(value) })" @change="commitWeatherDraft" /></label>
+                <label v-for="field in lightingResponseFields" :key="field.key" class="terrainRange"><span>{{ field.name }}<output>{{ field.key === 'weatherInfluence' ? Math.round(weatherLighting[field.key] * 100) : round(weatherLighting[field.key]) }}<small>{{ field.unit }}</small></output></span><el-slider :modelValue="weatherLighting[field.key]" :min="field.min" :max="field.max" :step="field.step" :disabled="locked" :showTooltip="false" :aria-label="field.name" @update:modelValue="value => previewLighting({ [field.key]: Number(value) })" @change="commitWeatherDraft" /></label>
                 <p class="lightingHint">云雨、雪与雾会影响最终亮度和色调。联动为 0% 时保持手动光照，未调整的光照项跟随时段。</p>
               </div>
             </section>
@@ -295,7 +264,7 @@
       <aside v-show="assetsOpen" class="assetPanel floatingPanel">
         <button type="button" class="closeAssets" aria-label="收起素材库" @click="assetsOpen = false"><icon-x :size="16" /></button>
         <div v-if="replaceTargets.length" class="replaceBanner" role="status"><icon-replace :size="14" /><span>点一件素材，替换所选 {{ replaceTargets.length }} 件</span><button type="button" aria-label="取消替换" title="取消替换" @click="replaceTargets = []"><icon-x :size="13" /></button></div>
-        <assetShelf :localAssets="sceneAssets" :loadModel="loadModel" :disabled="!active || locked" @assetsLoaded="availableAssets = $event" @addSet="id => { const template = setTemplates.find(item => item.id === id); if (template) applySetTemplate(template); }" @add="asset => replaceTargets.length ? replaceWithAsset(asset) : addAsset(asset)" @import="importFile" @assetDragStart="startAssetPlacement" @assetDragMove="moveAssetPlacement" @assetDrop="dropAsset" @assetDragCancel="cancelAssetPlacement" />
+        <assetShelf :localAssets="sceneAssets" :loadModel="loadModel" :disabled="locked" @assetsLoaded="availableAssets = $event" @addSet="id => { const template = setTemplates.find(item => item.id === id); if (template) applySetTemplate(template); }" @add="asset => replaceTargets.length ? replaceWithAsset(asset) : addAsset(asset)" @import="importFile" @assetDragStart="startAssetPlacement" @assetDragMove="moveAssetPlacement" @assetDrop="dropAsset" @assetDragCancel="cancelAssetPlacement" />
       </aside>
     </transition>
 
@@ -309,7 +278,7 @@
             <div v-if="compacting && !aiController" class="compactionStatus" role="status"><el-icon class="is-loading" aria-hidden="true"><icon-loader-2 :size="14" /></el-icon><span>正在压缩上下文…</span><button type="button" aria-label="停止压缩" title="停止压缩" @click="compactionController?.abort()"><icon-x :size="12" /></button></div>
           </section>
         </transition>
-        <div v-if="!modelValue.objects.length && !isPerformanceConversation && !aiController" class="setTemplates" role="group" aria-label="一键布景"><el-popover v-if="!upstreamPrevis" trigger="click" placement="top-start" :width="320" popperClass="pasteScriptPopover"><template #reference><button type="button" class="scriptPaste" :disabled="locked" title="粘贴单场或多场剧本（“角色：台词”），按地点搭景、按角色站位、按对白分镜"><icon-movie :size="13" /><span>粘贴剧本</span></button></template><div class="pasteScript" @keydown.stop><textarea v-model="pastedScript" rows="7" :maxlength="maxScriptLength" aria-label="剧本" placeholder="第7场 客栈大堂 夜 内&#10;店小二：客官，小店打烊了。&#10;林冲（冷笑）：给我一壶酒。&#10;（店小二转身离去）" /><button type="button" :disabled="locked || !pastedScript.trim()" @click="previsFromScript(pastedScript)">一键预演</button></div></el-popover><button v-if="upstreamPrevis" type="button" class="scriptPrevis" :disabled="locked" :title="upstreamPrevis" @click="previsFromUpstream"><icon-movie :size="13" /><span>按剧本一键预演</span></button><span class="setGenres"><button v-for="genre in setTemplateGenres" :key="genre" type="button" :class="{ active: setGenre === genre }" :aria-pressed="setGenre === genre" :title="setGenre === genre ? '显示全部布景' : `只看${translate(genre)}布景`" @click="setGenre = setGenre === genre ? '' : genre"><component :is="setTemplateIcons[genre]" :size="12" /><span>{{ translate(genre) }}</span></button></span><button v-for="template in visibleSetTemplates" :key="template.id" type="button" :disabled="locked" :title="`一键搭好${translate(template.name)}（${translate(template.genre)}），每件都可再改`" @click="applySetTemplate(template)"><component :is="setTemplateIcons[template.genre]" :size="13" /><span>{{ translate(template.name) }}</span></button></div>
+        <div v-if="!modelValue.objects.length && !isPerformanceConversation && !aiController" class="setTemplates" role="group" aria-label="一键布景"><el-popover v-if="!upstreamPrevis" trigger="click" placement="top-start" :width="320" popperClass="pasteScriptPopover"><template #reference><button type="button" class="scriptPaste" :disabled="locked" title="粘贴一场戏的剧本（“角色：台词”），按地点搭景、按角色站位、按对白分镜"><icon-movie :size="13" /><span>粘贴剧本</span></button></template><div class="pasteScript" @keydown.stop><textarea v-model="pastedScript" rows="7" maxlength="6000" aria-label="剧本" placeholder="第7场 客栈大堂 夜 内&#10;店小二：客官，小店打烊了。&#10;林冲（冷笑）：给我一壶酒。&#10;（店小二转身离去）" /><button type="button" :disabled="locked || !pastedScript.trim()" @click="previsFromScript(pastedScript)">一键预演</button></div></el-popover><button v-if="upstreamPrevis" type="button" class="scriptPrevis" :disabled="locked" :title="upstreamPrevis" @click="previsFromUpstream"><icon-movie :size="13" /><span>按剧本一键预演</span></button><span class="setGenres"><button v-for="genre in setTemplateGenres" :key="genre" type="button" :class="{ active: setGenre === genre }" :aria-pressed="setGenre === genre" :title="setGenre === genre ? '显示全部布景' : `只看${genre}布景`" @click="setGenre = setGenre === genre ? '' : genre"><component :is="setTemplateIcons[genre]" :size="12" /><span>{{ genre }}</span></button></span><button v-for="template in visibleSetTemplates" :key="template.id" type="button" :disabled="locked" :title="`一键搭好${template.name}（${template.genre}），每件都可再改`" @click="applySetTemplate(template)"><component :is="setTemplateIcons[template.genre]" :size="13" /><span>{{ template.name }}</span></button></div>
         <div v-if="isPerformanceConversation" class="promptAnchorRow"><span class="promptAnchorChip"><icon-heartbeat :size="14" /><span>演绎 · {{ performanceContextLabel }}</span><button type="button" :disabled="locked" aria-label="退出演绎对话" title="返回场景对话" @click="clearPerformanceConversation"><icon-x :size="13" /></button></span></div>
         <div v-if="sceneAnchor" class="promptAnchorRow"><span class="promptAnchorChip" :title="sceneAnchorTitle"><component :is="sceneAnchor.kind === 'object' ? IconPackage : IconFocusCentered" :size="14" /><span>{{ sceneAnchorName }}</span><small v-if="sceneAnchor.kind === 'point'">{{ sceneAnchorCoordinates }}</small><button type="button" aria-label="移除选中锚点" title="移除锚点" @click="clearSceneAnchor"><icon-x :size="13" /></button></span></div>
         <section v-if="promptQueue.length" class="promptQueue" aria-label="排队消息">
@@ -330,35 +299,29 @@
         <input ref="imagePicker" class="imagePicker" type="file" :accept="promptFileAccept" multiple tabindex="-1" aria-label="选择附件" @change="selectPromptImages" />
         <div class="quickCreationInput">
           <button type="button" :class="{ active: chatOpen && (messages.length || historySessions.length) }" :disabled="!messages.length && !historySessions.length" :aria-expanded="chatOpen && !!(messages.length || historySessions.length)" aria-label="Agent 对话" title="查看 Agent 对话" @click="toggleChat"><icon-sparkles :size="18" stroke="1.5" /></button>
-          <textarea ref="promptInput" v-model="prompt" rows="1" :disabled="locked || voiceActive" aria-label="描述场景或修改要求" :placeholder="composerPlaceholder" maxlength="12000" @keydown="promptKeydown" @input="updatePromptMenu" @click="updatePromptMenu" @keyup="promptKeyup" @blur="promptMenuDismissed = true" @focus="promptMenuDismissed = false" />
+          <textarea ref="promptInput" v-model="prompt" rows="1" :disabled="locked || voiceActive" aria-label="描述场景或修改要求" :placeholder="promptPlaceholder" maxlength="12000" @keydown="promptKeydown" @input="updatePromptMenu" @click="updatePromptMenu" @keyup="promptKeyup" @blur="promptMenuDismissed = true" @focus="promptMenuDismissed = false" />
           <agentPromptMenu ref="promptMenu" :open="promptMenuState.open" :kind="promptMenuState.kind" :items="promptMenuState.items" :loading="promptMenuState.kind === 'skill' && skillsLoading" @select="selectPromptMenuItem" @dismiss="promptMenuDismissed = true" />
         </div>
         <div class="promptToolbar">
           <div class="promptSettings">
-            <agentModelPicker ref="modelPicker" v-model="modelKey" v-model:thinking="thinkingLevel" :models="aiModels ?? []" :loading="modelsLoading" :disabled="!active || locked || voiceActive || !!aiController" @open="!aiModels?.length && !modelsLoading && emit('loadModels')" />
+            <agentModelPicker ref="modelPicker" v-model="modelKey" v-model:thinking="thinkingLevel" :models="aiModels ?? []" :loading="modelsLoading" :disabled="locked || voiceActive || !!aiController" @open="!aiModels?.length && !modelsLoading && emit('loadModels')" />
           </div>
           <div class="promptActions">
           <button type="button" :disabled="locked || imagesReading || !!aiController || promptImages.length >= 4 && promptDocuments.length >= 10" aria-label="添加附件" :title="aiController ? '生成期间仅支持发送文字' : '添加图片或文本文档，也可直接粘贴、拖进来；图片最多 4 张（单张 10 MB），文档最多 10 个（单个 400 KB）'" @click="imagePicker?.click()"><icon-paperclip :size="17" /></button>
-          <button v-if="!aiController" type="button" :class="{ active: voiceActive }" :disabled="locked || !voiceSupported || voiceState === 'stopping'" :aria-label="voiceActive ? '停止语音输入' : '语音输入'" :aria-pressed="voiceActive" :title="!voiceSupported ? '当前浏览器未提供语音识别，请使用文字输入' : voiceActive ? '停止语音输入' : '语音输入'" @click="toggleVoiceInput"><component :is="voiceActive ? IconPlayerStopFilled : IconMicrophone" :size="17" /></button>
+          <button v-if="!aiController" type="button" :class="{ active: voiceActive }" :disabled="locked || !voiceSupported || voiceState === 'stopping'" :aria-label="voiceActive ? '停止语音输入' : '语音输入'" :aria-pressed="voiceActive" :title="!voiceSupported ? '当前浏览器未提供语音识别，请使用文字输入' : voiceActive ? '停止语音输入' : '语音输入'" @click="toggleVoiceInput"><component :is="voiceActive ? IconPlayerStop : IconMicrophone" :size="17" /></button>
           <agentContextUsage v-if="generateAi" :tokens="contextTokens" :budget="contextBudgetTokens" :canCompact="canCompact" :compacting="compacting && !aiController" :disabled="sessionBusy || locked" @compact="compactNow" />
           <button v-if="aiController" type="button" class="stopPrompt" aria-label="停止生成" title="停止生成" @click="stopAi"><icon-player-stop-filled :size="14" /></button>
           <button type="submit" class="sendPrompt" :disabled="sendDisabled" :aria-label="aiController ? '排队发送' : editingMessageId ? '重发消息' : '发送给 Agent'" :title="sendTitle"><icon-arrow-up :size="17" /></button>
           </div>
         </div>
-        <p v-if="getPlatformName() || !modelsLoading && !aiModels?.length" class="modelHint">{{ getPlatformName() ? '当前站点暂未开放白模预演的 Agent，请联系管理员' : !generateAi ? '独立预览不连接 AI，请在 Toonflow 节点中使用。' : '请先在 Toonflow 设置中配置文本模型。' }}</p>
+        <p v-if="!modelsLoading && !aiModels?.length" class="modelHint">{{ generateAi ? '请先在 Toonflow 设置中配置文本模型。' : '独立预览不连接 AI，请在 Toonflow 节点中使用。' }}</p>
         <p v-if="voiceActive" class="voiceStatus" role="status">{{ voiceState === 'stopping' ? '正在完成识别…' : '正在听，点击停止后发送' }}</p>
         <p v-if="imagesReading" class="imageStatus" role="status">正在读取图片…</p>
       </form>
     </transition>
 
-    <stageLightPanel v-if="editorPanel === 'lights' && viewport && studioRoot" ref="lightPanel" :viewport="viewport" :overlay="studioRoot"
-      :lights="modelValue.lights" :activeId="selectedLightId" :objects="modelValue.objects" :disabled="locked"
-      :shadowsEnabled="modelValue.display?.shadowsEnabled !== false && getRenderOptions(renderQuality, qualityProfile).shadows > 0" :subject="selectedObject" :anchor="sceneAnchor"
-      @select="selectLight" @pause="pausePlayback" @addKey="addLightKey" @close="closeInspector" @change="changeLights" @error="fail" @environment="openInspector('view'); selectWorldTab('lighting')" />
     <transition v-bind="panelTransition">
-      <performanceTimeline v-if="timelineVisible" :active="active" :lights="modelValue.lights" :lighting="editorPanel === 'lights'" :selectedLightId="selectedLightId" :selectedLightKeyId="selectedLightKeyId"
-        @selectLight="selectLight" @selectLightKey="selectLightKey" @addLightKey="addLightKey" @moveLightKey="moveLightKey" @removeLightKey="removeLightKey"
-        :folders="modelValue.timeline?.folders ?? []" :snapping="timelineSnapping" @update:folders="updateTimelineFolders" @update:snapping="setTimelineSnapping" :cameras="studioCameras" :selectedCameraId="selectedCameraId" :selectedShotId="selectedShotId" :clock="timelineClock" @addCamera="addCamera" @autoCoverage="(script, pace) => coverScript(script, pace)" @fixLineTiming="fixLineTiming" :canExportFrames="!!exportCanvas" :exportHint="exportHint" :upstreamScript="upstreamText ?? ''" @selectCamera="selectCamera" @createShot="createCameraShot" @changeShot="changeCameraShot" @removeShot="removeCameraShot" @removeCamera="removeCamera" @pickProgram="pickProgramCamera" @splitShot="splitCameraShotAt" @splitClip="splitPerformanceClipAt" @moveItems="moveTimelineItems" :selectedShotKey="selectedShotKey?.keyId ?? ''" @addShotKey="addShotKey" @selectShotKey="selectShotKey" @moveShotKey="moveShotKey" @removeShotKey="removeShotKey" @removeItems="removeTimelineItems" @renameCamera="renameCamera" @toggleCamera="toggleCameraEnabled" @duplicateItems="duplicateTimelineItems" :height="timelineHeight" @update:height="setTimelineHeight" v-model:collapsed="timelineCollapsed" class="timelinePanel floatingPanel" :tracks="timelineTracks" :objects="aiPreviewDocument?.objects ?? modelValue.objects" :groups="aiPreviewDocument?.objectGroups ?? modelValue.objectGroups" :worldSeconds="timelineWorldSeconds" :starts="timelineStarts" :range="lifeStatus.playbackRange" :selectedTrackId="selectedTrackId" :selectedPoint="selectedPerformancePoint" :selectedClipId="selectedPerformanceClipId" :disabled="locked || !!performanceDraft" :running="timelineRunning" :completed="timelineCompleted" @change="changeTimelineTrack" @selectClip="selectPerformanceClip" @removeClip="removePerformanceClip" @remove="removePerformanceTrack" @select="selectPerformance" @togglePlayback="toggleTimelinePlayback" @seek="seekTimeline" />
+      <performanceTimeline v-if="timelineVisible" :folders="modelValue.timeline?.folders ?? []" :snapping="timelineSnapping" @update:folders="updateTimelineFolders" @update:snapping="setTimelineSnapping" :cameras="studioCameras" :selectedCameraId="selectedCameraId" :selectedShotId="selectedShotId" :clock="timelineClock" @addCamera="addCamera" @autoCoverage="(script, pace) => coverScript(script, pace)" @fixLineTiming="fixLineTiming" :canExportFrames="!!exportCanvas" :exportHint="exportHint" :upstreamScript="upstreamText ?? ''" @selectCamera="selectCamera" @createShot="createCameraShot" @changeShot="changeCameraShot" @removeShot="removeCameraShot" @removeCamera="removeCamera" @pickProgram="pickProgramCamera" @splitShot="splitCameraShotAt" @splitClip="splitPerformanceClipAt" @moveItems="moveTimelineItems" :selectedShotKey="selectedShotKey?.keyId ?? ''" @addShotKey="addShotKey" @selectShotKey="selectShotKey" @moveShotKey="moveShotKey" @removeShotKey="removeShotKey" @removeItems="removeTimelineItems" @renameCamera="renameCamera" @toggleCamera="toggleCameraEnabled" @duplicateItems="duplicateTimelineItems" :height="timelineHeight" @update:height="setTimelineHeight" v-model:collapsed="timelineCollapsed" class="timelinePanel floatingPanel" :tracks="timelineTracks" :objects="aiPreviewDocument?.objects ?? modelValue.objects" :groups="aiPreviewDocument?.objectGroups ?? modelValue.objectGroups" :worldSeconds="timelineWorldSeconds" :starts="timelineStarts" :range="lifeStatus.playbackRange" :selectedTrackId="selectedTrackId" :selectedPoint="selectedPerformancePoint" :selectedClipId="selectedPerformanceClipId" :disabled="locked || !!performanceDraft" :running="timelineRunning" :completed="timelineCompleted" @change="changeTimelineTrack" @selectClip="selectPerformanceClip" @removeClip="removePerformanceClip" @remove="removePerformanceTrack" @select="selectPerformance" @togglePlayback="toggleTimelinePlayback" @seek="seekTimeline" />
     </transition>
     <transition v-bind="panelTransition">
       <div v-if="stageError" class="stageProblem floatingPanel" role="alert">{{ stageError }}</div>
@@ -371,65 +334,56 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCheckbox, ElIcon, ElImageViewer, ElInputNumber, ElPopover, ElProgress, ElSlider, ElSwitch } from "element-plus";
-import { markMessages, t, translate } from "@toonflow/i18n/vue";
-import { IconSettings, IconDownload, IconX, IconSparkles, IconPackage, IconArrowUp, IconArrowBackUp, IconArrowForwardUp, IconPlayerPause, IconCopy, IconTrash, IconLoader2, IconFocusCentered, IconChevronUp, IconChevronDown, IconChevronLeft, IconChevronRight, IconRotate, IconTiltShift, IconArrowsDiagonal, IconArrowBarDown, IconFeather, IconEye, IconEyeOff } from "@tabler/icons-vue";
-import { IconBulb, IconMountain, IconRipple, IconSun, IconDiamond, IconSnowflake, IconBrush, IconCloud, IconCloudRain, IconMist, IconWind, IconWorld, IconClock, IconBolt, IconRainbow, IconMeteor } from "@tabler/icons-vue";
+import { ElButton, ElCheckbox, ElIcon, ElPopover, ElProgress, ElSlider, ElSwitch } from "element-plus";
+import { IconTableExport, IconCut, IconX, IconSparkles, IconPackage, IconArrowUp, IconArrowBackUp, IconArrowForwardUp, IconPlayerPause, IconCopy, IconTrash, IconLoader2, IconFocusCentered, IconChevronUp, IconChevronDown, IconChevronLeft, IconChevronRight, IconRotate, IconTiltShift, IconArrowsDiagonal, IconArrowBarDown, IconFeather, IconEye, IconEyeOff } from "@tabler/icons-vue";
+import { IconMountain, IconRipple, IconSun, IconDiamond, IconSnowflake, IconBrush, IconCloud, IconCloudRain, IconMist, IconWind, IconWorld, IconClock, IconBolt, IconRainbow, IconMeteor } from "@tabler/icons-vue";
 import { IconPaperclip, IconPencil, IconCornerDownRight, IconListDetails, IconPlayerStopFilled } from "@tabler/icons-vue";
-import { IconMicrophone, IconCheck, IconHeartbeat, IconRoute, IconMinimize, IconTarget, IconBuildingPavilion, IconBuildingSkyscraper, IconBuildingArch, IconWand, IconUserStar, IconReplace, IconMovie } from "@tabler/icons-vue";
-import { applySceneCoverage, castOffsets, extractSpeakers, findAxisCrossings, getRouteAxes, maxScriptLength, moveCoverageCamera, routeAxis, scriptCast, splitScenes, withStageMoves, withTalkClips } from "./shotCoverage";
-import { directScript } from "./scriptDirector";
+import { IconMicrophone, IconPlayerStop, IconCheck, IconHeartbeat, IconRoute, IconMinimize, IconTarget, IconBuildingPavilion, IconBuildingSkyscraper, IconBuildingArch, IconWand, IconUserStar, IconReplace, IconMovie } from "@tabler/icons-vue";
+import { applySceneCoverage, extractSpeakers, findAxisCrossings, getRouteAxes, routeAxis, splitScenes, withStageMoves, withTalkClips } from "./shotCoverage";
 import { stagePoseAt } from "./stageShots";
-import { IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconLayoutGrid, IconPolygon, IconScribble, IconPerspective } from "@tabler/icons-vue";
-import { createYielder, createZip, defaultExportPicks, defaultSpriteGrid, encodeCanvas, exportEta, exportItemInfo, exportItemKeys, spriteGridLimit, yieldToBrowser, type CanvasExportBundle, type CaptureLayer, type ExportAsset, type ExportItem, type ExportPicks, type ExportProgress, type SpriteGrid } from "./exportBundle";
-import { programFrames, programTimeline, renderProgram, sampleFrames, type ProgramRequest } from "./exportRender";
-import { castInFrame, describeShotSize, lineOverrun, type ShotListRow } from "./shotList";
+import { IconPhoto, IconLayoutGrid, IconMap, IconFileText, IconVideo } from "@tabler/icons-vue";
+import { createYielder, createZip, defaultExportPicks, encodeCanvas, exportEta, exportItemInfo, exportItemKeys, yieldToBrowser, type CanvasExportBundle, type ExportItem, type ExportPicks, type ExportProgress } from "./exportBundle";
+import { captureFourViews, captureOverview, countVideoFrames, previsFps, renderProgramVideos, type ProgramPlan } from "./exportRender";
+import { castInFrame, createEdl, createFloorPlanSvg, createShotListHtml, describeShotPrompt, describeShotSize, lineOverrun, type InventoryRow, type PlanCamera, type PlanItem, type PlanRoute, type ShotListRow } from "./shotList";
+import { getAssetItemType } from "./assetMetadata";
 import { builtinAssets } from "./assetLibrary";
 import { getAssetSearchText, isCatalogDerivative, matchesSearchToken } from "./assetCatalog";
 import { summarizeScene, type StudioEventFile, type StudioEventInput, type StudioEventName } from "./editorEvents";
 import { createOccupancy, faceRotation, measureAssetFootprint, rectFor, rectsOverlap, replaceObjectsAsset } from "./setDressing";
-import { buildSetTemplate, findSetTemplateSpot, getWorldHalf, matchSetTemplate, setTemplates, stageScriptSets, type SetTemplate } from "./setTemplates";
-import { defaultWeather, moodFromHeading, moodPatch, moodPresets, type MoodPreset } from "./sceneMood";
+import { buildSetTemplate, findSetTemplateSpot, getWorldHalf, matchSetTemplate, setTemplates, type SetTemplate } from "./setTemplates";
 import { createBrowserAsr, isBrowserAsrSupported, type BrowserAsrState, type NodeAiModel } from "@toonflow/nodes-scaffold/runtime";
-import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
 import { answerAgentQuestion, type AgentSteering, type CreationImage, type CreationProgress, type ThinkingLevel } from "./singleAgent";
 import agentModelPicker from "./agentConversation/agentModelPicker.vue";
 import agentPromptMenu, { type PromptMenuItem } from "./agentConversation/agentPromptMenu.vue";
 import { parseSkillCommand, type HostSkill } from "./agentHost";
 import { createReplyStream, type AgentMessage, type AgentTextPart, type AgentToolPart } from "./agentConversation";
-import { validatePromptImages } from "./promptImages";
 import agentConversation from "./agentConversation.vue";
 import agentMenu from "./agentConversation/agentMenu.vue";
 import agentContextUsage from "./agentConversation/agentContextUsage.vue";
 import { agentSessionName, applyCompaction, autoCompactableMessages, compactableMessages, compactionPrompt, compactionSystemPrompt, contextBudgetTokens, createAgentSession, maxSessions, restoreAgentSessions, sessionContextTokens, sessionHistory, storeAgentSessions, trimSession, type AgentSession, type StoredAgentSessions } from "./agentSessions";
 import assetShelf from "./assetShelf.vue";
 import sceneBrushPanel from "./sceneBrushPanel.vue";
-import stageLightPanel from "./stageLightPanel.vue";
-import { lightFrameTime, recordLightKey, sampleLight } from "./lightAnimation";
 import sceneAssetsPanel from "./sceneAssetsPanel.vue";
 import performancePointEditor from "./performancePointEditor.vue";
 import cameraViewfinder, { type ViewfinderDelta } from "./cameraViewfinder.vue";
 import cameraAnchorEditor from "./cameraAnchorEditor.vue";
 import cameraKeyEditor from "./cameraKeyEditor.vue";
-import { cameraTrackSchema, splitCameraShot, type CameraShot, getShotKeyValues, toFraming, type ShotKeyValues, type CameraTake, type CameraTracking, getTopShotFront, toPathAnchors, trackingDefaults, type PathPoint, createSceneCamera, flyCamera, getCameraBasis, getCameraFocalLength, getCameraFov, getCameraGap, getCameraShot, getCameraShotAt, getPathLength, getProgramCamera, getProgramSegments, numberProgramSegments, getFilmFrameHeight, setFilmFormat, filmFormats, filmFormatNames, type FilmFormat, insertCameraShot, applyTakeMove, applyTakeSize, applyTakeAngle, cameraAngleKinds, describeCameraAngle, cameraMoveKinds, shotSizeKinds, lookCamera, minFilmSeconds, minShotSeconds, moveCamera, reframeCameraTake, removeCameraShot as withoutCameraShot, rollCamera, sampleSceneCamera, setCameraTakePath, updateCameraTake, zoomCamera, type CameraFraming, type SceneCamera } from "./cameraDocument";
+import { cameraTrackSchema, splitCameraShot, type CameraShot, getShotKeyValues, toFraming, type ShotKeyValues, type CameraTake, type CameraTracking, getTopShotFront, toPathAnchors, trackingDefaults, type PathPoint, createSceneCamera, flyCamera, getCameraBasis, getCameraFocalLength, getCameraFov, getCameraGap, getCameraShot, getCameraShotAt, getPathLength, getProgramCamera, getProgramSegments, numberProgramSegments, filmAspect, getFilmFrameHeight, getFilmSize, setFilmFormat, filmFormats, filmFormatNames, type FilmFormat, insertCameraShot, applyTakeMove, applyTakeSize, applyTakeAngle, cameraAngleKinds, describeCameraAngle, cameraMoveKinds, shotSizeKinds, lookCamera, minFilmSeconds, minShotSeconds, moveCamera, reframeCameraTake, removeCameraShot as withoutCameraShot, rollCamera, sampleSceneCamera, setCameraTakePath, updateCameraTake, zoomCamera, type CameraFraming, type SceneCamera } from "./cameraDocument";
 import type { TimelineFolder } from "./sceneDocument";
 import { agentTouchedObjectIds, mergeSceneEdits } from "./sceneMerge";
 import performanceTimeline, { type TimelineItem } from "./performanceTimeline.vue";
 import { getPerformanceDefaultSpeed, getPerformanceEventDuration, getPerformanceObjectIds, getPerformancePointArrival, getPerformanceSegmentLength, getPerformanceSegmentDuration, getPerformanceTracks, insertPerformancePoint, mergePerformanceTracks, type PerformancePoint, type PerformanceTrack } from "./performanceDocument";
-import { disableDependentPerformanceClips, findClipRoutePoint, getClipRoute, getClipRouteEventText, getClipRouteSpeed, getClipRouteTiming, getPerformanceClipDuration, getPerformanceClips, insertClipRouteSegmentPoint, materializePerformanceTrack, moveClipRoutePoint, removeClipRoutePoint, setClipRouteArrival, setClipRouteDwell, setClipRouteEventText, setClipRouteFollowLine, setClipRouteSpeed, splitPerformanceClip, type PerformanceClip } from "./performanceClips";
+import { disableDependentPerformanceClips, findClipRoutePoint, getClipRoute, getClipRouteEventText, getClipRouteSpeed, getClipRouteTiming, getPerformanceClips, insertClipRouteSegmentPoint, materializePerformanceTrack, moveClipRoutePoint, removeClipRoutePoint, setClipRouteArrival, setClipRouteDwell, setClipRouteEventText, setClipRouteFollowLine, setClipRouteSpeed, splitPerformanceClip, type PerformanceClip } from "./performanceClips";
 import { performanceColor, type PerformanceLabel } from "./performanceOverlay";
 import worldTimePanel from "./worldTimePanel.vue";
 import { getSceneLife, type LifeStatus, type SceneLife } from "./lifeDocument";
 import { treeBrushAssets, type SceneBrushSettings, type SceneBrushStatus } from "./sceneBrushAssets";
 import { createSceneViewport, type AssetPlacement, type ObjectAnchor, type ObjectTransform } from "./sceneViewport";
-import sceneShortcuts from "./sceneShortcuts.vue";
-import { getRenderOptions, lowerPreset, presetNames, readRenderPreference, type QualityProfile, type RenderPreference } from "./renderQuality";
-import { focusAction, focusKeys, navigationModes, navigationShortcuts, readNavigationMode } from "./sceneNavigation";
-import { createSceneDocument, createSceneObject, defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent, type SceneAsset, type SceneAtmosphere, type SceneDocument, type SceneObject, type EditorTool, type SceneAnchor, type SceneTerrain, type SceneWeather, type SceneLight, type SceneLighting, type SceneTime, type Vector3Value } from "./sceneDocument";
+import { createSceneDocument, createSceneObject, defaultAtmosphere, getObjectGravityEnabled, sharesSceneContent, type SceneAsset, type SceneAtmosphere, type SceneDocument, type SceneObject, type EditorTool, type SceneAnchor, type SceneTerrain, type SceneWeather, type SceneLighting, type SceneTime, type Vector3Value } from "./sceneDocument";
 import { getWeatherLighting } from "./worldWeather";
 import { getSceneTime } from "./worldTime";
-import { getWeatherCondition, getWeatherLayers, weatherLayerOptions, type WeatherLayerKey } from "./weatherModel";
-import { parseSceneDocument, sceneAtmosphereSchema, sceneLightsSchema, sceneTimeSchema, sceneViewSchema } from "./sceneValidation";
+import { getWeatherLayers, weatherLayerKeys, type WeatherLayerKey } from "./weatherModel";
+import { parseSceneDocument, sceneAtmosphereSchema, sceneTimeSchema, sceneViewSchema } from "./sceneValidation";
 import { sameJson, sameSceneContent } from "./sameJson";
 import { getTerrainHeight, resizeTerrain, terrainWaterColor, worldSizeLimits, type TerrainBrush } from "./terrainModel";
 import { terrainSurfaceOptions } from "./terrainSurfaces";
@@ -441,8 +395,7 @@ type AiModel = NodeAiModel & { reasoningLevels?: ThinkingLevel[] };
 type ObjectNumericField = "x" | "y" | "z" | "height";
 type TerrainBrushOption = { id: TerrainBrush; name: string; profile?: string; icon?: typeof IconMountain };
 type AiCreationInput = { prompt: string; /** 用户自己这句话（不含界面追加的说明），Agent按它分流。 */ userPrompt?: string; images?: CreationImage[]; modelKey: string; thinkingLevel?: ThinkingLevel; document: SceneDocument; assets: SceneAsset[]; terrainObstacles?: { min: Vector3Value; max: Vector3Value }[]; selectedId?: string; lifeGroupId?: string; performanceClipId?: string; performanceOnly?: boolean; anchor?: SceneAnchor; history?: { role: "user" | "assistant"; content: string; images?: CreationImage[] }[]; historySummary?: string; /** 本轮附的文本文档（剧本、说明、表格）。 */ documents?: { name: string; text: string }[]; /** 用户用 /skill:名字 点名的技能。 */ skill?: string; /** 生成途中的引导：Agent 每做完一步世界工具取一次。 */ takeSteering?: () => AgentSteering[]; signal: AbortSignal; onStatus: (message: string) => void; onProgress: (event: CreationProgress) => void; onPreviewDocument: (document: SceneDocument | null) => void };
-const props = withDefaults(defineProps<{
-  active?: boolean;
+const props = defineProps<{
   modelValue: SceneDocument;
   loadModel: (asset: SceneAsset) => Promise<ArrayBuffer>;
   prepareAsset: (asset: SceneAsset, signal: AbortSignal) => Promise<SceneAsset>;
@@ -451,7 +404,7 @@ const props = withDefaults(defineProps<{
   aiModels?: AiModel[]; modelsLoading?: boolean;
   canSnapshotRuntime?: () => boolean;
   /**
-   * 画布里才有：导出包建成画布节点（每镜一行：首帧、尾帧、分镜视频、NormWire、线稿、深度视频；左边一列整场的），拍照也用它建图片节点；返回建了几个节点。
+   * 画布里才有：导出包建成画布节点（每镜一行：分镜图、四视图、白模视频；左边一列微缩图、分镜总览、分镜脚本、预演小样），返回建了几个节点。
    * check 在渲染前先查画布有没有图片、视频节点插件，缺了直接报错，别等整段渲染完。
    */
   exportCanvas?: { check: (needs: { image: boolean; video: boolean }) => void; deliver: (bundle: CanvasExportBundle, signal: AbortSignal, onNode?: () => void) => Promise<number> };
@@ -469,23 +422,16 @@ const props = withDefaults(defineProps<{
   listSkills?: (signal: AbortSignal) => Promise<HostSkill[]>;
   /** 对话存取（画布里存在节点素材目录）；load 在还没有存过时返回 null。 */
   conversationStore?: { load: (signal: AbortSignal) => Promise<unknown>; save: (value: StoredAgentSessions) => Promise<void> };
-}>(), { active: true });
+}>();
 const emit = defineEmits<{ "update:modelValue": [value: SceneDocument]; save: []; close: []; loadModels: []; }>();
 const canvas = ref<HTMLCanvasElement>();
 const panelTransition = { enterActiveClass: "panelEnterActive", enterFromClass: "panelEnterFrom", enterToClass: "panelEnterTo", leaveActiveClass: "panelLeaveActive", leaveFromClass: "panelLeaveFrom", leaveToClass: "panelLeaveTo" };
 const studioRoot = ref<HTMLElement>();
-const lightPanel = ref<InstanceType<typeof stageLightPanel>>();
-const activeLightId = ref("");
-const selectedLightId = computed(() => {
-  const lights = props.modelValue.lights;
-  return lights?.find(light => light.id === activeLightId.value)?.id ?? lights?.[0]?.id ?? "";
-});
-const selectedLightKeyId = ref("");
 const atmosphereDraft = shallowRef<SceneAtmosphere>();
 const atmosphere = computed(() => atmosphereDraft.value ?? props.modelValue.atmosphere ?? defaultAtmosphere);
 let atmosphereEditCanceled = false;
-const atmosphereFields = markMessages([{ key: "intensity", name: "强度", min: 0, max: 2, step: 0.01, percent: true }, { key: "start", name: "起始距离", min: 0, max: 2000, step: 1, percent: false }, { key: "distance", name: "衰减距离", min: 10, max: 4000, step: 1, percent: false }, { key: "weatherInfluence", name: "天气联动", min: 0, max: 1, step: 0.01, percent: true }] as const);
-const spaceDisplayOptions = markMessages([{ key: "axesVisible", name: "坐标轴", defaultValue: false }, { key: "shadowsEnabled", name: "物体阴影", defaultValue: true }] as const);
+const atmosphereFields = [{ key: "intensity", name: "强度", min: 0, max: 2, step: 0.01, percent: true }, { key: "start", name: "起始距离", min: 0, max: 2000, step: 1, percent: false }, { key: "distance", name: "衰减距离", min: 10, max: 4000, step: 1, percent: false }, { key: "weatherInfluence", name: "天气联动", min: 0, max: 1, step: 0.01, percent: true }] as const;
+const spaceDisplayOptions = [{ key: "axesVisible", name: "坐标轴", defaultValue: false }, { key: "shadowsEnabled", name: "物体阴影", defaultValue: true }] as const;
 const worldTime = shallowRef(getSceneTime(props.modelValue));
 const timeDraft = shallowRef<SceneTime>();
 let timeEditCanceled = false;
@@ -494,9 +440,9 @@ const worldTimeLabel = computed(() => {
   const seconds = Math.floor(displayTime.value.hour * 3600) % 86400;
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, "0")).join(":");
 });
-const editorPanel = ref<"" | "scene" | "object" | "terrain" | "brush" | "view" | "lights" | "life">("");
+const editorPanel = ref<"" | "scene" | "object" | "terrain" | "brush" | "view" | "life">("");
 const worldTab = ref<"assets" | "space" | "time" | "weather" | "lighting">("assets");
-const worldTabs = markMessages([{ id: "assets", name: "资产", icon: IconPackage }, { id: "space", name: "空间", icon: IconWorld }, { id: "time", name: "时间", icon: IconClock }, { id: "weather", name: "天气", icon: IconCloud }, { id: "lighting", name: "光照", icon: IconSun }] as const);
+const worldTabs = [{ id: "assets", name: "资产", icon: IconPackage }, { id: "space", name: "空间", icon: IconWorld }, { id: "time", name: "时间", icon: IconClock }, { id: "weather", name: "天气", icon: IconCloud }, { id: "lighting", name: "光照", icon: IconSun }] as const;
 const worldSize = computed(() => props.modelValue.terrain?.size ?? worldSizeLimits.default);
 const worldSizeInput = ref(String(worldSize.value));
 const worldSizeValid = computed(() => Number.isFinite(Number(worldSizeInput.value)) && Number(worldSizeInput.value) >= worldSizeLimits.min && Number(worldSizeInput.value) <= worldSizeLimits.max);
@@ -514,7 +460,7 @@ const handleDrag = shallowRef<ObjectHandleDrag>();
 const terrainBrush = ref<TerrainBrush>("raise");
 const terrainPainting = ref(true);
 const terrainSurfaceGroup = ref<"natural" | "built" | "biome" | "scifi">("natural");
-const terrainSurfaceGroups = markMessages([{ id: "natural", name: "自然" }, { id: "built", name: "人工" }, { id: "biome", name: "荒漠冰雪" }, { id: "scifi", name: "科幻" }] as const);
+const terrainSurfaceGroups = [{ id: "natural", name: "自然" }, { id: "built", name: "人工" }, { id: "biome", name: "荒漠冰雪" }, { id: "scifi", name: "科幻" }] as const;
 const surfaceBrushes = computed(() => terrainSurfaceOptions.flatMap(surface => surface.brush && surface.group === terrainSurfaceGroup.value ? [{ ...surface, brush: surface.brush }] : []));
 const selectedTerrainSurface = computed(() => terrainSurfaceOptions.find(surface => surface.brush === terrainBrush.value));
 const isTerrainWaterBrush = computed(() => terrainBrush.value === "river" || terrainBrush.value === "lake");
@@ -577,9 +523,9 @@ const filmFormatItems = (Object.keys(filmFormats) as FilmFormat[]).map(key => ({
 function setFilmFormatChoice(key: string) {
   if (locked.value || !(key in filmFormats) || key === filmFormat.value) return;
   const format = key as FilmFormat;
-  if (props.active) setFilmFormat(format);
+  setFilmFormat(format);
   commit({ ...props.modelValue, film: { ...props.modelValue.film, format } });
-  notice.value = t`成片画幅改为${translate(filmFormatNames[format])}`;
+  notice.value = `成片画幅改为${filmFormatNames[format]}`;
 }
 // ACT: 成片监看和全屏预演标出此刻是第几镜、是否越轴（和时间轴成片行、镜头表同一套编号与越轴判断）。
 const programCuts = computed(() => {
@@ -608,87 +554,15 @@ const monitorFraming = computed(() => {
   return sampleSceneCamera(camera, filmTime.value);
 });
 // 成片这一刻镜头段的备注（台词、画面说明），监看和全屏预演显示成字幕。
-const programVoices = computed(() => studioCameras.value.filter(camera => camera.enabled !== false).flatMap(camera =>
-  (camera.shots ?? []).flatMap(shot => shot.voiceOver ? [{ start: shot.start, end: shot.start + shot.voiceOver.seconds, note: shot.voiceOver.note }] : [])));
-const programCaption = computed(() => {
-  if (!programCamera.value) return "";
-  const time = filmTime.value;
-  return programVoices.value.find(voice => time >= voice.start && time < voice.end)?.note ?? getCameraShotAt(programCamera.value, time)?.note ?? "";
-});
+const programCaption = computed(() => programCamera.value ? getCameraShotAt(programCamera.value, filmTime.value)?.note ?? "" : "");
 // ACT: 朗读台词（监看窗标题栏的喇叭，默认关）：播放到带台词的镜头时用浏览器语音合成念出来（去掉“角色：”），听对白节奏；括号动作说明不念。停下或关掉就停。
 // 右上角导出面板（替换原来的保存按钮；保存用 Ctrl+S，关闭时自动保存）。
 const exportMenuOpen = ref(false);
-const shortcutsOpen = ref(false);
-const shortcutButton = ref<HTMLButtonElement>();
-const navigationMode = ref(readNavigationMode());
-const qualityProfile = shallowRef<QualityProfile>({ advanced: false, recommended: "standard" });
-const renderQuality = shallowRef(readRenderPreference(false));
-const qualityAdvice = shallowRef<{ fps: number; target: QualityProfile["recommended"] }>();
-const walking = ref(false);
-const focusTitle = computed(() => t`聚焦 ${focusKeys[navigationMode.value]}`);
-const navigationLabel = computed(() => {
-  if (walking.value) return translate("漫游中，移动鼠标环视，WASD 移动，左键或回车确认，右键或 Esc 返回原视角");
-  const selection = navigationMode.value === "ue" ? translate("Ctrl+Alt+左键拖动框选") : translate("左键拖动框选");
-  const keys = navigationShortcuts(navigationMode.value).map(([action, keys]) => translate(action) + " " + keys).join("，");
-  return t`3D 场景，${translate(navigationModes[navigationMode.value])}模式，${selection}，${keys}，触屏单指框选，双指拖动环视、捏合推拉`;
-});
-function dismissShortcuts(event: Event) {
-  if (shortcutsOpen.value && !(event.target as Element).closest(".shortcutButton, .sceneShortcuts")) shortcutsOpen.value = false;
-}
-function closeShortcuts() {
-  shortcutsOpen.value = false;
-  shortcutButton.value?.focus({ preventScroll: true });
-}
-watch(navigationMode, mode => {
-  viewport?.setNavigationMode(mode);
-  try { localStorage.setItem("trumanMap.navigationMode", mode); } catch { /* 存不下时只在本次生效。 */ }
-});
-function changeQuality(quality: RenderPreference) {
-  qualityAdvice.value = undefined;
-  renderQuality.value = quality;
-  viewport?.setRenderQuality(getRenderOptions(quality, qualityProfile.value));
-  if (renderQuality.value !== quality) return;
-  try { localStorage.setItem("trumanMap.renderQuality", JSON.stringify(renderQuality.value)); } catch { /* 存不下时只在本次生效。 */ }
-}
-function onLowFrameRate(fps: number) {
-  if (disposed || qualityAdvice.value) return true;
-  if (locked.value || exporting.value || shortcutsOpen.value || timelineSeeking.value) return false;
-  const target = lowerPreset(renderQuality.value, qualityProfile.value, props.modelValue.display?.shadowsEnabled !== false);
-  if (target) qualityAdvice.value = { fps: Math.max(0.1, Math.round(fps * 10) / 10), target };
-  return true;
-}
-function answerQualityAdvice(accept: boolean) {
-  const advice = qualityAdvice.value;
-  qualityAdvice.value = undefined;
-  if (advice && accept) changeQuality({ ...renderQuality.value, preset: advice.target });
-  canvas.value?.focus({ preventScroll: true });
-}
-function onQualityFallback(message: string) {
-  if (disposed) return;
-  qualityAdvice.value = undefined;
-  qualityProfile.value = { advanced: false, recommended: "standard" };
-  renderQuality.value = { ...renderQuality.value, preset: "standard" };
-  if (shortcutsOpen.value) closeShortcuts();
-  notice.value = message;
-}
 const videoEdge = ref((() => { try { return localStorage.getItem("trumanMap.videoEdge") === "1920" ? 1920 : 1280; } catch { return 1280; } })());
 function setVideoEdge(value: number) { videoEdge.value = value; try { localStorage.setItem("trumanMap.videoEdge", String(value)); } catch { /* 存不下就只在本次生效 */ } }
-// ACT: 导出面板：勾选要导出的内容（每镜、整场各七样，同一样东西同一个图标），勾选、清晰度和精灵图格数记在本机，下次打开还是这样。
-const exportGroups: { name: string; perShot: boolean; keys: ExportItem[] }[] = markMessages([{ name: "每镜", perShot: true, keys: ["first", "last", "sprite", "clip", "normWire", "lineArt", "depth"] }, { name: "整场", perShot: false, keys: ["sceneFirst", "sceneLast", "sceneSprite", "sceneClip", "sceneNormWire", "sceneLineArt", "sceneDepth"] }]);
-const exportIcons = { first: IconPlayerSkipBack, last: IconPlayerSkipForward, sprite: IconLayoutGrid, clip: IconMovie, normWire: IconPolygon, lineArt: IconScribble, depth: IconPerspective, sceneFirst: IconPlayerSkipBack, sceneLast: IconPlayerSkipForward, sceneSprite: IconLayoutGrid, sceneClip: IconMovie, sceneNormWire: IconPolygon, sceneLineArt: IconScribble, sceneDepth: IconPerspective } satisfies Record<ExportItem, unknown>;
-const spriteGrid = ref<SpriteGrid>((() => {
-  try {
-    const saved = JSON.parse(localStorage.getItem("trumanMap.spriteGrid") ?? "null") as Partial<SpriteGrid> | null;
-    const read = (value: unknown, fallback: number) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= spriteGridLimit ? value as number : fallback;
-    if (saved && typeof saved === "object") return { columns: read(saved.columns, defaultSpriteGrid.columns), rows: read(saved.rows, defaultSpriteGrid.rows) };
-  } catch { /* 读不到用默认 */ }
-  return { ...defaultSpriteGrid };
-})());
-function setSpriteGrid(key: keyof SpriteGrid, value: number | undefined) {
-  if (value === undefined) return;
-  spriteGrid.value = { ...spriteGrid.value, [key]: Math.min(spriteGridLimit, Math.max(1, Math.round(value))) };
-  try { localStorage.setItem("trumanMap.spriteGrid", JSON.stringify(spriteGrid.value)); } catch { /* 存不下就只在本次生效 */ }
-}
+// ACT: 导出面板：勾选要导出的内容（每镜三样、整场五样），勾选和清晰度记在本机，下次打开还是这几项。
+const exportGroups: { name: string; perShot: boolean; keys: ExportItem[] }[] = [{ name: "每镜", perShot: true, keys: ["frames", "views", "clips"] }, { name: "整场", perShot: false, keys: ["overview", "script", "previs", "shotList", "edl"] }];
+const exportIcons = { frames: IconPhoto, views: IconLayoutGrid, clips: IconMovie, overview: IconMap, script: IconFileText, previs: IconVideo, shotList: IconTableExport, edl: IconCut } satisfies Record<ExportItem, unknown>;
 const exportPicks = ref<ExportPicks>((() => {
   try {
     const saved = JSON.parse(localStorage.getItem("trumanMap.exportPicks") ?? "null") as Partial<ExportPicks> | null;
@@ -701,48 +575,7 @@ const exportPickCount = computed(() => exportItemKeys.filter(key => exportPicks.
 const exportShotCount = computed(() => Math.min(120, new Set(programCuts.value.map(cut => cut.number)).size));
 // 导出面板的主按钮：画布里建节点，白模预演里存素材库，独立预览只能下载。
 const exportTarget = computed(() => props.exportCanvas ? "canvas" : props.exportAssets ? "assets" : "files");
-function startExport(destination: ExportDestination) { exportMenuOpen.value = false; void runExport(exportItemKeys.filter(key => exportPicks.value[key]), destination, videoEdge.value, spriteGrid.value); }
-const snapshotUrl = ref("");
-const snapshotOpen = ref(false);
-let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
-function pauseSnapshot() { clearTimeout(snapshotTimer); }
-function clearSnapshot() {
-  pauseSnapshot();
-  snapshotOpen.value = false;
-  if (snapshotUrl.value) URL.revokeObjectURL(snapshotUrl.value);
-  snapshotUrl.value = "";
-}
-function hideSnapshotLater() {
-  pauseSnapshot();
-  if (!snapshotOpen.value && snapshotUrl.value) snapshotTimer = setTimeout(clearSnapshot, 5000);
-}
-function openSnapshot() {
-  pauseSnapshot();
-  snapshotOpen.value = true;
-}
-watch(notice, value => { if (value && !snapshotOpen.value) clearSnapshot(); });
-onBeforeUnmount(clearSnapshot);
-// ACT: 拍照（导出按钮旁，只在画布里有）：按当前视角、屏幕上的实际像素拍一张（机位、选中框这些编辑用的东西不入画），在画布上本节点旁边建一个图片节点。
-// 全屏预演时拍的是此刻的成片画面（按成片画幅），平时是编辑视角。
-async function takeSnapshot() {
-  const target = props.exportCanvas, view = viewport, element = canvas.value;
-  if (!target || !view || !element || locked.value) return;
-  busy.value = translate("拍照");
-  try {
-    target.check({ image: true, video: false });
-    const rect = element.getBoundingClientRect(), shot = filmPreview.value ? programCamera.value : undefined;
-    const framing = shot && (view.getCameraPose(shot.id) ?? programFraming.value);
-    const blob = await view.capture(framing, Math.round(Math.max(rect.width, rect.height) * devicePixelRatio), "image/jpeg");
-    const date = new Date(), label = `拍照${fileSceneName()}-${exportStamp(date)}${String(date.getSeconds()).padStart(2, "0")}`;
-    await target.deliver({ scene: [{ file: new File([blob], `${label}.jpg`, { type: "image/jpeg" }), label }], shots: [] }, operationController.signal);
-    if (disposed) return;
-    notice.value = "";
-    clearSnapshot();
-    snapshotUrl.value = URL.createObjectURL(blob);
-    hideSnapshotLater();
-  } catch (error) { if (!disposed) fail(error); }
-  finally { if (!disposed) busy.value = ""; }
-}
+function startExport(destination: ExportDestination) { exportMenuOpen.value = false; void runExport(exportItemKeys.filter(key => exportPicks.value[key]), destination, videoEdge.value); }
 const programFraming = computed(() => programCamera.value && sampleSceneCamera(programCamera.value, filmTime.value));
 const viewfinderFocalLength = computed(() => monitorFraming.value?.focalLength ?? 35);
 const monitorRangeLabel = computed(() => { const shot = editTake.value; return shot ? `${shot.start.toFixed(1)}–${shot.end.toFixed(1)}s` : ""; });
@@ -752,7 +585,7 @@ const activeTrack = computed(() => editTake.value?.track ?? monitorCamera.value?
 const trackName = computed(() => {
   const track = activeTrack.value;
   if (!track) return "";
-  return track.objectId ? props.modelValue.objects.find(object => object.id === track.objectId)?.name ?? translate("物体") : translate("定点");
+  return track.objectId ? props.modelValue.objects.find(object => object.id === track.objectId)?.name ?? "物体" : "定点";
 });
 const trackPicking = ref(false);
 const objectCarrying = ref(false);
@@ -780,17 +613,16 @@ function setTimelineHeight(value: number) {
 }
 const timelineSeeking = ref(false);
 const timelineTracks = computed(() => getPerformanceTracks(aiPreviewDocument.value?.life ?? props.modelValue.life, aiPreviewDocument.value?.objects ?? props.modelValue.objects, aiPreviewDocument.value?.objectGroups ?? props.modelValue.objectGroups));
-const timelineVisible = computed(() => editorPanel.value === "life" || editorPanel.value === "lights");
+const timelineVisible = computed(() => editorPanel.value === "life");
 const timelineWorldSeconds = computed(() => Date.parse(displayTime.value.date + "T00:00:00Z") / 1000 + displayTime.value.hour * 3600);
 const timelineStarts = computed(() => Object.fromEntries((lifeStatus.value.groups ?? []).flatMap(group => group.startTime === undefined ? [] : [[group.id, group.startTime]])));
 const timelineCompleted = computed(() => {
   const active = lifeStatus.value.groups?.filter(group => group.requested > 0) ?? [];
-  const filming = studioCameras.value.some(camera => camera.enabled !== false) || !!props.modelValue.lights?.length;
+  const filming = studioCameras.value.some(camera => camera.enabled !== false);
   const range = filmRange.value;
   return active.length + Number(filming) > 0 && active.every(group => group.completed) && (!filming || !!range && timelineWorldSeconds.value >= range.end - 0.05);
 });
-const timelineRunning = computed(() => !timelineCompleted.value && !worldTime.value.paused &&
-  (!!props.modelValue.lights?.length || getSceneLife(props.modelValue.life).enabled && getSceneLife(props.modelValue.life).running));
+const timelineRunning = computed(() => !timelineCompleted.value && !worldTime.value.paused && getSceneLife(props.modelValue.life).enabled && getSceneLife(props.modelValue.life).running);
 const performanceLabels = shallowRef<PerformanceLabel[]>([]);
 const performancePointAnchor = ref<{ x: number; y: number } | null>(null);
 const selectedPointEditor = computed(() => {
@@ -1080,7 +912,7 @@ const performanceContextLabel = computed(() => {
   const object = props.modelValue.objects.find(object => object.id === (context?.objectId ?? subjectId.value));
   const track = timelineTracks.value.find(track => track.id === (context?.trackId ?? selectedTrackId.value));
   const clip = object && track && getPerformanceClips(track, object).find(clip => clip.id === (context?.clipId ?? selectedPerformanceClipId.value));
-  return [object?.name, clip?.name].filter(Boolean).join(" · ") || translate("场景演绎");
+  return [object?.name, clip?.name].filter(Boolean).join(" · ") || "场景演绎";
 });
 const performancePlanningId = ref("");
 const modelKey = ref("");
@@ -1125,7 +957,7 @@ let assetDragFrame: number | undefined;
 const axes = ["x", "y", "z"] as const;
 const positionAxes = ["x", "y", "z"] as const;
 const transformFields = [{ key: "rotation", label: "旋转（°）" }, { key: "scale", label: "缩放" }] as const;
-const terrainBrushGroups: { name: string; brushes: TerrainBrushOption[] }[] = markMessages([
+const terrainBrushGroups: { name: string; brushes: TerrainBrushOption[] }[] = [
   { name: "塑形", brushes: [
     { id: "auto", name: "自动", profile: "M3 18h5c5 0 4-12 9-12s4 12 9 12h7M16 2v4m-5-2 3 3m7-3-3 3" },
     { id: "raise", name: "抬高", profile: "M3 18h5c5 0 5-13 10-13s5 13 10 13h5" },
@@ -1150,35 +982,46 @@ const terrainBrushGroups: { name: string; brushes: TerrainBrushOption[] }[] = ma
     { id: "volcano", name: "火山", profile: "M3 18 13 5l5 5 5-5 10 13" },
   ] },
   { name: "水体", brushes: [{ id: "river", name: "河流", icon: IconRipple }] },
-]);
+];
+const defaultWeather: SceneWeather = { condition: "clear", timeOfDay: "day", intensity: 0.6, wind: 0.25, windDirection: 45 };
 const weatherDraft = shallowRef<SceneWeather>();
 let weatherEditCanceled = false;
 const weather = computed(() => ({ ...defaultWeather, ...(weatherDraft.value ?? props.modelValue.weather) }));
 const weatherLighting = computed(() => getWeatherLighting(weather.value, displayTime.value));
-const sunlightFields = markMessages([
+const sunlightFields = [
   { key: "sunIntensity", name: "主光强度", min: 0, max: 10, step: 0.05, unit: "" },
   { key: "sunAzimuth", name: "光源方位", min: 0, max: 360, step: 1, unit: "°" },
   { key: "sunElevation", name: "光源高度角", min: 0, max: 90, step: 1, unit: "°" },
-] as const);
-const environmentLightFields = markMessages([
+] as const;
+const environmentLightFields = [
   { key: "ambientIntensity", name: "环境补光", min: 0, max: 3, step: 0.05 },
   { key: "skyIntensity", name: "天空亮度", min: 0, max: 5, step: 0.05 },
-] as const);
-const lightingResponseFields = markMessages([
+] as const;
+const lightingResponseFields = [
   { key: "exposure", name: "曝光", min: 0.1, max: 3, step: 0.05, unit: "×" },
   { key: "weatherInfluence", name: "天气联动", min: 0, max: 1, step: 0.05, unit: "%" },
-] as const);
-const weatherLayerIcons = {
-  rain: IconCloudRain, snow: IconSnowflake, fog: IconMist, hail: IconDiamond, thunder: IconBolt,
-  dust: IconWind, sandstorm: IconWind, haze: IconMist, blizzard: IconSnowflake,
-  aurora: IconSparkles, rainbow: IconRainbow, meteors: IconMeteor,
-};
-const weatherGroups = markMessages([{ id: "clouds", name: "云型" }, { id: "precipitation", name: "雾与降水" }, { id: "extreme", name: "风沙与极端天气" }, { id: "sky", name: "天空现象" }] as const);
+] as const;
+const weatherLayerOptions = [
+  { key: "clouds", condition: "cloudy", group: "precipitation", name: "多云", strengthLabel: "云量", icon: IconCloud },
+  { key: "rain", condition: "rain", group: "precipitation", name: "降雨", strengthLabel: "雨量", icon: IconCloudRain },
+  { key: "snow", condition: "snow", group: "precipitation", name: "降雪", strengthLabel: "雪量", icon: IconSnowflake },
+  { key: "fog", condition: "fog", group: "precipitation", name: "浓雾", strengthLabel: "雾量", icon: IconMist },
+  { key: "hail", condition: "rain", group: "precipitation", name: "冰雹", strengthLabel: "冰雹", icon: IconDiamond },
+  { key: "thunder", condition: "cloudy", group: "precipitation", name: "雷电", strengthLabel: "雷电", icon: IconBolt },
+  { key: "dust", condition: "fog", group: "extreme", name: "扬尘", strengthLabel: "扬尘", icon: IconWind },
+  { key: "sandstorm", condition: "fog", group: "extreme", name: "沙尘暴", strengthLabel: "沙尘暴", icon: IconWind },
+  { key: "haze", condition: "fog", group: "extreme", name: "霾", strengthLabel: "霾", icon: IconMist },
+  { key: "blizzard", condition: "snow", group: "extreme", name: "暴风雪", strengthLabel: "暴风雪", icon: IconSnowflake },
+  { key: "aurora", condition: "clear", group: "sky", name: "极光", strengthLabel: "极光", icon: IconSparkles },
+  { key: "rainbow", condition: "clear", group: "sky", name: "彩虹", strengthLabel: "彩虹", icon: IconRainbow },
+  { key: "meteors", condition: "clear", group: "sky", name: "流星", strengthLabel: "流星", icon: IconMeteor },
+] as const;
+const weatherGroups = [{ id: "precipitation", name: "云雾与降水" }, { id: "extreme", name: "风沙与极端天气" }, { id: "sky", name: "天空现象" }] as const;
 const weatherLayers = computed(() => getWeatherLayers(weather.value));
 const acceptedWeatherLayers = computed(() => getWeatherLayers(props.modelValue.weather));
 const activeWeatherLayers = computed(() => weatherLayerOptions.filter(layer => weatherLayers.value[layer.key] > 0 || !!weatherDraft.value && acceptedWeatherLayers.value[layer.key] > 0));
 const effectiveRain = computed(() => weatherLayers.value.rain * weather.value.intensity);
-const rainLevel = computed(() => effectiveRain.value < 0.25 ? translate("小雨") : effectiveRain.value < 0.5 ? translate("中雨") : effectiveRain.value < 0.8 ? translate("大雨") : translate("暴雨"));
+const rainLevel = computed(() => effectiveRain.value < 0.25 ? "小雨" : effectiveRain.value < 0.5 ? "中雨" : effectiveRain.value < 0.8 ? "大雨" : "暴雨");
 const windDirectionOptions = computed(() => {
   const direction = weather.value.windDirection ?? 45;
   const options = [
@@ -1218,10 +1061,10 @@ function toolbarPlacement(anchor: ObjectAnchor) {
 }
 // ACT: 点选素材后只在视口右侧悬浮升降/旋转手柄；蓝色包围盒和右侧工具条不再覆盖素材本身。
 // 正在拖手柄时即使物体暂时没有屏幕锚点也保留手柄（停在按下的位置）：卸载它会丢掉指针捕获，拖动半路中断。
-const showObjectHandles = computed(() => !locked.value && editorPanel.value !== "lights" && !!selectedObject.value && selectedObject.value.visible !== false && selectedObjectIds.value.length < 2 && (!!objectAnchor.value || !!handleDrag.value)
+const showObjectHandles = computed(() => !locked.value && !!selectedObject.value && selectedObject.value.visible !== false && selectedObjectIds.value.length < 2 && (!!objectAnchor.value || !!handleDrag.value)
   && editorPanel.value !== "life" && editorPanel.value !== "terrain" && !(editorPanel.value === "brush" && sceneBrushPainting.value));
 // ACT: 按住物体就能直接拖：不用先点一下选中，多选时按住其中一件整批一起走；不依赖右侧编辑面板。
-const objectDragActive = computed(() => !locked.value && editorPanel.value !== "lights" && editorPanel.value !== "life" && editorPanel.value !== "terrain" && !(editorPanel.value === "brush" && sceneBrushPainting.value));
+const objectDragActive = computed(() => !locked.value && editorPanel.value !== "life" && editorPanel.value !== "terrain" && !(editorPanel.value === "brush" && sceneBrushPainting.value));
 // ACT: 选中物体的工具条跟着物体，但不出画面：按实际宽度夹在视口左右边缘以内，也不顶到最上面的状态栏。
 const toolbarWidth = ref(320);
 let toolbarObserver: ResizeObserver | undefined;
@@ -1249,21 +1092,21 @@ const handleBadge = computed(() => {
   const drag = handleDrag.value;
   const object = selectedObject.value;
   if (!drag || !object) return "";
-  if (drag.kind === "height") return t`高度 ${round(object.height ?? 0)} m`;
-  if (drag.kind === "rotate") return t`水平旋转 ${round(object.rotation.y)}°`;
-  if (drag.kind === "scale") { const scale = objectDraft.value?.id === object.id ? objectDraft.value.scale : object.scale; return t`缩放 ×${round(scale.x)}`; }
-  return t`前后倾斜 ${round(object.rotation.x)}° · 左右侧倾 ${round(object.rotation.z)}°`;
+  if (drag.kind === "height") return `高度 ${round(object.height ?? 0)} m`;
+  if (drag.kind === "rotate") return `水平旋转 ${round(object.rotation.y)}°`;
+  if (drag.kind === "scale") { const scale = objectDraft.value?.id === object.id ? objectDraft.value.scale : object.scale; return `缩放 ×${round(scale.x)}`; }
+  return `前后倾斜 ${round(object.rotation.x)}° · 左右侧倾 ${round(object.rotation.z)}°`;
 });
 const objectGravity = computed(() => !!selectedObject.value && getObjectGravityEnabled(selectedObject.value));
 const sceneAnchorName = computed(() => {
   const anchor = sceneAnchor.value;
-  return anchor?.kind === "object" ? props.modelValue.objects.find(object => object.id === anchor.objectId)?.name ?? translate("场景物体") : translate("场景点");
+  return anchor?.kind === "object" ? props.modelValue.objects.find(object => object.id === anchor.objectId)?.name ?? "场景物体" : "场景点";
 });
 const sceneAnchorCoordinates = computed(() => sceneAnchor.value ? [sceneAnchor.value.position.x, sceneAnchor.value.position.y, sceneAnchor.value.position.z].map(round).join(", ") : "");
 const sceneAnchorTitle = computed(() => `${sceneAnchorName.value} · XYZ（m）：${sceneAnchorCoordinates.value}`);
 const terrainMinRadius = computed(() => Math.max(1, Math.ceil((props.modelValue.terrain?.size ?? 80) / (props.modelValue.terrain?.segments ?? 64) * 2) / 2));
 const locked = computed(() => !!busy.value || !!props.saving);
-const navigationEnabled = computed(() => props.active && !props.saving);
+const navigationEnabled = computed(() => !props.saving);
 function round(value: number) { return Math.round(value * 1000) / 1000; }
 function viewportDocument(value = props.modelValue) {
   value = aiPreviewDocument.value && aiController.value ? { ...mergedAiPreview(value).merged, view: value.view, time: value.time } : value;
@@ -1271,10 +1114,10 @@ function viewportDocument(value = props.modelValue) {
   return { ...value, objects: draft ? value.objects.map(object => object.id === draft.id ? draft : object) : value.objects, weather: weatherDraft.value ?? value.weather, atmosphere: atmosphereDraft.value ?? value.atmosphere };
 }
 function clone(value: SceneDocument): SceneDocument { return JSON.parse(JSON.stringify(value)); }
-function fail(error: unknown) { for (const sink of failureSinks) sink(error); if (!disposed) notice.value = error instanceof Error ? error.message : translate("操作失败，请重试"); }
+function fail(error: unknown) { for (const sink of failureSinks) sink(error); if (!disposed) notice.value = error instanceof Error ? error.message : "操作失败，请重试"; }
 // 外部总Agent的操作（hostEvents）在执行期间收集界面报错，作为调用失败返回；界面提示照常显示。
 const failureSinks = new Set<(error: unknown) => void>();
-// 外部总Agent导出文件时，文件交给节点存进工作区，不弹浏览器下载。
+// 外部总Agent导出镜头表、剪辑表时，文件交给节点存进工作区，不弹浏览器下载。
 let fileSink: ((file: File) => void) | undefined;
 function deliverFile(file: File) {
   if (fileSink) { fileSink(file); return; }
@@ -1386,60 +1229,6 @@ function toggleView() {
   if (editorPanel.value === "view") { closeInspector(); return; }
   openInspector("view");
 }
-function changeLights(lights: SceneLight[]) {
-  if (locked.value || editorPanel.value !== "lights") return;
-  const id = selectedLightId.value;
-  const keys = lights.find(light => light.id === id)?.keys;
-  if (viewport && !sameJson(keys, latestScene().lights?.find(light => light.id === id)?.keys)) {
-    const time = lightFrameTime(viewport.getLightSeconds());
-    selectedLightKeyId.value = keys?.find(key => key.time === time)?.id ?? "";
-  }
-  // 面板已用场景校验器校验完整灯组，避免调灯时重建物体、地形和演绎。
-  publishScene({ ...latestScene(), lights: lights.length ? lights : undefined }, true);
-}
-function selectLight(id: string) {
-  if (locked.value || performanceDraft.value) return;
-  if (editorPanel.value !== "lights") openInspector("lights");
-  activeLightId.value = id;
-  selectedLightKeyId.value = "";
-}
-function selectLightKey(id: string, keyId: string) {
-  if (cameraLocked.value || timelineSeeking.value) return;
-  const key = latestScene().lights?.find(light => light.id === id)?.keys?.find(key => key.id === keyId);
-  if (!key) return;
-  selectLight(id);
-  seekFilm(key.time);
-  selectedLightKeyId.value = keyId;
-}
-function updateLightKeys(id: string, update: (light: SceneLight) => SceneLight, cursor?: number) {
-  if (cameraLocked.value || timelineSeeking.value) return;
-  const lights = latestScene().lights;
-  const source = lights?.find(light => light.id === id);
-  if (!lights || !source) return;
-  const next = update(source);
-  const result = sceneLightsSchema.safeParse(lights.map(light => light.id === id ? next : light));
-  if (!result.success) { fail(new Error(result.error.issues[0]?.message ?? "灯光关键帧无效")); return; }
-  selectLight(id);
-  if (!sameJson(source, next)) changeLights(result.data);
-  const key = next.keys?.find(item => item.time === cursor);
-  if (key) void nextTick(() => selectLightKey(id, key.id));
-}
-function addLightKey(id: string, seconds: number) {
-  const time = lightFrameTime(seconds);
-  updateLightKeys(id, source => recordLightKey(source, sampleLight(source, time), time), time);
-}
-function moveLightKey(id: string, keyId: string, seconds: number) {
-  const time = lightFrameTime(seconds);
-  updateLightKeys(id, source => ({
-    ...source, keys: source.keys?.map(key => key.id === keyId ? { ...key, time } : key).sort((a, b) => a.time - b.time),
-  }), time);
-}
-function removeLightKey(id: string, keyId: string) {
-  updateLightKeys(id, source => {
-    const keys = source.keys?.filter(key => key.id !== keyId);
-    return keys?.length ? { ...source, keys } : { ...sampleLight(source, 0), keys: undefined };
-  });
-}
 function selectWorldTab(value: typeof worldTab.value) {
   cancelAtmosphereDraft();
   cancelTimeDraft();
@@ -1527,7 +1316,7 @@ function displayedFraming(camera: SceneCamera): CameraFraming {
   return viewport?.getCameraPose(camera.id) ?? sampleSceneCamera(camera, currentFilmTime(), id => viewport?.getSubjectPosition(id));
 }
 function cancelTrackPick(event: PointerEvent) {
-  if (!trackPicking.value || walking.value) return;
+  if (!trackPicking.value) return;
   // ACT: 挑跟踪对象时直接在场景里拾取，正在演绎、位置已经移动的演员也能点中；右键取消。
   event.preventDefault(); event.stopPropagation();
   if (event.button === 2) { trackPicking.value = false; return; }
@@ -1546,7 +1335,7 @@ function setMonitorCanvas(element: HTMLCanvasElement | null) {
 function updateTimelineFolders(folders: TimelineFolder[]) {
   if (locked.value) return;
   const { timeline, ...rest } = props.modelValue;
-  commit(folders.length || timeline?.lightTime !== undefined ? { ...rest, timeline: { ...timeline, folders } } : rest);
+  commit(folders.length ? { ...rest, timeline: { ...timeline, folders } } : rest);
 }
 function clearCameraSelection() {
   trackPicking.value = false;
@@ -1626,7 +1415,7 @@ function clearCoverageCamera(camera: SceneCamera, ignore: string[], partners: re
     }
     if (!pick || pick.position.x === frame.position.x && pick.position.z === frame.position.z) return camera;
     const moved = { ...frame, position: { x: Math.round(pick.position.x * 100) / 100, y: Math.round(pick.position.y * 100) / 100, z: Math.round(pick.position.z * 100) / 100 } };
-    return moveCoverageCamera(camera, moved);
+    return { ...camera, frame: moved, shots: camera.shots?.map(shot => ({ ...shot, frame: moved })) };
   }
   // 看得见主体的方向里再挑画面干净的：镜头前近处没有别人糊住半个画面，主体身后是景（墙、楼、人）而不是三壁布景敞开那面的空地和天。
   // 转方向时不越轴：双人戏不换到两人连线另一侧，单人走动戏不换到行进线另一侧（和一键分镜的越轴检查同一条线）。
@@ -1636,7 +1425,7 @@ function clearCoverageCamera(camera: SceneCamera, ignore: string[], partners: re
   const originalPairSide = pairSide(frame.position.x, frame.position.z);
   const people = props.modelValue.objects.filter(object => object.visible && /person/i.test(object.asset.shape ?? "") && !ignore.includes(object.id) && object.id !== camera.track?.objectId)
     .map(object => viewport!.getSubjectPosition({ objectId: object.id, mode: "aim" })).filter((point): point is Vector3Value => !!point);
-  const halfWidth = Math.atan(getFilmFrameHeight(filmAspectValue.value) * filmAspectValue.value / 2 / frame.focalLength);
+  const halfWidth = Math.atan(getFilmFrameHeight() * filmAspect / 2 / frame.focalLength);
   const insideSet = setFootprintTest(props.modelValue.objects);
   const penalty = (position: Vector3Value) => {
     const fx = target.x - position.x, fz = target.z - position.z, distance = Math.hypot(fx, fz);
@@ -1691,7 +1480,7 @@ function clearCoverageCamera(camera: SceneCamera, ignore: string[], partners: re
   }
   if (position === frame.position) return camera;
   const moved = { ...frame, position: { x: Math.round(position.x * 100) / 100, y: Math.round(position.y * 100) / 100, z: Math.round(position.z * 100) / 100 } };
-  return moveCoverageCamera(camera, moved);
+  return { ...camera, frame: moved, shots: camera.shots?.map(shot => ({ ...shot, frame: moved })) };
 }
 // ACT: 单人分镜的全景沿用当前视角，但当前视角看不到这个人（被楼挡住、人不在画面里）时，在他周围找一个看得见的全景机位：
 // 从当前视角的方向开始每30°试一圈，14米、9米、6米由远到近，略高于头顶俯拍24mm；都被挡就保留原样（总比乱放好）。
@@ -1717,7 +1506,7 @@ function fitCoverageWide(camera: SceneCamera, subjectId: string, keepSide?: Vect
   const toSubject = { x: focus.x - frame.position.x, y: focus.y - frame.position.y, z: focus.z - frame.position.z };
   const cos = (view.x * toSubject.x + view.y * toSubject.y + view.z * toSubject.z) / Math.max(1e-6, Math.hypot(view.x, view.y, view.z) * Math.hypot(toSubject.x, toSubject.y, toSubject.z));
   // 横向半视场按当前画幅和焦段算，留两成边；走动的主体全景会摇着跟（aim），不要求起点就在画面里。
-  const halfWidth = Math.atan(getFilmFrameHeight(filmAspectValue.value) * filmAspectValue.value / 2 / frame.focalLength) * 0.8;
+  const halfWidth = Math.atan(getFilmFrameHeight() * filmAspect / 2 / frame.focalLength) * 0.8;
   const tracked = !!camera.track;
   if ((tracked || cos > Math.cos(halfWidth)) && seen(frame.position) === samples.length) return camera;
   const half = getWorldHalf(props.modelValue) - 1;
@@ -1735,16 +1524,17 @@ function fitCoverageWide(camera: SceneCamera, subjectId: string, keepSide?: Vect
   const round = (point: Vector3Value) => ({ x: Math.round(point.x * 100) / 100, y: Math.round(point.y * 100) / 100, z: Math.round(point.z * 100) / 100 });
   const position = best.position;
   const moved: CameraFraming = { position: round(position), target: round(focus), focalLength: 24 };
-  return moveCoverageCamera(camera, moved);
+  const pushed = round({ x: position.x + (focus.x - position.x) * 0.12, y: position.y + (focus.y - position.y) * 0.12, z: position.z + (focus.z - position.z) * 0.12 });
+  return { ...camera, frame: moved, shots: camera.shots?.map(shot => ({ ...shot, frame: moved, ...(shot.path ? { path: [moved.position, pushed] } : {}) })) };
 }
 /**
- * ACT: 剧本选角站位：台词里的角色先按名字找场景里的人；没有的新建骨骼人物（主角能做动作），
+ * ACT: 剧本选角站位：台词里的角色（最多6个）先按名字找场景里的人；没有的新建骨骼人物（主角能做动作），
  * 两人面对面相隔1.6米横在画面中间（侧面对着当前视角，正好是双人镜头），三人以上围成半圆面向圆心；整组找一块不压陈设的空地。
  */
+const castColors = ["#b8433b", "#3f6fb5", "#d29a2e", "#4f8a4a", "#7d54a6", "#2f9aa0"];
 function castFromScript(script: string): { document: SceneDocument; ids: string[]; note: string } | undefined {
-  const speakers = [...scriptCast(script).keys()];
-  if (!speakers.length) return;
-  if (speakers.length > 23) throw new Error("说话角色过多，请按场次分段预演");
+  const speakers = extractSpeakers(script);
+  if (speakers.length < 2) return;
   const people = props.modelValue.objects.filter(object => object.visible && /person/i.test(object.asset.shape ?? ""));
   const found = speakers.map(name => people.find(object => object.name === name) ?? people.find(object => object.name.includes(name) || name.includes(object.name)));
   const missing = speakers.filter((_, index) => !found[index]);
@@ -1798,7 +1588,8 @@ function castFromScript(script: string): { document: SceneDocument; ids: string[
   };
   // 站位：两人沿画面左右排开；多人在视角背面一侧围半圆（脸朝镜头这边）。已有对手时新角色站在他身边1.6米、从画面右侧开始每30°找。
   const count = missing.length + known.length;
-  const offsets = castOffsets(count, view);
+  const offsets = count === 2 ? [-0.8, 0.8].map(u => ({ x: right.x * u, z: right.z * u }))
+    : Array.from({ length: count }, (_, index) => { const angle = Math.PI * (0.15 + 0.7 * index / (count - 1)); const radius = 1.3; return { x: right.x * Math.cos(angle) * -radius + forward.x / length * Math.sin(angle) * radius, z: right.z * Math.cos(angle) * -radius + forward.z / length * Math.sin(angle) * radius }; });
   const spots: { x: number; z: number }[] = [];
   if (known.length) {
     const base = Math.atan2(right.z, right.x);
@@ -1836,7 +1627,7 @@ function castFromScript(script: string): { document: SceneDocument; ids: string[
     if (!center) return;
     for (const offset of offsets) spots.push({ x: center.x + offset.x, z: center.z + offset.z });
   }
-  const focus = count === 1 ? view.position : known.length ? anchor : { x: spots.reduce((sum, spot) => sum + spot.x, 0) / spots.length, z: spots.reduce((sum, spot) => sum + spot.z, 0) / spots.length };
+  const focus = known.length ? anchor : { x: spots.reduce((sum, spot) => sum + spot.x, 0) / spots.length, z: spots.reduce((sum, spot) => sum + spot.z, 0) / spots.length };
   const objects = [...props.modelValue.objects];
   const ids: string[] = [];
   let slot = 0;
@@ -1850,6 +1641,9 @@ function castFromScript(script: string): { document: SceneDocument; ids: string[
     object.name = name;
     object.height = ground;
     object.rotation = { x: 0, y: faceRotation(footprint, { x: focus.x - x, z: focus.z - z }), z: 0 };
+    // 每个角色一种好分辨的衣色（镜头里一眼看出谁是谁），避开场景里主角已经用的颜色。
+    const used = new Set(objects.filter(item => item.asset.shape === "riggedPerson").map(item => item.color.toLowerCase()));
+    object.color = castColors.find(color => !used.has(color)) ?? castColors[index % castColors.length]!;
     objects.push(object);
     ids.push(object.id);
   }
@@ -1863,11 +1657,10 @@ function castFromScript(script: string): { document: SceneDocument; ids: string[
 const upstreamPrevis = computed(() => {
   const full = props.upstreamText?.trim();
   if (!full || props.modelValue.objects.length) return "";
-  if (full.length > maxScriptLength) return t`剧本超过${maxScriptLength}字，请按场次分段预演`;
-  const scenes = splitScenes(full);
-  const speakers = extractSpeakers(full), template = matchSetTemplate(scenes[0]!);
-  if (!speakers.length && !template && !/^[△▲]/m.test(full)) return "";
-  return `按上游剧本${scenes.length > 1 ? `共${scenes.length}场依次分镜` : "一键分镜"}${template ? "，搭" + template.name : ""}${speakers.length ? "，按角色站位" : ""}`;
+  const { scene: script, count } = firstScene(full);
+  const speakers = extractSpeakers(script), template = matchSetTemplate(script);
+  if (speakers.length < 2 && !template) return "";
+  return `按上游剧本${count > 1 ? `第一场（共${count}场）` : ""}${template ? "搭" + template.name + "、" : ""}${speakers.length >= 2 ? "让" + speakers.join("、") + "站好位、按对白分镜" : "一键分镜"}`;
 });
 // 粘贴剧本（没连上游时的同一条路）：搭景、选角、定日夜、分镜并打开时间轴。
 const pastedScript = ref("");
@@ -1878,25 +1671,43 @@ async function previsFromScript(text: string) {
   if (!disposed && editorPanel.value !== "life" && props.modelValue.cameras?.length) openInspector("life");
 }
 async function previsFromUpstream() {
-  await previsFromScript(props.upstreamText ?? "");
+  const full = props.upstreamText?.trim();
+  if (!full || locked.value) return;
+  const script = firstScene(full).scene;
+  if (extractSpeakers(script).length >= 2) await coverScript(full, 1);
+  else {
+    const template = matchSetTemplate(script);
+    if (template) await applySetTemplate(template);
+    if (disposed || !props.modelValue.objects.length) return;
+    await nextTick();
+    addShotCoverage(undefined, 1);
+  }
+  if (!disposed && editorPanel.value !== "life" && props.modelValue.cameras?.length) openInspector("life");
+}
+/** 多场剧本只做第一场有对白或地点的那一段；返回这一段和总场数。 */
+function firstScene(script: string) {
+  const scenes = splitScenes(script);
+  const real = scenes.filter(block => extractSpeakers(block).length >= 1 || matchSetTemplate(block));
+  return { scene: real[0] ?? scenes[0] ?? script, count: Math.max(1, real.length) };
 }
 async function coverScript(script?: string, pace?: number) {
   if (cameraLocked.value) return;
+  let sceneNote = "";
   notice.value = "";
-  if (script && script.length > maxScriptLength) return fail(new Error(t`剧本超过${maxScriptLength}字，请按场次分段预演`));
-  const scenes = script ? splitScenes(script) : [];
-  const first = scenes[0];
-  const template = first && !props.modelValue.objects.length ? matchSetTemplate(first) : undefined;
+  if (script) {
+    const { scene, count } = firstScene(script);
+    if (count > 1) { script = scene; sceneNote = `剧本有${count}场，先做了第一场；要做别的场，把那一段粘进对白框再按对白剪辑`; }
+  }
+  const template = script && !props.modelValue.objects.length ? matchSetTemplate(script) : undefined;
   if (template) {
     await applySetTemplate(template);
     if (disposed || !props.modelValue.objects.length) return;
     await nextTick();
   }
-  if (!await addShotCoverage(script, pace)) return;
-  const sceneNote = scenes.length > 1 ? t`已排入${scenes.length}场，按场标切换已匹配的布景和天气` : "";
-  if (template || sceneNote) notice.value = [template ? t`按剧本搭了${translate(template.name)}` : "", notice.value, sceneNote].filter(Boolean).join(translate("；"));
+  addShotCoverage(script, pace);
+  if (template || sceneNote) notice.value = [template ? `按剧本搭了${template.name}` : "", notice.value, sceneNote].filter(Boolean).join("；");
 }
-async function addShotCoverage(script?: string, pace?: number) {
+function addShotCoverage(script?: string, pace?: number) {
   if (cameraLocked.value) return;
   try {
     // 演绎还没跑过一帧时先排好期，分镜按整段走位取样才准。
@@ -1906,46 +1717,27 @@ async function addShotCoverage(script?: string, pace?: number) {
     let subjectIds = selectedObjectIds.value.length >= 2 ? [...selectedObjectIds.value] : subjectId.value ? [subjectId.value] : previous;
     // 按剧本分镜但没选够人：按台词里的角色名找场景里同名的人，找不到的就新建骨骼人物、在画面中间面对面站好。
     let base = props.modelValue, castNote = "";
-    const castSize = script ? scriptCast(script).size : 0;
-    if (script && castSize && (subjectIds.length < 2 || castSize > subjectIds.length || selectedObjectIds.value.length < 2 && !subjectId.value)) {
+    if (script && subjectIds.length < 2) {
       const cast = castFromScript(script);
       if (cast) { base = cast.document; subjectIds = cast.ids; castNote = cast.note; }
-      else if (castSize > subjectIds.length) throw new Error("没有足够的空地放下剧本角色，请调整站位或按场次分段预演");
     }
-    const scenes = script ? splitScenes(script) : [];
-    const mood = scenes.length ? moodFromHeading(scenes[0]!, props.modelValue.time?.hour ?? worldTime.value.hour) : undefined;
-    if (mood) { base = { ...base, ...moodPatch(base, mood, worldTime.value, true) }; castNote = [castNote, `按场次标题换成${mood.name}`].filter(Boolean).join("；"); viewport?.markWorldTimeJump(); }
+    const mood = script ? moodFromHeading(script) : undefined;
+    if (mood) { base = { ...base, ...moodPatch(base, mood, true) }; castNote = [castNote, `按场次标题换成${mood.name}`].filter(Boolean).join("；"); viewport?.markWorldTimeJump(); }
     const { cameras: all, created: raw } = applySceneCoverage(base, { view: editorFraming(), subjectIds, duration: filmDuration.value, script, pace, createId: () => crypto.randomUUID() });
     // 中景、近景、过肩被墙、柱子、别的人挡住时，沿视线把机位推到遮挡物前面（全景沿用当前视角，不动）。
     const subjects = [...new Set([...subjectIds, ...raw.flatMap(camera => camera.track?.objectId ? [camera.track.objectId] : [])])];
     // 过肩机位排除两个人（前景肩膀本来就要入画）；其他机位只排除自己拍的那个人，别的主体挡脸也算遮挡。
     const single = subjectIds.length === 1 ? subjectIds[0] : subjectIds.length ? undefined : raw.find(camera => camera.track?.objectId)?.track?.objectId;
     const mediumAt = raw.find(camera => camera.name.includes("中景"))?.frame.position;
-    let created = raw.map(camera => single ? fitCoverageWide(camera, single, mediumAt) : camera).map(camera => clearCoverageCamera(camera, /过肩|全景|双人/.test(camera.name) ? subjects : camera.track?.objectId ? [camera.track.objectId] : [], subjects));
-    let locations: Awaited<ReturnType<typeof stageScriptSets>>["locations"] | undefined;
-    const originalIds = new Set(props.modelValue.objects.map(object => object.id));
-    const newIds = () => new Set(base.objects.filter(object => !originalIds.has(object.id)).map(object => object.id));
-    if (script && (scenes.length > 1 || script.includes("【闪回】"))) {
-      const before = props.modelValue;
-      const sets = await stageScriptSets(base, created, script, operationController.signal, newIds());
-      locations = sets.locations;
-      if (disposed) return;
-      if (sceneChangedSince(props.modelValue, before)) throw new Error("场景已发生修改，请重新按剧本分镜");
-      base = sets.document;
-      created = sets.cameras;
-      if (sets.count) castNote = [castNote, `另搭了${sets.count}处布景`].filter(Boolean).join("；");
-    }
-    const plan = script ? directScript(base, created, script, { canBuild: true, newIds: newIds(), locations }) : undefined;
-    if (plan) {
-      base = plan.document;
-      created = plan.cameras;
-    }
+    const created = raw.map(camera => single ? fitCoverageWide(camera, single, mediumAt) : camera).map(camera => clearCoverageCamera(camera, /过肩|全景|双人/.test(camera.name) ? subjects : camera.track?.objectId ? [camera.track.objectId] : [], subjects));
     const cameras = [...all.filter(camera => !raw.includes(camera)), ...created];
     const walls = addWildWalls(base, created);
     if (walls.count) castNote = [castNote, `反打对着三壁景敞开的一面，在主体身后推了${walls.count}块活动墙`].filter(Boolean).join("；");
     base = walls.document;
-    const staged = plan?.performance;
-    const talking = staged ? clearExitPaths(staged) : undefined;
+    const spoken = script ? withTalkClips(base, created) : undefined;
+    // 剧本动作行里的走位（走到某人面前、离开）并进台词轨道。
+    const staged = script ? withStageMoves({ ...base, ...(spoken ?? {}) }, created, script) : undefined;
+    const talking = staged ? clearExitPaths(staged) : spoken;
     commit({ ...base, ...(talking ?? {}), cameras, time: mood && base.time ? { ...base.time, paused: true } : { ...(viewport?.getWorldTime() ?? worldTime.value), paused: true } });
     cancelCameraGesture(); cancelPerformanceRoute();
     focusCamera(created[0]!.id, created[0]!.shots?.[0]?.id);
@@ -1958,9 +1750,8 @@ async function addShotCoverage(script?: string, pace?: number) {
       viewport?.settleClock();
       const dropped = staged ? dropBlockedStageMoves() : "";
       seekFilm(0);
-      if (dropped) notice.value = [notice.value, dropped].filter(Boolean).join(translate("；"));
+      if (dropped) notice.value = [notice.value, dropped].filter(Boolean).join("；");
     });
-    return true;
   } catch (error) { fail(error); }
 }
 /**
@@ -2028,7 +1819,7 @@ function dropBlockedStageMoves() {
   const stuck = staged.filter(track => blocked.has(track.id));
   if (!stuck.length) return "";
   commit({ ...props.modelValue, life: { ...life, tracks: life.tracks.map(track => stuck.includes(track) ? { ...track, clips: track.clips!.filter(clip => !isStage(clip)) } : track) } }, false);
-  return t`${stuck.map(track => track.name!.replace(/^台词·/, "")).join(translate("、"))}的剧本走位在这里接不上导航（站在桌边柜前，或这件整块布景的地面没有导航网格），已去掉，可在演绎里拖动路线`;
+  return `${stuck.map(track => track.name!.replace(/^台词·/, "")).join("、")}的剧本走位在这里接不上导航（站在桌边柜前，或这件整块布景的地面没有导航网格），已去掉，可在演绎里拖动路线`;
 }
 /** 已落地的“分镜·”机位（Agent 生成的）补遮挡避让和活动墙，并进上一步撤销。 */
 function refineCoverageCameras(ids: readonly string[]) {
@@ -2170,9 +1961,9 @@ async function captureProgramShot(index: number, segment: { start: number; end: 
   const row: ShotListRow = { index: index + 1, camera, shot, start: segment.start, end: segment.end, focalLength: pose.focalLength, angle: describeCameraAngle(pose), cameraHeight, subjectDistance, subject: props.modelValue.objects.find(object => object.id === tracked)?.name, cast: castInFrame(pose, people, leads) };
   return { row, blob, pose, subjectAt };
 }
-// ACT: 勾选式导出（右上角导出面板、外部总Agent的editorExport共用）：每镜、整场各七样——首帧、尾帧、精灵图、分镜视频、NormWire、线稿、深度视频，整场的按成片聚合（首帧、尾帧各拼一张总览，精灵图从整场取帧，视频接成整场一段）。
-// 画布里每镜一行建成图片、视频节点，左边一列放整场的；独立打开或点“下载”时打成一个ZIP（只有一个文件就直接下载）。
-// 视频每帧只渲染一次，几路画面分别编码（exportRender.ts、renderLayers.ts）。
+// ACT: 勾选式导出（右上角导出面板、外部总Agent的editorExport共用）：每镜的分镜图、场景四视图、白模视频，整场的场景微缩图、分镜脚本、预演小样、镜头表、剪辑表，一次导出。
+// 画布里图片、视频、脚本按镜分行建成节点（镜头表、剪辑表照常下载）；独立打开或点“下载”时打成一个ZIP（只有一个文件就直接下载）。
+// 视频每帧只渲染一次：白模片段拿干净画面，预演小样叠字幕（exportRender.ts）。
 // 不卡：整次导出用视口的批量截图（每张截完不重画编辑器视口），每约30毫秒让出一次主线程；视口上盖一张进度卡（正在导出的画面、进度条、剩余时间、停止）。
 const previsMaxSeconds = 600;
 // 分好镜还没导出过时，导出按钮呼吸提示；导出任何一种后停止。
@@ -2195,7 +1986,7 @@ function advanceExport(phase: string, units = 1) {
   if (now - exportShownAt < 120) return;
   exportShownAt = now;
   exportProgress.value = { ...exportState };
-  busy.value = t`导出 ${exportPercent.value}%`;
+  busy.value = `导出 ${exportPercent.value}%`;
 }
 /** 进度卡上的缩略图：正在导出的这一帧（每250毫秒最多画一次）。 */
 function showExportPreview(source: HTMLCanvasElement | Blob) {
@@ -2213,8 +2004,21 @@ function showExportPreview(source: HTMLCanvasElement | Blob) {
   else draw(source);
 }
 function exportStamp(date = new Date()) { return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}`; }
-/** 首帧（或尾帧）总览：所有镜头的首帧（或尾帧）拼成一张三列小图，每格下方写镜号，审片一眼看完，也能整张喂给多图参考的模型。 */
-async function contactSheet(frames: { label: string; file: Blob }[], filmAspect: number) {
+function blobToDataUrl(blob: Blob) { return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); }); }
+/** 镜头标签：“第N镜 · 景别·角度 · 台词”，图片节点名、分镜总览格子下的字用。 */
+function shotLabel(row: ShotListRow) { return [`第${row.index}镜`, describeShotSize(row.camera, row.focalLength) + (row.angle && row.angle !== "平视" ? "·" + row.angle : ""), row.shot?.note].filter(Boolean).join(" · ").slice(0, 80); }
+/** 分镜脚本：逐镜的景别、角度、焦段、时间、画面描述（提示词）和台词，建成文本节点可连到出图、出视频节点。 */
+function storyboardScript(rows: ShotListRow[]) {
+  const { label: sceneLabel } = sceneInfo();
+  const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, "0")}`;
+  return [`# 分镜脚本（${sceneLabel} · 画幅${filmFormat.value} · ${rows.length} 个镜头）`, ...rows.map(row => [
+    `## 第${row.index}镜 · ${describeShotSize(row.camera, row.focalLength)} · ${row.angle ?? "平视"} · ${Math.round(row.focalLength)}mm · ${clock(row.start)}–${clock(row.end)}${row.cameraHeight !== undefined ? ` · 机位高${row.cameraHeight.toFixed(1)}米` : ""}${row.subjectDistance !== undefined ? ` · 距主体${row.subjectDistance.toFixed(1)}米` : ""}`,
+    `画面：${describeShotPrompt({ ...row, shot: row.shot && { ...row.shot, note: undefined } }, sceneLabel)}`,
+    ...(row.shot?.note ? [`台词/动作：${row.shot.note}`] : []),
+  ].join("\n"))].join("\n\n");
+}
+/** 分镜总览：所有镜头拼成一张三列小图（每格下方写镜号·景别·台词），审片一眼看完，也能整张喂给多图参考的模型。 */
+async function contactSheet(frames: { label: string; file: Blob }[]) {
   const columns = 3, cell = filmAspect >= 1 ? { width: 480, height: Math.round(480 / filmAspect) } : { width: Math.round(360 * filmAspect), height: 360 }, caption = 44, gap = 8;
   const rowsCount = Math.ceil(frames.length / columns);
   const sheet = Object.assign(window.document.createElement("canvas"), { width: columns * cell.width + (columns + 1) * gap, height: rowsCount * (cell.height + caption) + (rowsCount + 1) * gap });
@@ -2233,8 +2037,7 @@ async function contactSheet(frames: { label: string; file: Blob }[], filmAspect:
   return encodeCanvas(sheet, "image/jpeg", 0.85);
 }
 type ExportDestination = "canvas" | "assets" | "files";
-const layerNames: Record<CaptureLayer, string> = { color: "分镜视频", normWire: "NormWire", lineArt: "线稿视频", depth: "深度视频" };
-async function runExport(items: readonly ExportItem[], destination: ExportDestination, longEdge = 1280, grid: SpriteGrid = spriteGrid.value): Promise<{ nodes?: number; fileCount: number } | undefined> {
+async function runExport(items: readonly ExportItem[], destination: ExportDestination, longEdge = 1280): Promise<{ nodes?: number; fileCount: number } | undefined> {
   if (locked.value || !viewport) return;
   exportHint.value = false;
   const pick = new Set(items);
@@ -2242,22 +2045,9 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
   const target = destination === "canvas" ? props.exportCanvas : undefined;
   const plan = programShots();
   if (!plan) return;
-  const { range, segments } = plan;
+  const { cameras, range, segments } = plan;
   const duration = range.end - range.start;
-  const timeline = programTimeline(plan);
-  const span = (first: number, last: number) => first < 0 ? [] : Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
-  const layersOf = (perShot: boolean) => exportItemKeys.flatMap(key => { const { perShot: shot, layer } = exportItemInfo[key]; return pick.has(key) && shot === perShot && layer ? [layer] : []; });
-  // 精灵图按格数均匀取帧：每镜从这一镜的帧里取，整场从所有镜头的帧里取（跳过没有镜头的时段）。
-  const cells = grid.columns * grid.rows;
-  const request: ProgramRequest = {
-    stills: timeline.bounds.flatMap(bound => [...(pick.has("first") || pick.has("sceneFirst") ? [bound.first] : []), ...(pick.has("last") || pick.has("sceneLast") ? [bound.last] : [])]).filter(frame => frame >= 0),
-    sprites: [
-      ...(pick.has("sprite") ? timeline.bounds.map(bound => sampleFrames(span(bound.first, bound.last), cells)) : []),
-      ...(pick.has("sceneSprite") ? [sampleFrames(timeline.shots.flatMap((shot, frame) => shot < 0 ? [] : [frame]), cells)] : []),
-    ],
-    spriteGrid: grid, shot: layersOf(true), scene: layersOf(false),
-  };
-  const videos = request.shot.length + request.scene.length > 0;
+  const videos = pick.has("clips") || pick.has("previs");
   if (videos && duration > previsMaxSeconds) { fail(new Error(`成片 ${Math.round(duration)} 秒，视频一次最多导出 ${previsMaxSeconds / 60} 分钟，请先缩短演绎时长`)); return; }
   // 存素材库：渲染前先选好位置和名称（默认同ZIP名），取消就不导出，免得渲染完才问。
   let assetFolder = `分镜包${fileSceneName()}-${exportStamp()}`;
@@ -2271,88 +2061,136 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
   const original = view.getWorldSeconds();
   const controller = exportController = new AbortController();
   const signal = AbortSignal.any([operationController.signal, controller.signal]);
-  // 工作量（按实测耗时估）：每帧成片画面1，每多一路 NormWire、线稿、深度加0.5；交付每个文件0.5。
-  const frameUnits = 1 + new Set([...request.shot, ...request.scene].filter(layer => layer !== "color")).size * 0.5;
-  const outputCount = items.reduce((sum, key) => sum + (exportItemInfo[key].perShot ? segments.length : 1), 0);
-  exportState = { phase: "准备", done: 0, total: programFrames(timeline, request).length * frameUnits + outputCount * 0.5, startedAt: performance.now() };
+  // 工作量（按实测耗时估，一帧视频≈1）：微缩图4；每镜定位加关键帧3、四视图每张2、镜头表小图1.5；视频每帧1；交付每个文件0.5。
+  const shotPass = pick.has("frames") || pick.has("views") || pick.has("script") || pick.has("shotList");
+  const outputCount = (pick.has("overview") ? 1 : 0) + (pick.has("frames") ? segments.length + 1 : 0) + (pick.has("views") ? segments.length : 0) + (pick.has("clips") ? segments.length : 0) + ["script", "previs", "shotList", "edl"].filter(key => pick.has(key as ExportItem)).length;
+  const total = (pick.has("overview") ? 4 : 0) + (shotPass ? segments.length * (3 + (pick.has("views") ? 8 : 0) + (pick.has("shotList") ? 1.5 : 0)) : 0) + (videos ? countVideoFrames(plan, pick.has("previs")) : 0) + outputCount * 0.5;
+  exportState = { phase: "准备", done: 0, total, startedAt: performance.now() };
   exportProgress.value = { ...exportState };
-  // 切到其他场景后，仍按开始导出时的画幅生成视频和镜头总览。
-  const filmAspect = filmAspectValue.value;
   const fit = Math.min(288 / filmAspect, 162);
   exportPreviewSize.value = { width: Math.round(fit * filmAspect), height: Math.round(fit) };
   exportPreviewAt = 0;
   const slice = createYielder(30);
-  shortcutsOpen.value = false;
   exporting.value = true;
-  busy.value = translate("导出 0%");
+  busy.value = "导出 0%";
   try {
     // 画布缺图片/视频节点插件时先报，别等整段渲染完才发现建不了节点。
-    target?.check({ image: request.stills.length + request.sprites.length > 0, video: videos });
+    target?.check({ image: pick.has("overview") || pick.has("frames") || pick.has("views"), video: videos });
     // 按成片画幅出片：长边1280或1920（横屏1280×720、宽银幕1280×536、竖屏720×1280）。
-    const date = new Date(), stamp = exportStamp(date), sceneName = fileSceneName();
-    // 先让进度卡画出来再开始渲染。
+    setFilmFormat(filmFormat.value);
+    const date = new Date(), stamp = exportStamp(date), sceneName = fileSceneName(), info = sceneInfo();
+    // 先让进度卡画出来再开始截图。
     await nextTick(); await yieldToBrowser();
     view.beginCaptureBatch();
-    const rendered = await renderProgram(view, plan, timeline, request, {
-      longEdge: width, aspect: filmAspect, signal,
-      step: async (frame, shotIndex) => {
-        showExportPreview(frame);
-        advanceExport(shotIndex >= 0 ? t`第${shotIndex + 1}/${segments.length}镜` : "黑场", frameUnits);
+    let overview: Blob | undefined;
+    if (pick.has("overview")) {
+      advanceExport("场景微缩图", 0);
+      overview = await captureOverview(view, props.modelValue, plan, width);
+      if (overview) showExportPreview(overview);
+      advanceExport("场景微缩图", 4);
+      await slice();
+    }
+    // 逐镜定位到镜头中间：关键帧、四视图、镜头表小图都在这一刻拍。
+    const shots: { row: ShotListRow; frame?: Blob; views?: Blob }[] = [];
+    if (shotPass) {
+      for (const [index, segment] of segments.entries()) {
+        signal.throwIfAborted();
+        const at = `第${index + 1}/${segments.length}镜`;
+        advanceExport(`${at} · 分镜图`, 0);
+        const { row, blob, pose, subjectAt } = await captureProgramShot(index, segment, cameras, range.start, width, false);
+        showExportPreview(blob);
+        advanceExport(`${at} · 分镜图`, 3);
+        const shot: (typeof shots)[number] = { row, ...(pick.has("frames") ? { frame: blob } : {}) };
+        if (pick.has("views")) {
+          shot.views = await captureFourViews(view, props.modelValue, pose, subjectAt, width, { signal, step: async () => { advanceExport(`${at} · 四视图`, 2); await slice(); } });
+          showExportPreview(shot.views);
+        }
+        if (pick.has("shotList")) { row.image = await blobToDataUrl(await view.capture(pose, 640, "image/jpeg")); advanceExport(`${at} · 镜头表`, 1.5); }
+        shots.push(shot);
         await slice();
-      },
-    });
+      }
+    }
+    let previs: File | undefined;
+    const clips: File[] = [];
+    if (videos) {
+      const kind = pick.has("clips") ? "白模视频" : "预演小样";
+      const rendered = await renderProgramVideos(view, plan, {
+        longEdge: width, previs: pick.has("previs"), clips: pick.has("clips"), signal,
+        slate: { title: info.label, detail: `画幅 ${filmFormat.value} · ${segments.length} 个镜头 · ${Math.round(duration)} 秒` },
+        step: async (frame, shotIndex) => {
+          showExportPreview(frame);
+          advanceExport(shotIndex >= 0 ? `第${shotIndex + 1}/${segments.length}镜 · ${kind}` : "预演小样 · 黑场");
+          await slice();
+        },
+      });
+      if (rendered.previs) { previs = new File([rendered.previs.blob], `预演小样${sceneName}-${stamp}.${rendered.previs.extension}`, { type: rendered.previs.mimeType }); lastPrevisFile = previs.name; }
+      for (const { index, video } of rendered.clips) clips[index] = new File([video.blob], `第${index + 1}镜-白模视频.${video.extension}`, { type: video.mimeType });
+    }
     view.endCaptureBatch();
     view.seekPerformance(original, "start"); view.seekPerformance(original, "end");
-    // 每镜一个文件夹（第01镜/首帧.jpg、尾帧.jpg、精灵图.jpg、分镜视频.mp4、NormWire.mp4…），整场的放“整场”文件夹，两边名字和顺序一样。
-    type Output = ExportAsset & { path: string };
-    const pad = (value: number) => String(value).padStart(segments.length >= 100 ? 3 : 2, "0");
-    const output = (folder: string, name: string, extension: string, blob: Blob, type: string, label: string): Output => ({ path: `${folder}/${name}.${extension}`, file: new File([blob], `${folder === "整场" ? folder + sceneName : folder}-${name}.${extension}`, { type }), label });
-    const image = (folder: string, name: string, blob: Blob | undefined, label: string) => blob && output(folder, name, "jpg", blob, "image/jpeg", label);
-    const gridLabel = `${grid.columns}×${grid.rows}`;
-    const shots = segments.map((segment, index) => {
-      const folder = `第${pad(index + 1)}镜`, bound = timeline.bounds[index]!, clips = rendered.shotVideos[index]!;
-      return [
-        ...(pick.has("first") ? [image(folder, "首帧", rendered.stills.get(bound.first), `第${index + 1}镜 · 首帧`)] : []),
-        ...(pick.has("last") ? [image(folder, "尾帧", rendered.stills.get(bound.last), `第${index + 1}镜 · 尾帧`)] : []),
-        ...(pick.has("sprite") ? [image(folder, "精灵图", rendered.sprites[index], `第${index + 1}镜 · 精灵图 · ${gridLabel}`)] : []),
-        ...request.shot.map(layer => { const video = clips[layer]; return video && output(folder, layerNames[layer], video.extension, video.blob, video.mimeType, `第${index + 1}镜 · ${layerNames[layer]} · ${(segment.end - segment.start).toFixed(1)}秒`); }),
-      ];
-    });
-    // 整场的首帧、尾帧：所有镜头的拼成一张总览。
-    const overview = async (key: "first" | "last", name: string) => {
-      const frames = timeline.bounds.flatMap((bound, index) => { const file = rendered.stills.get(bound[key]); return file ? [{ label: `第${index + 1}镜`, file }] : []; });
-      if (!frames.length) return undefined;
-      advanceExport(t`拼${name}总览`, 0);
-      return image("整场", name, await contactSheet(frames, filmAspect), `整场 · ${name} · ${segments.length} 个镜头`);
-    };
-    const scene: Output[] = [
-      pick.has("sceneFirst") ? await overview("first", "首帧") : undefined,
-      pick.has("sceneLast") ? await overview("last", "尾帧") : undefined,
-      pick.has("sceneSprite") ? image("整场", "精灵图", rendered.sprites.at(-1), `整场 · 精灵图 · ${gridLabel}`) : undefined,
-      ...request.scene.map(layer => { const video = rendered.sceneVideos[layer]; return video && output("整场", layerNames[layer], video.extension, video.blob, video.mimeType, `整场 · ${layerNames[layer]} · ${segments.length} 个镜头 · ${Math.round(duration)} 秒`); }),
-    ].filter((entry): entry is Output => !!entry);
+    const rows = shots.map(shot => shot.row);
+    const script = pick.has("script") && rows.length ? storyboardScript(rows) : undefined;
+    const framed = shots.filter(shot => shot.frame);
+    if (framed.length > 1) advanceExport("拼分镜总览", 0);
+    const sheet = framed.length > 1 ? await contactSheet(framed.map(shot => ({ label: shotLabel(shot.row), file: shot.frame! }))) : undefined;
+    const shotList = pick.has("shotList") ? createShotListFile(rows, cameras, date, stamp) : undefined;
+    const edl = pick.has("edl") ? createEdlFile(plan, stamp) : undefined;
     const issues = programIssues();
     if (target) {
       advanceExport("在画布上建节点", 0);
-      const nodes = await target.deliver({ scene, shots: shots.filter(row => row.some(Boolean)) }, signal, () => advanceExport("在画布上建节点", 0.5));
-      notice.value = t`已在画布上建了 ${nodes} 个节点${issues}`;
-      return { nodes, fileCount: 0 };
+      const jpeg = (blob: Blob, name: string) => new File([blob], name, { type: "image/jpeg" });
+      const nodes = await target.deliver({
+        ...(overview ? { overview: { file: jpeg(overview, "场景微缩图.jpg"), label: `场景微缩图 · ${info.label}` } } : {}),
+        ...(sheet ? { sheet: { file: jpeg(sheet, "分镜总览.jpg"), label: `分镜总览 · ${segments.length} 个镜头` } } : {}),
+        ...(script ? { script } : {}),
+        ...(previs ? { previs: { file: previs, label: `预演小样${sceneName.replace("-", " · ")} · ${segments.length} 个镜头 · ${Math.round(duration)} 秒` } } : {}),
+        shots: segments.map((segment, index) => {
+          const shot = shots[index], clip = clips[index];
+          return {
+            ...(shot?.frame ? { frame: { file: jpeg(shot.frame, `第${index + 1}镜.jpg`), label: shotLabel(shot.row) } } : {}),
+            ...(shot?.views ? { views: { file: jpeg(shot.views, `第${index + 1}镜-四视图.jpg`), label: `第${index + 1}镜 · 四视图` } } : {}),
+            ...(clip ? { clip: { file: clip, label: `第${index + 1}镜 · 白模视频 · ${(segment.end - segment.start).toFixed(1)}秒` } } : {}),
+          };
+        }).filter(shot => shot.frame || shot.views || shot.clip),
+      }, signal, () => advanceExport("在画布上建节点", 0.5));
+      for (const file of [shotList, edl]) if (file) deliverFile(file);
+      const downloaded = [shotList && "镜头表", edl && "剪辑表"].filter(Boolean).join("、");
+      notice.value = `已在画布上建了 ${nodes} 个节点${downloaded ? `，${downloaded}已${fileSink ? "存进工作区" : "下载"}` : ""}${issues}`;
+      return { nodes, fileCount: [shotList, edl].filter(Boolean).length };
     }
-    const entries = [...scene, ...shots.flat().filter((entry): entry is Output => !!entry)];
+    // 打包：整场的放最外层，每镜一个文件夹（第01镜/分镜图.jpg、四视图.jpg、白模视频.mp4）。
+    const pad = (value: number) => String(value).padStart(segments.length >= 100 ? 3 : 2, "0");
+    const entries: { path: string; file: File }[] = [
+      ...(overview ? [{ path: "场景微缩图.jpg", file: new File([overview], `场景微缩图${sceneName}.jpg`, { type: "image/jpeg" }) }] : []),
+      ...(sheet ? [{ path: "分镜总览.jpg", file: new File([sheet], `分镜总览${sceneName}.jpg`, { type: "image/jpeg" }) }] : []),
+      ...(script ? [{ path: "分镜脚本.md", file: new File([script], `分镜脚本${sceneName}.md`, { type: "text/markdown" }) }] : []),
+      ...(previs ? [{ path: previs.name, file: previs }] : []),
+      ...(shotList ? [{ path: shotList.name, file: shotList }] : []),
+      ...(edl ? [{ path: edl.name, file: edl }] : []),
+      ...segments.flatMap((_, index) => {
+        const folder = `第${pad(index + 1)}镜`, shot = shots[index], clip = clips[index];
+        return [
+          ...(shot?.frame ? [{ path: `${folder}/分镜图.jpg`, file: new File([shot.frame], `${folder}-分镜图.jpg`, { type: "image/jpeg" }) }] : []),
+          ...(shot?.views ? [{ path: `${folder}/四视图.jpg`, file: new File([shot.views], `${folder}-四视图.jpg`, { type: "image/jpeg" }) }] : []),
+          ...(clip ? [{ path: `${folder}/白模视频.${clip.name.split(".").pop()}`, file: new File([clip], `${folder}-白模视频.${clip.name.split(".").pop()}`, { type: clip.type }) }] : []),
+        ];
+      }),
+    ];
     if (!entries.length) throw new Error("没有可导出的内容");
     const megabytes = (entries.reduce((sum, entry) => sum + entry.file.size, 0) / 1048576).toFixed(1);
+    const edlNote = edl && !lastPrevisFile ? "（剪辑表对应的预演小样还没导出过：一起勾上预演小样）" : "";
     // 白模预演：按打包的目录结构存进全局素材库里选好的文件夹。
     if (destination === "assets" && props.exportAssets) {
       advanceExport("存进素材库", 0);
       const folder = await props.exportAssets(assetFolder, entries, signal);
-      notice.value = t`已存进素材库“${folder}”：${segments.length} 个镜头 · ${entries.length} 个文件 · ${megabytes} MB${issues}`;
+      notice.value = `已存进素材库“${folder}”：${segments.length} 个镜头 · ${entries.length} 个文件 · ${megabytes} MB${edlNote}${issues}`;
       return { fileCount: entries.length };
     }
     // 外部总Agent：每个文件单独存进工作区；只有一个文件直接下载；多个打成ZIP。
     if (fileSink) for (const entry of entries) deliverFile(entry.file);
     else if (entries.length === 1) deliverFile(entries[0]!.file);
     else { advanceExport("打包", 0); deliverFile(new File([await createZip(entries, date, () => advanceExport("打包", 0.5))], `分镜包${sceneName}-${stamp}.zip`, { type: "application/zip" })); }
-    notice.value = entries.length === 1 ? t`已导出 ${entries[0]!.file.name} · ${megabytes} MB${issues}` : fileSink ? t`已导出 ${segments.length} 个镜头 · ${entries.length} 个文件 · ${megabytes} MB${issues}` : t`已导出 ${segments.length} 个镜头 · ${entries.length} 个文件（ZIP） · ${megabytes} MB${issues}`;
+    notice.value = `已导出${entries.length === 1 ? ` ${entries[0]!.file.name}` : ` ${segments.length} 个镜头 · ${entries.length} 个文件${fileSink ? "" : "（ZIP）"}`} · ${megabytes} MB${edlNote}${issues}`;
     return { fileCount: entries.length };
   } catch (error) { if (!disposed) fail(error); return undefined; }
   finally {
@@ -2362,6 +2200,7 @@ async function runExport(items: readonly ExportItem[], destination: ExportDestin
     if (!disposed) { view.endCaptureBatch(); view.seekPerformance(original, "start"); view.seekPerformance(original, "end"); busy.value = ""; }
   }
 }
+// ACT: 场景信息（场记、通告、画面描述用）：日/夜按世界时间，内/外按场景里有没有围起来的墙或整块内景，天气按当前天气层；label 是成套景名＋日夜内外天气。
 /** ACT: 导出后的检查提示：越轴的镜号、台词说不完的镜号、成片里没有镜头覆盖的黑场时段；没有问题返回空。 */
 function programIssues() {
   const cuts = programCuts.value;
@@ -2371,13 +2210,75 @@ function programIssues() {
   // 一刀里可能有好几段镜头（反应段接台词段），每段都查。
   const long = [...new Set(cuts.filter(cut => (cameras.find(camera => camera.id === cut.cameraId)?.shots ?? []).some(shot => shot.end > cut.start + 0.001 && shot.start < cut.end - 0.001 && lineOverrun({ start: shot.start, end: shot.end, shot }))).map(cut => cut.number))];
   const gaps = cuts.slice(1).flatMap((cut, index) => cut.start - cuts[index]!.end > 0.3 ? [`${clock(cuts[index]!.end)}–${clock(cut.start)}`] : []);
-  const parts = [axis.length ? t`第${[...new Set(axis)].join(translate("、"))}镜越轴` : "", long.length ? t`第${long.join(translate("、"))}镜台词说不完` : "", gaps.length ? t`黑场 ${gaps.slice(0, 3).join(translate("、"))}` : ""].filter(Boolean);
-  return parts.length ? t`；检查：${parts.join(translate("；"))}` : "";
+  const parts = [axis.length ? `第${[...new Set(axis)].join("、")}镜越轴` : "", long.length ? `第${long.join("、")}镜台词说不完` : "", gaps.length ? `黑场 ${gaps.slice(0, 3).join("、")}` : ""].filter(Boolean);
+  return parts.length ? `；检查：${parts.join("；")}` : "";
 }
 /** 导出文件名里的场景名：第一个成套景（模板集合）的名字，只留文字和数字，前面带“-”；没有就空。 */
+// 最近一次导出的预演小样文件名：剪辑表里的片段名对上它，剪辑软件导入时自动关联。
+let lastPrevisFile = "";
+/** ACT: 剪辑表（EDL）：成片每个镜头一条剪辑事件，源素材是预演小样，镜号景别机位写成标记、台词写进注释。 */
+function createEdlFile({ cameras, segments }: ProgramPlan, stamp: string) {
+  const events = segments.map((segment, index) => {
+    const camera = cameras.find(item => item.id === segment.cameraId)!;
+    const shot = getCameraShotAt(camera, (segment.start + segment.end) / 2);
+    const focal = shot?.frame?.focalLength ?? camera.frame.focalLength;
+    return { start: segment.start, end: segment.end, label: `第${index + 1}镜 ${describeShotSize(camera, focal)} ${Math.round(focal)}mm ${camera.name.replace(/^分镜·/, "")}`, note: shot?.note };
+  });
+  const clip = lastPrevisFile || `预演小样${fileSceneName()}.mp4`;
+  return new File([createEdl(sceneInfo().label, clip, events, previsFps)], `剪辑表${fileSceneName()}-${stamp}.edl`, { type: "text/plain" });
+}
 function fileSceneName() {
   const name = (props.modelValue.objectGroups?.[0]?.name ?? "").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 20);
   return name ? `-${name}` : "";
+}
+function sceneInfo() {
+  const hour = props.modelValue.time?.hour ?? worldTime.value.hour;
+  const daypart = hour < 5 || hour >= 19.5 ? "夜" : hour < 7 ? "晨" : hour >= 17.5 ? "昏" : "日";
+  const interior = props.modelValue.objects.filter(object => object.visible && object.asset.id.startsWith("brushWall")).length >= 3 || props.modelValue.objects.some(object => object.visible && /内景|布景·|轿厢/.test(object.asset.name)) ? "内" : "外";
+  const layers: Partial<Record<WeatherLayerKey, number>> = props.modelValue.weather?.layers ?? {};
+  const weatherName = (layers.rain ?? 0) > 0.2 ? "雨" : (layers.snow ?? 0) > 0.2 ? "雪" : (layers.fog ?? 0) > 0.3 ? "雾" : (layers.clouds ?? 0) > 0.5 ? "阴" : "晴";
+  const label = [...(props.modelValue.objectGroups ?? []).map(group => group.name).slice(0, 2), `${daypart}·${interior === "内" ? "内景" : "外景"}·${weatherName}`].join("，");
+  return { daypart, interior, weatherName, label };
+}
+// ACT: 镜头表：逐镜截图（rows里已经带好640宽小图）、景别、入画人物、台词，越轴标记，置景与人物清单，机位平面图，生成自包含HTML。
+function createShotListFile(rows: ShotListRow[], cameras: SceneCamera[], date: Date, stamp: string) {
+  // 越轴：和时间轴成片行同一套判断。
+  const crossings = new Set(findAxisCrossings(props.modelValue.objects, cameras, rows.map(row => ({ number: row.index, cameraId: row.camera.id, start: row.start, end: row.end })), getRouteAxes(props.modelValue), (id, time) => stagePoseAt(props.modelValue, id, time)?.at));
+  for (const row of rows) if (crossings.has(row.index)) row.crossesAxis = true;
+  // 置景与人物清单：按素材汇总；群演（胶囊人）、演员（骨骼人物）、墙体和铺装单独归类，给美术、制片备景备人。
+  const inventory = new Map<string, InventoryRow>();
+  for (const object of props.modelValue.objects.filter(object => object.visible)) {
+    const asset = object.asset;
+    const kind = asset.shape === "person" || asset.shape === "seatedPerson" || asset.shape === "kneelingPerson" ? "群演" : asset.shape === "riggedPerson" ? "演员" : asset.id.startsWith("brushWall") ? "墙体" : asset.id.startsWith("brushPaving") ? "地面铺装" : getAssetItemType(asset) ?? asset.category ?? "其他";
+    const name = asset.shape === "person" ? "群演（胶囊人）" : asset.shape === "seatedPerson" ? "群演（坐席）" : asset.shape === "kneelingPerson" ? "群演（跪坐）" : asset.shape === "riggedPerson" ? object.name : asset.name;
+    const key = kind + "|" + name;
+    const row = inventory.get(key) ?? { name, kind, count: 0 };
+    row.count++;
+    inventory.set(key, row);
+  }
+  const order = ["演员", "群演"];
+  const items = [...inventory.values()].sort((a, b) => (order.indexOf(b.kind) - order.indexOf(a.kind)) || a.kind.localeCompare(b.kind, "zh") || b.count - a.count);
+  const { daypart, interior, weatherName, label: sceneLabel } = sceneInfo();
+  // 机位平面图：陈设按实测占地画灰块（地面铺装不画），主演（骨骼人物、被跟拍的人）红点，走位路线，机位和它负责的镜号。
+  const leadIds = new Set([...props.modelValue.objects.filter(object => object.asset.shape === "riggedPerson").map(object => object.id), ...cameras.flatMap(camera => [camera.track?.objectId, ...(camera.shots ?? []).map(shot => shot.track?.objectId)]).filter((id): id is string => !!id)]);
+  const planItems: PlanItem[] = props.modelValue.objects.filter(object => object.visible && !object.asset.id.startsWith("brushPaving")).flatMap<PlanItem>(object => {
+    if (/person/i.test(object.asset.shape ?? "")) return [{ kind: leadIds.has(object.id) ? "lead" as const : "person" as const, name: object.name, x: object.position.x, z: object.position.z, width: 0.5, depth: 0.5, rotation: 0 }];
+    const footprint = measureAssetFootprint(object.asset);
+    return footprint ? [{ kind: "set" as const, name: object.name, x: object.position.x, z: object.position.z, width: footprint.width * object.scale.x, depth: footprint.depth * object.scale.z, rotation: object.rotation.y }] : [];
+  });
+  const planCameras: PlanCamera[] = cameras.flatMap(camera => {
+    const numbers = rows.filter(row => row.camera.id === camera.id).map(row => row.index);
+    if (!numbers.length) return [];
+    const shot = rows.find(row => row.camera.id === camera.id)?.shot;
+    const frame = shot?.frame ?? camera.frame;
+    return [{ number: `第${numbers.join("、")}镜`, name: camera.name.replace(/^分镜·/, ""), x: frame.position.x, z: frame.position.z, tx: frame.target.x, tz: frame.target.z, focalLength: frame.focalLength, ...(shot?.path ? { path: shot.path.map(point => ({ x: point.x, z: point.z })) } : {}) }];
+  });
+  const planRoutes: PlanRoute[] = getPerformanceTracks(props.modelValue.life, props.modelValue.objects, props.modelValue.objectGroups).flatMap(track => {
+    const object = props.modelValue.objects.find(item => item.id === track.objectId);
+    return object ? [{ lead: leadIds.has(object.id), points: [{ x: object.position.x, z: object.position.z }, ...track.points.map(point => ({ x: point[0]!, z: point[2]! }))] }] : [];
+  });
+  const html = createShotListHtml("预演镜头表", rows, `${daypart} · ${interior} · ${weatherName} · 画幅${filmFormat.value} · ${props.modelValue.objects.length} 件陈设与人物 · 导出于 ${date.toLocaleString()}`, items, createFloorPlanSvg(planItems, planCameras, planRoutes), sceneLabel);
+  return new File([html], `镜头表${fileSceneName()}-${stamp}.html`, { type: "text/html" });
 }
 function selectCamera(id: string | null, shotId?: string) {
   if (locked.value) return;
@@ -2418,7 +2319,7 @@ function drawCameraPath(id: string, points: Vector3Value[]) {
     const gap = getCameraGap(camera, start);
     const length = getPathLength(points);
     const end = gap ? roundTime(Math.min(gap.end, start + Math.min(12, Math.max(2, length / 2)))) : start;
-    if (!gap || end - start < minShotSeconds) { notice.value = translate("播放头这里已经被别的镜头段占满，先在时间轴上框出一段时间"); return; }
+    if (!gap || end - start < minShotSeconds) { notice.value = "播放头这里已经被别的镜头段占满，先在时间轴上框出一段时间"; return; }
     shotId = crypto.randomUUID();
     next = insertCameraShot(camera, { id: shotId, start, end, frame: toFraming(sampleSceneCamera(camera, start)), front: getTopShotFront(studioCameras.value) + 1 });
   }
@@ -2465,65 +2366,11 @@ function fixLineTiming() {
     if (!longer.size) return;
     const shiftAt = (time: number) => pushes.reduce((sum, push) => push.at <= time + 0.001 ? sum + push.delta : sum, 0);
     const next = cameras.map(camera => camera.shots?.length ? cameraTrackSchema.parse({ ...camera, shots: camera.shots.map(shot => { const start = roundTime(shot.start + shiftAt(shot.start)); const stretched = longer.get(shot.id); return { ...shot, start, end: stretched ? roundTime(stretched + shiftAt(shot.start)) : roundTime(shot.end + shiftAt(shot.end)) }; }) }) : camera);
-    const talking = retimeScript(scene, next);
+    const talking = withTalkClips({ ...scene, cameras: next }, next.filter(camera => camera.name.startsWith("分镜·")));
     commit({ ...scene, cameras: next, ...(talking ?? {}) });
     const pushed = pushes.reduce((sum, push) => sum + push.delta, 0);
-    notice.value = pushed > 0.05 ? t`拉长了 ${longer.size} 个镜头，后面的镜头整体往后推了 ${pushed.toFixed(1)} 秒` : t`拉长了 ${longer.size} 个镜头（后面原本有空档，不用推）`;
+    notice.value = `拉长了 ${longer.size} 个镜头${pushed > 0.05 ? `，后面的镜头整体往后推了 ${pushed.toFixed(1)} 秒` : "（后面原本有空档，不用推）"}`;
   } catch (error) { fail(error); }
-}
-// 调长台词或拖动切点时，直控表演包含跨镜走位和道具联动，保留原片段与轨道引用，按镜头 ID 对齐时间。
-function retimeScript(scene: SceneDocument, cameras: SceneCamera[]) {
-  const created = cameras.filter(camera => camera.name.startsWith("分镜·"));
-  const life = scene.life;
-  if (life?.tracks?.some(track => track.controller === "object" && track.name?.startsWith("台词·"))) {
-    const revised = new Map(created.flatMap(camera => (camera.shots ?? []).map(shot => [shot.id, shot] as const)));
-    const changes = (scene.cameras ?? []).flatMap(camera => camera.shots ?? []).flatMap(before => {
-      const after = revised.get(before.id);
-      return after && (after.start !== before.start || after.end !== before.end) ? [{ before, after }] : [];
-    });
-    if (!changes.length) return;
-    // 公共切点处，入点跟随后一镜，出点跟随前一镜。
-    function mapTime(time: number, out = false) {
-      const change = changes.find(({ before }) => out
-        ? time > before.start + 1e-6 && time <= before.end + 1e-6
-        : time >= before.start - 1e-6 && time < before.end - 1e-6);
-      if (!change) return time;
-      const { before, after } = change;
-      const progress = Math.min(1, Math.max(0, (time - before.start) / (before.end - before.start)));
-      return after.start + progress * (after.end - after.start);
-    }
-    function retimeClip(clip: PerformanceClip): PerformanceClip {
-      if (clip.trigger) return clip;
-      const previousEnd = clip.start + getPerformanceClipDuration(clip);
-      if (!changes.some(({ before }) => before.start < previousEnd && before.end > clip.start)) return clip;
-      const start = mapTime(clip.start);
-      const end = mapTime(previousEnd, true);
-      const duration = end - start;
-      const rate = duration > 0 ? Math.min(8, Math.max(0.1, (clip.sourceOut - clip.sourceIn) / duration)) : clip.rate;
-      if (clip.kind !== "transform" || duration <= 0) return { ...clip, start, rate };
-
-      // 位移轨可能覆盖整场。只拉伸发生变化的镜内关键帧，剪裁区间以外的源帧保留。
-      const sourceOut = clip.sourceIn + duration * clip.rate;
-      const sourceDuration = sourceOut + (clip.sourceDuration - clip.sourceOut);
-      const keyframes = clip.keyframes.map((frame, index) => {
-        if (frame.time <= clip.sourceIn) return frame;
-        if (frame.time >= clip.sourceOut) return { ...frame, time: sourceOut + (frame.time - clip.sourceOut) };
-        // 跨镜走位以重复姿势标记下一次起步，恰在切点上的到达帧仍属于前镜。
-        const previous = clip.keyframes[index - 1]!;
-        const arriving = !sameJson(frame.position, previous.position) || !sameJson(frame.rotation, previous.rotation) || !sameJson(frame.scale, previous.scale);
-        const time = mapTime(clip.start + (frame.time - clip.sourceIn) / clip.rate, arriving);
-        return { ...frame, time: clip.sourceIn + (time - start) * clip.rate };
-      });
-      // ACT: 用户将镜头拖过相邻镜、导致源帧倒序时，整段变速，保住动作顺序。
-      if (sourceDuration < 0.001 || sourceDuration > 86400 || keyframes.some((frame, i) => frame.time > sourceDuration || i > 0 && frame.time <= keyframes[i - 1]!.time)) return { ...clip, start, rate };
-      return { ...clip, start, sourceOut, sourceDuration, keyframes };
-    }
-    const tracks = life.tracks.map(track => track.name?.startsWith("台词·") && track.clips ? { ...track, clips: track.clips.map(retimeClip) } : track);
-    return { life: { ...life, tracks } };
-  }
-  const script = created.flatMap(camera => camera.shots ?? []).sort((a, b) => a.start - b.start).flatMap(shot => [shot.sceneHeading, shot.note, shot.voiceOver?.note]).filter(Boolean).join("\n");
-  const spoken = withTalkClips({ ...scene, cameras }, created);
-  return withStageMoves({ ...scene, ...spoken, cameras }, created, script) ?? spoken;
 }
 function changeCameraShot(id: string, shotId: string, start: number, end: number) {
   const camera = getStoredCamera(id);
@@ -2536,7 +2383,7 @@ function changeCameraShot(id: string, shotId: string, start: number, end: number
   try {
     const parsed = cameraTrackSchema.parse(next);
     const cameras = (scene.cameras ?? []).map(entry => entry.id === parsed.id ? parsed : entry);
-    const talking = retimeScript(scene, cameras);
+    const talking = withTalkClips({ ...scene, cameras }, cameras.filter(entry => entry.name.startsWith("分镜·")));
     commit({ ...scene, cameras, ...(talking ?? {}) });
   } catch (error) { fail(error); }
 }
@@ -2816,7 +2663,7 @@ function addShotKey(cameraId: string, shotId: string, at: number, x?: number) {
   const time = Math.min(1, Math.max(0, Math.round(at * 10000) / 10000));
   const existing = shot.keys?.find(key => Math.abs(key.at - time) * (shot.end - shot.start) < 0.05);
   if (existing) { selectShotKey(cameraId, shotId, existing.id, x); return; }
-  if ((shot.keys?.length ?? 0) >= 64) { notice.value = translate("一段镜头最多64个关键点"); return; }
+  if ((shot.keys?.length ?? 0) >= 64) { notice.value = "一段镜头最多64个关键点"; return; }
   const id = crypto.randomUUID();
   // 新关键点要等存档回写后才查得到，这里直接按已知的时刻选中它。
   if (writeShotKeys(cameraId, shotId, keys => [...keys, { id, at: time, ...roundKey(getShotKeyValues(shot, time)) }])) openShotKey(cameraId, shot, id, time, x);
@@ -2824,7 +2671,7 @@ function addShotKey(cameraId: string, shotId: string, at: number, x?: number) {
 function addShotKeyAtPlayhead() {
   const camera = monitorCamera.value && getStoredCamera(monitorCamera.value.id);
   const shot = camera && getCameraShotAt(camera, filmTime.value);
-  if (!camera || !shot) { notice.value = translate("播放头要在一段镜头里才能加关键点"); return; }
+  if (!camera || !shot) { notice.value = "播放头要在一段镜头里才能加关键点"; return; }
   // 关键点卡片出现在时间轴播放头上方。
   const needle = studioRoot.value?.querySelector<HTMLElement>(".timelinePanel .worldNeedle")?.getBoundingClientRect();
   const host = studioRoot.value?.getBoundingClientRect();
@@ -2911,7 +2758,6 @@ function updateLife(value: SceneLife, extra: Partial<SceneDocument> = {}) {
 }
 function selectPerformance(id: string, pointIndex?: number) {
   if (locked.value) return;
-  if (id && editorPanel.value === "lights") openInspector("life");
   selectedPerformanceClipId.value = "";
   cancelCameraGesture(); clearCameraSelection();
   if (performanceDraft.value) {
@@ -3115,22 +2961,19 @@ function removePerformanceClip(id: string, clipId: string) {
     if (selectedPerformanceClipId.value === clipId) selectedPerformanceClipId.value = "";
   } catch (error) { fail(error); }
 }
-// 播放、暂停是看效果，不记进撤销：画完路线播一下再按 Ctrl+Z，撤的应是路线，不是“暂停”。
 function toggleTimelinePlayback() {
   if (locked.value || performanceDraft.value) return;
-  selectedLightKeyId.value = "";
   if (timelineCompleted.value) { resetLife(); return; }
-  commitPlayback({ ...(viewport?.getWorldTime() ?? worldTime.value), paused: timelineRunning.value }, false);
+  commitPlayback({ ...(viewport?.getWorldTime() ?? worldTime.value), paused: timelineRunning.value }, true);
 }
 function commitPlayback(time: SceneTime, remember: boolean) {
   const scene = latestScene();
   const life = scene.life;
-  if (life?.enabled && life.running !== false || scene.lights?.length && !life?.tracks?.length) commitPresentation({ time }, remember);
+  if (life?.enabled && life.running !== false) commitPresentation({ time }, remember);
   else commit({ ...scene, time, life: { ...getSceneLife(life), enabled: true, running: true } }, remember);
 }
 function seekTimeline(seconds: number, phase: "start" | "move" | "end" | "cancel", play = false) {
   if (!viewport) return;
-  selectedLightKeyId.value = "";
   if (phase === "cancel") { viewport.seekPerformance(seconds, phase); timelineSeeking.value = false; return; }
   if (locked.value || performanceDraft.value) return;
   try {
@@ -3204,7 +3047,7 @@ function drawPerformanceStroke(objectId: string, points: Vector3Value[], appendT
     const end = draft.points.at(-1)!;
     const added = points.slice(1).filter(point => Math.hypot(point.x - end[0], point.z - end[2]) > 0.2).map(point => [point.x, point.y, point.z] as [number, number, number]);
     if (!added.length) { cancelPerformanceRoute(); return; }
-    if (draft.points.length + added.length > 64) notice.value = translate("动线最多64个点，多出的部分没有加上。");
+    if (draft.points.length + added.length > 64) notice.value = "动线最多64个点，多出的部分没有加上。";
     performanceDraft.value = { ...draft, points: [...draft.points, ...added].slice(0, 64) };
     finishPerformanceRoute();
     return;
@@ -3248,7 +3091,7 @@ function appendClipRoute(track: PerformanceTrack, points: Vector3Value[]) {
   if (!end) return;
   const added = points.slice(1).filter(point => Math.hypot(point.x - end[0], point.z - end[2]) > 0.2).map(point => [point.x, point.y, point.z] as [number, number, number]);
   if (!added.length) return;
-  if (added.length + 1 > 64) notice.value = translate("一段移动最多64个点，多出的部分没有加上。");
+  if (added.length + 1 > 64) notice.value = "一段移动最多64个点，多出的部分没有加上。";
   const route = [[end[0], end[1], end[2]] as [number, number, number], ...added].slice(0, 64);
   let length = 0;
   for (let index = 1; index < route.length; index++) length += Math.hypot(route[index]![0] - route[index - 1]![0], route[index]![2] - route[index - 1]![2]);
@@ -3264,7 +3107,7 @@ function appendClipRoute(track: PerformanceTrack, points: Vector3Value[]) {
 function addPerformanceRoutePoint(position: Vector3Value) {
   const draft = performanceDraft.value;
   if (!draft || locked.value) return;
-  if (draft.points.length >= 64) { notice.value = translate("路线已达到 64 个点，请完成或撤回一点。"); return; }
+  if (draft.points.length >= 64) { notice.value = "路线已达到 64 个点，请完成或撤回一点。"; return; }
   const previous = draft.points.at(-1)!;
   const y = draft.mode === "air" || draft.mode === "water" ? previous[1] : position.y;
   if (Math.hypot(position.x - previous[0], y - previous[1], position.z - previous[2]) < 0.05) return;
@@ -3313,7 +3156,7 @@ async function activateLifeWorld() {
   prompt.value = prompt.value.trim() ? instruction + "\n补充要求：" + prompt.value.trim() : instruction;
   await nextTick();
   if (!selectedAiModel.value) {
-    notice.value = translate("请在下方选择模型和思考强度，然后发送。");
+    notice.value = "请在下方选择模型和思考强度，然后发送。";
     modelPicker.value?.open();
     return;
   }
@@ -3350,13 +3193,46 @@ function commitTimeDraft() {
   try { commitPresentation({ time }, true); }
   catch (error) { fail(error); }
 }
+// ACT: 光线氛围：一键设好时间、天气和光照（日戏、黄昏、夜戏、阴天、雨夜），一次提交可撤销；之后仍可在下面的滑杆上细调。
+// 夜戏按影视“月光夜景”布光：冷蓝主光当月光、提高环境补光和曝光，暗而看得清，不是一片黑。
+type MoodPreset = { name: string; title: string; hour: number; layers: Partial<Record<WeatherLayerKey, number>>; lighting?: SceneLighting };
+const moonlight: SceneLighting = { sunIntensity: 1.4, sunAzimuth: 200, sunElevation: 35, sunColor: "#a9bdf0", ambientIntensity: 0.9, ambientColor: "#7f93c9", skyIntensity: 0.6, exposure: 1.5, weatherInfluence: 1 };
+const moodPresets: MoodPreset[] = [
+  { name: "日戏", title: "上午10点、晴、自然光", hour: 10, layers: {} },
+  { name: "黄昏", title: "傍晚18:10夕阳暖光", hour: 18.17, layers: {} },
+  { name: "夜戏", title: "晚上21点月光夜景：冷蓝月光加补光，暗而看得清", hour: 21, layers: {}, lighting: moonlight },
+  { name: "阴天", title: "午后13点浓云、柔光", hour: 13, layers: { clouds: 0.85 } },
+  { name: "雨夜", title: "晚上21点下雨、云层，月光补光", hour: 21, layers: { clouds: 0.8, rain: 0.7 }, lighting: moonlight },
+];
+/** 套用氛围预设后的时间和天气（界面氛围按钮、按场次标题自动切换共用）。 */
+function moodPatch(document: SceneDocument, mood: MoodPreset, paused = worldTime.value.paused): Pick<SceneDocument, "time" | "weather"> {
+  const layers = Object.fromEntries(weatherLayerKeys.map(key => [key, mood.layers[key] ?? 0])) as NonNullable<SceneWeather["layers"]>;
+  const condition = mood.layers.rain ? "rain" : mood.layers.clouds ? "cloudy" : "clear";
+  const { lighting: _lighting, ...current } = { ...defaultWeather, ...document.weather };
+  const time = sceneTimeSchema.parse({ ...worldTime.value, hour: mood.hour, paused });
+  return { time, weather: { ...current, layers, condition, ...(mood.lighting ? { lighting: { ...mood.lighting } } : {}) } };
+}
 function applyMood(mood: MoodPreset) {
   if (locked.value) return;
   cancelTimeDraft(); cancelWeatherDraft();
   try {
     viewport?.markWorldTimeJump();
-    commit({ ...props.modelValue, ...moodPatch(props.modelValue, mood, worldTime.value) });
+    commit({ ...props.modelValue, ...moodPatch(props.modelValue, mood) });
   } catch (error) { fail(error); }
+}
+/**
+ * ACT: 剧本场次标题里的日夜（“第3场 客厅 夜 内”“EXT. STREET - NIGHT”）：和场景当前时间对不上时换成对应氛围（夜/雨夜/黄昏/日戏）；
+ * 只看前三行里不带冒号的标题行，没写就不动。
+ */
+function moodFromHeading(script: string): MoodPreset | undefined {
+  const heading = script.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 3).find(line => (!/[：:]/.test(line) || /^(场景|场次)/.test(line)) && /场景|场次|第.{1,4}[场幕集]|内景|外景|INT\.|EXT\.|(^|[\s·\-—])(日|夜|晨|昏|黄昏|傍晚|清晨|凌晨|深夜|白天|DAY|NIGHT|DUSK)([\s·\-—]|$)/i.test(line));
+  if (!heading) return;
+  const hour = props.modelValue.time?.hour ?? worldTime.value.hour;
+  const now = hour < 5 || hour >= 19.5 ? "night" : hour >= 17.5 ? "dusk" : "day";
+  const named = (name: string) => moodPresets.find(mood => mood.name === name);
+  if (/夜|凌晨|NIGHT/i.test(heading)) return /雨/.test(heading) ? named("雨夜") : now === "night" ? undefined : named("夜戏");
+  if (/黄昏|傍晚|日落|昏|DUSK/i.test(heading)) return now === "dusk" ? undefined : named("黄昏");
+  if (/日|白天|上午|下午|清晨|晨|DAY/i.test(heading)) return now === "day" ? undefined : named("日戏");
 }
 function updateTime(patch: Partial<SceneTime>) {
   if (locked.value) return;
@@ -3391,7 +3267,7 @@ function previewWeather(patch: Partial<SceneWeather>) {
   } catch (error) { cancelWeatherDraft(); fail(error); }
 }
 function previewWeatherLayers(layers: NonNullable<SceneWeather["layers"]>) {
-  previewWeather({ layers, condition: getWeatherCondition(layers) });
+  previewWeather({ layers, condition: weatherLayerOptions.find(layer => (layers[layer.key] ?? 0) > 0)?.condition ?? "clear" });
 }
 function previewLighting(patch: Partial<SceneLighting>) {
   previewWeather({ lighting: { ...weather.value.lighting, ...patch } });
@@ -3418,7 +3294,7 @@ function toggleWeatherLayer(key: WeatherLayerKey) {
 }
 function clearWeatherLayers() { updateWeatherLayers(getWeatherLayers()); }
 function updateWeatherLayers(layers: NonNullable<SceneWeather["layers"]>) {
-  updateWeather({ layers, condition: getWeatherCondition(layers) });
+  updateWeather({ layers, condition: weatherLayerOptions.find(layer => (layers[layer.key] ?? 0) > 0)?.condition ?? "clear" });
 }
 function beginTerrainColor() { terrainColorEditingId = selectedTerrainPaint.value?.id; }
 function commitTerrainColor(event: Event) {
@@ -3477,7 +3353,7 @@ async function applySceneBrush(objects: SceneObject[]) {
   if (locked.value || disposed || !objects.length) return;
   const base = props.modelValue;
   const version = ++sceneBrushVersion;
-  busy.value = translate("完成绘制");
+  busy.value = "完成绘制";
   try {
     // 笔刷只追加物件，已有文档和分组已经校验；新物件仍走导入时的完整物件规则。
     const accepted = parseSceneDocument({ ...createSceneDocument(), objects }).objects;
@@ -3504,7 +3380,7 @@ async function applySceneBrush(objects: SceneObject[]) {
 // ACT: 空场景一键布景：复用AI的布景工具在本地搭整套景，一次提交可撤销；搭的过程中场景被改就不覆盖。
 const setTemplateIcons = { 古装: IconBuildingPavilion, 现代: IconBuildingSkyscraper, 奇幻: IconWand, 民国: IconBuildingArch } as const;
 // 一键布景按题材筛：点一个题材只看这类景，再点一次回到全部。
-const setTemplateGenres = markMessages(["古装", "民国", "现代", "奇幻"] as const).filter(genre => setTemplates.some(template => template.genre === genre));
+const setTemplateGenres = (["古装", "民国", "现代", "奇幻"] as const).filter(genre => setTemplates.some(template => template.genre === genre));
 const setGenre = ref<"" | (typeof setTemplateGenres)[number]>("");
 const visibleSetTemplates = computed(() => setGenre.value ? setTemplates.filter(template => template.genre === setGenre.value) : setTemplates);
 // 已有场景（素材库“整套景”）：在当前视野中心附近找一块放得下的空地，保留原有物体和时间。
@@ -3518,7 +3394,7 @@ async function applySetTemplate(template: SetTemplate) {
     if (!spot) { fail(new Error(`场景里没有足够的空地放下${template.name}（约${template.half[0] * 2}×${template.half[1] * 2}米），可删掉一些物体或扩大世界后再试`)); return; }
     at = spot;
   }
-  busy.value = t`搭建${translate(template.name)}`;
+  busy.value = `搭建${template.name}`;
   try {
     const next = await buildSetTemplate(template, base, operationController.signal, at);
     if (disposed) return;
@@ -3584,7 +3460,7 @@ function appendValidatedObjects(scene: SceneDocument, added: SceneObject[]) {
 }
 
 function sceneChangedSince(scene: SceneDocument, base: SceneDocument) {
-  return (!sharesSceneContent(scene, base) || scene.time !== base.time || scene.lights !== base.lights) && !sameSceneContent(scene, base);
+  return (!sharesSceneContent(scene, base) || scene.time !== base.time) && !sameSceneContent(scene, base);
 }
 
 function commit(value: SceneDocument, remember = true) {
@@ -3623,7 +3499,7 @@ function historySnapshot(timeChanged: boolean, lifeTimeChanged: boolean): SceneH
 }
 function undo() {
   if (performanceDraft.value) { undoPerformanceRoutePoint(); return; }
-  if (locked.value || lightPanel.value?.cancel() || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !history.value.length) return;
+  if (locked.value || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !history.value.length) return;
 
   const previous = history.value.at(-1)!;
   if (previous.timeChanged) viewport?.markWorldTimeJump();
@@ -3635,7 +3511,7 @@ function undo() {
 }
 function redo() {
   if (performanceDraft.value) return;
-  if (locked.value || lightPanel.value?.cancel() || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !redoHistory.value.length) return;
+  if (locked.value || abortObjectHandleDrag() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft() || !redoHistory.value.length) return;
 
   const next = redoHistory.value.at(-1)!;
   if (next.timeChanged) viewport?.markWorldTimeJump();
@@ -3700,7 +3576,7 @@ async function settleNewObject(id: string) {
 }
 async function addAsset(asset: SceneAsset, position?: Vector3Value) {
   if (locked.value) return;
-  busy.value = t`载入${asset.name}`;
+  busy.value = `载入${asset.name}`;
   let added = "";
   try {
     const prepared = await props.prepareAsset(asset, operationController.signal);
@@ -3727,7 +3603,7 @@ function cancelAssetPlacement() {
   viewport?.endAssetPlacement();
 }
 function updateAssetDragMessage(placement: AssetPlacement | null) {
-  assetDragMessage.value = assetPlacementLoading.value ? t`正在载入${draggedAsset.value?.name ?? translate("模型")}，请稍候再放置` : placement?.valid ? translate("松开，将素材放入场景") : placement?.reason ? translate(placement.reason) : translate("请移动到可放置的表面");
+  assetDragMessage.value = assetPlacementLoading.value ? `正在载入${draggedAsset.value?.name ?? "模型"}，请稍候再放置` : placement?.valid ? "松开，将素材放入场景" : placement?.reason || "请移动到可放置的表面";
 }
 async function startAssetPlacement(asset: SceneAsset) {
   cancelAssetPlacement();
@@ -3781,7 +3657,7 @@ async function dropAsset(x: number, y: number) {
   const version = ++assetDropVersion;
   const base = props.modelValue;
   cancelAssetPlacement();
-  busy.value = t`放置${asset.name}`;
+  busy.value = `放置${asset.name}`;
   let dropped = "";
   try {
     const prepared = await props.prepareAsset(asset, operationController.signal);
@@ -3799,7 +3675,7 @@ async function dropAsset(x: number, y: number) {
 }
 async function importFile(file: File) {
   if (locked.value) return;
-  busy.value = translate("导入模型");
+  busy.value = "导入模型";
   try {
     const asset = await props.importModel(file, operationController.signal);
     if (disposed) return;
@@ -3818,7 +3694,7 @@ function saveSessions() {
   if (!store || !sessionsLoaded) return;
   if (sessionSave) { sessionSaveQueued = true; return; }
   sessionSave = store.save(storeAgentSessions(historySessions.value, activeSessionId.value)).then(() => { sessionSaveFailed = false; }, error => {
-    if (!disposed && !sessionSaveFailed) notice.value = t`对话没有保存下来：${error instanceof Error ? error.message : translate("写入失败")}`;
+    if (!disposed && !sessionSaveFailed) notice.value = `对话没有保存下来：${error instanceof Error ? error.message : "写入失败"}`;
     sessionSaveFailed = true;
   }).finally(() => {
     sessionSave = undefined;
@@ -3842,7 +3718,7 @@ async function loadSessions() {
     sessionsLoaded = true;
     if (started.length) saveSessions();
   } catch (error) {
-    if (!disposed && !operationController.signal.aborted) notice.value = t`历史对话没有读出来，本次对话不会保存：${error instanceof Error ? error.message : translate("读取失败")}`;
+    if (!disposed && !operationController.signal.aborted) notice.value = `历史对话没有读出来，本次对话不会保存：${error instanceof Error ? error.message : "读取失败"}`;
   }
 }
 function newSession() {
@@ -3891,12 +3767,12 @@ async function compactSession(session: AgentSession, fold: AgentMessage[], signa
 }
 async function compactNow() {
   if (sessionBusy.value || locked.value || !canCompact.value) return;
-  if (!selectedAiModel.value) { notice.value = translate("请先在下方选择模型，再压缩上下文。"); modelPicker.value?.open(); return; }
+  if (!selectedAiModel.value) { notice.value = "请先在下方选择模型，再压缩上下文。"; modelPicker.value?.open(); return; }
   const controller = new AbortController();
   compactionController.value = controller;
   const session = activeSession.value;
   try { await compactSession(session, compactableMessages(session, 2), AbortSignal.any([controller.signal, operationController.signal])); }
-  catch (error) { if (!disposed && !controller.signal.aborted) notice.value = t`上下文压缩没有完成：${error instanceof Error ? error.message : translate("摘要生成失败")}`; }
+  catch (error) { if (!disposed && !controller.signal.aborted) notice.value = `上下文压缩没有完成：${error instanceof Error ? error.message : "摘要生成失败"}`; }
   finally { compactionController.value = undefined; }
 }
 /** 给附图做一张 160px 的小图：存盘和释放旧原图后，对话里还能看到发过什么。 */
@@ -3994,7 +3870,12 @@ async function addPromptImages(files: File[]) {
   if (!files.length || locked.value) return;
   if (imagesReading.value) { fail(new Error("正在读取图片，请稍候再添加。")); return; }
   try {
-    validatePromptImages(files, promptImages.value.map(image => image.bytes));
+    if (promptImages.value.length + files.length > 4) throw new Error("每轮最多添加 4 张图片，请移除部分图片后重试。");
+    for (const file of files) {
+      if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) throw new Error("请选择 PNG、JPEG、WebP 或 GIF 图片。");
+      if (!file.size || file.size > 10 * 1024 * 1024) throw new Error(`图片“${file.name}”为空或超过 10 MB，请换一张图片。`);
+    }
+    if (promptImages.value.reduce((bytes, image) => bytes + image.bytes, 0) + files.reduce((bytes, file) => bytes + file.size, 0) > 20 * 1024 * 1024) throw new Error("本轮图片总计不能超过 20 MB，请减少图片或缩小文件后重试。");
     imagesReading.value = true;
     const added: PromptImage[] = [];
     for (const file of files) {
@@ -4017,7 +3898,7 @@ async function addPromptImages(files: File[]) {
   finally { imagesReading.value = false; }
 }
 // ===== ACT: 输入框（与宿主画布 Agent 对齐）=====
-const composerPlaceholder = computed(() => voiceActive.value ? translate("正在听，请说话…") : aiController.value ? translate("Enter 排队，Ctrl + Enter 引导当前任务") : isPerformanceConversation.value ? translate("继续描述要修改的动作、时间或速度…") : translate("描述场景或修改要求，@ 提及，/ 技能"));
+const promptPlaceholder = computed(() => voiceActive.value ? "正在听，请说话…" : aiController.value ? "Enter 排队，Ctrl + Enter 引导当前任务" : isPerformanceConversation.value ? "继续描述要修改的动作、时间或速度…" : "描述场景或修改要求，@ 提及，/ 技能");
 const sendDisabled = computed(() => aiController.value
   ? !prompt.value.trim() || !!editingMessageId.value || voiceActive.value
   : locked.value || compacting.value || !!performanceDraft.value || voiceActive.value || imagesReading.value || (!prompt.value.trim() && !promptImages.value.length && !promptDocuments.value.length) || !selectedAiModel.value || !props.generateAi);
@@ -4034,7 +3915,7 @@ const promptMenuState = computed<{ open: boolean; kind: "mention" | "skill"; ite
       .slice(0, 30).map(item => ({ id: `skill:${item.name}`, label: item.displayName, hint: item.description, kind: "skill" as const, value: item.name }));
     return { open: true, kind: "skill", items, start: 0 };
   }
-  const mention = /@([^\s@]*)$/.exec(before);
+  const mention = /(?:^|[^\w@])@([^\s@]*)$/.exec(before);
   if (!mention) return closed;
   const query = mention[1]!.toLowerCase();
   const scene = aiPreviewDocument.value ?? props.modelValue;
@@ -4103,8 +3984,8 @@ function submitPrompt(mode: "steer" | "followUp" = "followUp") {
 function queuePrompt(mode: "steer" | "followUp") {
   const text = prompt.value.trim();
   if (!text || voiceActive.value) return;
-  if (editingMessageId.value) { notice.value = translate("生成期间不能重发编辑的消息，请等本轮完成或先停止。"); return; }
-  if (promptImages.value.length || promptDocuments.value.length) { notice.value = translate("生成期间仅支持发送文字，附件请在本轮结束后发送；当前草稿已保留。"); return; }
+  if (editingMessageId.value) { notice.value = "生成期间不能重发编辑的消息，请等本轮完成或先停止。"; return; }
+  if (promptImages.value.length || promptDocuments.value.length) { notice.value = "生成期间仅支持发送文字，附件请在本轮结束后发送；当前草稿已保留。"; return; }
   promptQueue.value = [...promptQueue.value, { id: crypto.randomUUID(), text, steer: mode === "steer" }];
   prompt.value = "";
 }
@@ -4113,7 +3994,7 @@ function removeQueued(id: string) { promptQueue.value = promptQueue.value.filter
 function editQueued(id: string) {
   const item = promptQueue.value.find(entry => entry.id === id);
   if (!item) return;
-  if (prompt.value.trim() || promptImages.value.length || promptDocuments.value.length) { notice.value = translate("请先发送或清空输入框，再编辑排队消息。"); return; }
+  if (prompt.value.trim() || promptImages.value.length || promptDocuments.value.length) { notice.value = "请先发送或清空输入框，再编辑排队消息。"; return; }
   removeQueued(id);
   prompt.value = item.text;
   void nextTick(() => promptInput.value?.focus());
@@ -4158,7 +4039,7 @@ async function runNextQueued() {
 }
 function notifyDone() {
   if (!window.document.hidden || typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  try { new Notification(getPlatformName() || "Toonflow", { body: "Agent 已完成回复" }); }
+  try { new Notification("Toonflow", { body: "Agent 已完成回复" }); }
   catch { /* 有的环境只允许 Service Worker 发通知 */ }
 }
 function formatFileSize(bytes: number) {
@@ -4166,7 +4047,7 @@ function formatFileSize(bytes: number) {
 }
 async function addPromptFiles(files: File[]) {
   if (!files.length || locked.value) return;
-  if (aiController.value) { notice.value = translate("生成期间仅支持发送文字，请在本轮完成后添加附件。"); return; }
+  if (aiController.value) { notice.value = "生成期间仅支持发送文字，请在本轮完成后添加附件。"; return; }
   const images = files.filter(file => /^image\//.test(file.type));
   const documents = files.filter(file => !/^image\//.test(file.type) && (textFilePattern.test(file.name) || /^text\//.test(file.type) || file.type === "application/json"));
   if (images.length + documents.length < files.length) fail(new Error("只支持图片和文本文档（txt、md、json、csv、srt 等），其余文件没有添加。"));
@@ -4284,7 +4165,7 @@ function stopAi() {
 }
 /** queued：排队消息轮到时直接发它的文字，不动输入框里正在写的草稿。 */
 async function runAi(queued?: { text: string }) {
-  if (performanceDraft.value) { notice.value = translate("请先完成或取消正在绘制的路线。"); return; }
+  if (performanceDraft.value) { notice.value = "请先完成或取消正在绘制的路线。"; return; }
   if (aiController.value || locked.value || compacting.value || voiceActive.value || imagesReading.value || !props.generateAi || (queued ? !queued.text.trim() : !prompt.value.trim() && !promptImages.value.length && !promptDocuments.value.length) || !selectedAiModel.value) return;
 
   if (objectDraft.value) {
@@ -4313,13 +4194,13 @@ async function runAi(queued?: { text: string }) {
     const context = performanceContext.value;
     if (context?.objectId && !props.modelValue.objects.some(object => object.id === context.objectId)) {
       clearPerformanceConversation();
-      notice.value = translate("原对话的物体已移除，请选择要修改的动画后继续。");
+      notice.value = "原对话的物体已移除，请选择要修改的动画后继续。";
       return;
     }
     const track = timelineTracks.value.find(track => track.id === context?.trackId);
     const object = props.modelValue.objects.find(object => object.id === track?.objectId);
     if (context?.trackId && (!track || !object) || context?.clipId && (!track || !object || !getPerformanceClips(track, object).some(clip => clip.id === context.clipId))) {
-      notice.value = translate("原对话的轨道或片段已移除，请重新选择要修改的动画。");
+      notice.value = "原对话的轨道或片段已移除，请重新选择要修改的动画。";
       return;
     }
     if (editorPanel.value === "life" && (subjectId.value || !context?.objectId)) rememberPerformanceContext();
@@ -4495,7 +4376,7 @@ function syncEditing() {
   if (editorPanel.value !== "life" || cameraLocked.value || !monitorCamera.value) cameraPathDrawing.value = false;
   viewport.setCameraPathDrawing(cameraPathDrawing.value ? monitorCamera.value?.id ?? null : null);
 }
-function openInspector(panel: "scene" | "object" | "terrain" | "brush" | "view" | "lights" | "life") {
+function openInspector(panel: "scene" | "object" | "terrain" | "brush" | "view" | "life") {
   if (locked.value || !viewport) return;
   cancelCameraGesture();
   if (panel !== "life" && filmPreview.value) setFilmPreview(false);
@@ -4511,13 +4392,6 @@ function openInspector(panel: "scene" | "object" | "terrain" | "brush" | "view" 
   assetsOpen.value = false;
 
   editorPanel.value = panel === "object" && !selectedObject.value ? "scene" : panel;
-  selectedLightKeyId.value = "";
-  if (panel === "lights") {
-    clearCameraSelection();
-    selectedTrackId.value = "";
-    selectedPerformanceClipId.value = "";
-    selectedPerformancePoint.value = undefined;
-  }
   if (editorPanel.value === "life") rememberPerformanceContext();
   editTool.value = editorPanel.value === "object" ? "translate" : "select";
   if (editorPanel.value === "object") objectDragMode.value = "plane";
@@ -4965,13 +4839,13 @@ function beginReplace(ids: string[]) {
 async function replaceWithAsset(asset: SceneAsset) {
   const targets = new Set(replaceTargets.value);
   if (locked.value || !targets.size) return;
-  busy.value = t`替换为${asset.name}`;
+  busy.value = `替换为${asset.name}`;
   try {
     const prepared = await props.prepareAsset(asset, operationController.signal);
     if (disposed) return;
     const objects = replaceObjectsAsset(props.modelValue.objects, targets, prepared);
     commit({ ...props.modelValue, objects });
-    notice.value = t`已把 ${targets.size} 件换成${asset.name}`;
+    notice.value = `已把 ${targets.size} 件换成${asset.name}`;
     replaceTargets.value = [];
   } catch (error) { fail(error); }
   finally { if (!disposed) busy.value = ""; }
@@ -5070,18 +4944,11 @@ function flushView() {
   const placements = new Map((!snapshotRuntime || locked.value ? [] : viewport.getObjectPlacements()).map(placement => [placement.id, placement]));
   const objects = props.modelValue.objects.map(object => ({ ...object, ...placements.get(object.id) }));
   const time = snapshotRuntime ? viewport.getWorldTime() : props.modelValue.time;
-  let timeline = props.modelValue.timeline;
-  if (snapshotRuntime) {
-    if (props.modelValue.lights?.some(light => light.keys?.length)) {
-      timeline = { ...timeline, lightTime: Math.min(86400, roundTime(viewport.getLightSeconds())) };
-    } else if (timeline?.lightTime !== undefined) timeline = timeline.folders?.length ? { folders: timeline.folders } : undefined;
-  }
-  commit({ ...props.modelValue, objects, time, timeline, atmosphere: atmosphereValue, view: viewport.getView(), ...(life && snapshotRuntime ? { life: { ...life, time: Math.min(86400, viewport.getLifeTime()) } } : {}) }, atmosphereChanged);
+  commit({ ...props.modelValue, objects, time, atmosphere: atmosphereValue, view: viewport.getView(), ...(life && snapshotRuntime ? { life: { ...life, time: Math.min(86400, viewport.getLifeTime()) } } : {}) }, atmosphereChanged);
 }
 async function requestSave() {
-  lightPanel.value?.finish();
   finishCameraGesture();
-  if (performanceDraft.value) { notice.value = translate("请先完成或取消正在绘制的路线，再保存场景。"); return; }
+  if (performanceDraft.value) { notice.value = "请先完成或取消正在绘制的路线，再保存场景。"; return; }
   if (terrainColorDraft.value && !applyTerrainColor(terrainColorDraft.value)) return;
   if (viewport?.finishTerrainStroke() === false) return;
   await nextTick();
@@ -5107,11 +4974,9 @@ function requestClose() {
   emit("close");
 }
 async function handleKeyDown(event: KeyboardEvent) {
-  if (event.isComposing || snapshotOpen.value) return;
-  if (shortcutsOpen.value && event.key === "Escape") { event.preventDefault(); closeShortcuts(); return; }
+  if (event.isComposing) return;
   if ((event.key === "Escape" || (event.ctrlKey || event.metaKey) && ["z", "y"].includes(event.key.toLowerCase())) && viewport?.cancelBoxSelection()) { event.preventDefault(); return; }
   if (timelineSeeking.value) { if (event.key === "Escape") seekTimeline(0, "cancel"); return; }
-  if (viewport?.handleNavigationKey(event)) return;
   if (performanceDraft.value && !locked.value && !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable='true']")) {
     if (event.key === "Escape") { event.preventDefault(); exitPerformanceRoute(); return; }
     if (event.key === "Enter" && !(event.target as HTMLElement).closest("button,a,summary,[role='button']")) { event.preventDefault(); finishPerformanceRoute(); return; }
@@ -5126,30 +4991,23 @@ async function handleKeyDown(event: KeyboardEvent) {
   if (event.key === "Escape" && voiceActive.value) { event.preventDefault(); finishVoiceInput(); return; }
   if (event.key === "Escape" && draggedAsset.value) { event.preventDefault(); cancelAssetPlacement(); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); (event.target as HTMLElement).blur(); await nextTick(); await requestSave(); return; }
-  if (event.key === "Escape" && !locked.value) { event.preventDefault(); if (lightPanel.value?.cancel() || abortObjectHandleDrag() || viewport?.cancelFirstPersonLook() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft()) return; (event.target as HTMLElement).blur(); if (!assetsOpen.value && !editorPanel.value) chatOpen.value = false; assetsOpen.value = false; closeInspector(); return; }
-  const target = event.target as HTMLElement;
-  if (locked.value || target.isContentEditable || target.closest("input,textarea,select,[role='textbox']")) return;
-  const command = event.ctrlKey || event.metaKey;
-  if (command && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
-  if (command && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); return; }
-  if (editorPanel.value === "lights") {
-    if (target.closest(".timelinePanel")) return;
-    if (command && event.key.toLowerCase() === "d") { event.preventDefault(); if (!event.repeat) lightPanel.value?.duplicate(); }
-    if (event.key === "Delete" && !event.repeat && !command && !event.altKey && !event.shiftKey) {
+  if (event.key === "Escape" && !locked.value) { event.preventDefault(); if (abortObjectHandleDrag() || viewport?.cancelFirstPersonLook() || viewport?.cancelObjectDrag() || viewport?.cancelSceneBrush() || viewport?.cancelTerrainStroke() || cancelCameraGesture() || cancelTerrainColor() || cancelAtmosphereDraft() || cancelTimeDraft() || cancelWeatherDraft() || cancelObjectDraft()) return; (event.target as HTMLElement).blur(); if (!assetsOpen.value && !editorPanel.value) chatOpen.value = false; assetsOpen.value = false; closeInspector(); return; }
+  // ACT: 有单个物体选中时 E 进入演绎动线，优先于相机按键；输入框内和画线过程中不抢键。
+  {
+    const target = event.target as HTMLElement;
+    const typing = target.isContentEditable || !!target.closest("input,textarea,select,[role='textbox']");
+    if (!typing && !locked.value && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat
+      && !performanceDraft.value && selectedObject.value && selectedObjectIds.value.length < 2
+      && editorPanel.value !== "life" && event.key.toLowerCase() === "e") {
       event.preventDefault();
-      if (selectedLightKeyId.value) removeLightKey(selectedLightId.value, selectedLightKeyId.value);
-      else lightPanel.value?.remove();
+      editObjectPerformance();
+      return;
     }
-    return;
   }
-  // 右键飞行时 E 已用于上升，其余时候单选物体按 E 进入演绎动线。
-  if (!command && !event.altKey && !event.shiftKey && !event.repeat && !performanceDraft.value && selectedObject.value
-    && selectedObjectIds.value.length < 2 && editorPanel.value !== "life" && event.key.toLowerCase() === "e") {
-    event.preventDefault();
-    editObjectPerformance();
-    return;
-  }
+  if (viewport?.handleNavigationKey(event)) return;
+  if ((event.target as HTMLElement).isContentEditable || (event.target as HTMLElement).closest("input,textarea,select,[role='textbox']") || locked.value) return;
   if (event.key === "Delete" && editorPanel.value === "life" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    const target = event.target as HTMLElement;
     if (target !== studioRoot.value && target !== canvas.value && !target.closest(".performanceLabels,.performancePointCard,.cameraViewfinder,.timelinePanel,.drawRouteHud")) return;
     event.preventDefault();
     if (event.repeat || performanceDraft.value) return;
@@ -5164,17 +5022,12 @@ async function handleKeyDown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "g" && selectedObjectIds.value.length) { event.preventDefault(); groupSelectedObjects(); return; }
   if (event.key === "Delete" && editorPanel.value !== "life" && selectedObjectIds.value.length && !event.repeat) { event.preventDefault(); removeObjects(selectedObjectIds.value); return; }
   if (editorPanel.value === "terrain" && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "[" || event.key === "]")) { event.preventDefault(); terrainRadius.value = Math.min(16, Math.max(terrainMinRadius.value, terrainRadius.value + (event.key === "[" ? -0.5 : 0.5))); return; }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); }
   // R / Shift+R：选中的物体转45°，和搬动时一样。
   if (event.code === "KeyR" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && selectedObject.value && selectedObjectIds.value.length < 2 && editorPanel.value !== "life") { event.preventDefault(); stepObjectRotation(event.shiftKey ? -45 : 45); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d" && subjectId.value) { event.preventDefault(); if (selectedObjectIds.value.length < 2) duplicateObject(); else duplicateObjects(); return; }
-  const focus = focusAction(navigationMode.value, event.code);
-  if (focus && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    if (focus === "all") viewport?.focus();
-    else if (selectedTerrainTree.value !== null) focusTerrainTree();
-    else if (selectedObjectIds.value.length > 1) viewport?.focusObjects(selectedObjectIds.value);
-    else viewport?.focus(subjectId.value || undefined);
-  }
+  if (event.key.toLowerCase() === "f") { if (selectedTerrainTree.value !== null) focusTerrainTree(); else if (selectedObjectIds.value.length > 1) viewport?.focusObjects(selectedObjectIds.value); else viewport?.focus(subjectId.value || undefined); }
   if (editorPanel.value === "object") {
     if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); removeObject(); }
   }
@@ -5182,9 +5035,7 @@ async function handleKeyDown(event: KeyboardEvent) {
 function mountViewport() {
   if (!canvas.value || disposed) return;
   try {
-    viewport = createSceneViewport(canvas.value, { active: props.active, document: viewportDocument(), loadModel: props.loadModel, showHelpers: false, canSelect: () => !locked.value,
-      onQualityFallback, onLowFrameRate,
-      onWalkChange: active => { walking.value = active; },
+    viewport = createSceneViewport(canvas.value, { document: viewportDocument(), loadModel: props.loadModel, showHelpers: false, canSelect: () => !locked.value,
       onWorldTimeChange: time => { if (!disposed) worldTime.value = time; },
       onLifeStatus: status => { if (!disposed) lifeStatus.value = status; },
       onCameraSelect: pickCamera, onCameraTransform: transformCamera, onCameraPathDraw: drawCameraPath, onCameraPathEdit: editCameraPath, onCameraAnchorSelect: anchor => { cameraAnchor.value = anchor ?? undefined; }, onCameraAnchorScreen: screen => { cameraAnchorScreen.value = screen; },
@@ -5213,21 +5064,14 @@ function mountViewport() {
       onSceneBrushError: text => { fail(new Error(text)); },
       onSceneBrushStatus: status => { if (!disposed) sceneBrushStatus.value = status; },
     });
-    viewport.setNavigationMode(navigationMode.value);
-    qualityProfile.value = viewport.getQualityProfile();
-    renderQuality.value = readRenderPreference(qualityProfile.value.advanced);
-    viewport.setRenderQuality(getRenderOptions(renderQuality.value, qualityProfile.value));
     viewport.setNavigationEnabled(navigationEnabled.value);
     if (viewfinderCanvas) viewport.setViewfinder(viewfinderCanvas);
     if (monitorCanvas) viewport.setMonitor(monitorCanvas);
     syncEditing();
-    if (props.active) studioRoot.value?.focus({ preventScroll: true });
+    studioRoot.value?.focus({ preventScroll: true });
   } catch (error) { fail(error); }
 }
 watch(() => props.modelValue, (value, previous) => {
-  if (selectedLightKeyId.value && !value.lights?.some(light => light.id === selectedLightId.value && light.keys?.some(key => key.id === selectedLightKeyId.value))) {
-    selectedLightKeyId.value = "";
-  }
   if (value.cameras !== previous.cameras) {
     if (cameraGesture.value?.committed) cameraGesture.value = undefined;
     const camera = value.cameras?.find(camera => camera.id === selectedCameraId.value);
@@ -5290,16 +5134,6 @@ watch([terrainBrush, terrainPainting, terrainRadius, terrainStrength, terrainFlo
 watch([sceneBrushSettings, sceneBrushPainting, sceneBrushSelecting], syncEditing);
 watch(terrainMinRadius, min => { terrainRadius.value = Math.max(min, terrainRadius.value); });
 watch(navigationEnabled, enabled => viewport?.setNavigationEnabled(enabled));
-watch(() => props.active, active => {
-  viewport?.setActive(active);
-  if (active) {
-    studioRoot.value?.focus({ preventScroll: true });
-    return;
-  }
-  exportMenuOpen.value = false;
-  finishVoiceInput();
-  abortObjectHandleDrag();
-}, { flush: "post" });
 watch(modelKey, () => { thinkingLevel.value = ""; });
 watch(worldSize, value => { worldSizeInput.value = String(value); });
 watch(reasoningLevels, levels => { if (thinkingLevel.value && !levels.includes(thinkingLevel.value)) thinkingLevel.value = ""; });
@@ -5449,7 +5283,6 @@ function hostFindModel(name: string, models: AiModel[]) {
 }
 
 function hostState(options: { objects?: boolean; query?: string }) {
-  if (pendingAiProgress.size) flushAiProgress();
   const scene = latestScene();
   const time = viewport?.getWorldTime() ?? worldTime.value;
   const layers = Object.fromEntries(Object.entries(getWeatherLayers(scene.weather)).filter(([, value]) => value > 0).map(([key, value]) => [key, hostRound(value)]));
@@ -5667,7 +5500,7 @@ function hostWorld(args: StudioEventInput<"editorWorld">) {
   const view = viewport!;
   let next: SceneDocument = { ...latestScene() };
   let jump = false;
-  if (args.mood) { const mood = moodPresets.find(item => item.name === args.mood)!; next = { ...next, ...moodPatch(next, mood, worldTime.value) }; jump = true; }
+  if (args.mood) { const mood = moodPresets.find(item => item.name === args.mood)!; next = { ...next, ...moodPatch(next, mood) }; jump = true; }
   if (args.time) {
     next.time = sceneTimeSchema.parse({ ...(args.mood ? next.time : view.getWorldTime()), ...hostDefined(args.time) });
     if (args.time.hour !== undefined || args.time.date !== undefined) jump = true;
@@ -5675,8 +5508,8 @@ function hostWorld(args: StudioEventInput<"editorWorld">) {
   if (args.layers || args.clearLayers || args.weather || args.lighting !== undefined) {
     let weather: SceneWeather = { ...defaultWeather, ...next.weather };
     if (args.clearLayers || args.layers) {
-      const layers = { ...getWeatherLayers(args.clearLayers ? undefined : weather), ...hostDefined(args.layers ?? {}) };
-      weather = { ...weather, layers, condition: getWeatherCondition(layers) };
+      const layers = { ...(args.clearLayers ? Object.fromEntries(weatherLayerKeys.map(key => [key, 0])) : getWeatherLayers(weather)), ...hostDefined(args.layers ?? {}) } as NonNullable<SceneWeather["layers"]>;
+      weather = { ...weather, layers, condition: weatherLayerOptions.find(layer => (layers[layer.key] ?? 0) > 0)?.condition ?? "clear" };
     }
     if (args.weather) weather = { ...weather, ...hostDefined(args.weather) };
     if (args.lighting === null) { const { lighting: _lighting, ...rest } = weather; weather = rest; }
@@ -5833,18 +5666,18 @@ async function hostPrevis({ script }: StudioEventInput<"editorPrevisScript">) {
   await nextTick();
   return { objects: latestScene().objects.length, shots: hostShotList() };
 }
-async function hostExport({ items, sprite, longEdge, to }: StudioEventInput<"editorExport">) {
+async function hostExport({ items, longEdge, to }: StudioEventInput<"editorExport">) {
   const destination = to ?? (props.exportCanvas ? "canvas" : "files");
   if (destination === "canvas" && !props.exportCanvas) throw new Error("导出到画布要在 Toonflow 画布的节点里用；改用to:\"files\"存进工作区");
   const files: File[] = [];
   fileSink = file => files.push(file);
   let result: Awaited<ReturnType<typeof runExport>>;
-  try { result = await runExport(items, destination, longEdge ?? 1280, sprite ?? spriteGrid.value); } finally { fileSink = undefined; }
+  try { result = await runExport(items, destination, longEdge ?? 1280); } finally { fileSink = undefined; }
   return { items, to: destination, ...(result ?? {}), ...(files.length ? { files: files.map(file => ({ label: file.name, file })) } : {}) };
 }
 async function hostAgentChat(args: StudioEventInput<"editorAgentChat">): Promise<HostResult> {
   if (disposed || !viewport) throw new Error("场景编辑器还没打开或已经关闭");
-  if (!props.generateAi) throw new Error(getPlatformName() ? "当前站点暂未开放白模预演的 Agent，请联系管理员" : "当前环境没有内置Agent");
+  if (!props.generateAi) throw new Error("当前环境没有内置Agent");
   // 和对话框一样：回复期间可以排队或引导（只收文字）。
   if (aiController.value) {
     if (!args.whileRunning) throw new Error("内置Agent正在回复上一条：用editorWait等它做完、editorAgentStop停下，或带whileRunning=queue排队、steer引导");
@@ -5856,7 +5689,7 @@ async function hostAgentChat(args: StudioEventInput<"editorAgentChat">): Promise
   if (performanceDraft.value) throw new Error("编辑器里正在画演绎路线，先完成或取消再发");
   if (locked.value) throw hostBusyError();
   const models = await hostEnsureModels();
-  if (!models.length) throw new Error(getPlatformName() ? "还没有可用的文本模型：请联系管理员开通" : "还没有可用的文本模型：先在 Toonflow 设置里添加模型");
+  if (!models.length) throw new Error("还没有可用的文本模型：先在 Toonflow 设置里添加模型");
   const model = args.model ? hostFindModel(args.model, models) : selectedAiModel.value ?? models[0]!;
   // 先校验再切换，校验失败不改用户对话框里选的模型。
   const levels = model.reasoningLevels?.filter(level => Object.hasOwn(thinkingLabels, level)) ?? [];
@@ -6075,23 +5908,7 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
     .worldActions { gap: 3px; > button { width: 32px; height: 32px; padding: 6px; border-radius: 8px; } .saveStatus { max-width: 180px; padding-inline: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--el-text-color-regular); font-size: 11px; }   .closeStudio { margin-left: 3px; } }
   }
 
-  .studioNotice {
-    position: absolute; z-index: 10; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(540px, calc(100% - 40px)); padding: 9px 12px; border-radius: var(--el-border-radius-base); background: color-mix(in srgb, var(--el-color-warning) 10%, var(--studioGlassBackground)); color: var(--el-text-color-regular); box-shadow: var(--studioShadow);
-    .snapshotThumb {
-      flex: none; padding: 0; cursor: zoom-in;
-      img { width: min(104px, 22vw); height: 62px; object-fit: contain; border-radius: var(--el-border-radius-small); }
-    }
-    &.qualityAdvice {
-      width: max-content; flex-wrap: wrap; gap: 6px 12px; padding: 8px 10px 8px 14px;
-      > div { display: flex; gap: 4px; margin-left: auto; }
-      button { min-height: 34px; padding-inline: 10px; }
-      .reduceQuality {
-        background: var(--el-color-primary); color: var(--el-color-white);
-        &:hover:not(:disabled) { background: var(--el-color-primary-dark-2); }
-      }
-      @media (pointer: coarse) { button { min-height: 40px; } }
-    }
-  }
+  .studioNotice { position: absolute; z-index: 10; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(540px, calc(100% - 140px)); padding: 9px 12px; border-radius: var(--el-border-radius-base); background: color-mix(in srgb, var(--el-color-warning) 10%, var(--studioGlassBackground)); color: var(--el-text-color-regular); box-shadow: var(--studioShadow); }
   // 导出进度卡：盖住整个编辑器（导出期间本来就锁着），中间一张卡：正在导出的画面、百分比、这一步、剩余时间、进度条、停止。
   .exportProgress { position: absolute; z-index: 30; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, #000 40%, transparent); backdrop-filter: blur(6px);
     .exportProgressCard { display: flex; flex-direction: column; gap: 10px; width: min(320px, calc(100% - 32px)); padding: 16px; }
@@ -6105,9 +5922,6 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
   }
   .worldDock { position: absolute; z-index: 5; top: 50%; left: 16px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 60px; max-height: calc(100% - 152px); overflow: auto; padding: 6px; border-radius: 16px; background: var(--studioGlassBackground); box-shadow: var(--studioShadow);
     > button { flex-shrink: 0; flex-direction: column; width: 48px; min-height: 51px; padding: 7px 4px; gap: 3px; border-radius: 11px; color: var(--el-text-color-regular); > span { font-size: 10px; line-height: 1.2; } &.active { color: var(--el-bg-color); background: var(--studioActionBackground); } }
-    @media (prefers-reduced-motion: no-preference) {
-      > button.active :deep(> svg) { animation: iconPop 180ms ease-out; }
-    }
   }
   .selectionToolbar { position: absolute; z-index: 5; transform: translate(-50%, -100%); transform-origin: center bottom; display: flex; align-items: center; gap: 3px; width: max-content; max-width: calc(100% - 24px); padding: 5px 7px; white-space: nowrap;
     &.panelEnterActive { transition-duration: 160ms; }
@@ -6171,14 +5985,7 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
         .spaceAtmosphere .lightingColor { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; align-items: center; gap: 8px; min-height: 34px; margin-top: 10px; color: var(--el-text-color-regular); font-size: 12px; output { color: var(--el-text-color-primary); font-size: 11px; font-variant-numeric: tabular-nums; } input { width: 38px; height: 28px; padding: 2px; cursor: pointer; } }
         .spaceDisplay { h3 { margin-bottom: 10px; } .worldGridToggle { min-height: 36px; } }
         .weatherOptions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; > button { min-height: 54px; padding: 8px 2px; gap: 5px; font-size: 12px; > svg { width: 20px; height: 20px; } &.active { color: var(--studioActiveText); } } }
-        .weatherGroup {
-          margin-top: 18px;
-          h4 { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; color: var(--el-text-color-regular); font-size: 11px; font-weight: 500; }
-          .cloudOptions {
-            grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
-            > button { min-height: 34px; padding: 5px 3px; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
-          }
-        }
+        .weatherGroup { margin-top: 18px; h4 { margin-bottom: 8px; color: var(--el-text-color-regular); font-size: 11px; font-weight: 500; } }
         .weatherLayers { gap: 6px; &:empty { display: none; } .layerIntensity { grid-template-columns: 54px minmax(0, 1fr) 38px; gap: 10px; min-height: 30px; font-size: 12px; } }
         .auroraSettings { margin-top: 14px; }
         .terrainRange { display: grid; grid-template-columns: 84px minmax(0, 1fr) 42px; align-items: center; gap: 12px; min-height: 34px; margin-top: 4px;
@@ -6252,12 +6059,6 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
     kbd { color: var(--el-text-color-regular); font-size: 10px; }
   }
   .worldCanvas.trackPicking > canvas { cursor: cell !important; }
-  .worldCanvas.walking {
-    z-index: 12;
-    > canvas { cursor: none !important; }
-    .walkAim { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); color: white; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
-  }
-  .drawRouteHint.walkHint { z-index: 13; }
   .recHint { display: flex; align-items: center; gap: 8px; color: var(--el-text-color-primary) !important; outline: 1.5px solid var(--el-color-danger) !important;
     .recDot { width: 8px; height: 8px; border-radius: 50%; background: var(--el-color-danger); animation: filmRecording 1s ease-in-out infinite; }
   }
@@ -6330,7 +6131,6 @@ defineExpose({ flushView, stageProbe: () => viewport?.createStageProbe(), hostRe
 } }
 @keyframes worldContentEnter { from { opacity: 0; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
 @media (max-width: 1100px) { .sceneStudio .worldHeader .worldActions .saveStatus { display: none; } }
-@media (max-width: 900px) { .sceneStudio.lightingOpen .quickCreation { display: none; } }
 @media (max-width: 700px) { .sceneStudio {
   .worldHeader { inset: 12px 10px auto; gap: 8px; .worldInfo { font-size: 12px; } .worldActions { gap: 0; padding-inline: 4px; > button { width: 29px; padding: 5px; }   } }
 

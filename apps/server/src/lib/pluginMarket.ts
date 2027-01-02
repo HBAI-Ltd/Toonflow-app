@@ -1,14 +1,11 @@
 import { z } from "zod";
 import { t } from "@/lib/i18n";
-import { getAccountToken } from "@/utils/ai/provider";
-import { getChannel } from "@/utils/channel";
-import conf from "@/utils/conf";
-import { installRemotePlugin } from "@/utils/plugins/install";
+import u from "@/utils";
 import type { Plugin, PluginsParams } from "@/utils/channel/types";
 
 export const searchPluginMarketSchema = z.strictObject({
   searchKeyword: z.string().trim().max(1000).optional(),
-  type: z.enum(["all", "node", "tool", "skill", "ext", "agent", "panel"]).default("all"),
+  type: z.enum(["all", "node", "tool", "skill", "ext", "agent"]).default("all"),
   page: z.number().int().positive().default(1),
   limit: z.number().int().min(1).max(50).default(20),
 });
@@ -29,16 +26,16 @@ const sources = new WeakMap<MarketPlugin, { query: PluginsParams; token: string;
 
 async function queryMarket(query: PluginsParams, token: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (!token || getAccountToken() !== token) throw new Error(t`账号已变更或未登录，请重新登录`);
-  const result = await getChannel().getPlugins(query, { token, signal });
+  if (!token || u.ai.getAccountToken() !== token) throw new Error(t`账号已变更或未登录，请重新登录`);
+  const result = await u.channel.getChannel().getPlugins(query, { token, signal });
   signal?.throwIfAborted();
-  if (getAccountToken() !== token) throw new Error(t`账号已变更，请刷新后重试`);
+  if (u.ai.getAccountToken() !== token) throw new Error(t`账号已变更，请刷新后重试`);
   return result;
 }
 
 export async function searchPluginMarket(input: unknown, signal?: AbortSignal) {
   const query = searchPluginMarketSchema.parse(input);
-  const token = getAccountToken();
+  const token = u.ai.getAccountToken();
   const { list, total } = await queryMarket(query, token, signal);
   const expiresAt = Date.now() + 10 * 60_000;
   const results = list.filter(item => item.state === 1 && item.fileName && item.link).map(item => {
@@ -55,7 +52,7 @@ export async function searchPluginMarket(input: unknown, signal?: AbortSignal) {
 function selectedSource(plugin: MarketPlugin) {
   const source = sources.get(plugin);
   if (!source || source.expiresAt <= Date.now()) throw new Error(t`分页已失效，请重新搜索`);
-  if (source.token !== getAccountToken()) throw new Error(t`账号已变更，请刷新后重试`);
+  if (source.token !== u.ai.getAccountToken()) throw new Error(t`账号已变更，请刷新后重试`);
   return source;
 }
 
@@ -95,13 +92,13 @@ export async function installMarketPlugin(plugin: MarketPlugin, signal?: AbortSi
     throw new Error(t`分页已失效，请重新搜索`);
   }
   const account = new AbortController();
-  const unsubscribe = conf.onDidChange("settings.toonflowAccount.token", () => {
-    if (getAccountToken() !== source.token) account.abort(new Error(t`账号已变更，请刷新后重试`));
+  const unsubscribe = u.conf.onDidChange("settings.toonflowAccount.token", () => {
+    if (u.ai.getAccountToken() !== source.token) account.abort(new Error(t`账号已变更，请刷新后重试`));
   });
   try {
     selectedSource(plugin);
     const installSignal = signal ? AbortSignal.any([signal, account.signal]) : account.signal;
-    const { name } = await installRemotePlugin(plugin.type, item.link, plugin.fileName, false, plugin.version, installSignal, plugin.identifier);
+    const { name } = await u.pluginInstall.installRemotePlugin(plugin.type, item.link, plugin.fileName, false, plugin.version, installSignal, plugin.identifier);
     return { type: plugin.type, name };
   } finally { unsubscribe(); }
 }

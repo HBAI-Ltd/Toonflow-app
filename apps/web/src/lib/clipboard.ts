@@ -1,10 +1,7 @@
 import axios from "axios";
-import http from "./http";
 import { actualPlatform } from "./platform";
 
 const headers = { "x-toonflow-desktop": "1" };
-// 能否把文件放进剪贴板：浏览器的剪贴板接口只收文字和图片，只有连着本机的桌面端（Windows、macOS）能调系统的“复制文件”。
-export const clipboardFilesSupported = actualPlatform.isLocalDesktop && (actualPlatform.isWindows || actualPlatform.isMac);
 
 export async function readClipboardText(): Promise<string> {
   if (!actualPlatform.isDesktop) return navigator.clipboard.readText();
@@ -33,26 +30,6 @@ function clipboardFile(type: string, base64: string, name: string) {
   const binary = atob(base64);
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   return new File([bytes], name, { type });
-}
-
-export function getClipboardFiles(event: ClipboardEvent, textToFile?: (text: string) => File | undefined): Promise<File[]> | undefined {
-  const transfer = event.clipboardData;
-  const files = Array.from(transfer?.files ?? []);
-  if (!files.length) {
-    for (const item of Array.from(transfer?.items ?? [])) {
-      const file = item.kind === "file" ? item.getAsFile() : null;
-      if (file) files.push(file);
-    }
-  }
-  if (files.length) return Promise.resolve(files);
-  const text = transfer?.getData("text/plain") ?? "";
-  if (text) {
-    const file = textToFile?.(text);
-    if (file) return Promise.resolve([file]);
-  } else if (event.isTrusted && actualPlatform.isDesktop) {
-    // 部分桌面 WebView 不在粘贴事件中提供图片，交给原生剪贴板读取。
-    return readClipboardFiles();
-  }
 }
 
 export async function readClipboardFiles(): Promise<File[]> {
@@ -111,10 +88,6 @@ export async function writeClipboardImage(image: Blob): Promise<void> {
   }
   if (!navigator.clipboard?.write) throw new Error("当前环境不支持写入剪贴板图片");
   await navigator.clipboard.write([new ClipboardItem({ "image/png": await imagePngBlob(image) })]);
-}
-// 把工作区里的文件按“复制文件”放进本机剪贴板，可以粘贴到文件管理器和其他应用；调用前先看 clipboardFilesSupported。
-export async function writeClipboardFiles(directory: string, paths: string[]): Promise<void> {
-  await http({ method: "POST", url: "/api/desktop/clipboard/write", data: { format: "files", directory, paths }, headers });
 }
 export async function writeClipboardText(text: string): Promise<void> {
   if (!actualPlatform.isDesktop) return navigator.clipboard.writeText(text);

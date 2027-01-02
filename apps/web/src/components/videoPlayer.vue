@@ -1,6 +1,6 @@
 <template>
   <div class="videoPlayer" role="region" tabindex="0" :aria-label="playerLabel" :aria-busy="preparing" @keydown.self="handleKeydown" @focusin="player && (player.controls.show = true)">
-    <div ref="container" class="playerSurface" @fullscreenerror="showFullscreenError" @webkitfullscreenerror="showFullscreenError" />
+    <div ref="container" class="playerSurface" />
     <div v-if="preparing || previewError" class="previewStatus" role="status">{{ preparing ? '正在生成兼容预览…' : previewError }}</div>
   </div>
 </template>
@@ -17,11 +17,9 @@ const props = withDefaults(defineProps<{
   poster?: string;
   autoplay?: boolean;
   muted?: boolean;
-  initialVolume?: number;
   active?: boolean;
   loop?: boolean;
-  startTime?: number;
-}>(), { label: "", poster: "", autoplay: false, muted: false, active: true, loop: false, startTime: 0 });
+}>(), { label: "", poster: "", autoplay: false, muted: false, active: true, loop: false });
 const emit = defineEmits<{ error: [error: unknown] }>();
 const { src: playbackSrc, preparing, error: previewError, handleError, handleLoaded } = useMediaPreview(() => props.src, "video");
 watch(previewError, error => { if (error) emit("error", new Error(error)); });
@@ -47,20 +45,12 @@ function pause() {
   player?.pause();
 }
 
-function showFullscreenError() {
-  if (!props.active || !player) return;
-  player.template.$notice.setAttribute("role", "status");
-  player.notice.show = translate("未能切换全屏，请在前台窗口重试。");
-}
-
 function handleKeydown(event: KeyboardEvent) {
   if (!player || !props.active || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const duration = player.video.duration;
-  const step = duration <= 10 ? 0.25 : duration <= 30 ? 1 : 5;
   switch (event.code) {
     case "Space": void player.toggle(); break;
-    case "ArrowLeft": player.backward = step; break;
-    case "ArrowRight": player.forward = step; break;
+    case "ArrowLeft": player.backward = 5; break;
+    case "ArrowRight": player.forward = 5; break;
     case "ArrowUp": player.volume += 0.1; break;
     case "ArrowDown": player.volume -= 0.1; break;
     default: return;
@@ -105,9 +95,6 @@ watch([container, playbackSrc, locale], ([element, src, language], previous, onC
       moreVideoAttr: { preload: "auto" },
     });
     current.video.setAttribute("aria-label", playerLabel.value);
-    if (!savedPlayback && props.initialVolume !== undefined && Number.isFinite(props.initialVolume)) {
-      current.video.volume = Math.max(0, Math.min(1, props.initialVolume));
-    }
     // ACT: Artplayer 的菜单文本只在初始化时生成；切换语言重建播放器并保留播放状态。
     if (savedPlayback) {
       current.playbackRate = savedPlayback.rate;
@@ -119,14 +106,6 @@ watch([container, playbackSrc, locale], ([element, src, language], previous, onC
       });
       current.once("video:play", () => { restored = true; });
     }
-    current.once("video:loadedmetadata", () => {
-      if (player !== current) return;
-      if (!savedPlayback && props.startTime) current.currentTime = props.startTime;
-      // Artplayer 读到视频信息后才开始跟踪全屏；挂上时所在的容器已经全屏的（节点播放器的全屏），补上全屏样式和按钮状态。
-      if (!current.fullscreen) return;
-      current.template.$player.classList.add("art-fullscreen");
-      current.emit("fullscreen", true);
-    });
     const pauseInactive = () => {
       if (player === current && !props.active) { current.video.autoplay = false; current.pause(); }
     };
@@ -148,7 +127,7 @@ watch(() => props.poster, poster => { if (player) player.poster = poster; });
 watch(() => props.loop, loop => { if (player) player.option.loop = loop; });
 watch(playerLabel, label => { player?.video.setAttribute("aria-label", label); });
 onBeforeUnmount(destroyPlayer);
-defineExpose({ pause, getCurrentTime: () => player?.currentTime, getVideoElement: () => player?.video });
+defineExpose({ pause });
 </script>
 
 <style scoped lang="scss">
@@ -161,47 +140,6 @@ defineExpose({ pause, getCurrentTime: () => player?.currentTime, getVideoElement
   min-width: 0;
   min-height: 0;
   .playerSurface { width: 100%; height: 100%; }
-  // 全屏后播放器脱离原预览框，以实际画面宽度决定控制条布局。
-  :deep(.art-video-player) { container: playerControls / inline-size; }
-  @container playerControls (max-width: 520px) {
-    :deep(.art-video-player .art-bottom) {
-      --art-padding: 6px;
-      --art-control-height: 40px;
-      --art-control-icon-scale: 1;
-      font-size: 14px;
-      .art-controls-left {
-        min-width: 0;
-        .art-control-time {
-          min-width: 0;
-          flex: 0 1 auto;
-          overflow: hidden;
-        }
-      }
-      .art-controls-right { flex: none; }
-    }
-  }
-  @container playerControls (max-width: 316px) {
-    :deep(.art-video-player .art-controls .art-control-time) { display: none; }
-  }
-  @container playerControls (max-width: 184px) {
-    :deep(.art-video-player .art-controls .art-control-setting) { display: none; }
-  }
-  @container playerControls (max-width: 140px) {
-    :deep(.art-video-player .art-controls .art-control-volume) { display: none; }
-  }
-  // 大屏全屏默认增大操作区，竖屏和小窗仍按上方容器范围收紧。
-  :deep(.art-fullscreen) {
-    --art-padding: 28px;
-    --art-control-height: 72px;
-    --art-bottom-gap: 8px;
-    --art-bottom-height: 180px;
-    font-size: 16px;
-    // 设置面板默认居中对着齿轮（行内样式），边距加大后会伸进右侧留白：改为贴着留白的边。
-    .art-settings {
-      left: auto !important;
-      right: var(--art-padding) !important;
-    }
-  }
   .previewStatus {
     position: absolute;
     inset: 0;

@@ -1,18 +1,18 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { CanvasContext } from "@toonflow/tools-scaffold/runtime";
 import type { AgentEvent, AgentPeerMessage } from "@/agent/runtime/types";
+import { run } from "@/agent/runtime";
 import { createAgentConversation, getToolResultText, registerAgentRun, trackAgentEvent, updateSubAgent } from "@/agent/runtime/sessions";
 import { addUsage, emptyUsage, type SubAgentResult } from "@/agent/runtime/subAgent";
 import { createCanvasContext } from "@/agent/bridge/canvas";
 import { createQuestionContext } from "@/agent/bridge/question";
-import { translateMessage } from "@/lib/i18n";
-import { errorFromCause } from "@/lib/responseFormat";
+import { translateError, translateMessage } from "@/lib/i18n";
 import type { ThinkingLevel } from "@/lib/modelReasoning";
 
-export async function runDelegatedAgent(run: typeof import("./index").run, options: {
+export async function runDelegatedAgent(options: {
   cwd: string; parentFile?: string; name: string; task: string; message?: AgentPeerMessage;
   providerId: string; modelId: string; thinkingLevel?: ThinkingLevel;
-  canvas?: CanvasContext; signal?: AbortSignal; background?: boolean; send: (event: AgentEvent) => void; onProgress?: (text: string) => void;
+  canvas?: CanvasContext; signal?: AbortSignal; send: (event: AgentEvent) => void; onProgress?: (text: string) => void;
   onCanvasCancel?: (reason: Error) => void; onReady?: () => void;
 }) {
   const { cwd, parentFile, name, task, message, providerId, modelId, thinkingLevel, canvas, signal, onProgress } = options;
@@ -40,20 +40,19 @@ export async function runDelegatedAgent(run: typeof import("./index").run, optio
       controller.abort(reason);
       options.onCanvasCancel?.(reason);
     }) : undefined;
-    const questions = options.background ? undefined : createQuestionContext(cwd, send, () => controller.abort());
+    const questions = createQuestionContext(cwd, send, () => controller.abort());
     const result: SubAgentResult = { name, file: child.file, status: "running", result: "准备执行" };
     try {
-      await run({ prompt: task, cwd, runId, sessionFile: child.file, providerId, modelId, thinkingLevel, scheduled: options.background ? "delegated" : undefined,
-        canvas: bridge?.context, question: questions?.context, signal: childSignal, onCancel: () => controller.abort(), onCanvasCancel: options.onCanvasCancel }, send, message ? { ...message, startsTurn: true } : undefined, snapshot => { entries = snapshot; });
+      await run({ prompt: task, cwd, runId, sessionFile: child.file, providerId, modelId, thinkingLevel, canvas: bridge?.context, question: questions.context, signal: childSignal, onCancel: () => controller.abort(), onCanvasCancel: options.onCanvasCancel }, send, message ? { ...message, startsTurn: true } : undefined, snapshot => { entries = snapshot; });
       result.status = childSignal.aborted ? "cancelled" : "completed";
     } catch (error) {
       result.status = childSignal.aborted ? "cancelled" : (error as { code?: string })?.code === "AGENT_LENGTH" ? "limited" : "error";
-      result.result = error instanceof Error ? errorFromCause(error).message : translateMessage("子任务执行失败");
+      result.result = error instanceof Error ? translateError(error) : translateMessage("子任务执行失败");
       if (parentFile && !message && result.status !== "limited") await updateSubAgent(cwd, parentFile, { ...agent, parentFile, status: result.status, result: result.result });
       if (started || !message) send({ type: "error", message: result.result });
     } finally {
       bridge?.dispose();
-      questions?.dispose();
+      questions.dispose();
       if (started || !message) send({ type: "done" });
     }
     const usage = emptyUsage();

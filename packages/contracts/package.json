@@ -1,28 +1,19 @@
 {
   "name": "@toonflow/contracts",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
-    "./desktop": "./src/desktop.ts",
-    "./pluginDevelopment": "./src/pluginDevelopment.ts",
-    "./documentFormats": "./src/documentFormats.ts",
-    "./projectArchive": "./src/projectArchive.ts",
-    "./canvasImport": "./src/canvasImport.ts",
-    "./nodeMenu": "./src/nodeMenu.ts",
-    "./modelReasoning": "./src/modelReasoning.ts",
-    "./localModels": "./src/localModels.ts",
-    "./channel": "./src/channel.ts",
-    "./agent/types": "./src/agent/types.ts",
-    "./singleAgent/types": "./src/singleAgent/types.ts",
-    "./agent/mentionSources": "./src/agent/mentionSources.ts",
-    "./assetMarks": "./src/assetMarks.ts"
+    ".": "./src/index.ts",
+    "./aiParse": "./src/aiParse.ts",
+    "./enums": "./src/enums.ts",
+    "./diagnosis": "./src/diagnosis.ts",
+    "./config": "./src/config.ts"
   },
   "scripts": {
-    "typecheck": "tsc"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@toonflow/plugin-server": "workspace:*",
-    "@toonflow/tools-scaffold": "workspace:*",
-    "zod": "^4.6.2"
+    "jsonrepair": "3.15.0"
   }
 }

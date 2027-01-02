@@ -1,17 +1,11 @@
-import { createTranslator, t, translateMessage, validationOptions } from "@/lib/i18n";
+import { t, translateMessage, validationOptions } from "@/lib/i18n";
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "@toonflow/file";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as zod from "zod";
-import { unavailablePluginDB } from "@toonflow/plugin-server/pluginDB";
 import { toolMetadataSchema, toolNameSchema, type ToolMetadata, type ToolPlugin } from "@toonflow/tools-scaffold/runtime";
 import conf from "@/utils/conf";
-import { currentIdentity } from "@/utils/multiTenant/context";
-import { isEnabled as isMultiTenantEnabled } from "@/utils/multiTenant/mode";
-import { createPluginDB } from "@/utils/plugins/pluginDB";
-import { errorFromCause } from "@/lib/responseFormat";
-import type { ModelPlugin } from "./modelContext";
 
 export { toolNameSchema } from "@toonflow/tools-scaffold/runtime";
 
@@ -22,7 +16,6 @@ Bun.plugin({
   name: "toolHost",
   setup(build) {
     build.module("toonflow:tool-zod", () => ({ exports: zod, loader: "object" }));
-    build.module("toonflow:tool-i18n", () => ({ exports: { createTranslator }, loader: "object" }));
   },
 });
 
@@ -87,44 +80,25 @@ export async function listTools() {
         const { metadata, revision, installedAt } = await readTool(name);
         return { ...metadata, enabled, config: getToolConfig(metadata), revision, installedAt, loadError: "" };
       } catch (err) {
-        const loadError = err instanceof Error ? errorFromCause(err).message : translateMessage("工具文件无法读取");
+        const loadError = translateMessage(err instanceof Error ? err.message : "工具文件无法读取");
         return { name, version: "", displayName: name, description: loadError, author: "", github: "", components: [], configRules: [], enabled, config: {}, revision: "", installedAt: conf.get("pluginInstalledAt", {})[`tool:${name}`] ?? 0, loadError };
       }
     }));
 }
 
-export async function loadTool(name: string, directory = toolsDirectory, expectedRevision?: string) {
-  const { path, metadata, revision } = await readTool(name, directory);
-  if (expectedRevision) {
-    const marker = await lstat(resolve(directory, name + ".disabled")).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    });
-    if (marker || revision !== expectedRevision) throw new Error("工具已更新或停用，请重试");
-  }
-  return loadToolModule(path, metadata, directory === toolsDirectory ? { kind: "tool", name, revision } : undefined);
+export async function loadTool(name: string, directory = toolsDirectory) {
+  const { path, metadata } = await readTool(name, directory);
+  return loadToolModule(path, metadata);
 }
 
-export async function loadToolModule(path: string, metadata: ToolMetadata, owner?: ModelPlugin) {
+export async function loadToolModule(path: string, metadata: ToolMetadata) {
   // ACT: 工具是可信的服务端代码，不是沙箱；安装成功后由安装器清除模块缓存。
   const module = await import(pathToFileURL(path).href) as { default: ToolPlugin; [key: string]: unknown };
   const plugin = module.default;
   if (typeof plugin?.createTools !== "function" || typeof plugin.validateConfig !== "function") {
     throw Object.assign(new Error(t`${metadata.displayName} 未导出有效的工具插件`), { status: 400 });
   }
-  const { createPluginModelContext } = await import("./modelContext");
-  const model = createPluginModelContext(owner);
-  const scopedPlugin: ToolPlugin = {
-    validateConfig: config => plugin.validateConfig(config),
-    createTools(context) {
-      const actor = currentIdentity();
-      // 团队私有工具没有独立的安装身份，不能借用同名全局工具的数据。
-      const db = owner && (!isMultiTenantEnabled() || actor?.role === "user")
-        ? createPluginDB(owner.kind, owner.name, actor?.id)
-        : unavailablePluginDB;
-      return plugin.createTools({ ...context, model, db });
-    },
-  };
-  return { plugin: scopedPlugin, metadata, module };
+  return { plugin, metadata, module };
 }
 
 export function validateToolConfig(plugin: ToolPlugin, config: Record<string, unknown>) {

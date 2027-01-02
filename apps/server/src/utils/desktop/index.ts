@@ -1,15 +1,10 @@
-import { execFile } from "node:child_process";
-import { basename, resolve } from "node:path";
-import { promisify } from "node:util";
+import { basename } from "node:path";
 import { file } from "@toonflow/file/bun";
 import type { Request } from "express";
 import conf from "@/utils/conf";
-import { isEnabled } from "@/utils/multiTenant/mode";
 import type { DesktopRuntime, desktopUpdateAttempt, updateSnapshot } from "@/types/desktop";
 import { msg, translateError, translateMessage } from "@/lib/i18n";
 import { messageError } from "@toonflow/i18n/errors";
-
-export { selectMacDirectory } from "./macFileDialog";
 
 const updateBaseUrls = {
   official: "https://api.toonflow.net/web/version/desktopUpdates",
@@ -89,7 +84,6 @@ export function isValidUpdateUrl(value: unknown): value is string {
 }
 
 function getUpdateBaseUrl(): string {
-  if (isEnabled()) return updateBaseUrls.official;
   const settings = conf.get("settings", {});
   if (settings.desktopUpdateSource === "github") return updateBaseUrls.github;
   if (settings.desktopUpdateSource === "custom" && isValidUpdateUrl(settings.desktopUpdateCustomUrl)) return settings.desktopUpdateCustomUrl;
@@ -123,44 +117,6 @@ function getDesktopState(req: Request): DesktopState {
 
 export function getDesktopRuntime(req: Request): DesktopRuntime {
   return req.app.locals.desktop;
-}
-
-const execFileAsync = promisify(execFile);
-
-// 把本机磁盘上的文件按“复制文件”放进系统剪贴板，之后可以粘贴到文件管理器或其他应用里。
-// 系统命令不检查文件是否存在（Windows 上会把剪贴板换成指向不存在文件的记录），调用方先确认都是文件。
-// ACT: 桌面 SDK 的剪贴板接口只有文字和图片，这里调系统自带的命令。Linux 各桌面环境没有通用的自带命令，暂不支持；要支持可在装有 xclip、wl-copy 时调用它们。
-export async function writeClipboardFiles(paths: string[]) {
-  if (process.platform !== "win32" && process.platform !== "darwin") throw Object.assign(new Error("当前系统暂不支持复制文件到剪贴板"), { status: 501 });
-  // ACT: Windows 上路径经一个环境变量交给命令，单个环境变量最长 32767 个字符，超出时拒绝；要放开可改为经标准输入传入。
-  const list = paths.join("|");
-  if (process.platform === "win32" && list.length > 32000) throw Object.assign(new Error("一次复制的文件过多，请减少选中的节点"), { status: 400 });
-  try {
-    if (process.platform === "win32") {
-      // 路径不拼进脚本，用路径里不会出现的竖线分隔；桌面进程里的环境变量名区分大小写，按 SystemRoot 原名定位 PowerShell。
-      const powershell = resolve(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
-      await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-Sta", "-Command", "$ErrorActionPreference = 'Stop'; Set-Clipboard -LiteralPath ($env:toonflowClipboardFiles.Split('|'))"], {
-        windowsHide: true, timeout: 15000, env: { ...process.env, toonflowClipboardFiles: list },
-      });
-    } else {
-      await execFileAsync("/usr/bin/osascript", [
-        "-e", "use framework \"Foundation\"",
-        "-e", "use framework \"AppKit\"",
-        "-e", "on run argv",
-        "-e", "set fileUrls to {}",
-        "-e", "repeat with filePath in argv",
-        "-e", "set end of fileUrls to (current application's NSURL's fileURLWithPath:(filePath as text))",
-        "-e", "end repeat",
-        "-e", "set pasteboard to current application's NSPasteboard's generalPasteboard()",
-        "-e", "pasteboard's clearContents()",
-        "-e", "pasteboard's writeObjects:fileUrls",
-        "-e", "end run",
-        ...paths,
-      ], { timeout: 15000 });
-    }
-  } catch (cause) {
-    throw new Error("复制文件到剪贴板失败", { cause });
-  }
 }
 
 export async function selectProviderFile(req: Request) {
@@ -204,7 +160,6 @@ export async function getDesktopUpdate(req: Request): Promise<updateSnapshot> {
     updateReady: !installFailure && validUpdate && (update?.updateReady ?? false),
     updating: state.downloadingUpdate || state.applyingUpdate,
     canUpdate: typeof updater.downloadUpdate === "function" && typeof updater.applyUpdate === "function",
-    usesSystemInstaller: updater.usesSystemInstaller,
     updateProgress: state.downloadingUpdate && validUpdate ? update?.updateProgress ?? state.updateProgress : undefined,
   };
 }
@@ -295,15 +250,9 @@ export async function applyDesktopUpdate(req: Request): Promise<void> {
   let attempt: desktopUpdateAttempt | undefined;
   try {
     await assertUpdateVersion(updater, state);
+    const local = await updater.getLocalInfo();
     const target = updater.updateInfo();
     if (!target?.version || !target.hash) throw new Error("更新包缺少目标版本或构建号，请重新下载。");
-    if (updater.usesSystemInstaller) {
-      // 用户可在系统安装器中取消或稍后安装，打开窗口就释放互斥，允许再次打开。
-      await withUpdateSource(updater, updateBaseUrl, () => updater.applyUpdate!());
-      state.applyingUpdate = false;
-      return;
-    }
-    const local = await updater.getLocalInfo();
     attempt = { attemptId: crypto.randomUUID(), runtimeId: updateRuntimeId, channel: local.channel, targetVersion: target.version, targetHash: target.hash };
     // ACT: SDK 可能直接退出进程，必须在交接前写入 app 外的数据目录。
     conf.set("desktopUpdateAttempt", attempt);

@@ -1,4 +1,4 @@
-import { localCopy, open, stat, withFileAccess } from "@toonflow/file";
+import { open, stat, withFileAccess } from "@toonflow/file";
 import type { ProviderPriceReference } from "@toonflow/providers";
 import type { MediaReference } from "@toonflow/tools-scaffold/runtime";
 import conf from "@/utils/conf";
@@ -42,19 +42,12 @@ async function waitForMetadata<T>(value: Promise<T>, signal?: AbortSignal): Prom
   } finally { if (abort) signal.removeEventListener("abort", abort); }
 }
 
-export async function canProbeDuration() {
-  return !!await probePath(JSON.stringify(conf.get("settings", {}).ffmpeg ?? {}), true);
-}
-
-function probePath(config: string, fresh = false) {
-  if (probeStatus?.config === config && (probeStatus.expires === Infinity || (!fresh && probeStatus.expires > Date.now()))) return probeStatus.value;
+function probePath(config: string) {
+  if (probeStatus?.config === config && probeStatus.expires > Date.now()) return probeStatus.value;
   const entry = { config, expires: Infinity, value: Promise.resolve<string | null>(null) };
-  // 合并在途检查，开通和新请求重新探测；普通元数据读取只缓存成功的检查，补齐工具后可立即复查。
-  entry.value = getStatus().then(({ tools }) => tools.ffprobe.error || !tools.ffprobe.version ? null : tools.ffprobe.path).catch(() => null)
-    .then(path => {
-      entry.expires = path ? Date.now() + 10000 : 0;
-      return path;
-    });
+  // ACT: 合并在途版本检查，完成后缓存 10 秒；配置变化立即重查，不触发缺工具安装提示。
+  entry.value = getStatus().then(({ tools }) => tools.ffprobe.error ? null : tools.ffprobe.path).catch(() => null)
+    .finally(() => { entry.expires = Date.now() + 10000; });
   probeStatus = entry;
   return entry.value;
 }
@@ -69,29 +62,25 @@ async function probeMedia(path: string, mediaType: string, config: string, signa
   if (!executable) return {};
   signal.throwIfAborted();
   return withFileAccess([path], "read", async () => {
-    // ffprobe 是外部程序，读不到文件存储：存储里的文件先取一份本机临时副本。
-    const local = await localCopy(path);
-    try {
-      const child = Bun.spawn([executable, "-v", "error", "-protocol_whitelist", "file",
-        "-format_whitelist", "mov,matroska,webm,ogg,wav,mp3,flac,aac",
-        "-select_streams", mediaType === "video" ? "V:0" : "a:0", "-show_entries",
-        "stream=width,height,duration,avg_frame_rate:format=duration", "-of", "json", "-i", local.path], {
-        stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 5000, signal,
-        env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT")),
-      });
-      const [output, code] = await Promise.all([child.stdout.text(), child.exited]);
-      signal.throwIfAborted();
-      if (code !== 0) return {};
-      const data = JSON.parse(output);
-      const stream = data.streams?.[0];
-      if (!stream) return {};
-      const duration = positive(stream.duration) ?? positive(data.format?.duration);
-      const width = positive(stream.width);
-      const height = positive(stream.height);
-      const [numerator, denominator = "1"] = String(stream.avg_frame_rate ?? "").split("/");
-      const frameRate = positive(Number(numerator) / Number(denominator));
-      return { ...(duration ? { duration } : {}), ...(width ? { width } : {}), ...(height ? { height } : {}), ...(frameRate ? { frameRate } : {}) };
-    } finally { await local.release(); }
+    const child = Bun.spawn([executable, "-v", "error", "-protocol_whitelist", "file",
+      "-format_whitelist", "mov,matroska,webm,ogg,wav,mp3,flac,aac",
+      "-select_streams", mediaType === "video" ? "V:0" : "a:0", "-show_entries",
+      "stream=width,height,duration,avg_frame_rate:format=duration", "-of", "json", "-i", path], {
+      stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 5000, signal,
+      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT")),
+    });
+    const [output, code] = await Promise.all([child.stdout.text(), child.exited]);
+    signal.throwIfAborted();
+    if (code !== 0) return {};
+    const data = JSON.parse(output);
+    const stream = data.streams?.[0];
+    if (!stream) return {};
+    const duration = positive(stream.duration) ?? positive(data.format?.duration);
+    const width = positive(stream.width);
+    const height = positive(stream.height);
+    const [numerator, denominator = "1"] = String(stream.avg_frame_rate ?? "").split("/");
+    const frameRate = positive(Number(numerator) / Number(denominator));
+    return { ...(duration ? { duration } : {}), ...(width ? { width } : {}), ...(height ? { height } : {}), ...(frameRate ? { frameRate } : {}) };
   }, signal);
 }
 
@@ -135,8 +124,7 @@ async function loadPriceReference(cwd: string, reference: MediaReference, mediaT
   // ACT: 元信息缓存最多 500 项 / 30 秒；每次核对 mtime/ctime/size，不保存素材内容。
   if (references.size >= 500) references.delete(references.keys().next().value!);
   references.set(key, entry);
-  const forget = () => { if (references.get(key) === entry) references.delete(key); };
-  void value.then(metadata => { if ((mediaType === "video" || mediaType === "audio") && !metadata.duration) forget(); }, forget);
+  void value.catch(() => { if (references.get(key) === entry) references.delete(key); });
   return value;
 }
 

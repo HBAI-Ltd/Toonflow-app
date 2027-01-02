@@ -1,7 +1,6 @@
 import axios from "axios";
 import { ElMessage } from "element-plus";
 import { actualPlatform } from "./platform";
-import { publicWeb } from "@/stores/multiTenant";
 
 declare global {
   interface WindowEventMap {
@@ -10,7 +9,7 @@ declare global {
 }
 
 export default async function saveFile(content: Blob | (() => Promise<Blob>), fileName: string): Promise<boolean> {
-  if (!publicWeb.value && actualPlatform.isMobile) {
+  if (actualPlatform.isMobile) {
     const blob = typeof content === "function" ? await content() : content;
     const { data } = await axios.post<{ url: string }>("/api/mobile/exports", blob, {
       params: { fileName }, headers: { "Content-Type": "application/octet-stream" },
@@ -34,7 +33,7 @@ export default async function saveFile(content: Blob | (() => Promise<Blob>), fi
       window.location.href = target.href;
     });
   }
-  if (!publicWeb.value && actualPlatform.isDesktop) {
+  if (actualPlatform.isDesktop) {
     const { data: selectData } = await axios.post<{ code: number; data: { token: string | null }; message?: string }>(
       "/api/desktop/selectSaveFile",
       { fileName },
@@ -75,20 +74,13 @@ export function registerDownloads() {
     pending.add(link);
     link.dispatchEvent(new CustomEvent("downloadstate", { detail: true }));
     // ACT: 捕获同源下载以兼容已安装节点；Android 先暂存内容，再交给系统文件选择器。
-    // ACT: 部分 Chromium 环境下 XHR 的 blob 响应在大文件（约 10 MB 起的视频）上会以 net::ERR_FAILED 失败，改读 ArrayBuffer 再自建 Blob；代价是读取时短暂占用双份内存。
-    // 不少库在 click() 后立刻同步撤销 blob 地址（Markdown 的图片、代码下载就是），而保存要先等用户选位置，所以 blob 地址在点击当下就开始读，等到写入时地址早已失效。
-    const blobContent = url.protocol === "blob:"
-      ? fetch(url.href).then(async response => new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") ?? "" }))
-      : undefined;
-    // 用户取消选择位置时不再用到读取结果，接住它的失败，避免未处理的拒绝。
-    blobContent?.catch(() => {});
-    void saveFile(blobContent ? () => blobContent : () => axios.get<ArrayBuffer>(url.href, { responseType: "arraybuffer" }).then(({ data, headers }) => new Blob([data], { type: String(headers["content-type"] || "") })), link.download || "download").catch(error => {
+    void saveFile(() => axios.get<Blob>(url.href, { responseType: "blob" }).then(({ data }) => data), link.download || "download").catch(error => {
       ElMessage.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : "保存文件失败");
     }).finally(() => {
       pending.delete(link);
       link.dispatchEvent(new CustomEvent("downloadstate", { detail: false }));
     });
   }
-  if (!publicWeb.value && (actualPlatform.isDesktop || actualPlatform.isMobile)) document.addEventListener("click", handleDownload, true);
+  if (actualPlatform.isDesktop || actualPlatform.isMobile) document.addEventListener("click", handleDownload, true);
   return () => document.removeEventListener("click", handleDownload, true);
 }

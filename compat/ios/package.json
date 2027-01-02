@@ -1,9 +1,0 @@
-{
-  "name": "@toonflow/ios",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "bun build.ts",
-    "typecheck": "bun ../../node_modules/typescript/bin/tsc -p tsconfig.json"
-  }
-}

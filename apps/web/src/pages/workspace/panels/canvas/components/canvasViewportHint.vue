@@ -10,16 +10,17 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useVueFlow } from "@vue-flow/core";
+import { getNodesInside, useVueFlow } from "@vue-flow/core";
 import { IconX } from "@tabler/icons-vue";
-import { useFitCanvasView } from "../useCanvasView";
 
-const props = defineProps<{ allOutside: boolean }>();
-const { nodes, dimensions } = useVueFlow();
-const fitView = useFitCanvasView();
+const { nodes, dimensions, viewport, fitView } = useVueFlow();
 const dismissed = ref(false);
-const hasPendingNode = computed(() => nodes.value.some(node => !node.hidden && (node.dragging || !node.dimensions.width || !node.dimensions.height)));
-const viewportEmpty = computed(() => props.allOutside && dimensions.value.width > 0 && dimensions.value.height > 0 && !hasPendingNode.value);
+const viewportEmpty = computed(() => {
+  const { width, height } = dimensions.value;
+  return width > 0 && height > 0
+    && nodes.value.some(node => !node.hidden)
+    && !getNodesInside(nodes.value, { x: 0, y: 0, width, height }, viewport.value, true).length;
+});
 
 watch(viewportEmpty, empty => {
   if (!empty) dismissed.value = false;
@@ -81,28 +82,11 @@ watch(viewportEmpty, empty => {
   }
 }
 
-@media (any-pointer: coarse) {
-  [data-canvas-layout="default"] .canvasViewportHint { bottom: 70px; }
-}
-
-.stackedControls .canvasViewportHint { bottom: 104px; }
-@media (any-pointer: coarse) {
-  .stackedControls .canvasViewportHint { bottom: 124px; }
+@container canvasWorkspace (max-width: 1040px) {
+  .canvasViewportHint { bottom: 104px; }
 }
 
 @container canvasWorkspace (max-width: 768px) {
-  .vue-flow:has(.canvasMiniMap) .canvasViewportHint { bottom: 230px; }
-  .stackedControls .vue-flow:has(.canvasMiniMap) .canvasViewportHint { bottom: 284px; }
-}
-
-@container canvasWorkspace (max-width: 390px) {
-  [data-agent-position="bottomRight"] .canvasViewportHint { bottom: 108px; }
-
-  @media (max-height: 720px) {
-    .sideToolbar .canvasViewportHint {
-      left: calc(50% + 27px);
-      max-width: calc(100% - 84px);
-    }
-  }
+  :global(.vue-flow:has(.canvasMiniMap) .canvasViewportHint) { bottom: 270px; }
 }
 </style>

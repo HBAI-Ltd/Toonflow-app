@@ -1,24 +1,16 @@
 <template>
   <el-popover v-model:visible="settingsVisible" trigger="click" placement="top-start" width="min(340px, calc(100vw - 24px))" :disabled="disabled" :showArrow="false" :popperStyle="{ padding: '14px' }">
     <template #reference>
-      <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="视频生成设置" :title="adjustment || undefined">
+      <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="视频生成设置">
         <span class="ratioShape" :style="ratioStyle(ratio)" aria-hidden="true" />
-        <span class="parameters" :class="{ adjusted: adjustment }" aria-live="polite">{{ adjustment || [ratio, resolution, duration && !retake ? `${duration}秒` : ''].filter(Boolean).join(' · ') }}</span>
+        <span>{{ [ratio, resolution, duration ? `${duration}秒` : ''].filter(Boolean).join(' · ') }}</span>
         <component :is="settingsVisible ? IconChevronDown : IconChevronUp" :size="14" aria-hidden="true" />
       </el-button>
     </template>
     <div class="generationSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @wheel.stop>
       <div v-if="modes.length" class="sectionLabel">生成模式</div>
-      <el-select v-if="modes.length" v-model="mode" :disabled="disabled" :teleported="false" aria-label="视频生成模式"
-        @pointerdown="inlineReasons = $event.pointerType !== 'mouse'" @keydown.capture="inlineReasons = true">
-        <el-option v-for="item in modes" :key="item.value" class="modeOption" :value="item.value" :label="item.label"
-          :disabled="!!item.reason" :aria-label="item.reason ? `${item.label}，${item.reason}` : item.label" @pointerdown.stop>
-          <el-tooltip v-if="item.reason && !inlineReasons" :content="item.reason" placement="right" :fallbackPlacements="['left', 'top', 'bottom']"
-            :showArrow="false" :enterable="false" :hideAfter="0" :popperStyle="modeTooltipStyle">
-            <span class="modeLabel">{{ item.label }}</span>
-          </el-tooltip>
-          <span v-else class="modeLabel">{{ item.label }}<span v-if="item.reason" class="modeReason">{{ item.reason }}</span></span>
-        </el-option>
+      <el-select v-if="modes.length" v-model="mode" :disabled="disabled" :teleported="false" aria-label="视频生成模式">
+        <el-option v-for="item in modes" :key="item.value" :value="item.value" :label="item.label" />
       </el-select>
       <div v-if="durations.length || resolutions.length" class="outputOptions">
         <div v-if="durations.length" class="outputField">
@@ -34,9 +26,15 @@
           </el-select>
         </div>
       </div>
-      <div v-if="ratios.length && !retake" class="sectionLabel">视频比例</div>
-      <mediaRatioOptions v-if="ratios.length && !retake" v-model:ratio="ratio" :ratios="ratios" :disabled="disabled"
-        :ratioStyle="ratioStyle" aria-label="视频比例" />
+      <div class="sectionLabel">通用比例</div>
+      <div class="ratioOptions" role="group" aria-label="视频比例">
+        <el-button v-for="item in ratios" :key="item" class="ratioButton" :disabled="disabled" :aria-label="`比例 ${item}`" :aria-pressed="ratio === item" @click="ratio = item">
+          <span class="ratioContent">
+            <span class="ratioShape" :style="ratioStyle(item)" aria-hidden="true" />
+            <span>{{ item }}</span>
+          </span>
+        </el-button>
+      </div>
       <div v-if="model?.audio === 'optional'" class="audioOption">
         <span class="sectionLabel">生成音频</span>
         <el-switch v-model="generateAudio" :disabled="disabled" aria-label="生成音频" />
@@ -48,30 +46,13 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { ElButton, ElPopover, ElSelect, ElOption, ElSwitch, ElTooltip } from "element-plus";
+import { ElButton, ElPopover, ElSelect, ElOption, ElSwitch } from "element-plus";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
 import type { NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import modelForm from "@toonflow/node-shared/modelForm";
-import mediaRatioOptions from "@toonflow/node-shared/mediaRatioOptions";
 
-// 片段重拍的时长由选区决定、比例跟随原视频，不提供这两项选择。
-const props = defineProps<{
-  model?: NodeMediaModel;
-  adjustment?: string;
-  disabled?: boolean;
-  ratios: string[];
-  retake?: boolean;
-  getModeDisabledReason: (mode: string | string[]) => string;
-}>();
+const props = defineProps<{ model?: NodeMediaModel; disabled?: boolean; ratios: string[] }>();
 const settingsVisible = ref(false);
-// 方向键会跳过禁用项，键盘和触屏操作时在选项内直接说明原因。
-const inlineReasons = ref(true);
-const modeTooltipStyle = {
-  maxWidth: "min(280px, calc(100vw - 24px))",
-  background: "var(--el-color-black)",
-  color: "var(--el-color-white)",
-  border: "none",
-};
 const duration = defineModel<number | undefined>("duration", { required: true });
 const resolution = defineModel<string>("resolution", { required: true });
 const ratio = defineModel<string>("ratio", { required: true });
@@ -84,10 +65,9 @@ const modeLabels: Record<string, string> = {
 const modes = computed(() => (props.model?.mode ?? []).map(item => ({
   value: JSON.stringify(item),
   label: Array.isArray(item) ? "混合参考" : modeLabels[item] ?? item,
-  reason: props.getModeDisabledReason(item),
 })));
 const mappings = computed(() => props.model?.durationResolutionMap ?? []);
-const durations = computed(() => props.retake ? [] : [...new Set(mappings.value.flatMap(item => item.duration))].sort((a, b) => a - b));
+const durations = computed(() => [...new Set(mappings.value.flatMap(item => item.duration))].sort((a, b) => a - b));
 const resolutions = computed(() => resolutionsFor(duration.value));
 
 function resolutionsFor(value: number | undefined) {
@@ -95,10 +75,8 @@ function resolutionsFor(value: number | undefined) {
 }
 
 function ratioStyle(value: string) {
-  const [width, height] = value.split(":").map(Number);
-  const aspect = width / height;
-  if (!Number.isFinite(aspect) || aspect <= 0) return { display: "none" };
-  return { width: `${16 * Math.min(aspect, 1)}px`, height: `${16 * Math.min(1 / aspect, 1)}px` };
+  const [width = 1, height = 1] = value.split(":").map(Number);
+  return { width: `${16 * Math.min(width / height, 1)}px`, height: `${16 * Math.min(height / width, 1)}px` };
 }
 </script>
 
@@ -112,15 +90,8 @@ function ratioStyle(value: string) {
 }
 
 .settingsButton {
-  min-width: 0;
   flex-shrink: 0;
-  max-width: min(100%, 48vw);
-  :deep(> span) { min-width: 0; gap: 6px; }
-  .parameters {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    &.adjusted { color: var(--el-color-primary); font-weight: 600; }
-  }
+  :deep(> span) { gap: 6px; }
 }
 
 .generationSettings {
@@ -135,27 +106,6 @@ function ratioStyle(value: string) {
 
   > .el-select { margin-bottom: 14px; }
 
-  .modeOption {
-    height: auto;
-    padding: 0;
-
-    .modeLabel {
-      display: block;
-      padding: 0 20px;
-      white-space: normal;
-      overflow-wrap: anywhere;
-
-      .modeReason {
-        display: block;
-        padding-bottom: 8px;
-        color: var(--el-text-color-regular);
-        font-size: 12px;
-        font-weight: 400;
-        line-height: 1.5;
-      }
-    }
-  }
-
   .outputOptions {
     display: flex;
     gap: 12px;
@@ -164,7 +114,34 @@ function ratioStyle(value: string) {
   }
 
   .ratioOptions {
+    display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+
+    .ratioButton {
+      height: 60px;
+      margin: 0;
+      padding: 8px 4px;
+      color: var(--el-text-color-secondary);
+      --el-button-bg-color: var(--el-fill-color-light);
+      --el-button-hover-bg-color: var(--el-fill-color);
+      --el-button-hover-text-color: var(--el-text-color-primary);
+      --el-button-hover-border-color: var(--el-border-color-darker);
+
+      &[aria-pressed="true"] {
+        color: var(--el-text-color-primary);
+        border-color: var(--el-text-color-regular);
+        background: var(--el-fill-color);
+      }
+
+      .ratioContent {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+      }
+    }
   }
 
   .audioOption {

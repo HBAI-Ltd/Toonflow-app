@@ -53,15 +53,12 @@
               <nodeSkeleton
                 class="processNode"
                 :label="data.label"
-                :titleDetail="data.resolution"
                 :handles="data.handles"
                 :icon="data.media?.type === 'video' ? IconVideo : data.media?.type === 'image' ? IconPhoto : data.media?.type === 'audio' ? IconMusic : IconFileText"
                 :style="{ width: `${data.width}px` }"
                 readOnly>
-                <mediaNodePreview v-if="data.media?.type === 'image' || data.media?.type === 'video'" v-model:resolution="data.resolution" :src="data.media.url">
-                  <img v-if="data.media.type === 'image'" class="nodeImage" :src="data.media.url" :alt="data.label" draggable="false" referrerpolicy="no-referrer" />
-                  <videoPlayer v-else :src="data.media.url" :label="data.label" readOnly />
-                </mediaNodePreview>
+                <img v-if="data.media?.type === 'image'" class="nodeImage" :src="data.media.url" :alt="data.label" draggable="false" referrerpolicy="no-referrer" />
+                <videoPlayer v-else-if="data.media?.type === 'video'" :src="data.media.url" :label="data.label" readOnly />
                 <audio v-else-if="data.media?.type === 'audio'" class="nodeAudio nopan nowheel" :src="data.media.url" controls preload="none" />
                 <div v-else class="nodeText nopan nowheel">
                   <markdownPreview :modelValue="data.text || ''" />
@@ -91,10 +88,10 @@
           <template #node-processGroup="nodeProps">
             <groupNode v-bind="nodeProps" readOnly />
           </template>
-          <canvasBackground />
+          <background :gap="16" patternColor="var(--el-border-color)" />
           <panel v-if="process.canvases.length > 1" class="canvasSelectPanel" position="top-left">
             <el-select v-model="canvasId" class="canvasSelect" aria-label="选择制作画布">
-              <template #prefix><icon-vector :size="15" aria-hidden="true" /></template>
+              <template #prefix><icon-layers-intersect :size="15" aria-hidden="true" /></template>
               <el-option v-for="item in process.canvases" :key="item.id" :label="item.name" :value="item.id" />
             </el-select>
           </panel>
@@ -114,14 +111,13 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import { VueFlow, Panel, type Node, type Edge, type VueFlowStore } from "@vue-flow/core";
-import canvasBackground from "@/components/canvasBackground.vue";
-import { IconArrowLeft, IconFileText, IconFocusCentered, IconVector, IconLock, IconMinus, IconMusic, IconPhoto, IconPlus, IconVideo, IconX } from "@tabler/icons-vue";
+import { Background } from "@vue-flow/background";
+import { IconArrowLeft, IconFileText, IconFocusCentered, IconLayersIntersect, IconLock, IconMinus, IconMusic, IconPhoto, IconPlus, IconVideo, IconX } from "@tabler/icons-vue";
 import nodeSkeleton from "@toonflow/nodes-scaffold/nodeSkeleton";
-import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import videoPlayer from "@toonflow/node-video/videoPlayer";
 import markdownPreview from "@toonflow/node-text/markdownPreview";
 import groupNode from "@/pages/workspace/panels/canvas/components/groupNode.vue";
-import type { ExploreProcess } from "@toonflow/contracts/channel";
+import type { ExploreProcess } from "@toonflow/server/channel";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 
@@ -204,7 +200,7 @@ function fitCanvas() {
   display: flex;
   flex-direction: column;
   height: 90dvh;
-  max-height: calc(100dvh - var(--titleBarHeight, 0px) - 20px);
+  max-height: calc(100dvh - 20px);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);

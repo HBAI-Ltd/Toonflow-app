@@ -9,7 +9,7 @@
         :title="`聚焦节点：${item.label}`"
         :aria-label="`聚焦节点：${item.label}`"
         @click="focusNode(item.nodeId)">
-        <icon-focus-centered :size="14" aria-hidden="true" />
+        <icon-focus2 :size="14" aria-hidden="true" />
         <span class="nodeFocusName">{{ item.label }}</span>
       </button>
     </div>
@@ -21,7 +21,7 @@ import { computed, inject, nextTick } from "vue";
 import { ElMessage } from "element-plus";
 import "element-plus/es/components/base/style/css";
 import "element-plus/es/components/message/style/css";
-import { IconFocusCentered } from "@tabler/icons-vue";
+import { IconFocus2 } from "@tabler/icons-vue";
 import type { ToolCall, CanvasContext } from "@toonflow/tools-scaffold/runtime";
 
 const props = defineProps<{ tool: ToolCall; directory?: string }>();
@@ -73,8 +73,6 @@ const getCanvas = inject<() => CanvasContext | undefined>("canvas");
 const activateCanvasPanel = inject<() => Promise<boolean>>("activateCanvasPanel");
 const nodes = computed(() => {
   const canvas = getCanvas?.();
-  const canvasId = props.tool.args?.canvasId;
-  if (typeof canvasId === "string" && canvasId !== canvas?.id) return nodeSummaries.value;
   return nodeSummaries.value.map(item => ({ ...item, label: canvas?.getNodeLabel?.(item.nodeId) || item.label }));
 });
 
@@ -87,8 +85,6 @@ async function focusNode(nodeId: string) {
     return;
   }
   try {
-    const canvasId = props.tool.args?.canvasId;
-    if (typeof canvasId === "string" && canvasId !== canvas.id) await canvas.call({ name: "switchCanvas", args: { canvasId } });
     await canvas.call({ name: "fitCanvas", args: { nodeIds: [nodeId] } });
     await canvas.call({ name: "selectNodes", args: { nodeIds: [nodeId] } });
   } catch (error) {

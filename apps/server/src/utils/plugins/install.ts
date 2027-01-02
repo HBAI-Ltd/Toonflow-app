@@ -1,23 +1,17 @@
-import { createHash } from "node:crypto";
-import { nodeBinding } from "@/utils/multiTenant/registry";
 import { t, translateMessage } from "@/lib/i18n";
 import { mkdir, mkdtemp, lstat, readFile, readdir, rename, rm, unlink, writeFile } from "@toonflow/file";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { crc32, inflateRawSync } from "node:zlib";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { panelNameFromFile, parsePanel, validatePanelSource } from "@toonflow/panel-scaffold/metadata";
 import type { PluginInstallType } from "@/types/desktop";
 import conf from "@/utils/conf";
-import { notifyModelCatalogChange } from "@/utils/localModel/events";
 import { parseTool, toolsDirectory } from "@/utils/plugins/tools";
-import { parseNodeDeclaration, parseNodeModels, parseNodeServerTool } from "@/utils/plugins/nodes";
-import { panelDirectory, updatePanel } from "@/utils/plugins/panels";
+import { parseNodeServerTool } from "@/utils/plugins/nodes";
 import { extDirectory, extFileName, extNameFromFile, extPaths, parseExt, resolveExtPath, validateExtSource } from "@/utils/plugins/ext";
 import { addMediaProvider } from "@/utils/media/provider";
 import { isSafeSegment } from "@/utils/skills/files";
 import { isWithin, lockWorkspaceFiles, writeWorkspaceFile } from "@/utils/workspace/files";
-import { localLink } from "@/utils/workspace/download";
 
 const maxBytes = 20 * 1024 * 1024;
 const require = createRequire(import.meta.url);
@@ -25,7 +19,6 @@ const require = createRequire(import.meta.url);
 export function recordInstalledAt(type: PluginInstallType, name: string) {
   // ACT: 记录最近一次成功安装（含更新）；卸载后重装会覆盖旧时间，配置和内容编辑不修改此记录。
   conf.set("pluginInstalledAt", { ...conf.get("pluginInstalledAt", {}), [`${type}:${name}`]: Date.now() });
-  if (type === "node" || type === "tool" || type === "ext") notifyModelCatalogChange();
 }
 
 export function getMarketIdentifiers(type: PluginInstallType, name: string) {
@@ -141,19 +134,15 @@ export async function installNode(fileName: string, source: string, force = fals
   if (!source.trim()) invalid("节点文件内容为空，请重新上传节点脚本");
   if (Buffer.byteLength(source, "utf8") > maxBytes) invalid("节点文件不能超过 20 MB", 413);
   const name = fileName.slice(0, -7);
-  const binding = nodeBinding(name);
-  if (binding === null || binding?.asset) invalid("该节点由部署清单管理，请先在模块管理中切换到标准版本", 409);
   if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(source)) {
     invalid("节点文件实际是 HTML 网页，不是节点脚本，请重新上传构建生成的 .umd.js 文件");
   }
   // ACT: 仅静态检查脚手架约定和语法，确认安装后由画布加载执行。
-  if (!source.includes("toonflowNodeHost")) invalid("文件不是兼容的 Toonflow 节点，请使用节点脚手架构建生成的 .umd.js 文件");
+  if (!source.includes("toonflowNodeHost")) invalid("文件不是兼容的名导漫剧创客AI 节点，请使用节点脚手架构建生成的 .umd.js 文件");
   if (!source.includes(`toonflowNodes.${name}`)) invalid(t`文件名与节点导出名不一致：${fileName} 需要导出 toonflowNodes.${name}，请按实际节点名修改文件名`);
   try { new Bun.Transpiler({ loader: "js" }).scan(source); }
   catch { invalid("节点脚本语法无效，请重新构建并上传完整的 .umd.js 文件"); }
-  parseNodeDeclaration(source);
   parseNodeServerTool(source, name);
-  parseNodeModels(source);
   const directory = resolve(dirname(conf.path), "nodes");
   await mkdir(directory, { recursive: true });
   if ((await lstat(directory)).isSymbolicLink()) invalid("节点目录不能是符号链接", 403);
@@ -167,35 +156,7 @@ export async function installNode(fileName: string, source: string, force = fals
     await writeWorkspaceFile(path, source, !current);
     recordInstalledAt("node", name);
   } finally { release(); }
-  return { name, revision: createHash("sha256").update(source).digest("hex") };
-}
-
-export async function installPanel(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
-  const name = panelNameFromFile(fileName);
-  if (!name) invalid("面板文件名无效，请选择小驼峰命名的 .panel.js 文件");
-  if (Buffer.byteLength(source, "utf8") > maxBytes) invalid("面板文件不能超过 20 MB", 413);
-  const metadata = validatePanelSource(source, name);
-  if (marketVersion !== undefined && marketVersion.trim() !== metadata.version) invalid("面板文件版本与插件市场不一致，请刷新后重试", 409);
-  await mkdir(panelDirectory, { recursive: true });
-  return updatePanel(name, async state => {
-    const installed = state.removed ? undefined : state.file;
-    if (installed && !force) {
-      let version: string | undefined;
-      if (installed.size <= maxBytes) {
-        const previous = await readFile(state.path, "utf8");
-        try { version = parsePanel(previous, name).version; }
-        catch { /* 无有效版本的面板只允许明确强制安装。 */ }
-      }
-      requireNewerVersion(version, metadata.version, t`面板“${name}”`);
-    }
-    signal?.throwIfAborted();
-    // 新安装的面板需手动启用，更新则保留之前的启停状态。
-    if (!installed && state.enabled) await unlink(state.enabledPath);
-    await writeWorkspaceFile(state.path, source, !state.file);
-    if (state.removed) await unlink(state.removedPath);
-    recordInstalledAt("panel", name);
-    return { name, revision: createHash("sha256").update(source).digest("hex") };
-  });
+  return { name };
 }
 
 export async function installExt(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
@@ -227,7 +188,7 @@ export async function installExt(fileName: string, source: string, force = false
     await unlink(resolve(extDirectory, `${name}.removed`)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
     recordInstalledAt("ext", name);
   } finally { release(); }
-  return { name, revision: Bun.hash(source).toString(16) };
+  return { name };
 }
 
 export async function installTool(fileName: string, source: string, force = false, marketVersion?: string, signal?: AbortSignal) {
@@ -260,7 +221,7 @@ export async function installTool(fileName: string, source: string, force = fals
     delete require.cache[path];
     recordInstalledAt("tool", name);
   } finally { release(); }
-  return { name, revision: createHash("sha256").update(source).digest("hex") };
+  return { name };
 }
 
 export function skillPath(value: string, directory = false) {
@@ -510,32 +471,26 @@ export async function installSkill(fileName: string, bytes: Uint8Array, force = 
 export async function installRemotePlugin(type: PluginInstallType, url: string, fileName?: string, force = false, marketVersion?: string, signal?: AbortSignal, marketIdentifier?: string, allowTerminal = false) {
   signal?.throwIfAborted();
   marketIdentifier = marketIdentifier?.trim();
-  // 本站直接提供的链接（例如本站插件市场的插件）不经网络下载；这类链接总是带着文件名。
-  const localFile = localLink(url);
-  const address = localFile ? undefined : remoteAddress(url);
+  const address = remoteAddress(url);
   if (fileName === undefined) {
-    if (!address) invalid("缺少插件文件名");
     try { fileName = decodeURIComponent(address.pathname.split("/").at(-1) ?? ""); }
     catch { return invalid("下载地址中的文件名编码无效，请重新生成下载链接"); }
   }
-  const patterns = { node: /^[a-z][a-zA-Z0-9]*\.umd\.js$/, panel: /^[a-z][a-zA-Z0-9]{0,89}\.panel\.js$/, ext: /^(?:[a-z][a-zA-Z0-9]*\.ext\.js|ext-[a-z][a-zA-Z0-9]*\.umd\.js)$/, tool: /^[a-z][a-zA-Z0-9]*\.tool\.js$/, skill: /\.(md|zip|tar|tar\.gz|tgz)$/i, provider: /^[a-z][a-zA-Z0-9]*\.ts$/, agent: /^[a-z][a-zA-Z0-9]*\.agent\.zip$/ };
-  const examples = { node: "audioNode.umd.js", panel: "myPanel.panel.js", ext: "image.ext.js", tool: "exampleTool.tool.js", skill: "example.zip、SKILL.md、example.tar、example.tar.gz 或 example.tgz", provider: "exampleProvider.ts", agent: "exampleTeam.agent.zip" };
-  if (!Object.hasOwn(patterns, type)) invalid("不支持此插件类型，可选值为 node、panel、ext、tool、skill、provider、agent");
+  const patterns = { node: /^[a-z][a-zA-Z0-9]*\.umd\.js$/, ext: /^(?:[a-z][a-zA-Z0-9]*\.ext\.js|ext-[a-z][a-zA-Z0-9]*\.umd\.js)$/, tool: /^[a-z][a-zA-Z0-9]*\.tool\.js$/, skill: /\.(md|zip|tar|tar\.gz|tgz)$/i, provider: /^[a-z][a-zA-Z0-9]*\.ts$/, agent: /^[a-z][a-zA-Z0-9]*\.agent\.zip$/ };
+  const examples = { node: "audioNode.umd.js", ext: "image.ext.js", tool: "exampleTool.tool.js", skill: "example.zip、SKILL.md、example.tar、example.tar.gz 或 example.tgz", provider: "exampleProvider.ts", agent: "exampleTeam.agent.zip" };
+  if (!Object.hasOwn(patterns, type)) invalid("不支持此插件类型，可选值为 node、ext、tool、skill、provider、agent");
   if (!fileName) invalid(t`下载地址缺少文件名，请使用指向文件的地址，例如 ${examples[type]}`);
   if (fileName.length > 128 || /[\\/]/.test(fileName)) invalid("插件文件名无效，不能包含目录路径或超过 128 字符");
   if (!patterns[type].test(fileName)) invalid(t`下载文件名“${fileName.slice(0, 128)}”不符合 ${type} 类型规范，文件名示例：${examples[type]}；改名后请重新生成下载链接`);
-  const limit = type === "provider" ? 2 * 1024 * 1024 : maxBytes;
-  const bytes = localFile ? await localFile(limit)
-    : await download(url, limit, { node: "节点", panel: "面板", ext: "文件扩展", tool: "工具", skill: "技能", provider: "供应商", agent: "团队" }[type], signal);
+  const bytes = await download(url, type === "provider" ? 2 * 1024 * 1024 : maxBytes, { node: "节点", ext: "文件扩展", tool: "工具", skill: "技能", provider: "供应商", agent: "团队" }[type], signal);
   signal?.throwIfAborted();
   // ACT: 市场更新以卡片版本比较已安装文件的内部版本；其他入口沿用待安装文件版本。
-  let result: { name: string; revision?: string };
+  let result: { name: string };
   if (type === "agent") result = await (await import("@/utils/teams/install")).installTeam(fileName, bytes, force, marketVersion);
   else if (type === "skill") result = await installSkill(fileName, bytes, force, marketVersion, signal, marketIdentifier);
   else {
     const source = decodeText(bytes);
     result = type === "node" ? await installNode(fileName, source, force, marketVersion, signal)
-      : type === "panel" ? await installPanel(fileName, source, force, marketVersion, signal)
       : type === "ext" ? await installExt(fileName, source, force, marketVersion, signal)
       : type === "tool" ? await installTool(fileName, source, force, marketVersion, signal)
       : { name: (await addMediaProvider(source, undefined, allowTerminal)).id };

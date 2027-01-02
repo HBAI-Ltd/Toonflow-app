@@ -1,7 +1,6 @@
 <template>
   <el-dialog
     v-model="visible"
-    class="providerDialog"
     :title="`编辑媒体供应商：${provider?.label ?? ''}`"
     width="min(800px, calc(100vw - 32px))"
     alignCenter
@@ -30,7 +29,7 @@
             </div>
             <div class="actionButtons">
               <el-button text size="small" :icon="IconPlayerPlay" :loading="loadingTestModel === index" :disabled="saving || loadingTestModel !== undefined || item.type === 'text'" :title="item.type === 'text' ? '此处支持图片、视频和音频模型测试' : undefined" :aria-label="`测试模型 ${item.label}`" @click="testModel(index)">测试</el-button>
-              <el-button text size="small" :icon="IconPencil" :disabled="saving" :aria-label="`编辑模型 ${item.label}`" @click="editModel(index)">编辑</el-button>
+              <el-button text size="small" :icon="IconEdit" :disabled="saving" :aria-label="`编辑模型 ${item.label}`" @click="editModel(index)">编辑</el-button>
               <el-button text size="small" type="danger" :icon="IconTrash" :disabled="saving" :aria-label="`删除模型 ${item.label}`" @click="models.splice(index, 1)">删除</el-button>
             </div>
           </div>
@@ -66,9 +65,8 @@ import { translate } from "@toonflow/i18n/vue";
 
 import axios from "axios";
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, toRaw, watch, type Component } from "vue";
-import { IconPlus, IconTrash, IconDeviceFloppy, IconPencil, IconPlayerPlay } from "@tabler/icons-vue";
-import formCreate, { readValidatedForm, type Api } from "@toonflow/forms";
-import { copyProviderRules, providerFormOptions } from "@toonflow/provider-web/providerRules";
+import { IconPlus, IconTrash, IconDeviceFloppy, IconEdit, IconPlayerPlay } from "@tabler/icons-vue";
+import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
 import { modelIcon } from "@toonflow/model-icons";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import type { MediaProvider, MediaProviderModel } from "@toonflow/provider-web/types";
@@ -87,7 +85,7 @@ const saving = ref(false);
 const formApi = shallowRef<Api>();
 const formRules = shallowRef<ReturnType<typeof formCreate.copyRules>>([]);
 const formValues = ref<Record<string, unknown>>({});
-const formOptions = computed(() => ({ ...providerFormOptions(saving.value), appendValue: false }));
+const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, appendValue: false, submitBtn: false, resetBtn: false }));
 const revision = ref("");
 const formError = ref("");
 const testVisible = ref(false);
@@ -180,9 +178,8 @@ async function saveModels() {
   let configSaved = false;
   saving.value = true;
   try {
-    const api = formApi.value;
-    const config = await readValidatedForm(api);
-    if (!config || api !== formApi.value) return;
+    if (!(await formApi.value.validate().then(() => true, () => false))) return;
+    const config = formApi.value.formData();
     if ("apiKey" in config) {
       config.apiKey = typeof config.apiKey === "string" ? config.apiKey.trim() : "";
       if ((config.apiKey as string).length > 8192) throw new Error("API Key 过长");

@@ -194,7 +194,7 @@ export async function rehearsePerformance(document: SceneDocument, loadModel: (a
       scene.add(group);
       sources.set(object.id, group);
       let content: Group;
-      if (object.asset.kind === "primitive") content = createPrimitive(object.asset, object.color, object.scriptLook);
+      if (object.asset.kind === "primitive") content = createPrimitive(object.asset, object.color);
       else if (!object.asset.path && (object.asset.model || object.asset.recipe || object.asset.blueprint)) {
         const model = resolveAssetModel(object.asset);
         if (!model) throw new Error("预演素材缺少可用模型定义：" + object.name);
@@ -221,7 +221,7 @@ export async function rehearsePerformance(document: SceneDocument, loadModel: (a
     for (const object of draft.objects) {
       const source = sources.get(object.id);
       if (!source || object.navigation || moving.has(object.id)) continue;
-      for (const part of transformCollisionShape(createCollisionShape(source), source.matrixWorld).parts) obstacles.push(part.bounds);
+      obstacles.push(...transformCollisionShape(createCollisionShape(source), source.matrixWorld).parts.map(part => part.bounds));
     }
     for (const track of tracks) for (const clip of track.clips ?? []) {
       if (clip.enabled === false || clip.kind !== "attach" || !clip.bone) continue;

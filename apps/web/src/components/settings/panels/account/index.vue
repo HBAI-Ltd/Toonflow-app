@@ -1,10 +1,10 @@
 <template>
-  <div class="accountPanel" :class="{ quickStart }">
+  <div class="accountPanel">
     <div v-if="account" class="overview" :aria-busy="overviewLoading">
       <section class="profileCard" aria-label="当前账户">
-        <div class="profileIcon"><img :src="logoUrl" alt="Toonflow" /></div>
+        <div class="profileIcon"><img :src="logoUrl" alt="名导漫剧创客AI" /></div>
         <div class="profileInfo">
-          <h3>{{ account.nickname || "Toonflow 账号" }}</h3>
+          <h3>{{ account.nickname || "名导漫剧创客AI 账号" }}</h3>
           <p v-if="account.contact">{{ account.contact }}</p>
         </div>
         <div class="profileActions">
@@ -95,13 +95,11 @@
     <section v-else class="authSection" aria-label="登录与注册">
       <div class="authContent">
         <header class="authHeader">
-          <template v-if="!quickStart">
-            <div class="authLogo"><img :src="logoUrl" alt="Toonflow" /></div>
-            <div class="authInfo">
-              <h3>Toonflow</h3>
-              <p>登录后直接使用 Toonflow</p>
-            </div>
-          </template>
+          <div class="authLogo"><img :src="logoUrl" alt="名导漫剧创客AI" /></div>
+          <div class="authInfo">
+            <h3>名导漫剧创客AI</h3>
+            <p>登录后直接使用名导漫剧创客AI</p>
+          </div>
           <el-segmented v-model="authTab" class="authTabs" :options="authOptions" :disabled="submitting" block aria-label="登录或注册" />
         </header>
         <el-form v-if="authTab === 'login'" class="authForm" labelPosition="top" :disabled="submitting" @submit.prevent="submitLogin">
@@ -158,9 +156,9 @@ import { ElMessage } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
 import { IconChartBar, IconCreditCard, IconExternalLink, IconGift, IconLogout, IconRefresh, IconWallet } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
-import type { Captcha, Login, PreviewData, UsageStatistics } from "@toonflow/contracts/channel";
+import type { Captcha, Login, PreviewData, UsageStatistics } from "@toonflow/server/channel";
 import http from "@/lib/http";
-import { refreshToonflowProvider, saveSettings, settings, toonflowAccountToken, toonflowProviderError, toonflowProviderLoading } from "@/stores/settings";
+import { refreshToonflowProvider, saveSettings, settings, toonflowProviderError, toonflowProviderLoading } from "@/stores/settings";
 import smsCodeButton from "./smsCodeButton.vue";
 import forgotPasswordDialog from "./forgotPasswordDialog.vue";
 import accountChart from "./accountChart.vue";
@@ -174,14 +172,18 @@ type AccountData = {
   contact?: string;
 };
 
-const props = withDefaults(defineProps<{ visible?: boolean; quickStart?: boolean }>(), { visible: true });
+const props = withDefaults(defineProps<{ visible?: boolean }>(), { visible: true });
 const emit = defineEmits<{ loggedIn: [] }>();
 const account = computed<AccountData | null>(() => {
   const saved = settings.value.toonflowAccount as Partial<Login> | null | undefined;
-  if (!toonflowAccountToken.value || typeof saved?.info?.userName !== "string" || typeof saved.info.phone !== "string") return null;
+  if (!saved || typeof saved.token !== "string" || !saved.token.trim()
+    || typeof saved.info?.userName !== "string" || typeof saved.info.phone !== "string") return null;
   return { nickname: saved.info.userName, contact: saved.info.phone };
 });
-const accountToken = computed(() => account.value ? toonflowAccountToken.value : "");
+const accountToken = computed(() => {
+  const saved = settings.value.toonflowAccount as Partial<Login> | null | undefined;
+  return account.value && typeof saved?.token === "string" ? saved.token.trim() : "";
+});
 const accountTab = ref("overview");
 const catalog = ref<InstanceType<typeof modelCatalog>>();
 const modelsLoading = ref(false);
@@ -430,78 +432,67 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .accountPanel {
-  &:not(.quickStart) { padding-inline: 4px; }
+  padding: 0 4px 24px;
 
   .overview {
-    container-type: inline-size;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 16px;
 
     .profileCard {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
-      padding: 12px 16px;
+      gap: 14px;
+      padding: 18px;
       border: 1px solid var(--el-border-color-light);
       border-radius: var(--ui-radius-large);
       background: var(--el-fill-color-extra-light);
 
       .profileActions {
         display: flex;
+        flex-shrink: 0;
         flex-wrap: wrap;
         justify-content: flex-end;
-        max-width: 100%;
-        margin-inline-start: auto;
+        margin-left: auto;
       }
 
       .profileIcon {
         display: grid;
         place-items: center;
         flex-shrink: 0;
-        width: 40px;
-        height: 40px;
+        width: 48px;
+        height: 48px;
         border-radius: var(--ui-radius);
         background: var(--el-fill-color-light);
 
         img {
-          width: 28px;
-          height: 28px;
+          width: 34px;
+          height: 34px;
           object-fit: contain;
-
-          .dark & { filter: invert(1); }
         }
       }
 
       .profileInfo {
-        flex: 1 1 9em;
+        flex: 1;
         min-width: 0;
 
         h3 { margin: 0; color: var(--el-text-color-primary); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-        p { margin: 2px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+        p { margin: 6px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
       }
     }
 
     .accountTabs {
       display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 12px;
+      gap: 16px;
       min-width: 0;
 
       .tabSwitch {
         --el-border-radius-base: var(--ui-radius);
         justify-self: start;
-        max-width: 100%;
-        overflow-x: auto;
       }
 
       .overviewContent {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
-
-        > .el-alert, .summaryGrid { grid-column: 1 / -1; }
+        gap: 16px;
 
         .summaryGrid {
           display: grid;
@@ -509,14 +500,11 @@ onBeforeUnmount(() => {
           gap: 12px;
 
           .summaryCard {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            align-content: flex-start;
-            justify-content: space-between;
-            gap: 10px;
+            display: grid;
+            justify-items: start;
+            gap: 14px;
             min-width: 0;
-            padding: 15px;
+            padding: 18px;
             border: 1px solid var(--el-border-color-light);
             border-radius: var(--ui-radius-large);
             background: var(--el-fill-color-extra-light);
@@ -533,36 +521,32 @@ onBeforeUnmount(() => {
 
             strong {
               color: var(--el-text-color-primary);
-              font-size: 24px;
-              line-height: 32px;
+              font-size: 26px;
               font-variant-numeric: tabular-nums;
               overflow-wrap: anywhere;
             }
 
             .rechargeButton {
-              margin-inline-start: auto;
-              padding-inline: 12px;
+              width: 100%;
+              min-height: 36px;
               font-weight: 600;
             }
           }
         }
 
         .usageCard, .trendCard {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-          padding: 16px;
+          padding: 18px;
           border: 1px solid var(--el-border-color-light);
           border-radius: var(--ui-radius-large);
 
-          h3 { margin: 0 0 14px; color: var(--el-text-color-primary); font-size: 14px; }
+          h3 { margin: 0 0 18px; color: var(--el-text-color-primary); font-size: 14px; }
 
           .chartHeader {
-            margin-top: 10px;
-            padding-bottom: 6px;
+            margin-top: 24px;
+            padding-bottom: 12px;
             border-bottom: 1px solid var(--el-border-color-lighter);
             color: var(--el-text-color-regular);
-            font-size: 12px;
+            font-size: 13px;
           }
 
           .usageMetrics {
@@ -573,7 +557,7 @@ onBeforeUnmount(() => {
 
             > div {
               display: grid;
-              gap: 4px;
+              gap: 8px;
               min-width: 0;
 
               dt { color: var(--el-text-color-secondary); font-size: 12px; }
@@ -613,8 +597,6 @@ onBeforeUnmount(() => {
             width: 32px;
             height: 32px;
             object-fit: contain;
-
-            .dark & { filter: invert(1); }
           }
         }
 
@@ -696,23 +678,14 @@ onBeforeUnmount(() => {
     }
   }
 
-  @container (max-width: 640px) {
-    .overview .accountTabs .overviewContent {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-
-  @container (max-width: 540px) {
+  @media (max-width: 700px) {
     .overview {
-      .profileCard {
-        padding: 12px;
-        .profileActions .el-button { padding-inline: 8px; margin: 0; }
+      .profileCard { flex-wrap: wrap; padding: 14px; }
+      .accountTabs .overviewContent {
+        .summaryGrid { grid-template-columns: minmax(0, 1fr); }
+        .usageCard .usageMetrics { grid-template-columns: minmax(0, 1fr); }
       }
-      .accountTabs .overviewContent .summaryGrid { grid-template-columns: minmax(0, 1fr); }
     }
-  }
-  @container (max-width: 320px) {
-    .overview .accountTabs .overviewContent .usageCard .usageMetrics { grid-template-columns: minmax(0, 1fr); }
   }
 }
 </style>

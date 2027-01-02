@@ -1,43 +1,50 @@
 <template>
-  <el-dialog v-model="visible" class="settingsDialog" data-theme-part="settings" title="设置" width="min(1080px, calc(100vw / var(--controlZoom) - 32px))" alignCenter appendToBody @open="dialogOpen">
-    <div class="settings" :class="{ memberSettings: publicWeb }">
+  <el-dialog v-model="visible" class="settingsDialog" title="设置中心" width="min(1180px, calc(100vw - 32px))" alignCenter appendToBody>
+    <div class="settings">
       <aside class="sidebar" aria-label="设置分类">
-        <template v-for="item in settingsPanels" :key="item.id">
-          <h3 v-if="item.groupLabel" class="settingsGroupLabel">{{ item.groupLabel }}</h3>
-          <button
-            class="settingsItem"
-            type="button"
-            :disabled="item.disabled"
-            :title="disabledReason(item.id) ?? item.label"
-            :aria-label="item.id === 'about' && hasDesktopUpdate ? `${item.label}，有新版本可用` : item.label"
-            :aria-pressed="activePanel.id === item.id"
-            @click="openPanel(item.id)">
-            <el-badge class="panelIcon" isDot :hidden="item.id !== 'about' || !hasDesktopUpdate">
-              <component :is="item.icon" :size="18" aria-hidden="true" />
-            </el-badge>
-            <span class="itemLabel">{{ item.label }}</span>
-          </button>
-        </template>
+        <div class="consoleBrand">
+          <span class="brandSymbol" aria-hidden="true"><icon-settings :size="22" /></span>
+          <span class="brandCopy"><strong>TOONFLOW</strong><small>DIRECTOR CONSOLE</small></span>
+        </div>
+        <div class="consoleStatus"><span class="statusLight" aria-hidden="true"></span><span>创作控制台</span><small>ACTIVE</small></div>
+        <div class="settingsNavigation">
+          <template v-for="item in settingsPanels" :key="item.id">
+            <h3 v-if="item.groupLabel" class="settingsGroupLabel">{{ item.groupLabel }}</h3>
+            <button
+              class="settingsItem"
+              type="button"
+              :aria-label="item.id === 'about' && hasDesktopUpdate ? `${item.label}，有新版本可用` : item.label"
+              :aria-pressed="activePanel.id === item.id"
+              @click="activePanel = item">
+              <el-badge class="panelIcon" isDot :hidden="item.id !== 'about' || !hasDesktopUpdate">
+                <component :is="item.icon" :size="18" aria-hidden="true" />
+              </el-badge>
+              <span>{{ item.label }}</span>
+            </button>
+          </template>
+        </div>
+        <div class="sidebarFooter"><span>CONTROL DECK</span><i aria-hidden="true"></i><small>控制中心</small></div>
       </aside>
       <section class="content" :aria-label="activePanel.label" tabindex="0">
-        <header class="panelHeading" :class="{ compact: !publicWeb && activePanel.id === 'account' }">
-          <h2 class="panelTitle">{{ activePanel.label }}</h2>
+        <header class="panelHeader">
+          <div class="panelHeading">
+            <div class="panelEyebrow"><span aria-hidden="true"></span>CONTROL / {{ activePanel.id.toUpperCase() }}</div>
+            <h2 class="panelTitle">{{ activePanel.label }}</h2>
+          </div>
+          <div class="panelState"><span aria-hidden="true"></span>模块已就绪</div>
         </header>
-        <div ref="panelContent" class="panelContent">
-          <keep-alive :include="publicWeb ? [] : 'personalization,multiTenant'">
-            <component :is="userAccount" v-if="publicWeb && activePanel.id === 'account'" :request="http" :modules="memberModules" :userName="currentUser?.userName ?? ''" :role="currentUser?.role" :visible="visible" @loggedOut="loggedOut">
-              <template #actions>
-                <providerCostSettings v-if="balanceFeature && catalogFeature" providerId="multiTenant" :providerLabel="brandName" />
-              </template>
-            </component>
-            <component
-              v-else
-              :is="activePanel.component"
-              :key="activePanel.id"
-              v-bind="
-                ['account', 'pluginMarket', 'languageModel', 'mediaModel', 'personalization', 'deviceLink'].includes(activePanel.id) ? { visible } : {}
-              " />
-          </keep-alive>
+        <div class="panelContent">
+          <transition name="el-fade-in" mode="out-in">
+            <keep-alive include="personalization">
+              <userAccount v-if="publicWeb && activePanel.id === 'account'" :request="http" :userName="currentUser?.userName ?? ''" :role="currentUser?.role" @loggedOut="loggedOut" />
+              <component
+                v-else
+                :is="activePanel.component"
+                v-bind="
+                  ['account', 'pluginMarket', 'languageModel', 'mediaModel', 'personalization', 'deviceLink'].includes(activePanel.id) ? { visible } : {}
+                " />
+            </keep-alive>
+          </transition>
         </div>
       </section>
     </div>
@@ -46,16 +53,13 @@
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
-import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch, type Component } from "vue";
-import { memberModules, tenantWeb } from "@/pages/multiTenant/modules";
-import { useTenantFeature, useTenantItems } from "@/pages/multiTenant/tenantUi";
-import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
-import providerCostSettings from "./panels/mediaModel/providerCostSettings.vue";
-import multiTenant from "./panels/multiTenant/index.vue";
+import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
+import userAccount from "@toonflow/multi-tenant-user-web/account";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
-import { brandName, currentUser, publicWeb } from "@/stores/multiTenant";
+import { multiTenantEnabled } from "@/stores/settings";
+import { currentUser, publicWeb } from "@/stores/multiTenant";
 import http from "@/lib/http";
-import { browserOnly, disabledReason } from "@toonflow2/webHook/features";
+import { isMobile } from "@/lib/platform";
 import {
   IconSettings,
   IconPhotoVideo,
@@ -66,18 +70,13 @@ import {
   IconUserCog,
   IconSubtitlesAi,
   IconDevices,
+  IconNetwork,
   IconUserCircle,
   IconUsersGroup,
-  IconDatabase,
-  IconPuzzle,
+  IconActivity,
 } from "@tabler/icons-vue";
 
-const userAccount = computed(() => tenantWeb("memberShell")?.account ?? moduleUnavailable);
-const balanceFeature = useTenantFeature("home.balance");
-const catalogFeature = useTenantFeature("models.catalog");
-const tenantPanels = useTenantItems("settings.panel");
-type SettingsPanel = { id: string; label: string; groupLabel?: string; icon: Component; component: Component; disabled?: boolean };
-const allSettingsPanels: SettingsPanel[] = [
+const allSettingsPanels = [
   { id: "account", label: "账号与余额", icon: IconUserCircle, component: defineAsyncComponent(() => import("./panels/account/index.vue")) },
   { id: "general", label: "通用设置", icon: IconSettings, component: defineAsyncComponent(() => import("./panels/general/index.vue")) },
   {
@@ -96,7 +95,10 @@ const allSettingsPanels: SettingsPanel[] = [
     component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")),
   },
   { id: "mcp", label: "MCP", icon: IconPlugConnected, groupLabel: "通讯", component: defineAsyncComponent(() => import("./panels/mcp/index.vue")) },
-  { id: "deviceLink", label: "设备互联", icon: IconDevices, component: defineAsyncComponent(() => import("./panels/deviceLink/index.vue")) },
+  { id: "network", label: "网络设置", icon: IconNetwork, component: defineAsyncComponent(() => import("./panels/network/index.vue")) },
+  ...(!isMobile
+    ? [{ id: "deviceLink", label: "设备互联", icon: IconDevices, component: defineAsyncComponent(() => import("./panels/deviceLink/index.vue")) }]
+    : []),
   {
     id: "personalization",
     label: "个性化",
@@ -104,257 +106,501 @@ const allSettingsPanels: SettingsPanel[] = [
     groupLabel: "其他",
     component: defineAsyncComponent(() => import("./panels/personalization/index.vue")),
   },
+  {
+    id: "runtimeDiagnostics",
+    label: "运行诊断",
+    icon: IconActivity,
+    groupLabel: "其他",
+    component: defineAsyncComponent(() => import("./panels/runtimeDiagnostics/index.vue")),
+  },
   { id: "developer", label: "开发者选项", icon: IconCode, component: defineAsyncComponent(() => import("./panels/developer/index.vue")) },
-  { id: "storage", get label() { return translate("文件存储"); }, icon: IconDatabase, component: defineAsyncComponent(() => import("./panels/storage/index.vue")) },
-  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: multiTenant },
+  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: defineAsyncComponent(() => import("./panels/multiTenant/developmentNotice.vue")) },
   { id: "about", label: "关于", icon: IconInfoCircle, component: defineAsyncComponent(() => import("./panels/about/index.vue")) },
 ];
-// 设置分类用独立的文案，不和登录框、表格里表示用户名的“账号”共用词条。
-const publicAccountPanel = { ...allSettingsPanels[0]!, get label() { return translate("我的账号"); } };
-const settingsPanels = computed(() => {
-  if (browserOnly) return allSettingsPanels.map(item => ({ ...item, disabled: !!disabledReason(item.id) }));
-  if (!publicWeb.value) return allSettingsPanels;
-  const panels = allSettingsPanels.filter(item => ["account", "general", "about"].includes(item.id))
-    .map(item => item.id === "account" ? publicAccountPanel : item);
-  for (const item of tenantPanels.value) {
-    if (!item.component || panels.some(panel => panel.id === item.key)) continue;
-    panels.push({ id: item.key, label: item.label, icon: IconPuzzle, component: item.component, disabled: item.disabled });
-  }
-  return panels;
-});
+const publicAccountPanel = { ...allSettingsPanels[0]!, get label() { return translate("账号"); } };
+const settingsPanels = computed(() => allSettingsPanels.filter(item => {
+  if (publicWeb.value && currentUser.value?.role === "user") return ["account", "general", "about"].includes(item.id);
+  if (publicWeb.value && ["multiTenant", "deviceLink", "network", "mcp", "developer", "pluginMarket"].includes(item.id)) return false;
+  return !multiTenantEnabled.value || !["languageModel", "mediaModel", "developer"].includes(item.id);
+}).map(item => publicWeb.value && item.id === "account" ? publicAccountPanel : item));
 const activePanel = shallowRef(settingsPanels.value[0]!);
 const visible = defineModel<boolean>({ default: false });
-const panelContent = ref<HTMLElement>();
-let revealing: AbortController | undefined;
-let openSection: string | undefined;
 
 watch(settingsPanels, panels => {
-  const panel = panels.find(item => item.id === activePanel.value.id && !item.disabled);
-  activePanel.value = panel ?? panels[0]!;
-  if (!panel) {
-    openSection = "";
-    void nextTick(() => placeContent(""));
-  }
+  activePanel.value = panels.find(item => item.id === activePanel.value.id) ?? panels[0]!;
 });
-watch([visible, activePanel], () => revealing?.abort());
 
 function loggedOut() { window.location.reload(); }
 
-// section 是面板里某个区块的元素 id（例如账号页的 mySubmissions），打开后把它滚到顶部。
-function openPanel(id: string, section = "") {
-  const panel = settingsPanels.value.find(item => item.id === id && !item.disabled);
+function openPanel(id: string) {
+  const panel = settingsPanels.value.find(item => item.id === id);
   if (!panel) return false;
   activePanel.value = panel;
-  if (visible.value) void nextTick(() => placeContent(section));
-  else {
-    openSection = section;
-    visible.value = true;
-  }
+  visible.value = true;
   return true;
-}
-
-// 普通重开沿用常驻面板的滚动和展开位置。只有明确跳转分类或区块时才重新定位。
-function dialogOpen() {
-  if (openSection === undefined) return;
-  placeContent(openSection);
-  openSection = undefined;
-}
-
-function placeContent(section: string) {
-  revealing?.abort();
-  if (section) revealSection(section);
-  else if (panelContent.value) panelContent.value.scrollTop = 0;
-}
-
-// 区块和它上面的内容要等各自的数据读完才出现或变高，所以在用户自己滚动、点按或按键之前，面板内容每次变化都重新对齐一次。
-function revealSection(section: string) {
-  const container = panelContent.value;
-  if (!container) return;
-  const controller = new AbortController();
-  revealing = controller;
-  const reveal = () => {
-    const target = container.querySelector(`#${CSS.escape(section)}`);
-    if (target) {
-      const bounds = container.getBoundingClientRect();
-      if (bounds.height) container.scrollTop += (target.getBoundingClientRect().top - bounds.top) * container.offsetHeight / bounds.height;
-    }
-  };
-  const observer = new MutationObserver(reveal);
-  observer.observe(container, { childList: true, subtree: true });
-  controller.signal.addEventListener("abort", () => observer.disconnect());
-  for (const name of ["wheel", "touchstart", "pointerdown", "keydown"]) container.addEventListener(name, () => controller.abort(), { passive: true, signal: controller.signal });
-  reveal();
 }
 
 defineExpose({ openPanel });
 </script>
 
+<style lang="scss">
+.settingsDialog {
+  --consoleLine: color-mix(in srgb, var(--el-color-primary) 18%, var(--el-border-color-lighter));
+  --consolePanel: color-mix(in srgb, var(--el-bg-color-overlay) 95%, var(--el-color-primary) 5%);
+  --consoleGlow: color-mix(in srgb, var(--el-color-primary) 16%, transparent);
+  --consoleSpectrum: #64f4d2;
+  overflow: hidden;
+  border: 1px solid var(--consoleLine);
+  border-radius: 18px;
+  background: var(--el-bg-color-overlay);
+  box-shadow: 0 32px 100px rgb(0 0 0 / 24%), 0 0 48px var(--consoleGlow);
+}
+
+.settingsDialog .el-dialog__header {
+  position: relative;
+  margin: 0;
+  padding: 17px 24px;
+  border-bottom: 1px solid var(--consoleLine);
+  background: linear-gradient(90deg, var(--consoleGlow), transparent 45%);
+}
+
+.settingsDialog .el-dialog__header::after {
+  position: absolute;
+  bottom: -1px;
+  left: 24px;
+  width: 112px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--el-color-primary), transparent);
+  content: "";
+}
+
+.settingsDialog .el-dialog__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+.settingsDialog .el-dialog__title::before {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--el-color-primary);
+  background: var(--consoleGlow);
+  box-shadow: 0 0 10px var(--el-color-primary);
+  content: "";
+  transform: rotate(45deg);
+}
+
+.settingsDialog .el-dialog__headerbtn {
+  top: 12px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.settingsDialog .el-dialog__headerbtn:hover {
+  border-color: var(--consoleLine);
+  background: var(--consoleGlow);
+}
+
+.settingsDialog .el-dialog__body { padding: 0; }
+
+html.dark .settingsDialog {
+  --consolePanel: #0d151c;
+  background: #090f14;
+  box-shadow: 0 32px 100px rgb(0 0 0 / 52%), 0 0 54px var(--consoleGlow);
+}
+</style>
+
 <style lang="scss" scoped>
-:global(.settingsDialog.el-dialog) {
-  zoom: calc(var(--controlZoom) / var(--uiZoom));
-  container: settingsDialog / inline-size;
-  background: var(--themeSettingsBackground, var(--el-dialog-bg-color));
-  border-radius: var(--themeSettingsRadius, var(--el-dialog-border-radius));
-  box-shadow: var(--themeSettingsShadow, var(--el-dialog-box-shadow));
-  -webkit-backdrop-filter: blur(var(--themeSettingsBlur));
-  backdrop-filter: blur(var(--themeSettingsBlur));
-  --settingsPrimaryText: var(--themeSettingsText, var(--el-text-color-primary));
-  --settingsRegularText: var(--themeSettingsText, var(--el-text-color-regular));
-  --settingsSecondaryText: var(--themeSettingsText, var(--el-text-color-secondary));
-}
-
-:global(.settingsDialog .el-dialog__title) {
-  color: var(--settingsPrimaryText);
-}
-
 .settings {
-  --el-text-color-primary: var(--settingsPrimaryText);
-  --el-text-color-regular: var(--settingsRegularText);
-  --el-text-color-secondary: var(--settingsSecondaryText);
-  color: var(--el-text-color-regular);
   display: grid;
-  grid-template-columns: fit-content(32%) minmax(0, 1fr);
-  height: min(calc(72vh / var(--controlZoom)), calc(var(--appContentHeight) * var(--uiZoom) / var(--controlZoom) - 100px));
+  grid-template-columns: 212px minmax(0, 1fr);
+  height: min(760px, calc(100dvh - 136px));
+  min-height: 0;
   overflow: hidden;
 
   .sidebar {
-    min-width: 160px;
-    min-height: 0;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-    padding: 2px;
-
-    .settingsGroupLabel {
-      margin: 14px 12px 6px;
-      color: var(--el-text-color-secondary);
-      font-size: 12px;
-      font-weight: 400;
-      line-height: 1.5;
-    }
-
-    .settingsItem {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      width: 100%;
-      padding: 10px 12px;
-      margin-bottom: 4px;
-      border: 0;
-      border-radius: var(--el-border-radius-base);
-      background: transparent;
-      color: var(--el-text-color-regular);
-      font: inherit;
-      text-align: start;
-      cursor: pointer;
-
-      .panelIcon {
-        display: inline-flex;
-        flex-shrink: 0;
-      }
-
-      .itemLabel {
-        min-width: 0;
-        overflow-wrap: break-word;
-      }
-
-      &:disabled {
-        cursor: not-allowed;
-        opacity: 0.55;
-      }
-
-      &:hover:not(:disabled) {
-        background: var(--themeSidebarHover, var(--el-fill-color-light));
-      }
-
-      &[aria-pressed="true"] {
-        background: var(--themeSidebarActive, var(--el-color-primary-light-9));
-        color: var(--themeSidebarActiveText, var(--el-color-primary));
-      }
-
-      &:focus-visible {
-        outline: 2px solid var(--el-color-primary);
-      }
-    }
-  }
-
-  .content {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 0 20px;
+    padding: 22px 14px 14px;
     overflow: hidden;
+    border-right: 1px solid var(--consoleLine);
+    background:
+      radial-gradient(circle at 0 0, var(--consoleGlow), transparent 42%),
+      linear-gradient(180deg, var(--consolePanel), transparent);
 
-    .panelHeading {
-      flex-shrink: 0;
-      margin-bottom: 20px;
-
-      &.compact { margin-bottom: 12px; }
-      .panelTitle { margin: 0; font-size: 18px; }
+    &::before {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(var(--consoleGlow) 1px, transparent 1px),
+        linear-gradient(90deg, var(--consoleGlow) 1px, transparent 1px);
+      background-size: 28px 28px;
+      opacity: 0.16;
+      pointer-events: none;
+      content: "";
+      mask-image: linear-gradient(to bottom, #000, transparent 65%);
     }
 
-    .panelContent {
+    > * { position: relative; z-index: 1; }
+
+    .consoleBrand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      flex-shrink: 0;
+      padding: 0 6px 20px;
+
+      .brandSymbol {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 40px;
+        height: 40px;
+        border: 1px solid var(--el-color-primary);
+        border-radius: 10px;
+        background: var(--consoleGlow);
+        color: var(--el-color-primary);
+        box-shadow: inset 0 0 16px var(--consoleGlow), 0 0 18px var(--consoleGlow);
+
+        &::after {
+          position: absolute;
+          right: -4px;
+          bottom: -4px;
+          width: 10px;
+          height: 10px;
+          border-right: 2px solid var(--consoleSpectrum);
+          border-bottom: 2px solid var(--consoleSpectrum);
+          content: "";
+        }
+      }
+
+      .brandCopy {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+
+        strong {
+          color: var(--el-text-color-primary);
+          font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+          font-size: 14px;
+          letter-spacing: 0.12em;
+        }
+
+        small {
+          color: var(--el-text-color-secondary);
+          font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+          font-size: 8px;
+          letter-spacing: 0.13em;
+          white-space: nowrap;
+        }
+      }
+    }
+
+    .consoleStatus {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+      margin: 0 4px 16px;
+      padding: 8px 10px;
+      border: 1px solid var(--consoleLine);
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--consoleGlow) 45%, transparent);
+      color: var(--el-text-color-secondary);
+      font-size: 10px;
+
+      .statusLight {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--consoleSpectrum);
+        box-shadow: 0 0 8px var(--consoleSpectrum);
+        animation: statusPulse 2.8s ease-in-out infinite;
+      }
+
+      small {
+        margin-left: auto;
+        color: var(--el-color-primary);
+        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        font-size: 8px;
+        letter-spacing: 0.12em;
+      }
+    }
+
+    .settingsNavigation {
       flex: 1;
       min-height: 0;
       overflow-x: hidden;
       overflow-y: auto;
       overscroll-behavior: contain;
-      padding-left: 5px;
-      padding-right: 5px;
-      padding-bottom: 50px;
+      padding: 2px 0 12px;
+      scrollbar-color: var(--consoleLine) transparent;
+      scrollbar-width: thin;
+    }
+
+    .settingsGroupLabel {
+      margin: 18px 10px 7px;
+      color: var(--el-text-color-placeholder);
+      font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      font-size: 9px;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      line-height: 1.5;
+    }
+
+    .settingsItem {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 9px;
+      margin-bottom: 5px;
+      overflow: hidden;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--el-text-color-secondary);
+      font: inherit;
+      font-size: 13px;
+      text-align: start;
+      cursor: pointer;
+      transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease, transform 160ms ease;
+
+      &::before {
+        position: absolute;
+        top: 50%;
+        left: 0;
+        width: 2px;
+        height: 18px;
+        border-radius: 2px;
+        background: var(--el-color-primary);
+        box-shadow: 0 0 10px var(--el-color-primary);
+        content: "";
+        opacity: 0;
+        transform: translateY(-50%) scaleY(0.4);
+        transition: opacity 160ms ease, transform 160ms ease;
+      }
+
+      .panelIcon {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 30px;
+        height: 30px;
+        border: 1px solid var(--consoleLine);
+        border-radius: 7px;
+        background: color-mix(in srgb, var(--el-bg-color-overlay) 80%, transparent);
+        transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+      }
+
+      > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      &:hover {
+        border-color: var(--consoleLine);
+        background: var(--consoleGlow);
+        color: var(--el-text-color-primary);
+        transform: translateX(2px);
+      }
+
+      &[aria-pressed="true"] {
+        border-color: color-mix(in srgb, var(--el-color-primary) 45%, transparent);
+        background: linear-gradient(90deg, var(--consoleGlow), transparent);
+        color: var(--el-color-primary);
+
+        &::before { opacity: 1; transform: translateY(-50%) scaleY(1); }
+        .panelIcon {
+          border-color: var(--el-color-primary);
+          background: var(--consoleGlow);
+          box-shadow: 0 0 14px var(--consoleGlow);
+        }
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--el-color-primary);
+        outline-offset: 2px;
+      }
+    }
+
+    .sidebarFooter {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+      padding: 14px 7px 0;
+      border-top: 1px solid var(--consoleLine);
+      color: var(--el-text-color-placeholder);
+      font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      font-size: 8px;
+      letter-spacing: 0.1em;
+
+      i { flex: 1; height: 1px; background: var(--consoleLine); }
+      small { font-family: inherit; font-size: 8px; letter-spacing: 0; }
     }
   }
 
-  @container settingsDialog (max-width: 636px) {
-    grid-template-columns: 44px minmax(0, 1fr);
+  .content {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 100% 0, var(--consoleGlow), transparent 32%),
+      linear-gradient(var(--consoleGlow) 1px, transparent 1px),
+      linear-gradient(90deg, var(--consoleGlow) 1px, transparent 1px);
+    background-size: auto, 36px 36px, 36px 36px;
+
+    &::before {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background: linear-gradient(180deg, transparent, var(--el-bg-color-overlay) 38%);
+      opacity: 0.72;
+      pointer-events: none;
+      content: "";
+    }
+
+    &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+
+    .panelHeader {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-shrink: 0;
+      padding: 25px 28px 20px;
+      border-bottom: 1px solid var(--consoleLine);
+
+      .panelEyebrow {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--el-text-color-placeholder);
+        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        font-size: 9px;
+        letter-spacing: 0.12em;
+
+        > span {
+          width: 16px;
+          height: 1px;
+          background: var(--el-color-primary);
+          box-shadow: 0 0 6px var(--el-color-primary);
+        }
+      }
+
+      .panelTitle {
+        margin: 7px 0 0;
+        color: var(--el-text-color-primary);
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        line-height: 1.25;
+      }
+
+      .panelState {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        flex-shrink: 0;
+        padding: 7px 10px;
+        border: 1px solid var(--consoleLine);
+        border-radius: 6px;
+        background: var(--consoleGlow);
+        color: var(--el-text-color-secondary);
+        font-size: 10px;
+
+        > span {
+          width: 5px;
+          height: 5px;
+          border-radius: 50%;
+          background: var(--consoleSpectrum);
+          box-shadow: 0 0 7px var(--consoleSpectrum);
+        }
+      }
+    }
+
+    .panelContent {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      min-height: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 24px 28px 64px;
+      scrollbar-color: var(--consoleLine) transparent;
+      scrollbar-width: thin;
+
+      > :deep(.el-fade-in-enter-active),
+      > :deep(.el-fade-in-leave-active) {
+        transition-duration: 140ms;
+      }
+    }
+  }
+
+  @media (max-width: 700px) {
+    grid-template-columns: 64px minmax(0, 1fr);
+    min-height: 0;
 
     .sidebar {
-      min-width: 0;
-      scrollbar-gutter: auto;
+      padding: 16px 9px 10px;
 
-      .settingsGroupLabel, .settingsItem .itemLabel {
-        display: none;
+      .consoleBrand { justify-content: center; padding: 0 0 16px; }
+      .brandCopy,
+      .consoleStatus,
+      .sidebarFooter { display: none; }
+      .settingsGroupLabel {
+        margin: 14px 0 6px;
+        font-size: 8px;
+        letter-spacing: 0;
+        text-align: center;
       }
-
-      .settingsGroupLabel + .settingsItem {
-        margin-top: 12px;
-      }
-
       .settingsItem {
         justify-content: center;
-        padding: 12px 0;
+        min-height: 44px;
+        padding: 6px;
+
+        > span { display: none; }
+        .panelIcon { width: 34px; height: 34px; }
       }
     }
 
     .content {
-      padding-inline: 16px 8px;
-    }
-
-    &.memberSettings {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 12px;
-
-      .sidebar {
-        display: flex;
-        overflow-x: auto;
-
-        .settingsItem {
-          flex: 1 0 auto;
-          width: auto;
-          margin: 0;
-          gap: 6px;
-          padding: 9px 6px;
-
-          .itemLabel { display: inline; white-space: nowrap; }
-        }
-      }
-
-      .content {
-        padding: 0;
-
-        .panelHeading { display: none; }
-      }
+      .panelHeader { padding: 20px 16px 16px; }
+      .panelTitle { font-size: 21px; }
+      .panelState { display: none; }
+      .panelContent { padding: 18px 14px 52px; }
     }
   }
+}
+
+@keyframes statusPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings .settingsItem,
+  .settings .settingsItem::before,
+  .settings .panelIcon { transition: none; }
+  .settings .statusLight { animation: none; }
 }
 </style>

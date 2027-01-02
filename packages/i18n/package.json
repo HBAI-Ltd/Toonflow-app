@@ -5,14 +5,12 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./build": "./src/build.ts",
-    "./node": "./src/node.ts",
+    "./full": "./src/full.ts",
     "./vue": "./src/vue.ts",
     "./vite": "./src/vite.ts",
     "./transform": "./src/transform.ts",
     "./errors": "./src/errors.ts",
-    "./elementPlus": "./src/elementPlus.ts",
-    "./plugin": "./src/plugin.ts"
+    "./elementPlus": "./src/elementPlus.ts"
   },
   "scripts": {
     "extract": "bun src/extract.ts",

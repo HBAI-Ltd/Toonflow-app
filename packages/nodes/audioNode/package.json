@@ -4,8 +4,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./processing": "./src/audioEffects.ts",
-    "./vocalChunks": "./src/vocalChunks.ts",
     "./audioPlayer": "./src/components/audioPlayer.vue",
     "./audioActions": "./src/components/audioActions.vue"
   },
@@ -20,14 +18,10 @@
     "element-plus": "^2.14.5"
   },
   "dependencies": {
-    "@toonflow/plugin-server": "workspace:*",
-    "@toonflow/node-shared": "workspace:*",
-    "@tabler/icons-vue": "^3.46.0",
-    "demucs-web": "1.0.2"
+    "@tabler/icons-vue": "^3.46.0"
   },
   "devDependencies": {
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/node-video": "workspace:*",
+    "@toonflow/node-shared": "workspace:*",
     "@toonflow/ffmpeg": "workspace:*",
     "@toonflow/nodes-scaffold": "workspace:*",
     "typescript": "~6.0.3",

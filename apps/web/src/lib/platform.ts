@@ -22,8 +22,6 @@ export const isDesktop = platformSimulation === "actual" ? actualPlatform.isDesk
 export const isRemoteConnection = actualPlatform.isRemoteConnection;
 export const isLocalDesktop = isDesktop && !isRemoteConnection;
 export const isLocalMobile = isMobile && !isRemoteConnection;
-// ACT: 只在启动时判断是否存在触屏，用于显示触屏专用入口；具体手势仍按每次事件的 pointerType 区分，触屏笔记本接鼠标时不改鼠标操作。
-export const touchScreen = isMobile || window.matchMedia("(any-pointer: coarse)").matches;
 export const isWindows = platformSimulation === "actual" || platformSimulation === "browser" ? actualPlatform.isWindows : platformSimulation === "windowsDesktop";
 export const isMac = platformSimulation === "actual" || platformSimulation === "browser" ? actualPlatform.isMac : platformSimulation === "macDesktop";
 
@@ -34,15 +32,4 @@ export function setPlatformSimulation(value: string) {
   if (value === "actual") url.searchParams.delete("simulatePlatform");
   else url.searchParams.set("simulatePlatform", value);
   window.location.replace(url.href);
-}
-
-// 标题栏的形态，手机端没有标题栏。桌面端的窗口没有系统标题栏，始终按真实系统绘制（Linux 与 Windows 相同）；
-// 浏览器里窗口归浏览器管，不画窗口按钮，模拟桌面平台时才按模拟的系统绘制，便于调试样式。
-export const titleBarPlatform = actualPlatform.isDesktop ? (actualPlatform.isMac ? "mac" : "windows")
-  : isDesktop ? (isMac ? "mac" : "windows")
-  : isMobile ? undefined : "browser";
-
-// 返回窗口坐标中的标题栏高度，与指针坐标和 getBoundingClientRect 一致。
-export function titleBarHeight() {
-  return document.querySelector(".appTitleBar")?.getBoundingClientRect().height ?? 0;
 }

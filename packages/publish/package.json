@@ -1,0 +1,17 @@
+{
+  "name": "@toonflow/publish",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@toonflow/compliance": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

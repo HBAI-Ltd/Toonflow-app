@@ -1,11 +1,13 @@
-import { Box3, type BufferGeometry, Group, InstancedMesh, MathUtils, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from "three";
+import {
+  Box3, BoxGeometry, BufferGeometry, CapsuleGeometry, ConeGeometry, CylinderGeometry,
+  ExtrudeGeometry, Float32BufferAttribute, Group, InstancedMesh, LatheGeometry, MathUtils, Mesh, MeshStandardMaterial,
+  Shape, SphereGeometry, TorusGeometry, Vector2, Vector3,
+} from "three";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { disposeObject } from "./sceneResources";
 import { validateModel } from "./assetLibrary";
-import { partGeometry } from "./modelSurfaces";
-import { surfaceFinish, surfaceFinishes } from "./surfaceKinds";
-import { waterSurfaceName } from "./waterDetail";
+import { createTubeGeometry, tubeSegments } from "./assetModelParts";
 
 const coordinate = z.number().finite().min(-100).max(100);
 const vector = z.strictObject({ x: coordinate, y: coordinate, z: coordinate });
@@ -38,7 +40,6 @@ const partSchema = z.strictObject({
   position: vector.default({ x: 0, y: 0, z: 0 }),
   rotation: z.strictObject({ x: rotation, y: rotation, z: rotation }).default({ x: 0, y: 0, z: 0 }),
   scale: z.strictObject({ x: size, y: size, z: size }).default({ x: 1, y: 1, z: 1 }),
-  bevel: z.number().finite().min(0).max(50).optional().describe("仅box、cylinder：边缘圆角半径（米），不改变外尺寸，自动限制在最短边的一半以内。0保留硬边。"),
   color: z.string().regex(/^#[\da-f]{6}$/i).default("#bac5d3"),
   roughness: z.number().finite().min(0).max(1).optional(),
   metalness: z.number().finite().min(0).max(1).optional(),
@@ -50,12 +51,11 @@ const partSchema = z.strictObject({
   depth: size.optional().describe("仅extrude: 挤出厚度，默认0.2米"),
   path: z.array(vector).min(2).max(64).optional().describe("仅tube: 管道中心路径的局部三维坐标"),
   radius: z.number().finite().min(0.001).max(10).optional().describe("仅tube: 管道半径，默认0.08米"),
-  vertices: z.array(vector).min(3).optional().describe("仅mesh: 局部坐标顶点"),
-  indices: z.array(z.number().int().min(0)).min(3).optional()
+  vertices: z.array(vector).min(3).max(512).optional().describe("仅mesh: 局部坐标顶点"),
+  indices: z.array(z.number().int().min(0).max(511)).min(3).max(3072).optional()
     .describe("仅mesh: 每三个下标组成一个三角形；省略时每三个顶点组成三角形"),
 }).superRefine((part, context) => {
   const issue = (message: string) => context.addIssue({ code: "custom", message });
-  if (part.bevel !== undefined && part.shape !== "box" && part.shape !== "cylinder") issue("bevel仅用于box和cylinder");
   if (part.shape === "lathe" || part.shape === "extrude") {
     if (!part.profile) issue(`${part.shape} 必须提供profile轮廓`);
   } else if (part.profile) issue("profile仅用于lathe或extrude");
@@ -81,28 +81,57 @@ const partSchema = z.strictObject({
     else {
       const indices = part.indices ?? part.vertices.map((_point, index) => index);
       if (indices.length % 3 !== 0) issue("mesh的三角形下标数量必须是3的倍数");
-      const ab = new Vector3(), ac = new Vector3();
+      if (indices.some(index => index >= part.vertices!.length)) issue("mesh下标超出vertices范围");
       for (let index = 0; index + 2 < indices.length; index += 3) {
-        const a = part.vertices[indices[index]!], b = part.vertices[indices[index + 1]!], c = part.vertices[indices[index + 2]!];
-        if (!a || !b || !c) { issue("mesh下标超出vertices范围"); break; }
-        if (ab.subVectors(b, a).cross(ac.subVectors(c, a)).lengthSq() < 1e-16) { issue("mesh不能包含重合或共线的退化三角形"); break; }
+        const points = indices.slice(index, index + 3).map(index => part.vertices![index]);
+        if (points.some(point => !point)) continue;
+        const [a, b, c] = points as [{ x: number; y: number; z: number }, { x: number; y: number; z: number }, { x: number; y: number; z: number }];
+        const ab = new Vector3(b.x - a.x, b.y - a.y, b.z - a.z);
+        const ac = new Vector3(c.x - a.x, c.y - a.y, c.z - a.z);
+        if (ab.cross(ac).lengthSq() < 1e-16) { issue("mesh不能包含重合或共线的退化三角形"); break; }
       }
     }
   } else if (part.vertices || part.indices) issue("vertices和indices仅用于mesh");
 });
 
+function triangleBudget(part: z.infer<typeof partSchema>) {
+  if (part.shape === "mesh") return (part.indices?.length ?? part.vertices?.length ?? 0) / 3;
+  if (part.shape === "lathe") return 48 * Math.max(0, (part.profile?.length ?? 0) - 1);
+  if (part.shape === "extrude") return 4 * (part.profile?.length ?? 0);
+  if (part.shape === "tube") return tubeSegments(part.path?.length ?? 2) * 16;
+  return { box: 12, sphere: 384, cylinder: 64, cone: 32, torus: 576, capsule: 512 }[part.shape];
+}
+
 export const modelSchema = z.strictObject({
   name: z.string().trim().min(1).max(160),
-  parts: z.array(partSchema).min(1),
-});
+  parts: z.array(partSchema).min(1).max(120),
+}).refine(model => model.parts.reduce((count, part) => count + triangleBudget(part), 0) <= 50000, "模型最多50000个三角形，请减少部件或轮廓细节");
 export type ModelDefinition = z.infer<typeof modelSchema>;
 
-export function softenGeneratedParts(parts: ModelDefinition["parts"]) {
-  return parts.map(part => {
-    if (part.bevel !== undefined || (part.shape !== "box" && part.shape !== "cylinder")) return part;
-    const { x, y, z } = part.scale;
-    return { ...part, bevel: Math.min(0.02, Math.min(x, y, z) * 0.04) };
-  });
+function partGeometry(part: ModelDefinition["parts"][number]): BufferGeometry {
+  if (part.shape === "sphere") return new SphereGeometry(0.5, 16, 12);
+  if (part.shape === "cylinder") return new CylinderGeometry(0.5, 0.5, 1, 16);
+  if (part.shape === "cone") return new ConeGeometry(0.5, 1, 16);
+  if (part.shape === "torus") return new TorusGeometry(0.35, 0.15, 12, 24);
+  if (part.shape === "capsule") return new CapsuleGeometry(0.25, 0.5, 6, 16);
+  if (part.shape === "lathe") {
+    const geometry = new LatheGeometry(part.profile!.map(point => new Vector2(point.x, point.y)), 24);
+    geometry.normalizeNormals();
+    return geometry;
+  }
+  if (part.shape === "extrude") {
+    const depth = part.depth ?? 0.2;
+    return new ExtrudeGeometry(new Shape(part.profile!.map(point => new Vector2(point.x, point.y))), { depth, steps: 1, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, -depth / 2);
+  }
+  if (part.shape === "tube") return createTubeGeometry(part);
+  if (part.shape === "mesh") {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new Float32BufferAttribute(part.vertices!.flatMap(point => [point.x, point.y, point.z]), 3));
+    if (part.indices) geometry.setIndex(part.indices);
+    geometry.computeVertexNormals();
+    return geometry;
+  }
+  return new BoxGeometry(1, 1, 1);
 }
 
 // 只登记由此处生成、局部矩阵始终不变的批次。导入模型的实例可能由动画控制。
@@ -118,23 +147,22 @@ export function createModelGroup(definition: ModelDefinition, signal?: AbortSign
   const materials = new Map<string, MeshStandardMaterial>();
   const batches = instanceParts && model.parts.length >= 6 ? new Map<string, Mesh<BufferGeometry, MeshStandardMaterial>[]>() : undefined;
   try {
+    let triangles = 0;
     for (const part of model.parts) {
       signal?.throwIfAborted();
-      const geometryKey = JSON.stringify(part.bevel ? [part.shape, part.bevel, part.scale] : [part.shape, part.profile, part.depth, part.path, part.radius, part.vertices, part.indices]);
+      const geometryKey = JSON.stringify([part.shape, part.profile, part.depth, part.path, part.radius, part.vertices, part.indices]);
       let geometry = geometries.get(geometryKey);
       if (!geometry) {
         geometry = partGeometry(part);
-        // 预演材质按米制三向投影采样，不依赖几何体自带的 UV。
+        // ACT: 程序化材质没有贴图，不输出未使用的UV；今后支持贴图时须保留对应坐标。
         geometry.deleteAttribute("uv");
         geometries.set(geometryKey, geometry);
       }
       const opacity = part.opacity ?? 1;
-      const finish = instanceParts ? surfaceFinish(part.name, model.name, part.metalness) : "plain";
-      const materialKey = JSON.stringify([part.color.toLowerCase(), part.roughness ?? 0.7, part.metalness ?? 0, opacity, part.emissive?.toLowerCase() ?? "#000000", part.emissiveIntensity ?? 1, finish, instanceParts && waterSurfaceName.test(part.name)]);
+      const materialKey = JSON.stringify([part.color.toLowerCase(), part.roughness ?? 0.7, part.metalness ?? 0, opacity, part.emissive?.toLowerCase() ?? "#000000", part.emissiveIntensity ?? 1]);
       let material = materials.get(materialKey);
       if (!material) {
         material = new MeshStandardMaterial({ color: part.color, roughness: part.roughness ?? 0.7, metalness: part.metalness ?? 0, opacity, transparent: opacity < 1, depthWrite: opacity >= 1, emissive: part.emissive ?? "#000000", emissiveIntensity: part.emissiveIntensity ?? 1 });
-        if (instanceParts) surfaceFinishes.set(material, finish);
         materials.set(materialKey, material);
       }
       const mesh = new Mesh(geometry, material);
@@ -149,13 +177,13 @@ export function createModelGroup(definition: ModelDefinition, signal?: AbortSign
         if (parts) parts.push(mesh);
         else batches.set(key, [mesh]);
       }
+      triangles += (geometry.index?.count ?? geometry.getAttribute("position").count) / 3;
     }
+    if (triangles > 50000) throw new Error("模型三角形超过50000，请简化部件");
     group.updateMatrixWorld(true);
     const dimensions = new Box3().setFromObject(group).getSize(new Vector3());
     if (![dimensions.x, dimensions.y, dimensions.z].every(Number.isFinite) || Math.max(dimensions.x, dimensions.y, dimensions.z) > 1000 || dimensions.lengthSq() < 1e-12) throw new Error("模型尺寸无效或超过1000米，请调整局部部件尺寸");
     // ACT: 仅编辑视口的静态部件选择实例化。原网格已计算局部矩阵，几何与材质由新网格继续持有。
-    // 大量重复构件一次性重排，避免逐件从 children 中查找和删除。
-    const merged = new Set<Object3D>();
     if (batches) for (const parts of batches.values()) {
       if (parts.length < 3) continue;
       const first = parts[0]!;
@@ -163,19 +191,11 @@ export function createModelGroup(definition: ModelDefinition, signal?: AbortSign
       modelPartBatches.add(batch);
       batch.name = first.name;
       batch.userData.toonflowPartNames = parts.map(part => part.name);
-      parts.forEach((part, index) => {
-        batch.setMatrixAt(index, part.matrix);
-        merged.add(part);
-      });
+      parts.forEach((part, index) => batch.setMatrixAt(index, part.matrix));
       batch.instanceMatrix.needsUpdate = true;
+      group.remove(...parts);
       group.add(batch);
     }
-    // 此时临时网格还没有交给视口。一次移除全部被实例替代的节点，避免 clear 内部展开整个数组。
-    if (merged.size) group.children = group.children.filter(child => {
-      if (!merged.has(child)) return true;
-      child.parent = null;
-      return false;
-    });
     return group;
   } catch (error) { disposeObject(group); throw error; }
 }

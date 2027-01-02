@@ -1,7 +1,5 @@
 import { mkdirSync, readFileSync, writeAtomicSync } from "@toonflow/file";
 import { resolve } from "node:path";
-import desktopConfig from "../../../electrobun.config";
-import { runtimeLanguageSource } from "./installerLanguages";
 
 type RuntimeEntry = {
   archiveSize: number;
@@ -27,20 +25,18 @@ export default function prepareRuntime() {
     throw new Error(`缺少经过核对的必要运行时元数据：${target}。`);
   }
   const dependencies = JSON.parse(readFileSync(resolve(projectDirectory, ".hutch/dependencies.lock"), "utf8")) as {
-    objects: { type: string; toolchain?: string; platform: string; version: string; relativeRoot: string }[];
+    objects: { type: string; toolchain?: string; platform: string; version: string }[];
   };
-  // Hutch 同时登记构建脚本和应用的 Bun，安装器须使用应用选定的版本。
-  const runtime = dependencies.objects.find(item =>
-    item.type === "toolchain" && item.toolchain === "bun" && item.platform === target && item.version === catalog.version);
-  if (!runtime) throw new Error(`Bun 托管版本与下载校验清单不一致（${target}），请核对 SDK 与 runtimeInfo.json。`);
+  const runtime = dependencies.objects.find(item => item.type === "toolchain" && item.toolchain === "bun" && item.platform === target);
+  if (runtime?.version !== catalog.version) throw new Error(`Bun 托管版本与下载校验清单不一致（${target}），请核对 SDK 与 runtimeInfo.json。`);
   const archiveName = `bun-${platform === "macos" ? "darwin" : platform}-${process.arch === "arm64" ? "aarch64" : "x64"}`;
   const archiveUrl = `https://github.com/oven-sh/bun/releases/download/bun-v${catalog.version}/${archiveName}.zip`;
   const mirrorUrl = `https://cdn.npmmirror.com/binaries/bun/bun-v${catalog.version}/${archiveName}.zip`;
   const sources = [
-    { name: platform === "windows" ? "npmmirror" : "国内镜像（npmmirror）", url: mirrorUrl },
-    { name: platform === "windows" ? "CNPM" : "CNPM 备用线路", url: `https://r.cnpmjs.org/-/binary/bun/bun-v${catalog.version}/${archiveName}.zip` },
-    { name: platform === "windows" ? "GitHub" : "GitHub 官方源", url: archiveUrl },
-    { name: platform === "windows" ? "SourceForge" : "SourceForge 镜像", url: `https://downloads.sourceforge.net/project/bun.mirror/bun-v${catalog.version}/${archiveName}.zip` },
+    { name: "国内镜像（npmmirror）", url: mirrorUrl },
+    { name: "CNPM 备用线路", url: `https://r.cnpmjs.org/-/binary/bun/bun-v${catalog.version}/${archiveName}.zip` },
+    { name: "GitHub 官方源", url: archiveUrl },
+    { name: "SourceForge 镜像", url: `https://downloads.sourceforge.net/project/bun.mirror/bun-v${catalog.version}/${archiveName}.zip` },
   ];
   const info = {
     schemaVersion: 1,
@@ -61,7 +57,6 @@ export default function prepareRuntime() {
     const strings = {
       version: info.version,
       architecture: info.arch,
-      uninstallKey: `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${desktopConfig.app.identifier}.stable`,
       officialAddress: info.archiveUrl,
       mirrorAddress: info.mirrorUrl,
       archiveDigest: info.archiveSha256,
@@ -77,9 +72,8 @@ export default function prepareRuntime() {
       `    internal static readonly string[] sourceNames = { ${sources.map(source => JSON.stringify(source.name)).join(", ")} };`,
       `    internal static readonly string[] sourceAddresses = { ${sources.map(source => JSON.stringify(source.url)).join(", ")} };`,
       "}",
-      runtimeLanguageSource(),
       "",
     ].join("\n"));
   }
-  return { ...info, toolchainRelativeRoot: runtime.relativeRoot };
+  return info;
 }

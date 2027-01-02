@@ -1,7 +1,7 @@
 <template>
   <el-popover
     v-model:visible="visible"
-    :trigger="touchScreen ? 'click' : 'hover'"
+    trigger="hover"
     placement="top"
     :width="280"
     :offset="10"
@@ -35,8 +35,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { AgentContext, AgentStats } from "@toonflow/contracts/agent/types";
-import { touchScreen } from "@/lib/platform";
+import type { AgentContext, AgentStats } from "@toonflow/server/agent/types";
 
 const props = defineProps<{ usage?: AgentContext; stats?: AgentStats; contextWindow: number; disabled: boolean }>();
 const visible = defineModel<boolean>("visible", { default: false });

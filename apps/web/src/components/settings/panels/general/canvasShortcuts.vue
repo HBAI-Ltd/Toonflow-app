@@ -1,7 +1,7 @@
 <template>
   <section class="canvasShortcuts" aria-labelledby="canvasShortcutsTitle">
     <div class="shortcutHeader">
-      <p class="description">将画布平移设为无需按键前，请先把框选节点改成 Shift 等按键。</p>
+      <h3 id="canvasShortcutsTitle">画布快捷键</h3>
       <div class="shortcutActions">
         <el-dropdown trigger="click" @command="changeBindMode" @visibleChange="bindModeVisible = $event">
           <el-button text size="small" aria-label="快捷键绑定方式">
@@ -11,7 +11,7 @@
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="listen" :icon="IconKeyboard">按键录制</el-dropdown-item>
-              <el-dropdown-item command="input" :icon="IconPencil">手动填写</el-dropdown-item>
+              <el-dropdown-item command="input" :icon="IconEdit">手动填写</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -19,8 +19,9 @@
       </div>
     </div>
     <p class="description">
-      {{ bindMode === "listen" ? "点击键帽录制，按 Esc 退出。点击 × 取消绑定，箭头菜单可选择无需按键。" : "填写按键代号，如 Ctrl+KeyG / Alt+KeyG。None 表示无需按键，可写 None / Space。留空取消绑定，按回车或移开焦点保存。" }}
+      {{ bindMode === "listen" ? "点击键帽录制，Esc 退出；右侧 × 取消绑定，箭头菜单可选择无需按键。" : "使用按键代号，如 Ctrl+KeyG / Alt+KeyG；None 表示无需按键，可写 None / Space；留空取消绑定，回车或移开焦点保存。" }}
     </p>
+    <p class="description">将画布平移设为无需按键前，请先把框选节点改成 Shift 等按键。</p>
     <el-form class="shortcutList">
       <el-form-item v-for="field in canvasShortcutFields" :key="`${field.id}:${resetKey}`" class="shortcutItem" :error="issues[field.id]">
         <div class="shortcutRow">
@@ -48,7 +49,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { t, translate } from "@toonflow/i18n/vue";
-import { IconRestore, IconChevronDown, IconChevronUp, IconKeyboard, IconPencil, IconHandTwoFingers, IconMouse } from "@tabler/icons-vue";
+import { IconRestore, IconChevronDown, IconChevronUp, IconKeyboard, IconEdit, IconHandTwoFingers, IconMouse } from "@tabler/icons-vue";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
 import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcutAction } from "@/lib/canvasShortcuts";
 import keyInput from "./keyInput.vue";
@@ -109,7 +110,12 @@ function resetShortcuts() {
     gap: 12px;
     flex-wrap: wrap;
 
-    .description { margin: 0; flex: 1 1 260px; }
+    h3 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--el-text-color-primary);
+    }
 
     .shortcutActions {
       display: flex;
@@ -131,13 +137,12 @@ function resetShortcuts() {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
-    gap: 0 28px;
+    gap: 4px 28px;
 
     .shortcutItem {
       min-width: 0;
       margin: 0;
-      padding: 7px 0;
-      border-top: 1px solid var(--el-border-color-lighter);
+      padding: 5px 0;
 
       :deep(.el-form-item__content) { min-width: 0; }
       :deep(.el-form-item__error) {
@@ -177,7 +182,6 @@ function resetShortcuts() {
       justify-content: space-between;
       gap: 12px;
       min-height: 42px;
-      border-top: 1px solid var(--el-border-color-lighter);
       color: var(--el-text-color-secondary);
       font-size: 12px;
 
@@ -187,19 +191,6 @@ function resetShortcuts() {
 
   @container (max-width: 560px) {
     .shortcutList { grid-template-columns: minmax(0, 1fr); }
-  }
-
-  @container (max-width: 330px) {
-    .shortcutList {
-      .shortcutItem .shortcutRow {
-        flex-direction: column;
-        align-items: stretch;
-        gap: 4px;
-
-        .shortcutInfo { max-width: 100%; }
-      }
-      .gestureRow { flex-wrap: wrap; gap: 4px 12px; padding-block: 8px; }
-    }
   }
 }
 </style>

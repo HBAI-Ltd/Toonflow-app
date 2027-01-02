@@ -1,4 +1,4 @@
-export type SceneDetectorOptions = {
+type SceneDetectorOptions = {
   method: "adaptive" | "content";
   threshold: number;
   minSceneSeconds: number;

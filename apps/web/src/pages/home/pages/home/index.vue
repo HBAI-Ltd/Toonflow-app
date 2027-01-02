@@ -2,10 +2,10 @@
   <div class="homePanel">
     <section class="creationPanel" aria-label="创建项目">
       <div class="brand">
-        <img class="brandLogo" :class="{ customLogo }" :src="brandLogo" :alt="brandName" />
+        <el-image class="brandLogo" :src="logoUrl" fit="contain" alt="名导漫剧创客AI" />
         <h1>今天要做点什么？</h1>
       </div>
-      <div v-if="agentAvailable" class="promptArea">
+      <div class="promptArea">
         <el-card class="promptCard" :class="{ draggingAttachments }" shadow="never" @dragenter.capture="dragEnterAttachments" @dragover.capture="dragOverAttachments" @dragleave.capture="dragLeaveAttachments" @drop.capture="dropAttachments">
           <div v-if="draggingAttachments" class="attachmentDropOverlay" role="status" aria-live="polite">
             <icon-paperclip :size="20" aria-hidden="true" />
@@ -14,28 +14,24 @@
           </div>
           <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="disabled" @change="selectAttachments" />
           <attachmentList v-if="promptAttachments.length" class="promptAttachments" :attachments="promptAttachments" removable restorable :disabled="disabled" @remove="promptAttachments.splice($event, 1)" @restore="restoreAttachment" />
-          <p v-if="agentLimit" class="agentHint">{{ agentLimit }}，单网页版暂不可用。{{ hasWorkspace ? '已选择工作目录，可以新建空白画布。' : '请先选择工作目录，允许浏览器在该文件夹中保存画布和素材。' }}</p>
-          <el-input v-else ref="promptInput" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" resize="none" :disabled="disabled" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
+          <el-input ref="promptInput" v-model="prompt" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" resize="none" :disabled="disabled" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
           <template #footer>
             <div class="composerFooter">
               <div class="composerTools">
-                <el-button v-if="!agentLimit" class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled || !!agentLimit" aria-label="添加附件" :title="agentLimit ?? '添加附件'" @click="attachmentInput?.click()" />
-                <workspacePicker v-if="!publicWeb" ref="promptWorkspacePicker" v-model="workspaceDirectory" :hideTrigger="!!agentLimit && !hasWorkspace" :disabled="disabled" />
+                <el-button class="attachmentButton" text circle :icon="IconPaperclip" :disabled="disabled" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
+                <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="!disabled" :autoAvailable="autoModelSelectionAvailable" :disabled="disabled" />
+                <workspacePicker ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="disabled" />
               </div>
               <div class="sendActions">
-                <modelPopover v-if="!agentLimit" v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="disabled" />
-                <el-button class="sendButton" type="primary" :circle="hasWorkspace && !agentLimit" :icon="hasWorkspace ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled || (hasWorkspace && !canSend)" :aria-label="hasWorkspace ? agentLimit ? '新建空白画布' : '发送' : '选择工作目录'" @click="hasWorkspace ? submit() : promptWorkspacePicker?.chooseDirectory()">
-                  <template v-if="!hasWorkspace || agentLimit" #default>{{ hasWorkspace ? '新建空白画布' : '选择工作目录' }}</template>
+
+                <el-button class="sendButton" type="primary" :circle="!!workspaceDirectory" :icon="workspaceDirectory ? IconArrowUp : IconFolder" :loading="loading" :disabled="disabled" :aria-label="workspaceDirectory ? '发送' : '选择工作目录'" @click="workspaceDirectory ? submit() : promptWorkspacePicker?.chooseDirectory()">
+                  <template v-if="!workspaceDirectory" #default>选择工作目录</template>
                 </el-button>
               </div>
             </div>
           </template>
         </el-card>
-        <p v-if="!hasWorkspace && !agentLimit" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
-        <p v-else-if="needsModel" class="workspaceHint" role="status">
-          {{ missingModelHint }}
-          <el-button link type="primary" size="small" :disabled="disabled" @click="emit('create')">新建空白画布</el-button>
-        </p>
+        <p v-if="!workspaceDirectory" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
       </div>
     </section>
     <section class="previewSection" aria-labelledby="homeProjectsTitle">
@@ -43,7 +39,10 @@
         <h2 id="homeProjectsTitle">项目</h2>
         <button class="moreButton" type="button" @click="emit('showSection', 'projects')">更多<icon-chevron-right :size="16" aria-hidden="true" /></button>
       </div>
-      <projectGrid class="previewGrid" :projects="recentProjects" :disabled="disabled" :loading="loading" @create="emit('create')" @open="emit('open', $event)" />
+      <div class="previewGrid">
+        <projectLaunchCard :disabled="disabled" :loading="loading" @create="emit('create')" />
+        <projectCard v-for="project in recentProjects" :key="project.directory" :project="project" :disabled="disabled" @select="emit('open', project)" />
+      </div>
     </section>
     <section v-if="exploreProjects.length" class="previewSection" aria-labelledby="homeExploreTitle">
       <div class="sectionHeader">
@@ -60,59 +59,48 @@
 
 <script setup lang="ts">
 import { locale, translate } from "@toonflow/i18n/vue";
-import { computed, defineAsyncComponent, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { getReadableFileMimeType, readableFileAccept } from "@toonflow/contracts/documentFormats";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import { findNodeModel } from "@toonflow/nodes-scaffold/nodeAi";
-import type { ExplorePage, ExploreProject } from "@toonflow/contracts/channel";
+import { getReadableFileMimeType, readableFileAccept } from "@toonflow/server/documentFormats";
+import type { ExplorePage, ExploreProject } from "@toonflow/server/channel";
 import { IconArrowUp, IconFolder, IconPaperclip } from "@tabler/icons-vue";
-import modelPopover from "@/components/modelPopover.vue";
+
 import attachmentList from "@/components/agent/attachmentList.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
-import { brandLogo, brandName, customLogo, publicWeb } from "@/stores/multiTenant";
-import { missingModelHint, modelChoices, modelChoicesLoading } from "@/stores/settings";
-import { useTenantFeature } from "@/pages/multiTenant/tenantUi";
-import { disabledReason } from "@toonflow2/webHook/features";
-import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import { getClipboardFiles } from "@/lib/clipboard";
+import modelPopover from "@/components/modelPopover.vue";
+import { findNodeModel, getNodeModelKey } from "@toonflow/nodes-scaffold/nodeAi";
+import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
+import logoUrl from "@toonflow/assets/logo.svg";
+import { autoModelSelectionAvailable, ensureModelChoices, modelChoices } from "@/stores/settings";
+import { useWorkspaceStore, type PendingAgentModel, type Project } from "@/stores/workspace";
 import http from "@/lib/http";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
-import projectGrid from "../projects/projectGrid.vue";
+import projectCard from "../projects/projectCard.vue";
+import projectLaunchCard from "../projects/projectLaunchCard.vue";
 import exploreCard from "../explore/exploreCard.vue";
+import exploreDetail from "../explore/exploreDetail.vue";
 
-const exploreDetail = defineAsyncComponent(() => import("../explore/exploreDetail.vue"));
 const props = defineProps<{ disabled: boolean; loading: boolean }>();
-const agentLimit = disabledReason("agent");
 const emit = defineEmits<{
   // 新建项目卡片不传请求，由外壳选择文件夹新建或打开。
-  create: [request?: { directory: string; prompt: string; attachments: AgentAttachment[]; model: string; reasoningEffort: string }];
+  create: [request?: { directory: string; prompt: string; attachments: AgentAttachment[]; model?: PendingAgentModel }];
   open: [project: Project];
   showSection: [section: string];
 }>();
 const workspaceStore = useWorkspaceStore();
 const pageLifetime = new AbortController();
-const recentProjects = computed(() => workspaceStore.recentProjects.slice(0, 3));
+const recentProjects = computed(() => [...workspaceStore.projectList].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt).slice(0, 3));
 const exploreProjects = shallowRef<ExploreProject[]>([]);
-const tenantCommunity = useTenantFeature("home.community");
-const agentPanel = useTenantFeature("agent.panel");
-const modelCatalog = useTenantFeature("models.catalog");
-const agentAvailable = computed(() => !publicWeb.value || agentPanel.value && modelCatalog.value);
 const selectedProjectId = ref("");
 const promptWorkspacePicker = ref<InstanceType<typeof workspacePicker>>();
 const workspaceDirectory = ref(workspaceStore.project?.directory ?? "");
-// 多租户下不选工作目录：发送时由外壳在服务端新建一个项目。
-const hasWorkspace = computed(() => publicWeb.value || !!workspaceDirectory.value);
 const selectedModel = ref("");
-const needsModel = computed(() => publicWeb.value && !findNodeModel(modelChoices.value, selectedModel.value));
 const reasoningEffort = ref("");
+
 const prompt = ref("");
 const promptInput = ref<InputInstance>();
 const promptAttachments = ref<AgentAttachment[]>([]);
-const pendingPastes = ref(0);
-const hasPrompt = computed(() => !!prompt.value.trim() || !!promptAttachments.value.length);
-const canSend = computed(() => !pendingPastes.value && !needsModel.value && (hasPrompt.value ? !modelChoicesLoading.value : !publicWeb.value));
 const attachmentInput = ref<HTMLInputElement>();
 const attachmentAccept = `image/*,video/*,${readableFileAccept}`;
 const draggingAttachments = ref(false);
@@ -130,32 +118,21 @@ const placeholderPhrases = [
   "从一句话开始，搭建你的创作工作流…",
 ];
 const promptPlaceholder = ref(translate(placeholderPhrases[0]!));
-// 首页常驻：离开首页时停下占位文字的打字动画，免得在后台每几十毫秒重渲染一次。
-const shown = ref(false);
-onActivated(() => { shown.value = true; });
-onDeactivated(() => { shown.value = false; });
 
 onMounted(() => {
-  watch(() => !publicWeb.value || tenantCommunity.value, (available, _, onCleanup) => {
-    exploreProjects.value = [];
-    selectedProjectId.value = "";
-    if (!available) return;
-    const controller = new AbortController();
-    onCleanup(() => controller.abort());
-    void loadExploreProjects(controller.signal);
-  }, { immediate: true });
+  void loadExploreProjects();
+  void ensureModelChoices();
   window.addEventListener("dragend", clearAttachmentDrag, true);
   window.addEventListener("drop", clearAttachmentDrag, true);
   window.addEventListener("blur", clearAttachmentDrag);
-  if (agentLimit) return;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let phraseIndex = 0;
-  watch([() => !!prompt.value, locale, shown, agentAvailable], ([hasInput, , visible, available], _previous, onCleanup) => {
+  watch([() => !!prompt.value, locale], ([hasInput], _previous, onCleanup) => {
     if (reduceMotion) {
       promptPlaceholder.value = translate(placeholderPhrases[0]!);
       return;
     }
-    if (hasInput || !visible || !available) return;
+    if (hasInput) return;
     const segmenter = new Intl.Segmenter(locale.value, { granularity: "grapheme" });
     const phrases = placeholderPhrases.map(phrase => [...segmenter.segment(translate(phrase))].map(part => part.segment));
     let characterCount = 0;
@@ -195,36 +172,52 @@ watch(() => props.disabled, disabled => {
 }, { flush: "sync" });
 
 // 首页只预览前 3 个作品：云端未开放或加载失败时不显示该区块，完整列表、错误提示与重试在探索面板。
-async function loadExploreProjects(signal: AbortSignal) {
+async function loadExploreProjects() {
   try {
-    const result = await http<ExplorePage>({ method: "POST", url: "/api/channel/community/getExploreProjects", signal, data: { limit: 3 } });
-    if (!signal.aborted) exploreProjects.value = result.list.slice(0, 3);
+    const result = await http<ExplorePage>({ method: "POST", url: "/api/channel/community/getExploreProjects", signal: pageLifetime.signal, data: { limit: 3 } });
+    exploreProjects.value = result.list.slice(0, 3);
   } catch (error) {
-    if (!signal.aborted) console.warn("加载探索作品失败", error);
+    if (!pageLifetime.signal.aborted) console.warn("加载探索作品失败", error);
   }
 }
 
-function submit() {
-  if (!canSend.value) return;
-  emit("create", { directory: workspaceDirectory.value, prompt: prompt.value, attachments: [...promptAttachments.value], model: selectedModel.value, reasoningEffort: reasoningEffort.value });
+function resolvePendingModel(): PendingAgentModel | undefined {
+  const choice = findNodeModel(modelChoices.value, selectedModel.value);
+  if (!choice) return undefined;
+  const pending: PendingAgentModel = { providerId: choice.providerId, modelId: choice.modelId };
+  if (choice.routeId) pending.routeId = choice.routeId;
+  if (reasoningEffort.value && choice.reasoningLevels?.includes(reasoningEffort.value as ThinkingLevel)) {
+    pending.reasoningEffort = reasoningEffort.value as ThinkingLevel;
+  }
+  return pending;
 }
 
-async function pasteAttachments(event: ClipboardEvent) {
+function submit() {
+  const model = resolvePendingModel();
+  emit("create", {
+    directory: workspaceDirectory.value,
+    prompt: prompt.value,
+    attachments: [...promptAttachments.value],
+    ...(model ? { model } : {}),
+  });
+}
+
+function pasteAttachments(event: ClipboardEvent) {
   if (props.disabled) return;
-  pendingPastes.value++;
   try {
-    const pending = getClipboardFiles(event, createPastedTextFile);
-    if (!pending) return;
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (!files.length) {
+      const file = createPastedTextFile(event.clipboardData?.getData("text/plain") ?? "");
+      if (file) files.push(file);
+    }
+    if (!files.length) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    const files = await pending;
-    if (!pageLifetime.signal.aborted) addAttachments(files);
+    addAttachments(files);
   } catch (error) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!pageLifetime.signal.aborted) ElMessage.error(error instanceof Error ? error.message : "添加附件失败，请重试");
-  } finally {
-    pendingPastes.value--;
+    ElMessage.error(error instanceof Error ? error.message : "添加附件失败，请重试");
   }
 }
 
@@ -243,7 +236,7 @@ function dragEnterAttachments(event: DragEvent) {
   if (!event.dataTransfer?.types.includes("Files")) return;
   event.preventDefault();
   event.stopPropagation();
-  if (agentLimit || props.disabled) return clearAttachmentDrag();
+  if (props.disabled) return clearAttachmentDrag();
   attachmentDragDepth++;
   draggingAttachments.value = true;
 }
@@ -252,8 +245,8 @@ function dragOverAttachments(event: DragEvent) {
   if (!event.dataTransfer?.types.includes("Files")) return;
   event.preventDefault();
   event.stopPropagation();
-  event.dataTransfer.dropEffect = agentLimit || props.disabled ? "none" : "copy";
-  if (agentLimit || props.disabled) return clearAttachmentDrag();
+  event.dataTransfer.dropEffect = props.disabled ? "none" : "copy";
+  if (props.disabled) return clearAttachmentDrag();
   attachmentDragDepth = Math.max(1, attachmentDragDepth);
   draggingAttachments.value = true;
 }
@@ -274,10 +267,10 @@ function dropAttachments(event: DragEvent) {
 }
 
 function addAttachments(files: File[]) {
-  if (agentLimit || props.disabled) return;
+  if (props.disabled) return;
   for (const file of files) {
     const readableMimeType = getReadableFileMimeType(file.name, file.type);
-    const mimeType = readableMimeType ?? getMediaMimeType(file);
+    const mimeType = readableMimeType ?? file.type.split(";")[0]!.trim().toLowerCase();
     if (!readableMimeType && !/^(image|video)\//.test(mimeType)) {
       ElMessage.warning("只支持图片、视频和受支持的文本或文档文件");
       continue;
@@ -318,33 +311,27 @@ async function restoreAttachment(index: number) {
 
 <style lang="scss" scoped>
 .homePanel {
-  container: homePreview / inline-size;
   max-width: 1040px;
-  margin: clamp(8px, 1.25vh, 16px) auto 0;
+  margin: clamp(32px, 6vh, 64px) auto 0;
 
   .creationPanel {
-    margin-bottom: 26px;
+    margin-bottom: 56px;
 
     .brand {
       display: flex;
       align-items: center;
       gap: clamp(8px, 1vw, 12px);
-      margin-bottom: 14px;
+      margin-bottom: 28px;
 
       .brandLogo {
         flex-shrink: 0;
-        width: clamp(28px, 4cqw, 36px);
-        height: clamp(28px, 4cqw, 36px);
-        object-fit: contain;
-
-        .dark &:not(.customLogo) {
-          filter: invert(1);
-        }
+        width: clamp(28px, 3.4vw, 44px);
+        height: clamp(28px, 3.4vw, 44px);
       }
 
       h1 {
         margin: 0;
-        font-size: clamp(22px, 3.5cqw, 28px);
+        font-size: clamp(22px, 3vw, 34px);
         font-weight: 500;
         line-height: 1.3;
         letter-spacing: -0.5px;
@@ -368,7 +355,7 @@ async function restoreAttachment(index: number) {
         }
 
         :deep(.el-card__body) {
-          padding: 14px 18px 2px;
+          padding: 20px 22px 8px;
         }
 
         .attachmentDropOverlay {
@@ -390,8 +377,6 @@ async function restoreAttachment(index: number) {
           span { color: var(--el-text-color-secondary); font-size: 12px; }
         }
 
-        .agentHint { margin: 0; padding: 4px 0 12px; line-height: 1.7; color: var(--el-text-color-regular); }
-
         .promptAttachments {
           margin-bottom: 12px;
         }
@@ -401,11 +386,11 @@ async function restoreAttachment(index: number) {
           box-shadow: none;
           background: transparent;
           font-size: 15px;
-          line-height: 1.6;
+          line-height: 1.9;
         }
 
         :deep(.el-card__footer) {
-          padding: 6px 14px 14px;
+          padding: 8px 14px 14px;
           border-top: 0;
           background: transparent;
         }
@@ -446,11 +431,18 @@ async function restoreAttachment(index: number) {
               border-radius: calc(var(--ui-radius) * 2);
               color: var(--el-text-color-secondary);
             }
+
+            :deep(.modelPopover) {
+              flex: 0 1 auto;
+              min-width: 0;
+              max-width: 220px;
+
+              .modelButton { height: 36px; }
+            }
           }
 
           .sendActions {
             display: flex;
-            flex-wrap: wrap;
             align-items: center;
             justify-content: flex-end;
             min-width: 0;
@@ -458,15 +450,6 @@ async function restoreAttachment(index: number) {
             margin-inline-start: auto;
             gap: 8px;
 
-            .modelSelect {
-              min-width: 0;
-              max-width: min(100%, 280px);
-
-              :deep(.modelButton) {
-                height: 36px;
-                border-radius: calc(var(--ui-radius) * 2);
-              }
-            }
 
             .sendButton {
               flex-shrink: 0;
@@ -478,14 +461,12 @@ async function restoreAttachment(index: number) {
             }
           }
 
-          @container homePreview (max-width: 500px) {
+          @media (max-width: 560px) {
             .composerTools { flex-basis: 100%; }
 
             .sendActions {
               width: 100%;
-              justify-content: space-between;
-
-              .modelSelect { flex: 1 1 120px; }
+              justify-content: flex-end;
             }
           }
         }
@@ -505,15 +486,14 @@ async function restoreAttachment(index: number) {
   }
 
   .previewSection {
-    margin-bottom: 22px;
+    margin-bottom: 40px;
 
     .sectionHeader {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      margin-bottom: 12px;
+      margin-bottom: 16px;
 
       h2 {
         margin: 0;
@@ -547,25 +527,13 @@ async function restoreAttachment(index: number) {
       }
     }
 
+    // 最宽 1040px 时项目区排 4 列（新建卡片加最近 3 个项目），卡片接近正方形；探索区 3 个作品排满一行。
     .previewGrid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+      gap: 16px;
 
-      @container homePreview (width < 684px) {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      @container homePreview (width < 336px) {
-        grid-template-columns: 1fr;
-      }
-
-      &.exploreGrid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-
-        @container homePreview (width < 564px) {
-          grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
-        }
-      }
+      &.exploreGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
     }
   }
 }

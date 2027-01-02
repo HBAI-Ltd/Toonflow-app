@@ -1,6 +1,5 @@
 <template>
   <el-dialog
-    v-if="dialogMounted"
     v-model="visible"
     :title="actionLabels[action]"
     :width="action === 'trim' ? '760px' : '520px'"
@@ -14,7 +13,8 @@
     :style="{ maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(94vh - 12px)', overflow: 'auto' }">
     <div class="videoActionPanel nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
       <template v-if="action === 'trim'">
-        <videoPlayer class="clipPreview" :src="src" readOnly label="截取片段预览" @loadedmetadata="preview = $event.target as HTMLVideoElement" @ready="readDuration" />
+        <p v-if="preparingPreview || previewError" class="actionHint" role="status">{{ preparingPreview ? '正在生成兼容预览…' : previewError }}</p>
+        <video ref="preview" class="clipPreview" :src="playbackSrc" controls playsinline preload="auto" aria-label="截取片段预览" @loadeddata="readDuration" @timeupdate="readTime" @play="playSelection" @error="duration = 0; handleError($event)" />
         <div class="clipTimeline" :class="{ unavailable: processing || !duration }">
           <div class="timelineHeader">
             <span>拖动左右边界，选择保留的片段</span>
@@ -22,7 +22,11 @@
           </div>
           <div class="timelineBody">
             <div ref="track" class="frameTrack" @pointerdown="seekTrack">
-              <videoFilmstrip :src="visible ? frameSrc : ''" :duration="duration" />
+              <div class="filmstrip" aria-hidden="true">
+                <div v-for="index in frameCount" :key="index" class="frameCell">
+                  <img v-if="frames[index - 1]" :src="frames[index - 1]" alt="" draggable="false" />
+                </div>
+              </div>
               <div class="discardedArea" :style="{ left: 0, width: `${startPercent}%` }" />
               <div class="discardedArea" :style="{ left: `${endPercent}%`, right: 0 }" />
               <div class="selectedArea" :style="{ left: `${startPercent}%`, width: `${Math.max(0, endPercent - startPercent)}%` }" />
@@ -57,11 +61,11 @@
         <div class="clipTimes">
           <label><span>开始时间</span><input v-model.number="start" class="timeInput" type="number" min="0" :max="clipLimit" step="0.01" :disabled="processing || !duration" aria-label="片段开始时间" @input="seekPreview(($event.target as HTMLInputElement).valueAsNumber)" /><span>秒</span></label>
           <label><span>结束时间</span><input v-model.number="end" class="timeInput" type="number" min="0" :max="clipLimit" step="0.01" :disabled="processing || !duration" aria-label="片段结束时间" @input="seekPreview(($event.target as HTMLInputElement).valueAsNumber)" /><span>秒</span></label>
-          <span class="selectionDuration">选区时长 {{ validRange ? (end - start).toFixed(2) : '—' }} 秒</span>
+          <span class="selectionDuration">时长 {{ validRange ? (end - start).toFixed(2) : '—' }} 秒</span>
         </div>
-        <p class="actionHint" role="status">{{ rangeError || rangeHint }}</p>
+        <p class="actionHint">{{ validRange ? '截取后生成新视频节点，原视频会保留。' : '请选择有效的起止时间。' }}</p>
       </template>
-      <p v-else class="actionHint">{{ action === 'extractAudio' ? '将视频里的声音保存到新音频节点。' : '生成静音视频和音频两个节点，保留原视频。' }}</p>
+      <p v-else class="actionHint">{{ action === 'extractAudio' ? '提取音轨并生成音频节点，保留原视频。' : '生成静音视频和音频两个节点，保留原视频。' }}</p>
       <div v-if="processing" class="processingStatus" role="status" aria-live="polite">
         <el-progress :percentage="100" :indeterminate="true" :showText="false" />
         <span>{{ cancelling ? '正在取消并清理文件…' : '正在处理视频…' }}</span>
@@ -72,83 +76,50 @@
       </div>
     </div>
   </el-dialog>
-  <mediaToolDialog ref="toolDialog" :file="file" :src="src" :disabled="disabled || processing || creatingRetake" :run="runVideoTool" />
 </template>
 
 <script setup lang="ts">
-import { t } from "@toonflow/i18n/vue";
-import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import videoFilmstrip from "./videoFilmstrip.vue";
-import videoPlayer from "./videoPlayer.vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow, type Node } from "@vue-flow/core";
 import { ElButton, ElDialog, ElMessage, ElProgress } from "element-plus";
-import { useCreateConnectedNode, useNodeFiles, useNodeFfmpeg, useNodeEvent, type WorkspaceFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { useNodeFiles, useNodeFfmpeg, useNodeEvent, type WorkspaceFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import { getPlatformName } from "@toonflow/node-shared/groupNodeModels";
-import { runMediaJob } from "@toonflow/node-shared/mediaModelJob";
-import { probeMedia } from "@toonflow/node-shared/mediaCommands";
-import { videoRangeFrames, videoTiming } from "@toonflow/ffmpeg/videoTrim";
 import { processVideo } from "../videoProcessing";
-import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
-import type { MediaToolSelection } from "@toonflow/node-shared/mediaTools";
-import { videoTools, runVideoTool } from "../videoTools";
+import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
 
 const props = defineProps<{ file?: NodeMediaValue; src: string; disabled?: boolean }>();
 const { node } = useNode();
-const { addNodes, findNode, getNodes, nodeTypes } = useVueFlow();
-const createConnectedNode = useCreateConnectedNode();
+const { addNodes, addEdges, removeNodes, findNode, getNodes, nodeTypes, removeSelectedElements, addSelectedNodes, nodesSelectionActive, fitView, setCenter } = useVueFlow();
 const files = useNodeFiles();
-const getDirectory = inject<() => string>("workspaceDirectory", () => "");
 const loadFfmpeg = useNodeFfmpeg();
 const nodeEvent = useNodeEvent();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
 const batchHistory = inject<(action: () => Promise<void>) => Promise<void>>("batchCanvasHistory", action => action());
-const actionLabels = { extractAudio: "提取声音", separate: "分离音视频", trim: "截取片段" };
+const actionLabels = { extractAudio: "提取音轨", separate: "分离音视频", trim: "截取片段" };
 const action = ref<keyof typeof actionLabels>("trim");
 const visible = ref(false);
-// 弹窗到第一次打开时才创建：每个视频节点都带着它，几百个节点同屏时不必先各建一个。
-const dialogMounted = ref(false);
-watch(visible, value => { if (value) dialogMounted.value = true; }, { flush: "sync" });
+const { src: playbackSrc, preparing: preparingPreview, error: previewError, handleError, handleLoaded } = useMediaPreview(() => visible.value && action.value === "trim" ? props.src : "", "video");
 const processing = ref(false);
-const creatingRetake = ref(false);
-const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
-const toolProcessing = computed(() => processing.value || creatingRetake.value || !!toolDialog.value?.busy);
+const creatingAnalysis = ref(false);
 const cancelling = ref(false);
-// 播放器里的视频元素：截取时要直接定位、暂停并跟随播放进度。
-const preview = shallowRef<HTMLVideoElement>();
-const frameSrc = ref("");
+const preview = ref<HTMLVideoElement>();
 const duration = ref(0);
 const start = ref(0);
 const end = ref(0);
 const track = ref<HTMLDivElement>();
 const currentTime = ref(0);
+const frames = ref<string[]>([]);
+const frameCount = 10;
 const dragging = ref<"start" | "end">();
 const clipLimit = computed(() => duration.value < 0.01 ? duration.value : Math.floor(duration.value * 100) / 100);
 const minimumLength = computed(() => Math.min(0.01, clipLimit.value));
 const startPercent = computed(() => duration.value && Number.isFinite(start.value) ? Math.min(100, Math.max(0, start.value / duration.value * 100)) : 0);
 const endPercent = computed(() => duration.value && Number.isFinite(end.value) ? Math.min(100, Math.max(0, end.value / duration.value * 100)) : 100);
-const timing = shallowRef<ReturnType<typeof videoTiming>>();
-const timingError = ref("");
-const selectedFrames = computed(() => timing.value && videoRangeFrames(timing.value, start.value, end.value));
-const rangeHint = computed(() => {
-  const frames = selectedFrames.value;
-  const fps = timing.value?.fps;
-  if (frames && fps && Math.abs(frames / fps - (end.value - start.value)) >= 0.005) {
-    return t`选区包含 ${frames} 帧，画面时长约 ${(frames / fps).toFixed(2)} 秒。原视频会保留。`;
-  }
-  return t`截取后生成新视频节点，原视频会保留。`;
-});
-const rangeError = computed(() => {
-  if (timingError.value) return timingError.value;
-  if (!timing.value || !duration.value) return t`正在读取视频信息…`;
-  if (!Number.isFinite(start.value) || !Number.isFinite(end.value) || start.value < 0 || end.value <= start.value || end.value > duration.value) {
-    return t`请选择有效的起止时间。`;
-  }
-  return selectedFrames.value === 0 ? t`当前选区没有视频帧，请扩大截取范围。` : "";
-});
-const validRange = computed(() => !rangeError.value);
+const validRange = computed(() => Number.isFinite(start.value) && Number.isFinite(end.value) && start.value >= 0 && end.value > start.value && end.value <= duration.value);
 let controller: AbortController | undefined;
 let job: Promise<void> | undefined;
+let thumbnailVideo: HTMLVideoElement | undefined;
+let thumbnailTimer: number | undefined;
 let drag: { pointerId: number; target: HTMLElement; x: number; time: number; width: number } | undefined;
 
 function cancel() {
@@ -169,33 +140,7 @@ watch(() => props.src, reset, { flush: "sync" });
 watch(() => props.disabled, disabled => { if (disabled) reset(); }, { flush: "sync" });
 watch(() => getCanvas?.()?.id, reset, { flush: "sync" });
 watch(visible, value => { if (!value) clearPreview(); });
-watch(() => visible.value && action.value === "trim" && props.file?.url, async (source, _previous, cleanup) => {
-  timing.value = undefined;
-  timingError.value = "";
-  if (!source) return;
-  const request = new AbortController();
-  cleanup(() => request.abort());
-  const { signal } = request;
-  try {
-    const media = getPlatformName()
-      ? await runMediaJob<Awaited<ReturnType<typeof probeMedia>>>("/api/workspaces/processMedia", {
-        directory: getDirectory(), source, output: "", options: { action: "probe" },
-      }, signal)
-      : await probeMedia(await loadFfmpeg(signal), source, signal);
-    if (!signal.aborted) timing.value = videoTiming(media);
-  } catch (error) {
-    if (!signal.aborted) timingError.value = error instanceof Error ? error.message : "无法读取视频信息，请重新打开";
-  }
-});
-watch(preview, (element, _previous, onCleanup) => {
-  if (!element) return;
-  element.addEventListener("timeupdate", readTime);
-  element.addEventListener("play", playSelection);
-  onCleanup(() => {
-    element.removeEventListener("timeupdate", readTime);
-    element.removeEventListener("play", playSelection);
-  });
-});
+watch(playbackSrc, () => { clearPreview(); duration.value = 0; frames.value = []; });
 onBeforeUnmount(() => { cancel(); clearPreview(); });
 nodeEvent.on("save", reason => {
   if (reason === "reload" && processing.value) throw new Error("视频处理中，请完成或取消后再刷新节点");
@@ -203,45 +148,73 @@ nodeEvent.on("save", reason => {
 nodeEvent.on("delete", async () => { cancel(); await job; });
 
 function open(value: keyof typeof actionLabels) {
-  if (toolProcessing.value || props.disabled || !props.file) return;
-  toolDialog.value?.close();
+  if (processing.value || creatingAnalysis.value || props.disabled || !props.file) return;
   action.value = value;
   duration.value = start.value = end.value = 0;
   currentTime.value = 0;
+  frames.value = [];
   visible.value = true;
   if (value !== "trim") run();
 }
 
-async function createRetake() {
-  if (toolProcessing.value || props.disabled || !props.file) return;
-  creatingRetake.value = true;
+async function createFrameAnalysis() {
+  if (processing.value || creatingAnalysis.value || props.disabled || !props.file) return;
+  const type = "remote-frameAnalysisNode";
+  const canvasId = getCanvas?.()?.id;
+  const source = props.file.url;
+  const nodeId = crypto.randomUUID();
+  creatingAnalysis.value = true;
   try {
-    await createConnectedNode({
-      type: "videoGenerationNode", label: "重新生成片段", sourceHandle: "video", targetHandle: "in",
-      data: { retake: true, duration: 4 },
+    if (!nodeTypes?.value?.[type]) throw new Error("请先启用逐帧拉片节点插件");
+    if (findNode(node.id) !== node) throw new Error("原视频节点已变化，请重新操作");
+    const width = Math.max(240, node.dimensions.width || 320);
+    const x = node.computedPosition.x + (node.dimensions.width || 320) + 80;
+    let y = node.computedPosition.y;
+    for (const other of [...getNodes.value].sort((left, right) => left.computedPosition.y - right.computedPosition.y)) {
+      const position = other.computedPosition;
+      if (position.x < x + width && position.x + (other.dimensions.width || 320) > x
+        && position.y < y + 320 && position.y + (other.dimensions.height || 300) > y) {
+        y = position.y + (other.dimensions.height || 300) + 40;
+      }
+    }
+    await batchHistory(async () => {
+      try {
+        // 组内视频使用绝对坐标，新拉片节点直接放到画布，不继承父组的相对位置。
+        addNodes({ id: nodeId, type, position: { x, y }, data: { label: `${node.data.label || "视频"} · 逐帧拉片` } });
+        await nextTick();
+        if (getCanvas?.()?.id !== canvasId || findNode(node.id) !== node || props.file?.url !== source
+          || !nodeTypes?.value?.[type] || !findNode(nodeId)) throw new Error("画布或视频已变化，请重新操作");
+        addEdges({ id: crypto.randomUUID(), source: node.id, sourceHandle: "video", target: nodeId, targetHandle: "in" });
+      } catch (error) {
+        removeNodes(nodeId, true, false);
+        throw error;
+      }
     });
+    const created = findNode(nodeId);
+    if (!created || getCanvas?.()?.id !== canvasId) return;
+    removeSelectedElements();
+    addSelectedNodes([created]);
+    nodesSelectionActive.value = false;
+    await nextTick();
+    if (findNode(nodeId) !== created || getCanvas?.()?.id !== canvasId) return;
+    if (!await fitView({ nodes: [nodeId], padding: 0.4, maxZoom: 1, duration: 200 })) {
+      await setCenter(x + width / 2, y + 160, { zoom: 1, duration: 200 });
+    }
   } catch (error) {
-    showNodeError(error, "创建片段重拍节点失败");
+    showNodeError(error, "创建逐帧拉片节点失败");
   } finally {
-    creatingRetake.value = false;
+    creatingAnalysis.value = false;
   }
 }
 
-function openTool(choice: MediaToolSelection) {
-  if (toolProcessing.value || props.disabled || !props.file) return;
-  visible.value = false;
-  toolDialog.value?.open(choice);
-}
+defineExpose({ open, processing, createFrameAnalysis, creatingAnalysis });
 
-defineExpose({ open, processing: toolProcessing, createRetake, tools: videoTools, openTool, toolDialog });
-
-// 播放器确认画面可以解码后才启用时间轴；还没就绪、加载失败或正在换成兼容预览时停用。
-function readDuration(ready: boolean) {
-  const value = ready ? preview.value?.duration ?? 0 : 0;
+function readDuration(event: Event) {
+  if (!handleLoaded(event)) return;
+  const value = (event.currentTarget as HTMLVideoElement).duration;
   duration.value = Number.isFinite(value) && value > 0 ? value : 0;
-  frameSrc.value = ready ? preview.value?.currentSrc ?? "" : "";
-  if (ready) end.value = clipLimit.value;
-  else endDrag();
+  end.value = clipLimit.value;
+  if (duration.value) loadThumbnails();
 }
 
 function formatTime(value: number) {
@@ -249,8 +222,54 @@ function formatTime(value: number) {
   return `${String(Math.floor(centiseconds / 6000)).padStart(2, "0")}:${(centiseconds % 6000 / 100).toFixed(2).padStart(5, "0")}`;
 }
 
+function stopThumbnails() {
+  clearTimeout(thumbnailTimer);
+  if (!thumbnailVideo) return;
+  thumbnailVideo.onloadeddata = thumbnailVideo.onseeked = thumbnailVideo.onerror = null;
+  thumbnailVideo.removeAttribute("src");
+  thumbnailVideo.load();
+  thumbnailVideo = undefined;
+}
+
+function loadThumbnails() {
+  stopThumbnails();
+  frames.value = [];
+  const source = thumbnailVideo = document.createElement("video");
+  const canvas = document.createElement("canvas");
+  canvas.width = 160;
+  canvas.height = 96;
+  const context = canvas.getContext("2d");
+  if (!context) return void stopThumbnails();
+  // ACT: 只采样 10 张小图，缩略图数量与内存不随视频时长增长，不生成逐帧缓存。
+  const seekFrame = () => {
+    clearTimeout(thumbnailTimer);
+    thumbnailTimer = window.setTimeout(stopThumbnails, 15000);
+    const time = Math.min(duration.value * (frames.value.length + 0.5) / frameCount, Math.max(0, duration.value - 0.001));
+    if (source.readyState >= 2 && Math.abs(source.currentTime - time) < 0.000001) captureFrame();
+    else source.currentTime = time;
+  };
+  const captureFrame = () => {
+    try {
+      const scale = Math.max(canvas.width / source.videoWidth, canvas.height / source.videoHeight);
+      context.drawImage(source, (canvas.width - source.videoWidth * scale) / 2, (canvas.height - source.videoHeight * scale) / 2, source.videoWidth * scale, source.videoHeight * scale);
+      frames.value.push(canvas.toDataURL("image/jpeg", 0.75));
+      if (frames.value.length === frameCount) stopThumbnails();
+      else seekFrame();
+    } catch { stopThumbnails(); }
+  };
+  source.onloadeddata = seekFrame;
+  source.onseeked = captureFrame;
+  source.onerror = stopThumbnails;
+  source.muted = true;
+  source.preload = "auto";
+  source.src = playbackSrc.value;
+  thumbnailTimer = window.setTimeout(stopThumbnails, 15000);
+  source.load();
+}
+
 function clearPreview() {
   preview.value?.pause();
+  stopThumbnails();
   endDrag();
 }
 
@@ -344,28 +363,24 @@ async function process() {
   let workspace: WorkspaceFiles | undefined;
   let committed = false;
   try {
-    const audio = outputs.find(output => output.audio);
-    const video = outputs.find(output => !output.audio);
-    let media: { width?: number; height?: number; duration?: number };
-    if (getPlatformName()) {
-      const options = { action: operation, audioId: audio?.id, videoId: video?.id,
-        ...(operation === "trim" && { start: clipStart, end: clipEnd }) };
-      media = await runMediaJob("/api/workspaces/processVideo", { directory: getDirectory(), source, options }, current.signal);
-    } else {
-      workspace = files.getWorkspaceFiles();
-      const ffmpeg = await loadFfmpeg(current.signal);
+    workspace = files.getWorkspaceFiles();
+    const ffmpeg = await loadFfmpeg(current.signal);
+    current.signal.throwIfAborted();
+    await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
+    for (const output of outputs) {
       current.signal.throwIfAborted();
-      await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
-      for (const output of outputs) {
-        current.signal.throwIfAborted();
-        const directory = `assets/${output.id}`;
-        await workspace.mkdir(directory);
-        createdDirectories.push(directory);
-      }
-      media = await processVideo(ffmpeg, source, {
-        action: operation, audioPath: audio?.path, videoPath: video?.path, start: clipStart, end: clipEnd,
-      }, current.signal);
+      const directory = `assets/${output.id}`;
+      await workspace.mkdir(directory);
+      createdDirectories.push(directory);
     }
+    current.signal.throwIfAborted();
+    const media = await processVideo(ffmpeg, source, {
+      action: operation,
+      audioPath: outputs.find(output => output.audio)?.path,
+      videoPath: outputs.find(output => !output.audio)?.path,
+      start: clipStart,
+      end: clipEnd,
+    }, current.signal);
     current.signal.throwIfAborted();
     const width = Math.max(320, media.width && media.height ? 240 * media.width / media.height + 18 : 320);
     const x = node.computedPosition.x + node.dimensions.width + 80;
@@ -391,9 +406,7 @@ async function process() {
       committed = true;
     });
     visible.value = false;
-    ElMessage.success(operation === "trim" && media.duration
-      ? `截取片段完成，已生成 ${media.duration.toFixed(2)} 秒的视频`
-      : `${actionLabels[operation]}完成，已生成 ${nodes.length} 个节点`);
+    ElMessage.success(`${actionLabels[operation]}完成，已生成 ${nodes.length} 个节点`);
   } catch (error) {
     if (!current.signal.aborted) showNodeError(error, `${actionLabels[operation]}失败`);
   } finally {
@@ -410,7 +423,7 @@ async function process() {
 
 <style scoped lang="scss">
 .videoActionPanel {
-  .clipPreview { --nodeMediaHeight: min(30vh, 300px); border-radius: 12px; background: #0c0e13; cursor: default; }
+  .clipPreview { display: block; width: 100%; height: min(30vh, 300px); background: #0c0e13; border-radius: 12px; object-fit: contain; }
   .clipTimeline {
     margin-top: 20px;
     padding: 16px 18px 12px;
@@ -436,6 +449,20 @@ async function process() {
         cursor: crosshair;
         touch-action: none;
         user-select: none;
+        .filmstrip {
+          display: flex;
+          height: 100%;
+          overflow: hidden;
+          border-radius: 5px;
+          background: var(--el-fill-color-darker);
+          .frameCell {
+            flex: 1;
+            min-width: 0;
+            border-right: 1px solid rgba(255, 255, 255, 0.12);
+            background: linear-gradient(135deg, transparent, rgba(0, 0, 0, 0.12));
+            img { display: block; width: 100%; height: 100%; object-fit: cover; }
+          }
+        }
         .discardedArea { position: absolute; top: 0; bottom: 0; background: rgba(9, 12, 20, 0.7); pointer-events: none; }
         .selectedArea { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border-block: 3px solid var(--el-color-primary); background: color-mix(in srgb, var(--el-color-primary) 8%, transparent); pointer-events: none; }
         .playhead {
