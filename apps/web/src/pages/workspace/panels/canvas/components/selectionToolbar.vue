@@ -395,6 +395,7 @@ async function selectNodes(ids: string[], signal: AbortSignal) {
 function startDragCopy(selection: GraphNode[], withEdges: boolean) {
   if (busy.value || props.disabled) return;
   const nodes = getSelectableTree(flow, selection);
+  if (!nodes.length) return;
   const roots = getSelectionRoots(selection, flow.getNodes.value);
   const startPositions = new Map([...roots, ...nodes].map(node => [node.id, { ...node.position }]));
   // 不完整的组被过滤后，实际复制的子节点仍要跟随被拖动的祖先。
