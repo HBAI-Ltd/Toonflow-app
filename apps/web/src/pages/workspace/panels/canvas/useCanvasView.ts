@@ -16,6 +16,10 @@ export function selectCanvasNode(flow: Flow, node: GraphNode) {
   const selected = members.includes(node) ? [node] : members;
   flow.addSelectedNodes(selected);
   flow.nodesSelectionActive.value = selected.length > 1;
+  const single = selected[0];
+  if (selected.length === 1 && single && single !== node) {
+    flow.emits.nodeClick({ event: new MouseEvent("click"), node: single });
+  }
 }
 
 export function useCanvasView(flow: Flow, canvas: Ref<HTMLElement | undefined>, active: () => boolean,

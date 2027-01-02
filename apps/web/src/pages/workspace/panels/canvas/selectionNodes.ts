@@ -38,6 +38,11 @@ export function promoteChild(node: Node, findNode: (id: string) => GraphNode | u
   return { position, parentNode: parent && !visited.has(parent) && kept(parent) ? parent : undefined, extent: undefined, expandParent: false };
 }
 
+// 只在执行操作时检查，避免拖动过程中逐帧遍历画布。
+export function selectionInProgress(flow: ReturnType<typeof useVueFlow>) {
+  return flow.userSelectionActive.value || flow.nodes.value.some(node => node.dragging);
+}
+
 export function getSelectionRoots(selection: GraphNode[], nodes: GraphNode[]) {
   const selected = new Map(selection.map(node => [node.id, node]));
   const byId = new Map(nodes.map(node => [node.id, node]));

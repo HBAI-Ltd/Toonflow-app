@@ -118,7 +118,7 @@ import extensionMenu from "@/pages/workspace/components/extensionMenu.vue";
 import { nodeTarget, type WorkspaceTarget } from "@/pages/workspace/tenantTarget";
 import { filterNodeMenu, resolveNodeMenu } from "@toonflow/contracts/nodeMenu";
 import { getSelectionConnections } from "../selectionConnections";
-import { deleteCanvasNodes, getDeletableSelection, getSelectionRoots, getSelectionTree } from "../selectionNodes";
+import { deleteCanvasNodes, getDeletableSelection, getSelectionRoots, getSelectionTree, selectionInProgress } from "../selectionNodes";
 import { canConnectNode, mountRemoteNode } from "../useDeferredNodes";
 import { arrangeSelection } from "../arrangeSelection";
 import { isPlainEdge, plainEdgeElement } from "../useWebglEdges";
@@ -549,7 +549,7 @@ async function runCommand(command: unknown) {
 }
 
 async function deleteSelection(selection = selectedNodes.value) {
-  if (selectionBusy || deleting.value || flow.userSelectionActive.value) return;
+  if (selectionBusy || deleting.value || selectionInProgress(flow)) return;
   const nodes = getDeletableSelection(flow, selection).reverse();
   if (!nodes.length) return;
   deleting.value = true;
