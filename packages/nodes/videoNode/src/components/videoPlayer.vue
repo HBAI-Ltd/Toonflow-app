@@ -277,7 +277,11 @@ function readFullscreen() {
 watch(fullscreenPlayer, player => (player?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }));
 
 // getCurrentTime 直接读取视频元素，供外部逐帧跟随进度；currentTime 只在 timeupdate 时更新，间隔较粗。
-defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), sourceSrc: () => src, previewSrc, originalVersion, previewSourceVersion, duration, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
+// 裁剪预览共享同一版原片的转码任务，临时 Blob 地址仍由各自的所有者管理。
+function clipSource(url: string) {
+  return src === url && typeof originalVersion.value === "string" ? originalSrc.value : url;
+}
+defineExpose({ clipSource, enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), sourceSrc: () => src, previewSrc, originalVersion, previewSourceVersion, duration, getCurrentTime: () => video.value?.currentTime ?? currentTime.value });
 
 function constrainSeek() {
   const source = video.value;

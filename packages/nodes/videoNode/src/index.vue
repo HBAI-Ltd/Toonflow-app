@@ -79,7 +79,7 @@
       </div>
     </mediaNodePreview>
   </nodeSkeleton>
-  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="uploading || exporting || slotBusy" />
+  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :clipSrc="player?.clipSource(previewUrl)" :disabled="uploading || exporting || slotBusy" />
 </template>
 
 <script setup lang="ts">

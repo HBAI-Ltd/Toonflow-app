@@ -1,3 +1,4 @@
+import { decodeXml } from "./objectStore.ts";
 import { objectError, objectSize, storageStream, type StorageBackend, type StorageObject } from "./storage.ts";
 
 export type WebdavStorageOptions = {
@@ -49,7 +50,7 @@ export function createWebdavStorage(options: WebdavStorageOptions): StorageBacke
       const href = decodeEntities(hrefPattern.exec(body)?.[1]?.trim() ?? "");
       if (!href) return [];
       const path = trimmed(decoded(new URL(href, `${root}/`).pathname));
-      const etag = decodeEntities(etagPattern.exec(body)?.[1]?.trim() ?? "") || undefined;
+      const etag = decodeXml(etagPattern.exec(body)?.[1]?.trim() ?? "") || undefined;
       return [{
         path, name: path.slice(path.lastIndexOf("/") + 1), directory: collectionPattern.test(body),
         ...objectSize(lengthPattern.exec(body)?.[1]), modifiedAt: Date.parse(modifiedPattern.exec(body)?.[1] ?? "") || 0,

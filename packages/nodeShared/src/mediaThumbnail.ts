@@ -75,7 +75,7 @@ export function useNodeInViewport() {
  * coarse 表示现在用的这一档不够清晰（放大到超过最大一档，或同屏节点太多而少用了高档位）。调用方只在用户看这个节点时（指针移上去、选中）
  * 改为显示原文件，不为视口里的每个节点都读一份：节点叠在一起时，放大后和视口相交的节点可以有上百个，原文件一起读进来会占满内存、卡住画面。
  */
-export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefined>) {
+export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefined>, revision?: () => number | undefined) {
   const { node } = useNode();
   const { level, nearby, zooming, moving } = useZoomLevel();
   const visible = useNodeVisible();
@@ -89,7 +89,7 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
     if (!path || !thumbnailKind(path)) return;
     try {
       const files = getWorkspaceFiles();
-      return files.thumbnailUrl ? { path, files } : undefined;
+      return files.thumbnailUrl ? { path, files, revision: revision?.() ?? 0 } : undefined;
     } catch { return; }
   });
   // 单 HTML 宿主把 img.src 换成 Blob 地址。按工作区文件和档位识别已显示的图，排到时才生成地址。
@@ -133,7 +133,7 @@ export function useMediaThumbnail(file: MaybeRefOrGetter<NodeMediaValue | undefi
       try {
         loading = new Image();
         loading.fetchPriority = "low";
-        loading.src = target.files.thumbnailUrl!(target.path, size);
+        loading.src = refreshedMediaUrl(target.files.thumbnailUrl!(target.path, size), target.revision);
         await loading.decode();
         if (!current) return;
         displayed.value = { size, image: loading };

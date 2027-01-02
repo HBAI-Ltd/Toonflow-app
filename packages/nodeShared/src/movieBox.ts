@@ -1,3 +1,4 @@
+import { hasVersionConflict, type HeadSnapshot } from "./mediaSource";
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 
 // MP4 的尺寸、旋转和时长都在 moov 中。按顶层块长度跳过音视频数据，整块交给浏览器解码。
@@ -5,10 +6,13 @@ import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 const maxMovieBytes = 2 * 1024 * 1024;
 const chunkSize = 64 * 1024;
 
-async function readRange(url: URL, size: number, start: number, length: number, signal: AbortSignal) {
+async function readRange(url: URL, head: HeadSnapshot, start: number, length: number, signal: AbortSignal) {
   const end = start + length - 1;
   const response = await nodeFetch(url, { headers: { Range: `bytes=${start}-${end}` }, cache: "no-store", signal });
-  if (response.status !== 206 || response.headers.get("content-range") !== `bytes ${start}-${end}/${size}`
+  const range = response.headers.get("content-range")?.toLowerCase();
+  const prefix = `bytes ${start}-${end}/`;
+  if (response.status !== 206 || (range !== prefix + head.size && range !== prefix + "*")
+    || hasVersionConflict(head, response.headers.get("last-modified"), response.headers.get("etag"))
     || Number(response.headers.get("content-length")) !== length) {
     await response.body?.cancel();
     return;
@@ -17,7 +21,9 @@ async function readRange(url: URL, size: number, start: number, length: number, 
   if (bytes.length === length) return bytes;
 }
 
-export async function readMovieBox(src: string, size: number, signal: AbortSignal) {
+export async function readMovieBox(src: string, head: HeadSnapshot, signal: AbortSignal) {
+  const size = head.size;
+  if (!size) return;
   const url = new URL(src, document.baseURI);
   let fileType: Uint8Array<ArrayBuffer> | undefined;
   let start = 0;
@@ -26,7 +32,7 @@ export async function readMovieBox(src: string, size: number, signal: AbortSigna
   for (let index = 0; index < 16 && offset + 8 <= size; index++) {
     if (!bytes || offset + 16 > start + bytes.length) {
       start = offset;
-      bytes = await readRange(url, size, start, Math.min(chunkSize, size - start), signal);
+      bytes = await readRange(url, head, start, Math.min(chunkSize, size - start), signal);
       if (!bytes) return;
     }
     const header = new DataView(bytes.buffer, offset - start);
@@ -46,7 +52,7 @@ export async function readMovieBox(src: string, size: number, signal: AbortSigna
       if (length > maxMovieBytes) return;
       // 跨段时重新读取整个块，避免把不同版本的片段拼到一起。
       const movie = length <= header.byteLength ? bytes.slice(offset - start, offset - start + length)
-        : await readRange(url, size, offset, length, signal);
+        : await readRange(url, head, offset, length, signal);
       if (!movie) return;
       // 整个 moov 来自同一次范围响应。跨段重取时确认路径上的文件仍然在同一位置存放索引。
       const actual = new DataView(movie.buffer);

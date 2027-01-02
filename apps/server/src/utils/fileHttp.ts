@@ -1,6 +1,7 @@
 import type { Response } from "express";
 import { createHash } from "node:crypto";
 import { extname, resolve } from "node:path";
+import { addAbortSignal } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { createReadStream, isStoragePath, openStorageResponse, stat, storageEtag, storageSize, withFileAccess } from "@toonflow/file";
@@ -59,7 +60,7 @@ function weakEtag(value?: string) {
 }
 
 // 上游忽略 Range 时仍按调用方的范围返回数据，读到末尾就关闭上游流。
-async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: number) {
+async function* sliceBody(body: AsyncIterable<Uint8Array>, start: number, end: number) {
   let offset = 0;
   for await (const chunk of body) {
     const next = offset + chunk.length;
@@ -67,19 +68,6 @@ async function* sliceBody(body: ReadableStream<Uint8Array>, start: number, end: 
     if (next > end) return;
     offset = next;
   }
-}
-
-// 有些存储不报告文件长度。文档卡片只请求开头几百字节，读够立即关闭流。
-async function sendUnknownPrefix(res: Response, path: string, body: ReadableStream<Uint8Array> | null | undefined) {
-  const prefix = /^bytes=0-(\d+)$/i.exec(res.req.get("Range") ?? "");
-  if (!prefix) return false;
-  const end = Number(prefix[1]);
-  // 长度未知时要先收齐这段内容才能填写实际结束位置，限制单次缓冲在 1 MiB 内。
-  if (end >= 1024 * 1024) return false;
-  const bytes = await buffer(body ? sliceBody(body, 0, end) : createReadStream(path, { start: 0, end }));
-  if (bytes.length > end) res.status(206).set("Content-Range", `bytes 0-${end}/*`);
-  res.set("Content-Length", String(bytes.length)).end(bytes);
-  return true;
 }
 
 function matchesRange(header: string | null, range: { start: number; end: number } | undefined, size: number | undefined) {
@@ -115,6 +103,10 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
     if (req.fresh) { res.status(304).end(); return; }
     res.removeHeader("ETag");
   }
+  // 缺少总长时，文档预读只缓冲有限前缀。超限在请求上游前拒绝，避免退回全文。
+  const prefix = size === undefined && req.method === "GET" ? /^bytes=0-(\d+)$/i.exec(req.get("Range") ?? "") : null;
+  const prefixEnd = prefix ? Number(prefix[1]) : undefined;
+  if (prefixEnd !== undefined && prefixEnd >= 1024 * 1024) { res.status(416).end(); return; }
   const ranges = size === undefined ? undefined : req.range(size, { combine: true });
   if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${size}`).end(); return; }
   const range = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
@@ -147,7 +139,7 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
       if (!policy && !actual) res.set("Cache-Control", "no-cache");
       if (allowCache && req.fresh) { await response?.body?.cancel(); res.status(304).end(); return; }
     } else res.set("Cache-Control", "no-store");
-    const modified = head ? new Date(info.mtimeMs).toUTCString() : response?.headers.get("last-modified");
+    const modified = head && info.mtimeMs ? new Date(info.mtimeMs).toUTCString() : response?.headers.get("last-modified");
     if (modified) res.set("Last-Modified", modified);
     if (range && response && !partial && mediaProbe) {
       // 不支持分段的存储不能为了读取文件尾而下载完整视频。
@@ -155,11 +147,23 @@ async function sendStoredFile(res: Response, path: string, { mediaVersion, media
       res.status(416).end();
       return;
     }
-    if (contentRange) res.status(206).set("Content-Range", contentRange);
+    if (mediaProbe && partial) {
+      // 探测必须保留本次分段的真实总长（含 *），弱标签只能用来排除冲突。
+      const weak = weakEtag(response.headers.get("etag") ?? undefined);
+      if (weak) res.set("ETag", weak);
+      res.status(206).set("Content-Range", response.headers.get("content-range")!);
+    } else if (contentRange) res.status(206).set("Content-Range", contentRange);
     if (length !== undefined) res.set("Content-Length", String(length));
     if (head || size === 0) { await response?.body?.cancel(); res.end(); return; }
     const body = response?.body;
-    if (size === undefined && await sendUnknownPrefix(res, path, body)) return;
+    if (prefixEnd !== undefined) {
+      const stream = body ?? addAbortSignal(controller.signal, createReadStream(path, { start: 0, end: prefixEnd }));
+      const bytes = await buffer(sliceBody(stream, 0, prefixEnd));
+      if (controller.signal.aborted) return;
+      if (bytes.length > prefixEnd) res.status(206).set("Content-Range", `bytes 0-${prefixEnd}/*`);
+      res.set("Content-Length", String(bytes.length)).end(bytes);
+      return;
+    }
     if (range && body && !partial) await pipeline(sliceBody(body, range.start, range.end), res);
     else await pipeline(body ?? createReadStream(path, range), res);
   } finally {

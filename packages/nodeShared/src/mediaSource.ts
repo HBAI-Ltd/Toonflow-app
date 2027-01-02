@@ -2,11 +2,10 @@ import { ref, shallowRef, watch, type Ref } from "vue";
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import type { WorkspaceFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
-import { mediaVersionFromHeaders } from "./mediaPreview";
+import { localVersionFromHeaders, mediaVersionFromHeaders } from "./mediaPreview";
 import { getMediaMimeType } from "./mediaTypes";
 
-export type HeadSnapshot = { ok: boolean; size: number | null; strongVersion: string; localVersion: string; modified: string | null };
-const localVersionPattern = /^local:[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+$/i;
+export type HeadSnapshot = { ok: boolean; size: number | null; strongVersion: string; localVersion: string; modified: string | null; etag?: string };
 
 export function parseContentLength(headers: Headers) {
   const length = headers.get("content-length");
@@ -24,16 +23,21 @@ export async function readHead(src: string, signal: AbortSignal): Promise<HeadSn
     const response = await nodeFetch(src, { method: "HEAD", cache: "no-store", signal: controller.signal });
     const size = response.ok ? parseContentLength(response.headers) : null;
     const strongVersion = response.ok ? mediaVersionFromHeaders(response.headers) : "";
-    const rawLocal = response.ok ? (response.headers.get("x-toonflow-file-version")?.trim() ?? "") : "";
-    const localVersion = localVersionPattern.test(rawLocal) ? rawLocal : "";
+    const localVersion = response.ok ? localVersionFromHeaders(response.headers) : "";
     await response.body?.cancel();
-    return { ok: response.ok, size, strongVersion, localVersion, modified: response.headers.get("last-modified") };
+    return { ok: response.ok, size, strongVersion, localVersion, etag: response.headers.get("etag") ?? undefined, modified: response.headers.get("last-modified") };
   } catch {
     return { ok: false, size: null, strongVersion: "", localVersion: "", modified: null };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
   }
+}
+
+// 弱标签和修改时间只能排除冲突。部分存储的分段响应不提供其中一项。
+export function hasVersionConflict(head: HeadSnapshot, modified?: string | null, etag?: string | null) {
+  if (etag && head.etag && etag !== head.etag) return true;
+  return !!modified && !!head.modified && modified !== head.modified && Date.parse(modified) !== Date.parse(head.modified);
 }
 
 export function trustedHeaderVersion(head: HeadSnapshot) {

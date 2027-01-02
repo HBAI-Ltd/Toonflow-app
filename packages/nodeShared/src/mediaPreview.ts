@@ -5,6 +5,12 @@ export type MediaPreviewKind = "video" | "audio" | "image";
 type PreviewResult = { url: string; sourceVersion: string };
 const previews = new Map<string, { users: number; controller: AbortController; result: Promise<PreviewResult> }>();
 
+const localVersionPattern = /^local:[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+$/i;
+export function localVersionFromHeaders(headers: Headers) {
+  const version = headers.get("x-toonflow-file-version")?.trim() ?? "";
+  return localVersionPattern.test(version) ? version : "";
+}
+
 export function mediaVersionFromHeaders(headers: Headers) {
   // 弱 ETag（W/"..."）通常由大小与修改时间拼出，同秒等长覆盖会碰撞；只认可强 ETag 作为可靠版本。
   const etag = headers.get("etag")?.trim() ?? "";
@@ -58,10 +64,10 @@ async function fetchMediaPreview(source: string, kind: MediaPreviewKind, signal:
   signal.throwIfAborted();
   if (!preview.size) throw new Error("生成的兼容预览为空");
   const digest = response.headers.get("x-toonflow-source-digest")?.trim() ?? "";
-  // 挂载存储使用实际 GET 返回的强标签。本机及弱版本存储继续按转码字节的摘要匹配。
+  // 优先使用这次 GET 已核对的版本，缺少可靠版本时才按转码内容的摘要匹配。
   const sourceVersion = source.startsWith("blob:")
     ? source
-    : mediaVersionFromHeaders(original.headers) || (/^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "");
+    : localVersionFromHeaders(original.headers) || mediaVersionFromHeaders(original.headers) || (/^[a-f0-9]{64}$/i.test(digest) ? `sha256:${digest}` : "");
   return { blob: preview, sourceVersion };
 }
 

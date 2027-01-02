@@ -174,7 +174,7 @@
     </template>
   </nodeSkeleton>
   <video v-if="trackUrl" :key="trackUrl" hidden preload="metadata" :src="trackUrl" @loadedmetadata="readSourceDuration" @error="trackPreview.handleError" />
-  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :disabled="generating || deleting || uploading || slotBusy" />
+  <videoActions v-if="toolsMounted" ref="actions" :file="outputFile" :src="previewUrl" :clipSrc="player?.clipSource(previewUrl)" :disabled="generating || deleting || uploading || slotBusy" />
   <generationInfo v-if="infoVisible && info" v-model="infoVisible" :path="info.path" :file="info.file" :src="infoSrc"
     :detached="pinnedSlot !== activeSlot"
     :playerVersion="player?.originalVersion"

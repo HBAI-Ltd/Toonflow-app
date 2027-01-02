@@ -52,7 +52,7 @@ async function readHeader(path: string, headerOnly = false, signal?: AbortSignal
     const bytes = prefix?.bytes ?? (head ? await buffer(createReadStream(path, { start: 0, end: length - 1 })) : await readFile(path));
     try {
       const metadata = await new Bun.Image(bytes).metadata();
-      return { width: metadata.width, height: metadata.height, format: metadata.format, totalSize: prefix?.totalSize };
+      return { width: metadata.width, height: metadata.height, format: metadata.format, totalSize: prefix?.totalSize, modified: prefix?.modified, etag: prefix?.etag };
     } catch (error) {
       if (!String((error as NodeJS.ErrnoException).code).startsWith("ERR_IMAGE_")) throw error;
     }
@@ -77,7 +77,7 @@ async function createThumbnail(source: string, size: number) {
 /** 图片的像素尺寸（已按拍摄方向），页面据此排版和显示分辨率，不必读取原图；不是能解码的位图时返回 undefined。 */
 export async function readImageSize(path: string, headerOnly = false, signal?: AbortSignal) {
   const header = await readHeader(path, headerOnly, signal);
-  return header && { width: header.width, height: header.height, totalSize: header.totalSize };
+  return header && { width: header.width, height: header.height, totalSize: header.totalSize, modified: header.modified, etag: header.etag };
 }
 
 /**

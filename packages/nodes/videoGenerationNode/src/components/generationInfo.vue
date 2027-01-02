@@ -36,7 +36,7 @@
       </template>
       <section class="infoSection">
         <h3 v-if="log">文件信息</h3>
-        <mediaFileInfo mediaType="video" :file="file" :src="src" :detached="detached" :playerVersion="playerVersion" :playerDuration="durationInfo?.value" :playerDurationPreview="durationInfo?.preview" :previewSourceVersion="previewVersion" />
+        <mediaFileInfo mediaType="video" :file="file" :src="src" :detached="detached" :playerVersion="playback?.version" :playerDuration="playback?.duration" :playerDurationPreview="playback?.preview" :previewSourceVersion="playback?.source" />
       </section>
       <template v-if="log">
         <section class="infoSection">
@@ -88,15 +88,11 @@ import { formatDuration, generationLogSchema, type GenerationLog, type Generatio
 const props = defineProps<{ path: string; file: NodeMediaValue; src: string; detached?: boolean; playerVersion?: string | File; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
 const visible = defineModel<boolean>({ required: true });
 const files = useNodeFiles();
-const durationInfo = computed<{ value: number; preview: boolean } | undefined>(previous => {
-  if (props.playerDuration && props.playerDuration > 0) {
-    const preview = !!props.playerDurationPreview;
-    if (previous && !previous.preview && preview) return previous;
-    return { value: props.playerDuration, preview };
-  }
-  return previous;
+// 只在切换历史时保留打开瞬间的播放器信息，避免把旧时长配给新版本。
+const playback = computed<{ version?: string | File; duration?: number; preview?: boolean; source?: string } | undefined>(previous => {
+  if (props.detached) return previous;
+  return { version: props.playerVersion, duration: props.playerDuration, preview: props.playerDurationPreview, source: props.previewSourceVersion };
 });
-const previewVersion = computed<string>(previous => props.previewSourceVersion || previous || "");
 const log = shallowRef<GenerationLog>();
 const loading = ref(false);
 const loadError = ref("");

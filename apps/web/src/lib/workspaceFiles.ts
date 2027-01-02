@@ -110,7 +110,8 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   // 图片的像素尺寸由服务端从文件头读出，页面不用为了排版和显示分辨率下载原图。
   async function imageSize(path: string, headerOnly = false, signal?: AbortSignal) {
-    const { data } = await client.get<{ data: { width: number; height: number; totalSize?: number } }>("/read", { params: { directory: getDirectory(), path, imageSize: true, mediaProbe: headerOnly || undefined }, signal });
+    if (headerOnly && browserOnly) throw new Error("浏览器工作区不支持只读取图片文件头");
+    const { data } = await client.get<{ data: { width: number; height: number; totalSize?: number; modified?: string; etag?: string } }>("/read", { params: { directory: getDirectory(), path, imageSize: true, mediaProbe: headerOnly || undefined }, signal });
     return data.data;
   }
 
@@ -194,5 +195,5 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, cloneProject, exportZip, acquireUrl, mediaReadUrl, mediaSnapshot, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
+  return { list, read, importImage, cloneProject, exportZip, acquireUrl, mediaReadUrl: browserOnly ? undefined : mediaReadUrl, mediaSnapshot, thumbnailUrl, imageSize, readText, readJson, readTextSnapshot, writeTextSnapshot, createText, write, writeJson, rename, copy, reveal, remove, mkdir };
 }

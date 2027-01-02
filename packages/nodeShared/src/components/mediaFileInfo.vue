@@ -23,7 +23,7 @@ import { useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runt
 import { nodeFetch } from "@toonflow/nodes-scaffold/nodeFetch";
 import { acquireMediaLoad, savedMediaSize } from "../mediaThumbnail";
 import { readMovieBox } from "../movieBox";
-import { isSameTrustedVersion, parseContentLength, readHead, sameBrowserFile, trustedHeaderVersion, typedMediaFile, type HeadSnapshot } from "../mediaSource";
+import { hasVersionConflict, isSameTrustedVersion, parseContentLength, readHead, sameBrowserFile, trustedHeaderVersion, typedMediaFile, type HeadSnapshot } from "../mediaSource";
 import { getMediaMimeType, mediaMimeTypes } from "../mediaTypes";
 
 const props = defineProps<{ mediaType: "image" | "video"; file: NodeMediaValue; src: string; detached?: boolean; playerVersion?: string | File; playerDuration?: number; playerDurationPreview?: boolean; previewSourceVersion?: string }>();
@@ -47,7 +47,7 @@ const saved = computed<{ url: string; width: number; height: number; preview?: b
 const previewMatched = computed(() => {
   if (!props.previewSourceVersion) return false;
   if (props.src.startsWith("blob:")) return props.previewSourceVersion === props.src;
-  return !!snapshotVersion.value && props.previewSourceVersion === snapshotVersion.value;
+  return props.previewSourceVersion === committedHead.value?.localVersion || props.previewSourceVersion === snapshotVersion.value;
 });
 const metadata = computed<{ width: number; height: number; preview?: boolean } | null | undefined>(() => {
   if (probedDimensions.value) return probedDimensions.value;
@@ -96,7 +96,7 @@ const committedHead = shallowRef<HeadSnapshot>();
 // 对无版本存储只排除可观察到的替换。兼容预览还必须与实际内容摘要一致。
 function unchangedProperties(before: HeadSnapshot, after: HeadSnapshot, snapshotSize?: number) {
   return before.ok && after.ok && !trustedHeaderVersion(before) && !trustedHeaderVersion(after)
-    && before.modified === after.modified
+    && before.modified === after.modified && before.etag === after.etag
     && (snapshotSize === undefined
       ? before.size !== null && before.size === after.size
       : (before.size === null || before.size === snapshotSize) && (after.size === null || after.size === snapshotSize));
@@ -270,7 +270,7 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
     if (!version && before.size !== null && before.size > maxContentVerifyBytes
       && props.mediaType === "video" && /\.(mp4|m4v|mov)$/i.test(path)) {
       const probeUrl = files.mediaReadUrl?.(path, { probe: true });
-      if (probeUrl) movie = await readMovieBox(probeUrl, before.size, signal).catch(() => undefined);
+      if (probeUrl) movie = await readMovieBox(probeUrl, before, signal).catch(() => undefined);
     } else if (!version && (before.size === null || before.size <= maxContentVerifyBytes)) {
       // 代理可能省略 HEAD 长度。宿主会在读取前及读取中限制快照最多 10 MiB。
       snapshot = await readSnapshot(path, signal);
@@ -282,7 +282,7 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
       if (signal.aborted) return;
       const after = dimensions ? await readHead(src, signal) : before;
       if (signal.aborted) return;
-      if (dimensions && !unchangedProperties(before, after, dimensions.totalSize)) {
+      if (dimensions && (hasVersionConflict(before, dimensions.modified, dimensions.etag) || !unchangedProperties(before, after, dimensions.totalSize))) {
         cachedHead = after;
         continue;
       }
@@ -310,7 +310,7 @@ async function probeFile(path: string, src: string, signal: AbortSignal) {
       commitResult(after.size, measured.dimensions, measured.duration, after.strongVersion, after);
       return;
     }
-    // 无强版本时，尺寸和时长来自同一份内容或同一个完整索引。大小也由本次响应确认。
+    // 无强版本时，尺寸和时长来自同一份内容或同一个完整索引。分段未声明总长时保留属性查询值。
     // 前后检查仅用于发现读取期间的变化，不能据此复用上次的结果或匹配兼容预览。
     if (snapshot && unchangedProperties(before, after, snapshot.blob.size)) {
       commitResult(snapshot.blob.size, measured.dimensions, measured.duration, snapshot.version, after);

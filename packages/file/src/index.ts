@@ -208,7 +208,7 @@ export async function readFilePrefix(path: string, length: number, signal?: Abor
 }
 
 /** 总长度取自同一次范围响应，不能拿另一次查询的长度代替。 */
-export async function readFilePrefixWithSize(path: string, length: number, signal?: AbortSignal) {
+export async function readFilePrefixWithSize(path: string, length: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array<ArrayBuffer>; totalSize?: number; modified?: string; etag?: string } | undefined> {
   if (!Number.isSafeInteger(length) || length <= 0) throw new RangeError("Invalid prefix length");
   signal?.throwIfAborted();
   const timeout = AbortSignal.timeout(15000);
@@ -230,7 +230,11 @@ export async function readFilePrefixWithSize(path: string, length: number, signa
     return;
   }
   const bytes = await readBounded(response.body, expected);
-  if (bytes?.length === expected) return { bytes, totalSize };
+  if (bytes?.length === expected) return {
+    bytes, totalSize,
+    modified: response.headers.get("last-modified") ?? undefined,
+    etag: response.headers.get("etag") ?? undefined,
+  };
 }
 
 // 分块传输可以省略长度，按请求范围限制内存，超过上限立即停止读取。
