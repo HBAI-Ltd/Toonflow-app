@@ -190,6 +190,7 @@ import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { locale, msg, t, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
 import { refreshedMediaUrl, useMediaSize } from "@toonflow/node-shared/mediaThumbnail";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { useVideoSource } from "@toonflow/node-shared/mediaSource";
 import { computed, inject, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
 import { ElButton, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconInfoCircle, IconSparkles, IconPlayerPlay, IconPlayerPause, IconTrash, IconReplace, IconMusic, IconLayersSubtract, IconScissors, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMagnet, IconMagnetOff } from "@tabler/icons-vue";
@@ -281,7 +282,8 @@ const sourceFile = computed(() => {
   return source?.dataType === "VIDEO" ? source.value : undefined;
 });
 const sourceUrl = files.useFileUrl(sourceFile, error => showNodeError(error, "原视频读取失败"));
-const trackPreview = useMediaPreview(sourceUrl, "video");
+const { src: trackSource } = useVideoSource(() => sourceUrl.value, () => sourceFile.value, computed(() => !!sourceUrl.value), files.getWorkspaceFiles);
+const trackPreview = useMediaPreview(trackSource, "video");
 const trackUrl = trackPreview.src;
 const sourceDuration = ref(0);
 const sourceAspect = ref(0);

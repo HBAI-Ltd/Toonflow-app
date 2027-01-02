@@ -72,7 +72,7 @@
       </div>
     </div>
   </el-dialog>
-  <mediaToolDialog ref="toolDialog" :file="file" :src="src" :disabled="disabled || processing || creatingRetake" :run="runVideoTool" />
+  <mediaToolDialog ref="toolDialog" :file="file" :src="clipSrc || src" :disabled="disabled || processing || creatingRetake" :run="runVideoTool" />
 </template>
 
 <script setup lang="ts">
